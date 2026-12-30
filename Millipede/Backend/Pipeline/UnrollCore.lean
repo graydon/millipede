@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Backend.LinStep
+public import Millipede.Backend.Pipeline.CodeSlice
 public import Millipede.Backend.Pipeline.Opt
 
 /-!
@@ -34,15 +35,19 @@ public abbrev maxTotalGrowth : Nat :=
   1024
 
 /-- The labels defined in a list of instructions, in order. -/
-@[expose]
-public def labelsOf (code : List (Instr Nat)) : List Nat :=
-  code.filterMap Backend.labelOf
+public abbrev labelsOf (code : List (Instr Nat)) : List Nat :=
+  Opt.CodeSlice.labelsOf code
 
 /-- The labels an instruction may jump to. -/
 @[expose]
 public def jumpTargetsInstr : Instr Nat → List Nat
   | .jmp l | .jnz _ l | .jcmp _ _ _ l => [l]
   | _ => []
+
+/-- Any target returned by `Opt.jumpTarget` belongs to `jumpTargetsInstr`. -/
+public theorem mem_jumpTargetsInstr_of_jumpTarget {i : Instr Nat} {l : Nat}
+    (h : Opt.jumpTarget i = some l) : l ∈ jumpTargetsInstr i := by
+  cases i <;> cases h <;> simp [jumpTargetsInstr]
 
 /-- All jump targets appearing in a code slice, in order. -/
 @[expose]
@@ -156,50 +161,6 @@ public def parseLoop : List (Instr Nat) → Option (Loop × List (Instr Nat))
     if c1 == counter then parseAfterInit none counter test lo hi lHead (.imm hi) rest else none
   | _ => none
 
-/-- Header fields parsed from the initialization and guard prefix before `parseAfterInit`. All
-fields are data. -/
-private structure InitHeader where
-  /-- optional register holding the constant upper bound -/
-  bound : Option Nat
-  /-- loop counter slot -/
-  counter : Nat
-  /-- guard comparison destination slot -/
-  test : Nat
-  /-- initial constant counter value -/
-  lo : Nat
-  /-- constant upper bound -/
-  hi : Nat
-  /-- loop header label -/
-  lHead : Nat
-
-/-- The guard bound operand determined by `hdr`. -/
-private def InitHeader.boundOp (hdr : InitHeader) : Operand Nat :=
-  match hdr.bound with
-  | some b => .loc b
-  | none => .imm hdr.hi
-
-/-- Decomposition produced by `parseAfterInit` when it matches a loop. All fields are proofs. -/
-private structure AfterInitOut (hdr : InitHeader) (rest : List (Instr Nat)) (lp : Loop)
-    (post : List (Instr Nat)) : Prop where
-  /-- the guard prefix and `rest` reconstruct the parsed guard, body, step, and suffix -/
-  codeEq :
-    [.label hdr.lHead, .bin hdr.test .ult (.loc hdr.counter) hdr.boundOp] ++ rest =
-      lp.guardInstrs ++ lp.body ++ lp.stepInstrs ++ post
-  /-- the parsed bound slot matches `hdr.bound` -/
-  boundEq : lp.bound = hdr.bound
-  /-- the parsed counter slot matches `hdr.counter` -/
-  counterEq : lp.counter = hdr.counter
-  /-- the parsed test slot matches `hdr.test` -/
-  testEq : lp.test = hdr.test
-  /-- the parsed lower bound matches `hdr.lo` -/
-  loEq : lp.lo = hdr.lo
-  /-- the parsed upper bound matches `hdr.hi` -/
-  hiEq : lp.hi = hdr.hi
-  /-- the parsed header label matches `hdr.lHead` -/
-  lHeadEq : lp.lHead = hdr.lHead
-  /-- the remaining suffix begins with `lp.lExit` -/
-  hasExit : ∃ tail, post = .label lp.lExit :: tail
-
 /-- A successful `splitLoopEnd` splits `xs` around the back-edge before `.label lExit`. -/
 private theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List (Instr Nat)}
     (h : splitLoopEnd counter lHead lExit xs = some (body, post)) :
@@ -227,23 +188,29 @@ private theorem splitLoopEnd_eq {counter lHead lExit : Nat} {xs body post : List
       · exact hfb h
     · exact hfb h
 
-/-- A successful `parseAfterInit` reconstructs the guard, body, step, and exit suffix. -/
-private theorem parseAfterInit_eq {hdr : InitHeader} {rest : List (Instr Nat)} {lp : Loop}
-    {post : List (Instr Nat)}
+/-- A successful `parseAfterInit` reconstructs `lp.toInstrs ++ post` and the exit label. -/
+private theorem parseAfterInit_eq {bound : Option Nat} {counter test lo hi lHead : Nat}
+    {rest : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}
     (h :
-      parseAfterInit hdr.bound hdr.counter hdr.test hdr.lo hdr.hi hdr.lHead hdr.boundOp rest =
+      parseAfterInit bound counter test lo hi lHead (bound.elim (.imm hi) .loc) rest =
         some (lp, post)) :
-    AfterInitOut hdr rest lp post := by
+    ((bound.elim [] fun b => [.mov b (.imm hi)]) ++
+            [.mov counter (.imm lo), .label lHead,
+              .bin test .ult (.loc counter) (bound.elim (.imm hi) .loc)]) ++
+          rest =
+        lp.toInstrs ++ post ∧
+      ∃ tail, post = .label lp.lExit :: tail := by
   unfold parseAfterInit at h
-  split at h <;> (try simp at h)
+  split at h <;> try simp at h
   all_goals
     have hcond := h.1
     obtain ⟨b, hp, hlp⟩ := h.2
     subst hlp
     obtain ⟨hsplit, tail, rfl⟩ := splitLoopEnd_eq hp
-    refine ⟨?_, rfl, rfl, rfl, rfl, rfl, rfl, tail, rfl⟩
-    simp [Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, InitHeader.boundOp, hcond, hsplit,
-      List.append_assoc]
+    refine ⟨?_, tail, rfl⟩
+    cases bound <;>
+      simp [Loop.toInstrs, Loop.initInstrs, Loop.guardInstrs, Loop.stepInstrs, Loop.boundOp, hcond,
+        hsplit, List.append_assoc]
 
 /-- A successful `parseLoop` splits `code` into `lp.toInstrs` followed by a suffix starting at
 `lp.lExit`. -/
@@ -251,20 +218,11 @@ public theorem parseLoop_eq {code : List (Instr Nat)} {lp : Loop} {post : List (
     (h : parseLoop code = some (lp, post)) :
     code = lp.toInstrs ++ post ∧ ∃ tail, post = .label lp.lExit :: tail := by
   unfold parseLoop at h
-  split at h <;> (try simp at h)
-  · rename_i b hi counter lo lHead test c1 b1 rest
-    obtain ⟨hcond, hp⟩ := h
-    obtain ⟨rfl, rfl⟩ := hcond
-    have out := parseAfterInit_eq (hdr := ⟨some b1, c1, test, lo, hi, lHead⟩) hp
-    refine ⟨?_, out.hasExit⟩
-    simpa [Loop.toInstrs, Loop.initInstrs, InitHeader.boundOp, out.boundEq, out.counterEq, out.loEq,
-      out.hiEq, List.append_assoc] using out.codeEq
-  · rename_i counter lo lHead test c1 hi rest
-    obtain ⟨rfl, hp⟩ := h
-    have out := parseAfterInit_eq (hdr := ⟨none, c1, test, lo, hi, lHead⟩) hp
-    refine ⟨?_, out.hasExit⟩
-    simpa [Loop.toInstrs, Loop.initInstrs, InitHeader.boundOp, out.boundEq, out.counterEq, out.loEq,
-      out.hiEq, List.append_assoc] using out.codeEq
+  split at h <;> try simp at h
+  · obtain ⟨⟨rfl, rfl⟩, hp⟩ := h
+    simpa using parseAfterInit_eq (bound := some _) hp
+  · obtain ⟨rfl, hp⟩ := h
+    simpa using parseAfterInit_eq (bound := none) hp
 
 /-- A parsed loop consumes at least one instruction, so `post` is strictly shorter than `code`. -/
 public theorem parseLoop_length_lt {code : List (Instr Nat)} {lp : Loop} {post : List (Instr Nat)}

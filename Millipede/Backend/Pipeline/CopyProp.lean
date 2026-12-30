@@ -160,17 +160,15 @@ public def Copies.Hold (vals : Nat → Word width) (copies : Copies) : Prop :=
   ∀ d s, (d, s) ∈ copies → vals d = vals s
 
 /-- The source of a slot holds the slot's word. -/
-private theorem Copies.source_eq {vals : Nat → Word width} {copies : Copies}
-    (hold : copies.Hold vals) (x : Nat) : vals (copies.source x) = vals x := by
-  induction copies with
-  | nil => rfl
-  | cons p rest ih =>
-    obtain ⟨d, s⟩ := p
+private theorem Copies.source_eq {vals : Nat → Word width} :
+    ∀ {copies : Copies}, copies.Hold vals → ∀ x, vals (copies.source x) = vals x
+  | [], _, _ => rfl
+  | (_, _) :: _, hold, x => by
     simp only [Copies.source]
     split
     · subst_vars
       exact (hold _ _ (.head _)).symm
-    · exact ih fun d s mem => hold d s (.tail _ mem)
+    · exact source_eq (fun d s mem => hold d s (.tail _ mem)) x
 
 /-- An operand with its slot replaced by its source denotes the same word. -/
 public theorem Copies.eval_operand {vals : Nat → Word width} {copies : Copies}
@@ -254,37 +252,23 @@ private theorem Copies.hold_after {copies : Copies} (run : Opt.StepRun width)
     have kill1 :
       (copies.kill [dst]).Hold (setVal run.state.vals dst (Operand.eval run.state.vals src)) :=
       copies.hold_kill hold fun l nl => by
-        have hne : l ≠ dst := fun e =>
-          nl
-            (by
-              rw [e]
-              exact List.mem_singleton.mpr rfl)
-        simp [setVal, hne]
+        simp [setVal, show l ≠ dst from fun e => nl (by simp [e])]
     cases src with
     | imm _ => exact kill1
     | loc src =>
       simp only [Copies.after]
       split
       · exact kill1
-      · rename_i ne
-        intro d src' mem
-        rcases List.mem_cons.mp (List.mem_of_mem_take mem) with eq | mem
-        · cases eq
-          simp only [setVal, ↓reduceIte, Operand.eval, Ne.symm ne]
-        · exact kill1 d src' mem
-  | call sym args dsts cCall =>
-    intro _ _ mem
-    cases mem
+      · intro d src' mem
+        exact
+          Opt.FactMap.hold_cons_take (P := fun p =>
+            setVal run.state.vals dst (Operand.eval run.state.vals (.loc src)) p.1 =
+              setVal run.state.vals dst (Operand.eval run.state.vals (.loc src)) p.2)
+            (by simp [setVal, Operand.eval, Ne.symm ‹_›]) (fun p hp => kill1 p.1 p.2 hp) (d, src')
+            mem
+  | call sym args dsts cCall => exact fun _ _ mem => nomatch mem
   | _ =>
-    refine
-      copies.hold_kill hold fun l nl =>
-        Opt.step_noncall_vals run
-          (fun sym args dsts cCall heq => by
-            rw [hI] at heq
-            cases heq)
-          (by
-            rw [hI]
-            exact nl)
+    exact copies.hold_kill hold fun l nl => Opt.step_noncall_vals run (by simp [hI]) (by rwa [hI])
 
 /-- When the check accepts, the copies before each instruction a step reaches hold after it. -/
 private theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
@@ -293,26 +277,18 @@ private theorem hold_next {code : List (Instr Nat)} {facts : List Copies}
     (h : step setting code state = some (.running state')) :
     (copiesAt facts state'.pc).Hold state'.vals := by
   obtain ⟨instr, hi, succ⟩ := step_successor setting h
-  have h' : step setting (rewriteCopies facts code) state = some (.running state') := by
-    rw [step_copies setting hold, h]
-  have hi' :
-    (rewriteCopies facts code)[state.pc]? = some ((copiesAt facts state.pc).instr instr) := by
-    rw [rewriteCopies_get, hi]
-    rfl
   have after :=
     (copiesAt facts state.pc).hold_after
-      ⟨setting, rewriteCopies facts code, state, state', _, hi', h'⟩ hold
+      ⟨setting, rewriteCopies facts code, state, state', (copiesAt facts state.pc).instr instr, by
+        simp [rewriteCopies_get, hi], by rwa [step_copies setting hold]⟩
+      hold
   simp only [checkCopies, Bool.and_eq_true, List.all_eq_true] at ok
   intro d s mem
-  have :=
+  have hmem :=
     ok.2 (instr, state.pc)
-      (by
-        simp only [List.mem_iff_getElem?, List.getElem?_zipIdx, Option.map_eq_some_iff,
-          Prod.mk.injEq]
-        exact ⟨state.pc, instr, hi, rfl, by simp⟩)
-      state'.pc succ (d, s) mem
-  simp only [List.contains_iff_mem] at this
-  exact after d s this
+      (List.mem_iff_getElem?.mpr ⟨state.pc, by simp [List.getElem?_zipIdx, hi]⟩) state'.pc succ
+      (d, s) mem
+  exact after d s (List.contains_iff_mem.mp hmem)
 
 end Soundness
 
