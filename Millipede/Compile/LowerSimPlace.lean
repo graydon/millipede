@@ -13,10 +13,11 @@ that is a variable kept in slots or nowhere, and otherwise the address of the ho
 indices into arrays and slices with their bounds, and dereferences.
 
 The proofs factor through three shared layers:
-- `FreshPhase` combinators (`FreshPhase.of_indexAddr`, `FreshPhase.map`, `FreshPhase.seqs_cons`)
-  composing temporary-only execution, allocator growth, and postconditions.
-- The `LocAt` optic (`LocAt.memView`, `LocAt.cellView`, `LocAt.stepOffset`, `LocAt.asArr`,
-  `LocAt.asSlice`, `LocAt.toSrc`, `LocAt.toPlaceDest`) over `InvStateCtx` and `PlaceLoc`.
+- `FreshPhase` combinators `FreshPhase.of_indexAddr`, `FreshPhase.of_isPure`, and
+  `FreshPhase.of_atomOperand` composing temporary-only execution, allocator growth, and
+  postconditions.
+- The `LocAt` optic `LocAt.memView`, `LocAt.cellView`, `LocAt.stepOffset`, `LocAt.asArr`,
+  `LocAt.asSlice`, `LocAt.toSrc`, and `LocAt.toPlaceDest` over `InvStateCtx` and `PlaceLoc`.
 - The unified dynamic indexing law `found_index_mem` shared by array and slice indexing.
 
 The headline theorems `resolvePlace_found`, `Before.placeFound`, `read_sim`, `len_sim`,
@@ -1153,8 +1154,7 @@ private theorem found_deref_slot {width : Width} (d : DerefStep width)
     (hRest :
       (pure (Resolved.mk d.rBase.val.code (.mem d.addr 0) d.target) : M Resolved) d.rBase.mid =
         .ok (d.res.val, d.res.mid)) :
-    d.res.val.ty = d.target ∧
-      (∃ fst',
+    (∃ fst',
         PlaceFound d.st.run d.st.scope d.st.alloc d.res.mid d.res.val d.st.flatState fst' d.path) ∧
       (d.exclusive = true → RootWritable d.st.run d.st.scope d.path) := by
   obtain ⟨hResEq, hMidEq⟩ := M.pure_ok.1 hRest
@@ -1179,8 +1179,7 @@ private theorem found_deref_slot {width : Width} (d : DerefStep width)
   have hFitsTgt := ((d.foundBase.fresh.inv d.inv).pathValue hTgt.homeEq).1
   rw [← hResEq, ← hMidEq]
   exact
-    ⟨rfl,
-      ⟨d.fst₁, d.foundBase.reach, d.foundBase.fresh,
+    ⟨⟨d.fst₁, d.foundBase.reach, d.foundBase.fresh,
         ⟨home, hTgt.homeEq, hTgt.tyEq, fun pos => by
           dsimp only at pos
           rw [← hTgt.tyEq] at pos
@@ -1232,12 +1231,12 @@ private theorem found_deref {width : Width} {cs : CheckState width} {base : Core
     cases hLoc : rBase.val.loc with
     | slot n =>
       rw [hLoc] at rest
-      obtain ⟨hTyRes, hFound, hWr⟩ :=
+      obtain ⟨hFound, hWr⟩ :=
         found_deref_slot
           ⟨cs.st, rBase, ⟨r, mid⟩, fst₁, bp, target', ex, target, n, 0, inv,
             grows_resolve stepBase.first, fb, hTy, hv⟩
           hLoc rest
-      exact ⟨hTyRes, hFound, wderef hWr⟩
+      exact ⟨by rw [← (M.pure_ok.1 rest).1], hFound, wderef hWr⟩
     | mem a o =>
       rw [hLoc] at rest
       obtain ⟨hFound, hWr⟩ :=
@@ -1252,7 +1251,7 @@ private theorem found_deref {width : Width} {cs : CheckState width} {base : Core
     | pair _ => simp only [hLoc, M.refuse_ok] at rest
   | _ => simp only [hTy, M.refuse_ok] at rest
 
-/-! ## Unified dynamic indexing (`found_index_mem`) -/
+/-! ## Unified dynamic indexing -/
 
 /-- The monadic tail of `resolvePlace (.index base i)` after resolving `base` and `i`. -/
 private def indexRestM (scope : Scope) (rBase : Resolved) (idxAtom : Atom)
@@ -2141,7 +2140,7 @@ private theorem borrow2_add_phase {width : Width} (p : Borrow2Pair width) :
       omega)
     (Alloc.Grows.bump _ 2) rfl
 
-/-- Executes the two pure address additions (via `borrow2_add_phase`) and two word stores for a
+/-- Executes the two pure address additions via `borrow2_add_phase` and two word stores for a
 double borrow into memory. -/
 private theorem borrow2_mem_stores {width : Width} {wAcc : Flat.Width} (c : Borrow2Mem width)
     (ready :
@@ -2177,11 +2176,9 @@ private theorem borrow2_mem_stores {width : Width} {wAcc : Flat.Width} (c : Borr
     effectiveAddr_of_fits (word := c.pair.fst₂.frame.slots c.destSlot) (o := c.destOff) (size :=
       2 * width.bytes) (by omega) room
   let base := c.pair.secondRes.mid.nextSlot
-  rcases borrow2_add_phase c.pair with ⟨_, ⟨hReachAdd, hFreshAdd, -, rfl⟩⟩
-  let s2 : Flat.State width.bits :=
-    { c.pair.fst₂ with frame := runPure c.pair.fst₂.frame (borrow2AddCode c.pair) }
+  obtain ⟨s2, runAdd⟩ := borrow2_add_phase c.pair
   have hSlotDest : s2.frame.slots c.destSlot = c.pair.fst₂.frame.slots c.destSlot :=
-    hFreshAdd.slots c.destSlot (ready.dest.reads c.destSlot (by simp [destReads]))
+    runAdd.fresh.slots c.destSlot (ready.dest.reads c.destSlot (by simp [destReads]))
   let destAddr := (c.pair.fst₂.frame.slots c.destSlot).toNat + c.destOff
   let s1 : Flat.State width.bits :=
     { s2 with mem := s2.mem.writeNat destAddr wAcc.bytes (s2.frame.slots base).toNat }
@@ -2189,7 +2186,7 @@ private theorem borrow2_mem_stores {width : Width} {wAcc : Flat.Width} (c : Borr
     Reaches.store (ctx := c.pair.base.run.flat) (st := s2) (width := wAcc) (base :=
       .slot c.destSlot) (offset := c.destOff) (src := .slot base) (by simpa [hSlotDest] using hAt₁)
       (by
-        simpa [s2, wAccBytes, Nat.add_zero] using
+        simpa [runAdd.post, wAccBytes, Nat.add_zero] using
           writable_within writable (start := 0) (len := width.bytes) (by omega))
   have hStore2 :=
     Reaches.store (ctx := c.pair.base.run.flat) (st := s1) (width := wAcc) (base :=
@@ -2200,7 +2197,7 @@ private theorem borrow2_mem_stores {width : Width} {wAcc : Flat.Width} (c : Borr
         rw [effectiveAddr_of_fits (size := width.bytes) (by omega) (by omega)]
         omega)
       (by
-        simpa [s1, s2, destAddr, Memory.writeNat, writable_writeBytes, wAccBytes,
+        simpa [s1, runAdd.post, destAddr, Memory.writeNat, writable_writeBytes, wAccBytes,
           Nat.add_assoc] using
           writable_within writable (start := width.bytes) (len := width.bytes) (by omega))
   refine
@@ -2211,12 +2208,13 @@ private theorem borrow2_mem_stores {width : Width} {wAcc : Flat.Width} (c : Borr
       have hBoth := Reaches.seqs_cons (ss := [_]) c.pair.placeFirst.reach c.pair.placeSecond.reach
       simpa [borrow2AddCode, s1, seqs, destAddr, hAt₁, hSlotDest] using
         Reaches.seqs_append hBoth
-          (Reaches.seqs_append (xs := [_, _]) (ys := [_, _]) hReachAdd (hStore1.seq hStore2)),
-      _, c.encoded, fun n lt => hFreshAdd.slots n lt, rfl, ?_, rfl, rfl⟩
+          (Reaches.seqs_append (xs := [_, _]) (ys := [_, _]) runAdd.reaches (hStore1.seq hStore2)),
+      _, c.encoded, fun n lt => runAdd.fresh.slots n lt, runAdd.fresh.dataAddr, ?_,
+      runAdd.fresh.world, runAdd.fresh.cost⟩
   have hNe2 : c.pair.secondSlot ≠ base :=
     Nat.ne_of_lt
       (c.pair.placeSecond.below c.pair.secondSlot (by simp [c.pair.locSecond, locSlots])).1
-  simp [s1, s2, base, borrow2AddCode, seqs, runPure, Frame.set_slots, Flat.Operand.eval,
+  simp [s1, runAdd.post, base, borrow2AddCode, seqs, runPure, Frame.set_slots, Flat.Operand.eval,
     Flat.BinOp.eval, hNe2, c.wordFirst, c.wordSecond, destAddr, Memory.writeNat, wAccBytes, hAt₁,
     BitVec.toNat_ofNat, natBytes_mod_word, ← writeBytes_append, Memory.natBytes_length,
     Nat.add_assoc]
@@ -2346,11 +2344,12 @@ public theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.b
   obtain ⟨fst₂, fQ⟩ := hFQ.found
   have rest := stepQ.next
   cases hLp : rP.val.loc <;> cases hLq : rQ.val.loc <;> simp only [hLp, hLq, M.refuse_ok] at rest
+  rename_i a₁ o₁ a₂ o₂
   rw [← hFP.ty, ← hFQ.ty] at chkTy
   exact
     borrow2_sim_pair
-      ⟨⟨run, low, chk, st, fst⟩, fst₁, fst₂, p, q, rP, rQ, pp, qp, _, _, _, _, before, chkTy, g₁,
-        grows_resolve stepQ.first, fP, fQ, hFP.writable (expectWritable_ok hWp),
+      ⟨⟨run, low, chk, st, fst⟩, fst₁, fst₂, p, q, rP, rQ, pp, qp, a₁, o₁, a₂, o₂, before, chkTy,
+        g₁, grows_resolve stepQ.first, fP, fQ, hFP.writable (expectWritable_ok hWp),
         hFQ.writable (expectWritable_ok hWq), hLp, hLq⟩
       rest
 
@@ -2407,7 +2406,7 @@ private structure SlicePrefixPost {width : Width} (run : Run width) (scope : Sco
   /-- upper bound operand evaluates to `a.hi` -/
   hiEval : a.hop.eval fst.frame = BitVec.ofNat width.bits a.hi
 
-/-- Prefix output handed from array/slice dispatch into `slice_sim_finish`. This is data. -/
+/-- Prefix output handed from array and slice dispatch into `slice_sim_finish`. This is data. -/
 private structure SliceFinishInput (width : Width) where
   /-- element type -/
   elem : Ty
@@ -2420,8 +2419,8 @@ private structure SliceFinishInput (width : Width) where
   /-- slice parameters -/
   args : SliceArgs
 
-/-- Context and proof obligations for the tail of `slice_sim` (`indexAddr`, pure pair packing,
-and `copy`). This is a mix of slice tail state and proof evidence. -/
+/-- Context and proof obligations for the tail of `slice_sim`, covering `indexAddr`, pure pair
+packing, and `copy`. This is a mix of slice tail state and proof evidence. -/
 private structure SliceTail (width : Width) where
   /-- enclosing expression simulation context -/
   base : ExpSimCtx width
@@ -2891,7 +2890,8 @@ private theorem slice_sim_slice {width : Width} {s : SlicePrefix width} (bnd : S
             omega, bnd.below₃, bnd.loEval₃, bnd.runH.post⟩⟩
         rest
 
-/-- Evaluates the bounds and dispatches array vs slice via `slice_sim_arr` / `slice_sim_slice`. -/
+/-- Evaluates the bounds and dispatches array and slice places to `slice_sim_arr` and
+`slice_sim_slice`. -/
 private theorem slice_sim_body {width : Width} (s : SlicePrefix width) :
     ∃ fuel,
       Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest

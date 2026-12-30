@@ -282,18 +282,24 @@ private theorem lowered_assign {low : Lowered} {p : Core.Place} {rhs : Exp}
         h1.1, h2.1, h3.1, h4.1, h5.1, codeEq.symm⟩⟩
 
 /-- Structural apartness facts for the temporary source allocated by `tempFor` on a
-reference-free type: it is never a `.pair`, its `.wide` high slot is `a.nextSlot + 1`, and a
-`.mem` temporary only arises for types that cannot fit in a `.pair` destination. -/
+reference-free type. This is proof-only evidence. -/
+private structure TempSrcApart (w : Width) (ty : Ty) (a : Alloc) (src : Src) : Prop where
+  /-- the temporary source is never a `.pair` -/
+  noPair : ∀ f, src ≠ .pair f
+  /-- a `.wide` temporary's high operand is `a.nextSlot + 1` -/
+  wideHi : ∀ lo hi, src = .wide lo hi → hi = .slot (a.nextSlot + 1)
+  /-- a `.mem` temporary only arises when `ty` does not fit in a `.pair` destination -/
+  memNoPair : ∀ t o g, src = .mem t o → destFits w ty (.pair g) = false
+
+/-- Proves `TempSrcApart` for the temporary source allocated by `tempFor` on a reference-free
+type. -/
 private theorem tempFor_src_apart {w : Width} {ty : Ty} {a : Alloc}
     {r : BindRes (Flat.Stmt × Dest × Src)} (hNoRef : Lower.Ty.holdsRef ty = false)
-    (hTemp : tempFor w ty a = .ok (r.val, r.mid)) :
-    (∀ f, r.val.2.2 ≠ .pair f) ∧
-      (∀ lo hi, r.val.2.2 = .wide lo hi → hi = .slot (a.nextSlot + 1)) ∧
-      (∀ t o g, r.val.2.2 = .mem t o → destFits w ty (.pair g) = false) := by
+    (hTemp : tempFor w ty a = .ok (r.val, r.mid)) : TempSrcApart w ty a r.val.2.2 := by
   cases ty with
   | unit =>
     obtain ⟨hV, -⟩ := M.pure_ok.1 (by simpa only [tempFor] using hTemp)
-    simp [← hV]
+    exact ⟨by simp [← hV], by simp [← hV], by simp [← hV]⟩
   | ref _ _
   | slice _ _ => simp [Lower.Ty.holdsRef] at hNoRef
   | scalar s =>
@@ -304,10 +310,10 @@ private theorem tempFor_src_apart {w : Width} {ty : Ty} {a : Alloc}
       obtain ⟨_, a2, h2⟩ := simBind_ok h1.2
       obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
       obtain ⟨hV, -⟩ := M.pure_ok.1 h2.2
-      simp [← hV]
+      exact ⟨by simp [← hV], by simp [← hV], by simp [← hV]⟩
     · obtain ⟨_, a1, h1⟩ := simBind_ok hTemp
       obtain ⟨hV, -⟩ := M.pure_ok.1 h1.2
-      simp [← hV]
+      exact ⟨by simp [← hV], by simp [← hV], by simp [← hV]⟩
   | arr _ _
   | struct _ _
   | enum _ _
@@ -316,7 +322,7 @@ private theorem tempFor_src_apart {w : Width} {ty : Ty} {a : Alloc}
     obtain ⟨_, _, h1⟩ := simBind_ok hTemp
     obtain ⟨_, _, h2⟩ := simBind_ok h1.2
     obtain ⟨hV, -⟩ := M.pure_ok.1 h2.2
-    simp [← hV, destFits, Lower.Ty.isWide]
+    exact ⟨by simp [← hV], by simp [← hV], by simp [← hV, destFits, Lower.Ty.isWide]⟩
 
 /-- Context and proof obligations for finishing an assignment once its right-hand side finishes
 normally. This is a mix of simulation states, lowered code pieces, and proof evidence. -/
@@ -411,10 +417,13 @@ private theorem assign_copy_memApart {width : Width} {c : AssignAfterRhs width}
           (fstP.frame.slots b).toNat + q + c.ty.size width ≤ (fstP.frame.slots tSlot).toNat + o ∨
           (fstP.frame.slots tSlot).toNat + o = (fstP.frame.slots b).toNat + q := by
   intro tSlot o b q hs hd
-  rcases c.srcIs with ⟨hTd, hTs⟩ | ⟨_, hTd, hTs⟩ | ⟨_, hTd, hTs⟩ | ⟨_, _, hTd, hTs⟩ | ⟨_, hTd, hTs⟩
-  all_goals
-    rw [hTs] at hs
-    cases hs
+  rcases c.srcIs with ⟨_, hTs⟩ | ⟨_, _, hTs⟩ | ⟨_, _, hTs⟩ | ⟨_, _, hRest⟩ | ⟨_, hTd, hTs⟩
+  · simp [hTs] at hs
+  · simp [hTs] at hs
+  · simp [hTs] at hs
+  · simp [hRest.2] at hs
+  rw [hTs] at hs
+  cases hs
   have dP := ok.destP
   rw [hd] at dP
   obtain ⟨addr, home', at_⟩ := dP.home.1
@@ -440,10 +449,9 @@ private theorem assign_copy_pairApart {width : Width} {c : AssignAfterRhs width}
       (∀ a o g, c.lowParts.tempSrc = .mem a o → c.lowParts.res.loc.dest = .pair g → a ≠ g) := by
   have hTemp := c.lowParts.tempOk
   rw [c.before.inv.scopeWidth, c.r0Ty] at hTemp
-  obtain ⟨hNoPair, hWideHi, hMemNoPair⟩ :=
-    tempFor_src_apart (r := ⟨_, c.lowParts.afterTemp⟩) c.noRef hTemp
-  refine ⟨fun f _ hs _ => (hNoPair f hs).elim, fun lo hi g hs hd => ?_, fun a o g hs hd => ?_⟩
-  · have hHi := hWideHi lo hi hs
+  have apart := tempFor_src_apart (r := ⟨_, c.lowParts.afterTemp⟩) c.noRef hTemp
+  refine ⟨fun f _ hs _ => (apart.noPair f hs).elim, fun lo hi g hs hd => ?_, fun a o g hs hd => ?_⟩
+  · have hHi := apart.wideHi lo hi hs
     have dP := ok.destP
     rw [hd] at dP
     obtain ⟨_, cell, hCell⟩ := dP.home
@@ -465,7 +473,7 @@ private theorem assign_copy_pairApart {width : Width} {c : AssignAfterRhs width}
     cases heq
     omega
   · have fits := ok.destP.fits
-    rw [hd, hMemNoPair a o g hs] at fits
+    rw [hd, apart.memNoPair a o g hs] at fits
     cases fits
 
 /-- A `HomeShape` with `.none` destination implies the type is `.unit`. -/
