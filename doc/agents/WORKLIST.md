@@ -8,14 +8,14 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `d5b8cfbb` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
-`test-meta-audit` across 609 modules, and live `OpenSSH_10.0p2` `ssh` exec, `-tt` PTY, and
+At `1dd270b0` on `main`, `scripts/gate.sh` passes 30/30 checks (including `test-readability`,
+`test-meta-audit` across 610 modules, and live `OpenSSH_10.0p2` `ssh` exec, `-tt` PTY, and
 `/usr/bin/sftp` jail-confined interop in `test-examples`), `MillipedeLib` + `MillipedeMulti`
 build cleanly (619 jobs), and `test-rv32` and `test-rv32-exec` are green.
-`scripts/loc.sh --breakdown` reports **183,541** compiler breakdown LOC (**183,676** total:
-25,435 `Struct/Ifc`, 43,736 `Defs/Code`, 29,321 `ThmStmts`, **85,049** `Proofs`, 46.3% proof
-lines — down **`-26,463` net LOC** from the 8/8 enforcement peak `210,139`, with `Target` down
-`-34.9%` to `24,680`, `Struct/Ifc` down `-21.9%`, and `Proofs` down `-17,564` lines) against the
+`scripts/loc.sh --breakdown` reports **180,530** compiler breakdown LOC (**180,665** total:
+24,098 `Struct/Ifc`, 43,773 `Defs/Code`, 29,080 `ThmStmts`, **83,579** `Proofs`, 46.3% proof
+lines — down **`-29,474` net LOC** from the 8/8 enforcement peak `210,139`, with `Target` down
+`-34.9%` to `24,680`, `Struct/Ifc` down `-26.0%`, and `Proofs` down `-19,034` lines) against the
 temporary 220,000 rollout ceiling, 43,496 stdlib LOC, 66,524 examples LOC, and 18,777 test LOC.
 All six verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
 `arm64-macos`, `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` /
@@ -25,36 +25,33 @@ run within `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directori
 (`Millipede/Backend`, `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`,
 `Millipede/Object`, `Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS`
 at 0 readability findings, 0 `-- readability-allow: length` escapes, and 100% `lean-fmt`
-compliance. All 4 original abstraction waves, **all 10 of 10 Round 2 tracks** (`R2-1` through
-`R2-10`), and SSH Stages 1–3 (submodule split, verified OpenSSH `chacha20-poly1305@openssh.com`
-AEAD, live `OpenSSH_10.0p2` `ssh` exec & `-tt` PTY, and live `/usr/bin/sftp` with kernel-enforced
-`openat2(RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` jail confinement) have landed.
+compliance. All 4 original abstraction waves, all 10/10 Round 2 tracks, Round 3 tracks `R3-2`
+(`LowerSimAbi`, `-2,546` LOC, `-150` priv structs) and `R3-9` (`Object` loader kit & `Dwarf`,
+`-465` LOC), and SSH Stages 1–3 have landed.
 
 ## Active tracks
 
-The following six strictly file-disjoint tracks are in flight across all 72 cores (5 Wave 3A
-proof-only compiler abstraction tracks + `Ssh-Stage4`).
+The following tracks are in flight across disjoint CPU slices (`Ssh-Stage4`, Wave 3A finishers,
+and Wave 3B proof-only tracks):
 
 - `Track Ssh-Stage4` runs on `--mem 24G --cpus 0-11`, compressing SSH codec proofs across
   `Keys`/`Channel`/`Sftp`/`Transport`/`KexAuth` and proving whole-trace `Headline.Holds`
   SSH/SFTP confinement and protocol theorems in `Millipede/Examples/Ssh/Theorems.lean`.
-- `Track R3-7-X64SelOkStraightExec` runs on `--mem 24G --cpus 12-23`, introducing
-  `X64.StraightExec` + `CiscAluSpec` + `RegStackLoop` + `CallArgSetup` across
-  `Target/X64/{SelOk*,CallEntry}.lean` (proof-only).
+- `Track R3-1-LowerSimPlaceOptic` runs on `--mem 24G --cpus 12-23`, unifying `LowerSim{Place,
+  Assign,Path}.lean` (`115` priv structs) via `FreshEval`/`LocAt` optics (proof-only), alongside
+  `R3-7` (`Target/X64/{SelOk*,CallEntry}.lean`) cold-reader polish.
 - `Track R3-3-LowerSimValueCalculus` runs on `--mem 24G --cpus 24-35`, introducing
   `ValueSpec`/`DestCommit` + unified narrow/wide `CheckedArithSpec` across
   `Compile/LowerSim{ValueProofs,Copy,Checked,WideBin,Build,Wide}.lean` (proof-only).
-- `Track R3-2-LowerSimAbiAlgebra` runs on `--mem 24G --cpus 36-47`, introducing
-  `ParamZip`/`AbiListStep` + `ResultCodec` across
-  `Compile/LowerSim{CallArgs,FnEntry,Fn,Call,Syscall,CallResult}.lean` (proof-only).
+- `Track R3-10-LinkReactorAndMappedStage` runs on `--mem 24G --cpus 36-47`, introducing
+  `Link.ReactorRunSpec` + `Link.MappedStage` across `Link/*` and `{A64,X64,RV}/ReactorRun.lean`
+  (proof-only).
 - `Track R3-6-X64StubExecAndOverlay` runs on `--mem 24G --cpus 48-59`, introducing
   `X64.StubExec` symbolic straight-line stub runner + `Overlay.reactorLift` across
-  `Target/X64/Windows{Proofs,Target,PeLink,Headline,Program}.lean` and `Target/A64/MacosProofs.lean`
-  (proof-only).
-- `Track R3-9-ObjectLoaderKitAndDwarf` runs on `--mem 24G --cpus 60-71`, introducing
-  `Elf.nonAllocAppend_load_eq` / `readRelocatable_eq` + `Dwarf.DieWire` + `Wire.LoaderProofKit`
-  across `Object/{Dwarf,ElfReadProofs,MachOLoadProofs,PeLoadProofs,WireProofs,ElfLoadProofs}.lean`
-  (proof-only).
+  `Target/X64/Windows*.lean` and `Target/A64/MacosProofs.lean` (proof-only).
+- `Track R3-4-LowerSimScopeAndTagChain` runs on `--mem 24G --cpus 60-71`, introducing
+  `ScopeBracket` + unified `TagChain` across `Compile/LowerSim{Loop,Let,Match,Switch,Scope,
+  ControlProofs}.lean` (proof-only).
 
 ## Live queue
 
