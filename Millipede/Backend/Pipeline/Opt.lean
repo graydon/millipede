@@ -18,6 +18,12 @@ was, so a bug in an unproved pass costs speed and never correctness. `optimise` 
 passes in turn, and `optimise_keeps` says that the result returns what the function returns, from
 `Pass.apply_keeps` for each pass. `optimise_header` says that only the code changes. `report`
 lists what each pass did to a function.
+
+Shared simulation frameworks live in the second half of this module. `ForwardSim` handles
+straight-line passes that reset state at labels. `CfgSim` lifts zero-or-more-step relational
+simulations across `runSteps`, and `DataflowSim` specializes lockstep same-state equality to a
+per-state invariant. `LiveRelCtx` and its identity-renaming wrapper `LiveIdCtx` discharge
+single-step relational simulation over all Lin instructions under slot and label renamings.
 -/
 
 namespace Millipede.Backend.Opt
@@ -717,7 +723,8 @@ public theorem step_successor {width : Nat} (setting : Setting Nat width) {code 
 
 /-! ## Generic CFG-wide relational simulation -/
 
-/-- Lift a state relation `Inv` to configurations: matching returns or related running states. -/
+/-- Lifting of a state relation `Inv` to configurations, pairing matching returns or related running
+states. -/
 @[expose]
 public def ConfigRel {L₁ L₂ : Type} {width : Nat} (Inv : State L₁ width → State L₂ width → Prop) :
     Config L₁ width → Config L₂ width → Prop
@@ -755,13 +762,13 @@ variable {L : Type} [DecidableEq L]
 -- word width in bits
 variable {width : Nat}
 
-/-- The destination slot of a pure single-slot definition (`mov`, `bin`, or `frameAddr`). -/
+/-- The destination slot of a pure single-slot definition, namely `mov`, `bin`, or `frameAddr`. -/
 @[expose]
 public def pureDefOf : Instr L → Option L
   | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ => some dst
   | _ => none
 
-/-- The word computed by a pure single-slot definition (`mov`, `bin`, or `frameAddr`). -/
+/-- The word computed by a pure single-slot definition, namely `mov`, `bin`, or `frameAddr`. -/
 @[expose]
 public def pureDefVal (setting : Setting L width) (vals : L → Word width) : Instr L → Word width
   | .mov _ src => Operand.eval vals src
@@ -805,7 +812,7 @@ variable {L₂ : Type} [DecidableEq L₂]
 variable {width : Nat}
 
 omit [DecidableEq L₁] in
-/-- Lift a one-step relational target match to a zero-or-more-step `CfgSim` obligation. -/
+/-- A one-step relational target match satisfies the zero-or-more-step `CfgSim` obligation. -/
 public theorem CfgSim.stepOne {setting : Setting L₂ width} {code : List (Instr L₂)}
     {state' : State L₂ width} {Inv : State L₁ width → State L₂ width → Prop}
     {config : Config L₁ width}
@@ -816,8 +823,7 @@ public theorem CfgSim.stepOne {setting : Setting L₂ width} {code : List (Instr
   let ⟨config', hs, hr⟩ := h
   ⟨1, config', by rw [runSteps_one, hs], hr⟩
 
-/-- Multi-step relational simulation: any source run reaching `config` has a target run reaching a
-related configuration. -/
+/-- Any source run reaching `config` has a target run reaching a `sim.Inv`-related configuration. -/
 public theorem CfgSim.runSteps_out (sim : CfgSim L₁ L₂ width) :
     ∀ {steps : Nat} {state : State L₁ width} {state' : State L₂ width} {config : Config L₁ width},
       sim.Inv state state' →
@@ -926,7 +932,7 @@ public theorem DataflowSim.runSteps_eq {L : Type} [DecidableEq L] {width : Nat}
       | returned _ => simp
       | running next => exact sim.runSteps_eq steps next (sim.stepNext state next inv hs)
 
-/-- Lift a per-setting `DataflowSim` whose invariant holds at `pc = 0` to `Keeps`. -/
+/-- A per-setting `DataflowSim` whose invariant holds at `pc = 0` establishes `Keeps`. -/
 public theorem DataflowSim.keeps {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
     (mk : Setting Nat width → DataflowSim Nat width)
     (hCode : ∀ s, (mk s).setting = s ∧ (mk s).code = fn.code ∧ (mk s).code' = code')
@@ -945,7 +951,7 @@ public theorem DataflowSim.keeps {width : Nat} {fn : Fn Nat} {code' : List (Inst
 public def liveAt (live : List (List Nat)) (pc : Nat) : List Nat :=
   live.getD pc []
 
-/-- The slots live after `instr` at `pc`: the union of `liveAt live` over its successors. -/
+/-- The union of `liveAt live` over every successor of `instr` at `pc`. -/
 @[expose]
 public def liveAfter (code : List (Instr Nat)) (live : List (List Nat)) (pc : Nat)
     (instr : Instr Nat) : List Nat :=
@@ -991,7 +997,7 @@ public theorem renameOperand_id (op : Operand Nat) : renameOperand id op = op :=
 
 /-- Mapping `renameOperand id` over an operand list leaves it unchanged. -/
 @[simp]
-public theorem map_renameOperand_id (ops : List (Operand Nat)) :
+private theorem map_renameOperand_id (ops : List (Operand Nat)) :
     ops.map (renameOperand id) = ops := by
   induction ops with
   | nil => rfl
@@ -999,7 +1005,7 @@ public theorem map_renameOperand_id (ops : List (Operand Nat)) :
 
 /-- Renaming an instruction by `id` leaves it unchanged. -/
 @[simp]
-public theorem renameInstr_id (instr : Instr Nat) : renameInstr id instr = instr := by
+private theorem renameInstr_id (instr : Instr Nat) : renameInstr id instr = instr := by
   cases instr <;> simp [renameInstr]
 
 /-- Renaming slots keeps every label unchanged. -/
@@ -1023,28 +1029,13 @@ public theorem eval_rename {loc : Nat → M} {vals : Nat → Word width} {vals' 
   | .loc x => agree x (List.mem_singleton_self _)
 
 /-- An operand list whose slots agree through `loc` evaluates alike after renaming. -/
-public theorem evalList_rename {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
+private theorem evalList_rename {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
     {ops : List (Operand Nat)} (agree : ∀ x ∈ ops.flatMap operandLocs, vals' (loc x) = vals x) :
     Operand.evalList vals' (ops.map (renameOperand loc)) = Operand.evalList vals ops := by
   simp only [Operand.evalList, List.map_map]
   exact
     List.map_congr_left fun _ ho =>
       eval_rename fun _ hx => agree _ (List.mem_flatMap.mpr ⟨_, ho, hx⟩)
-
-/-- Two valuations agreeing on `here` evaluate any operand using slots in `here` identically. -/
-public theorem eval_of_live {v1 v2 : Nat → Word width} {here : List Nat}
-    (h : ∀ x ∈ here, v2 x = v1 x) {op : Operand Nat} (hu : ∀ x ∈ operandLocs op, x ∈ here) :
-    Operand.eval v2 op = Operand.eval v1 op := by
-  simpa using eval_rename (loc := id) (vals := v1) (vals' := v2) fun x hx => h x (hu x hx)
-
-/-- Two valuations agreeing on `here` evaluate any operand list using slots in `here`
-identically. -/
-public theorem evalList_of_live {v1 v2 : Nat → Word width} {here : List Nat}
-    (h : ∀ x ∈ here, v2 x = v1 x) {ops : List (Operand Nat)}
-    (hu : ∀ x ∈ ops.flatMap operandLocs, x ∈ here) :
-    Operand.evalList v2 ops = Operand.evalList v1 ops := by
-  have heq := evalList_rename (loc := id) (vals := v1) (vals' := v2) fun x hx => h x (hu x hx)
-  rwa [map_renameOperand_id] at heq
 
 /-- `pureDefVal` depends only on the slots read by the instruction. -/
 public theorem pureDefVal_congr {width : Nat} {setting : Setting Nat width}
@@ -1084,7 +1075,7 @@ public theorem setVals_length {vals vals' : L → Word width} {dsts : List L}
     exact congrArg Nat.succ (setVals_length h)
 
 /-- `setVals` of a single destination succeeds only on a singleton value list. -/
-public theorem setVals_single {vals vals' : L → Word width} {d : L} {values : List (Word width)}
+private theorem setVals_single {vals vals' : L → Word width} {d : L} {values : List (Word width)}
     (h : setVals vals [d] values = some vals') :
     ∃ value, values = [value] ∧ vals' = setVal vals d value :=
   match values, h with
@@ -1094,7 +1085,7 @@ public theorem setVals_single {vals vals' : L → Word width} {d : L} {values : 
       exact h.symm⟩
 
 /-- Setting the same words into two valuations preserves agreement and makes destinations agree. -/
-public theorem setVals_agree {vals vals' after after' : L → Word width} {dsts : List L}
+private theorem setVals_agree {vals vals' after after' : L → Word width} {dsts : List L}
     {values : List (Word width)} (h : setVals vals dsts values = some after)
     (h' : setVals vals' dsts values = some after') :
     ∀ x, (vals' x = vals x ∨ x ∈ dsts) → after' x = after x := by
@@ -1140,7 +1131,7 @@ public structure LiveStepSettings {M : Type} {width : Nat} (src : Setting Nat wi
   dataAddr : dst.dataAddr = src.dataAddr
 
 /-- Any setting agrees with itself on external environment fields. -/
-public theorem LiveStepSettings.refl {width : Nat} (setting : Setting Nat width) :
+private theorem LiveStepSettings.refl {width : Nat} (setting : Setting Nat width) :
     LiveStepSettings setting setting :=
   ⟨rfl, rfl, rfl, rfl⟩
 
@@ -1268,7 +1259,7 @@ public theorem LiveRunOut.succ {old1 : State Nat width} {new1 : State M width}
     cases hI : c.instr <;> rw [hI] at hfalls <;> simp_all [fallsThrough, successors]
   | jumped l ht hf _ => cases hI : c.instr <;> rw [hI] at ht <;> cases ht <;> simp [successors, hf]
 
-/-- Transport post-step valuation agreement on `liveAfter` to `liveAt live old1.pc`. -/
+/-- Post-step valuation agreement on `liveAfter` implies agreement on `liveAt live old1.pc`. -/
 public theorem LiveRunOut.vals_liveAt {old1 : State Nat width} {new1 : State M width}
     {live : List (List Nat)} (out : LiveRunOut c old1 new1)
     (hOut : c.outVals = fun x => x ∈ liveAfter c.code live c.old.pc c.instr) :
@@ -1278,7 +1269,7 @@ public theorem LiveRunOut.vals_liveAt {old1 : State Nat width} {new1 : State M w
       rw [hOut]
       exact liveAt_succ_sub out.succ x hx)
 
-/-- Reconstruct full state equality up to `pc` and `vals` from a `LiveRunOut`. -/
+/-- Full state equality up to `pc` and `vals` derived from a `LiveRunOut`. -/
 public theorem LiveRunOut.eq_with_pc_vals {old1 : State Nat width} {new1 : State Nat width}
     {c : LiveRelCtx Nat width} (out : LiveRunOut c old1 new1) :
     new1 =
@@ -1292,13 +1283,13 @@ public theorem LiveRunOut.eq_with_pc_vals {old1 : State Nat width} {new1 : State
   simp only [State.mk.injEq, true_and]
   exact ⟨hm, hw, hc, hca⟩
 
-/-- Evaluate an operand whose slots belong to `usesOf c.instr` identically on both sides. -/
+/-- An operand whose slots belong to `usesOf c.instr` evaluates identically on both sides. -/
 private theorem LiveRelPre.evalOp (pre : LiveRelPre c) {op : Operand Nat}
     (sub : ∀ x ∈ operandLocs op, x ∈ usesOf c.instr) :
     Operand.eval c.new.vals (renameOperand c.loc op) = Operand.eval c.old.vals op :=
   eval_rename fun x hx => pre.reads x (sub x hx)
 
-/-- Evaluate an operand list whose slots belong to `usesOf c.instr` identically on both sides. -/
+/-- An operand list whose slots belong to `usesOf c.instr` evaluates identically on both sides. -/
 private theorem LiveRelPre.evalOps (pre : LiveRelPre c) {ops : List (Operand Nat)}
     (sub : ∀ x ∈ ops.flatMap operandLocs, x ∈ usesOf c.instr) :
     Operand.evalList c.new.vals (ops.map (renameOperand c.loc)) = Operand.evalList c.old.vals ops :=
@@ -1319,7 +1310,7 @@ private theorem LiveRelPre.valsSet1 (pre : LiveRelPre c) {d : Nat} (hd : defsOf 
       exact hMov x (hNe.resolve_left fun hne => hne hLocEq)
     · exact hEq
 
-/-- Build a fallthrough `LiveKeptOut` for a single-slot defining instruction. -/
+/-- Fallthrough `LiveKeptOut` witness for a single-slot defining instruction. -/
 private theorem LiveRelPre.finishSet1 (pre : LiveRelPre c) {d : Nat} {val : Word width}
     (hd : defsOf c.instr = [d] ∧ fallsThrough c.instr = true)
     (hNew : step c.dst c.code' c.new = some (c.new.next (setVal c.new.vals (c.loc d) val)))
@@ -1380,7 +1371,8 @@ private theorem LiveRelPre.finishBranch (pre : LiveRelPre c) {P : Prop} [Decidab
       ⟨_, hNew, pre.mem, pre.world, pre.cost, pre.calls, pre.noDefOk ok.nodefs,
         .fallthrough rfl rfl ok.falls⟩
 
-/-- Single-step relational simulation for pure register instructions (`mov`, `bin`, `frameAddr`). -/
+/-- Single-step relational simulation for pure register instructions `mov`, `bin`, and
+`frameAddr`. -/
 private theorem LiveRelCtx.step_kept_arith (c : LiveRelCtx M width) (pre : LiveRelPre c)
     {cfg : Config Nat width} (hstep : step c.src c.code c.old = some cfg)
     (hKind :
@@ -1422,8 +1414,8 @@ private theorem LiveRelCtx.step_kept_arith (c : LiveRelCtx M width) (pre : LiveR
     rw [hI] at hKind
     exact False.elim hKind
 
-/-- Single-step relational simulation for memory instructions (`load`, `loadIdx`, `store`,
-`storeIdx`). -/
+/-- Single-step relational simulation for memory instructions `load`, `loadIdx`, `store`, and
+`storeIdx`. -/
 private theorem LiveRelCtx.step_kept_mem (c : LiveRelCtx M width) (pre : LiveRelPre c)
     {cfg : Config Nat width} (hstep : step c.src c.code c.old = some cfg)
     (hKind :
@@ -1625,7 +1617,7 @@ public structure LiveIdCtx (width : Nat) where
   /-- post-step slot predicate -/
   outVals : Nat → Prop
 
-/-- Convert a `LiveIdCtx` into a polymorphic `LiveRelCtx Nat`. -/
+/-- View of a `LiveIdCtx` as a polymorphic `LiveRelCtx Nat`. -/
 @[expose]
 public def LiveIdCtx.toRel {width : Nat} (c : LiveIdCtx width) : LiveRelCtx Nat width :=
   { loc := id, flab := c.flab, src := c.setting, dst := c.setting, code := c.code, code' := c.code',
@@ -1656,8 +1648,9 @@ public structure LiveIdPre {width : Nat} (c : LiveIdCtx width) : Prop where
   /-- every slot in `c.outVals` is either defined by `c.instr` or already equal before the step -/
   closed : ∀ x, c.outVals x → x ∈ defsOf c.instr ∨ c.new.vals x = c.old.vals x
 
-/-- Build `LiveRelPre` from `LiveIdPre` for identity slot renaming and a shared setting. -/
-public theorem LiveIdPre.toRelPre {width : Nat} {c : LiveIdCtx width} (pre : LiveIdPre c) :
+/-- `LiveRelPre` witness derived from `LiveIdPre` for identity slot renaming and a shared
+setting. -/
+private theorem LiveIdPre.toRelPre {width : Nat} {c : LiveIdCtx width} (pre : LiveIdPre c) :
     LiveRelPre c.toRel :=
   { settings := .refl c.setting
     mem := pre.mem

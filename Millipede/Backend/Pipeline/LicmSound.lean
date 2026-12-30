@@ -2,6 +2,7 @@ module
 
 public import Millipede.Backend.Pipeline.LicmCheck
 public import Millipede.Backend.Pipeline.Opt
+import Millipede.Backend.Pipeline.CodeSlice
 
 /-!
 # Soundness of loop-invariant code motion
@@ -685,7 +686,7 @@ private theorem step_preserves_nondef (run : Opt.StepRun width) (hnc : noCall ru
       cases hnc)
     hx
 
-/-- Build the `Opt.LiveIdCtx` for matching one identical instruction in `hc.code` and `hc.code'`. -/
+/-- `Opt.LiveIdCtx` for matching one identical instruction in `hc.code` and `hc.code'`. -/
 private abbrev matchLiveCtx (hc : HoistCtx) (setting : Setting Nat width)
     (state state' : State Nat width) (instr : Instr Nat) : Opt.LiveIdCtx width :=
   { flab := id, setting, code := hc.code, code' := hc.code', old := state, new := state', instr,

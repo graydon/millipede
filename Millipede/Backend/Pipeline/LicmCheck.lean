@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Backend.LinStep
-public import Millipede.Backend.Pipeline.CodeSlice
+import Millipede.Backend.Pipeline.CodeSlice
 public import Millipede.Compile.LinTicks
 
 /-!

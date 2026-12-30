@@ -741,7 +741,7 @@ private abbrev allocRelCtx (sc : StepCase M width) : Opt.LiveRelCtx M width :=
     new := sc.tstate, instr := sc.instr,
     outVals := fun x => x ∈ liveAfter sc.sim.fn.code sc.sim.alloc.live sc.state.pc sc.instr }
 
-/-- Build `Opt.LiveRelPre` for a kept instruction in `sc`. -/
+/-- `Opt.LiveRelPre` witness for a kept instruction in `sc`. -/
 private theorem alloc_liveRelPre (sc : StepCase M width) (ok : StepCaseOk sc)
     (he : sc.sim.alloc.code[sc.state.pc]? = some (some (renameInstr sc.sim.alloc.loc sc.instr)))
     (chk :

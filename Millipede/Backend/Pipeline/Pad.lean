@@ -162,82 +162,73 @@ public theorem Padded.at_ {code padded : List (Instr Nat)} {p j : Nat} {instr : 
     rw [Nat.add_assoc j n 1, ← List.drop_drop (l := padded), dropN]
     exact out.restPad
 
+/-- CFG simulation bundle linking `code` to its `tick 0`-padded counterpart `padded`. -/
+private def padCfgSim (setting : Setting Nat width) {code padded : List (Instr Nat)}
+    (pad : Padded code padded) : Opt.CfgSim Nat Nat width
+    where
+  srcSetting := setting
+  dstSetting := setting
+  srcCode := code
+  dstCode := padded
+  Inv := fun s s' => s' = { s with pc := s'.pc } ∧ Padded (code.drop s.pc) (padded.drop s'.pc)
+  stepSim := fun s s' config ⟨hEq, rest⟩ hstep => by
+    cases hc : code[s.pc]? with
+    | none => simp [step_none setting hc] at hstep
+    | some instr =>
+      obtain ⟨n, pads, rest'⟩ := rest.at_ hc
+      have ticks := runSteps_ticks setting n s' pads.ticks
+      let lc : Opt.LiveIdCtx width :=
+        { flab := id, setting, code, code' := padded, old := s, new := { s' with pc := s'.pc + n },
+          instr, outVals := fun _ => True }
+      have pre : Opt.LiveIdPre lc :=
+        { mem := (congrArg State.mem hEq : s'.mem = _)
+          world := (congrArg State.world hEq : s'.world = _)
+          cost := (congrArg State.cost hEq : s'.cost = _)
+          calls := (congrArg State.calls hEq : s'.calls = _)
+          atOld := hc
+          atNew := by simpa [lc] using pads.at_
+          reads := fun x _ => congrFun (congrArg State.vals hEq : s'.vals = _) x
+          labels := fun _ _ _ hp => (pad.findLabel hp).imp fun _ found => found.1
+          closed := fun x _ => .inr (congrFun (congrArg State.vals hEq : s'.vals = _) x) }
+      have hOut := lc.step_kept pre hstep
+      cases config with
+      | returned out =>
+        dsimp only [Opt.LiveKeptOut, Opt.LiveIdCtx.toRel, lc] at hOut
+        exact
+          ⟨n + 1, .returned out, by
+            rw [runSteps_add, ticks]
+            simp [runSteps, hOut], rfl⟩
+      | running next =>
+        obtain ⟨next', out⟩ := hOut
+        have hstep' : step setting padded { s' with pc := s'.pc + n } = some (.running next') :=
+          out.stepped
+        refine
+          ⟨n + 1, .running next', by
+            rw [runSteps_add, ticks]
+            simp [runSteps, hstep'], ?_, ?_⟩
+        · have hvals : next'.vals = next.vals := funext fun x => out.vals x trivial
+          have heq := out.eq_with_pc_vals
+          rw [hvals] at heq
+          exact heq
+        · cases out.pcMode with
+          | fallthrough fall fall'
+            _ =>
+            dsimp only [lc, Opt.LiveIdCtx.toRel] at fall fall'
+            rw [fall, fall']
+            exact rest'
+          | jumped l _ found
+            found' =>
+            dsimp only [lc, Opt.LiveIdCtx.toRel, id_eq] at found found'
+            obtain ⟨j', hj', padded'⟩ := pad.findLabel found
+            rw [found'] at hj'
+            cases hj'
+            exact padded'
+
 /-- Padding a function's code keeps what it returns. -/
 public theorem padded_keeps (fn : Fn Nat) {padded : List (Instr Nat)}
     (pad : Padded fn.code padded) : Opt.Keeps width fn (Opt.withCode fn padded) :=
-  Opt.keeps_of_runSteps fun setting state steps _ pc h => by
-    let sim : Opt.CfgSim Nat Nat width :=
-      { srcSetting := setting, dstSetting := setting, srcCode := fn.code, dstCode := padded,
-        Inv := fun s s' =>
-          s' = { s with pc := s'.pc } ∧ Padded (fn.code.drop s.pc) (padded.drop s'.pc),
-        stepSim := fun s s' config ⟨hEq, rest⟩ hstep => by
-          cases hc : fn.code[s.pc]? with
-          | none => simp [step_none setting hc] at hstep
-          | some instr =>
-            obtain ⟨n, pads, rest'⟩ := rest.at_ hc
-            have ticks := runSteps_ticks setting n s' pads.ticks
-            let lc : Opt.LiveIdCtx width :=
-              { flab := id, setting, code := fn.code, code' := padded, old := s,
-                new := { s' with pc := s'.pc + n }, instr, outVals := fun _ => True }
-            have pre : Opt.LiveIdPre lc :=
-              { mem := by
-                  dsimp only [lc]
-                  rw [hEq]
-                world := by
-                  dsimp only [lc]
-                  rw [hEq]
-                cost := by
-                  dsimp only [lc]
-                  rw [hEq]
-                calls := by
-                  dsimp only [lc]
-                  rw [hEq]
-                atOld := hc
-                atNew := by simpa [lc] using pads.at_
-                reads := fun _ _ => by
-                  dsimp only [lc]
-                  rw [hEq]
-                labels := fun _ _ _ hp => (pad.findLabel hp).imp fun _ found => found.1
-                closed := fun _ _ =>
-                  .inr
-                    (by
-                      dsimp only [lc]
-                      rw [hEq]) }
-            have hOut := lc.step_kept pre hstep
-            cases config with
-            | returned out =>
-              dsimp only [Opt.LiveKeptOut, Opt.LiveIdCtx.toRel, lc] at hOut
-              exact
-                ⟨n + 1, .returned out, by
-                  rw [runSteps_add, ticks]
-                  simp [runSteps, hOut], rfl⟩
-            | running next =>
-              obtain ⟨next', out⟩ := hOut
-              have hstep' :
-                step setting padded { s' with pc := s'.pc + n } = some (.running next') :=
-                out.stepped
-              refine
-                ⟨n + 1, .running next', by
-                  rw [runSteps_add, ticks]
-                  simp [runSteps, hstep'], ?_, ?_⟩
-              · have hvals : next'.vals = next.vals := funext fun x => out.vals x trivial
-                have heq := out.eq_with_pc_vals
-                rw [hvals] at heq
-                exact heq
-              · cases out.pcMode with
-                | fallthrough fall fall'
-                  _ =>
-                  dsimp only [lc, Opt.LiveIdCtx.toRel] at fall fall'
-                  rw [fall, fall']
-                  exact rest'
-                | jumped l _ found
-                  found' =>
-                  dsimp only [lc, Opt.LiveIdCtx.toRel, id_eq] at found found'
-                  obtain ⟨j', hj', padded'⟩ := pad.findLabel found
-                  rw [found'] at hj'
-                  cases hj'
-                  exact padded' }
-    exact sim.runSteps_returned ⟨rfl, by simpa [pc] using pad⟩ h
+  Opt.keeps_of_runSteps fun setting _ _ _ pc h =>
+    (padCfgSim setting pad).runSteps_returned ⟨rfl, by simpa [pc] using pad⟩ h
 
 end Keeps
 

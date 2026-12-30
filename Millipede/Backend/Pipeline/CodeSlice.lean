@@ -7,8 +7,8 @@ public import Millipede.Backend.Pipeline.Opt
 # Shared code-slice, label-table, tick, and masked-agreement algebra
 
 This module factors the common list-slice, label-lookup, tick-preservation, and masked state
-agreement lemmas shared by loop-invariant code motion (`LicmSound`) and loop unrolling
-(`UnrollStep`).
+agreement lemmas shared by loop-invariant code motion in `LicmSound` and loop unrolling in
+`UnrollStep`.
 
 `getElem?_mid` and `isSome_getElem?_iff` index into spliced instruction lists. `labelsOf_*` and
 `findLabel_*` compute label tables across appends and label renamings. `ticksOf_*` shows that
@@ -67,7 +67,7 @@ public theorem labelsOf_append {L : Type} (xs ys : List (Instr L)) :
   List.filterMap_append
 
 /-- Label renaming commutes with `Backend.labelOf`. -/
-public theorem labelOf_mapInstrLabels {L : Type} (f : Nat → Nat) (i : Instr L) :
+private theorem labelOf_mapInstrLabels {L : Type} (f : Nat → Nat) (i : Instr L) :
     Backend.labelOf (mapInstrLabels f i) = (Backend.labelOf i).map f := by cases i <;> rfl
 
 /-- Renaming every instruction maps `f` across `labelsOf`. -/
@@ -186,7 +186,7 @@ public theorem ticksOf_eq_nil_of_nonTick {xs : List (Instr Nat)} (h : ∀ i ∈ 
   | nil => rfl
   | cons x _ ih => rw [ticksOf_cons_nonTick (h x (.head _)), ih fun y hy => h y (.tail _ hy)]
 
-/-! ## Masked state agreement and non-jump stepping -/
+/-! ## Masked state agreement -/
 
 /-- Two states agree on memory, world, cost, call count, and all slots outside `mask`. All fields
 are proofs. -/
@@ -217,14 +217,5 @@ public theorem MaskAgree.trans {width : Nat} {mask : List Nat} {a b c : State Na
 public theorem MaskAgree.symm {width : Nat} {mask : List Nat} {a b : State Nat width}
     (h : MaskAgree width mask a b) : MaskAgree width mask b a :=
   ⟨fun x hx => (h.vals x hx).symm, h.mem.symm, h.world.symm, h.cost.symm, h.calls.symm⟩
-
-/-- Stepping any instruction with no `jumpTarget` advances `pc` by one. -/
-public theorem step_nonJump_of {width : Nat} (run : Opt.StepRun width)
-    (hnj : Opt.jumpTarget run.instr = none) : run.next.pc = run.state.pc + 1 := by
-  cases Opt.step_pc_branch run with
-  | fall hpc _ => exact hpc
-  | jump _ ht _ _ =>
-    rw [hnj] at ht
-    cases ht
 
 end Millipede.Backend.Opt.CodeSlice

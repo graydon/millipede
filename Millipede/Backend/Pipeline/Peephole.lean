@@ -1008,7 +1008,7 @@ private structure DeadDefsCtx (width : Nat) where
   /-- resulting configuration of the original code -/
   cfg : Config Nat width
 
-/-- Helper for `step_deadDefs` when `instr` is kept unchanged, delegating to
+/-- One step of `checkDeadDefs` when `instr` is kept unchanged, delegating to
 `Opt.LiveIdCtx.step_kept`. -/
 private theorem step_deadDefs_kept {width : Nat} (ctx : DeadDefsCtx width) {instr : Instr Nat}
     (agree : LiveAgree ctx.live ctx.old ctx.new)
