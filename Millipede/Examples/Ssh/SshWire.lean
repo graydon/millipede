@@ -425,7 +425,7 @@ public mp def decodeSftpSlot (body : &[UInt8]) : Result Unit UInt64 := do
 set_option maxRecDepth 2048 in
 public mp def loadOpenSshKeySec (path : &[UInt8]) (ks : &mut KeyFileScratch)
   (skOut : &mut Arr (Secret UInt8) 32) (pkOut : &mut Arr UInt8 32)
-  requires path.len ≤ 255 ensures True : Result Unit Unit := do
+  requires path.len ≤ 255 ensures Trace.Always Args.ReadsFile events : Result Unit Unit := do
   let mut skTmp : Arr UInt8 32 := .replicate _ 0
   try? loadOpenSshEd25519Key path (&mut ks.raw) (&mut ks.b64) (&mut ks.bin) (&mut ks.priv)
     (&mut skTmp) (&mut pkOut)

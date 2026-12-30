@@ -1544,16 +1544,19 @@ public mp def hasFlag (cmdBuf : &Arr UInt8 4096) (cmdLen : usize) (flag : &[UInt
           found := true
   return found
 
+attribute [local grind =] Args.ReadsFile Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Read entire file `path` into `buf`, returning byte count or `err ()`. -/
 public mp def readFileToBuf (path : &[UInt8]) (buf : &mut Arr UInt8 1024) ensures
-  (∀ n, result = ok n → n ≤ 1024) : Result Unit usize := do
+  (∀ n, result = ok n → n ≤ 1024) ∧ Trace.Always Args.ReadsFile events : Result Unit usize := do
   match Sys.tryOpen path Sys.oRdonly 0 with
   | err _ => return err ()
   | ok fd =>
     let mut len : usize := 0
     let mut ended := false
     let mut failed := false
-    for _ in 0...<2048 invariant _ _ => len' ≤ 1024 do
+    for _ in 0...<2048 invariant _ _ => len' ≤ 1024 ∧ Trace.Always Args.ReadsFile events do
       if !ended && !failed && len < 1024 then
         let n := Sys.fdRead fd (&mut buf[len...<1024])
         if n < 0 || n > (1024 - len).toInt64 then
@@ -1573,7 +1576,7 @@ public mp def readFileToBuf (path : &[UInt8]) (buf : &mut Arr UInt8 1024) ensure
 
 /- Load the first `ssh-ed25519` public key from an `authorized_keys` or `.pub` file. -/
 public mp def loadAuthorizedEd25519Key (path : &[UInt8]) (fbuf : &mut Arr UInt8 1024)
-  (pkOut : &mut Arr UInt8 32) ensures True : Result Unit Unit := do
+  (pkOut : &mut Arr UInt8 32) ensures Trace.Always Args.ReadsFile events : Result Unit Unit := do
   let flen := try? readFileToBuf path (&mut fbuf)
   if flen == 0 || flen > 1024 then
     return err ()
@@ -1642,7 +1645,7 @@ public mp def parseEd25519PrivBlock (priv : &[UInt8]) (expectedPk : &Arr UInt8 3
 public mp def loadOpenSshEd25519Key (path : &[UInt8]) (raw b64Buf : &mut Arr UInt8 1024)
   (binBuf : &mut Arr UInt8 768) (privOut : &mut Arr UInt8 512)
   (skOut : &mut Arr UInt8 32) (pkOut : &mut Arr UInt8 32)
-  ensures True : Result Unit Unit := do
+  ensures Trace.Always Args.ReadsFile events : Result Unit Unit := do
   let rawLen := try? readFileToBuf path (&mut raw)
   let b64Len := try? stripOpenSshPem (&raw[0...<rawLen]) (&mut b64Buf)
   let b64Slice := &b64Buf[0...<b64Len]

@@ -415,25 +415,6 @@ private theorem decode_drop_4k_none (k : Nat) (xs out : List UInt8)
 
 /-! ## Private proof helpers for executable codecs -/
 
-private theorem window_vec_bounds {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
-      w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hw := w.inside
-  simp only [sizeMax_eq] at hw
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨hw.1, hw.2.1, by omega, by omega⟩
-
-private theorem window_sub_vec_bounds {α : Type} {s x : Slice α} (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    0 ≤ w.lo ∧ w.lo ≤ w.hi ∧
-      w.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
-  have hr := r.inside
-  have hw := w.inside
-  simp only [sizeMax_eq] at hr
-  have hl : x.toList.length = s.toList.length := by rw [h, Vector.length_toList]
-  exact ⟨by omega, hw.2.1, by omega, by omega⟩
-
 private theorem range_usize_length (n : Nat) :
     ({ lo := 0, hi := n } : Range usize).toList.length = n := by simp [Range.toList]
 
@@ -473,77 +454,37 @@ private theorem b64_pack_nat (a b c : Nat) (ha : a < 256) (hb : b < 256) (hc : c
   have hm1 : (a * 2 ^ 16) % 2 ^ 64 = a * 2 ^ 16 := Nat.mod_eq_of_lt (by omega)
   have hm2 : (b * 2 ^ 8) % 2 ^ 64 = b * 2 ^ 8 := Nat.mod_eq_of_lt (by omega)
   have h12 : a * 2 ^ 16 ||| b * 2 ^ 8 = a * 65536 + b * 256 := by
-    have hmul : b * 2 ^ 8 < 2 ^ 16 := by omega
-    have h := (Nat.shiftLeft_add_eq_or_of_lt (a := a) hmul).symm
-    rw [Nat.shiftLeft_eq] at h
-    exact h
+    simpa [Nat.shiftLeft_eq] using (Nat.shiftLeft_add_eq_or_of_lt (a := a) (show b * 2 ^ 8 < 2 ^ 16 by omega)).symm
   have hw : ((a * 2 ^ 16) % 2 ^ 64 ||| (b * 2 ^ 8) % 2 ^ 64) ||| c = a * 65536 + b * 256 + c := by
     rw [hm1, hm2, h12]
     have h := (Nat.shiftLeft_add_eq_or_of_lt (a := a * 256 + b) (show c < 2 ^ 8 by omega)).symm
-    have h2 : (a * 256 + b) <<< 8 = a * 65536 + b * 256 := by
+    have h8 : (a * 256 + b) <<< 8 = a * 65536 + b * 256 := by
       rw [Nat.shiftLeft_eq]
-      change (a * 256 + b) * 256 = a * 65536 + b * 256
       omega
-    rw [h2] at h
+    rw [h8] at h
     exact h
   dsimp only
   rw [hw]
-  have hdiv18 : (a * 65536 + b * 256 + c) / 2 ^ 18 = a / 4 := by
-    change (a * 65536 + b * 256 + c) / 262144 = a / 4
-    have ha4 : a = 4 * (a / 4) + a % 4 := (Nat.div_add_mod a 4).symm
-    have htot : a * 65536 + b * 256 + c = (a % 4 * 65536 + b * 256 + c) + 262144 * (a / 4) := by
-      calc
-        a * 65536 + b * 256 + c
-        _ = (4 * (a / 4) + a % 4) * 65536 + b * 256 + c := by rw [← ha4]
-        _ = (a % 4 * 65536 + b * 256 + c) + 262144 * (a / 4) := by
-          rw [Nat.add_mul]
-          omega
-    have hrem : a % 4 * 65536 + b * 256 + c < 262144 := by omega
-    rw [htot, Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hrem, Nat.zero_add]
-  have hdiv12 : (a * 65536 + b * 256 + c) / 2 ^ 12 = a * 16 + b / 16 := by
-    change (a * 65536 + b * 256 + c) / 4096 = a * 16 + b / 16
-    have hb16 : b = 16 * (b / 16) + b % 16 := (Nat.div_add_mod b 16).symm
-    have htot : a * 65536 + b * 256 + c = (b % 16 * 256 + c) + 4096 * (a * 16 + b / 16) := by
-      calc
-        a * 65536 + b * 256 + c
-        _ = a * 65536 + (16 * (b / 16) + b % 16) * 256 + c := by rw [← hb16]
-        _ = (b % 16 * 256 + c) + 4096 * (a * 16 + b / 16) := by
-          rw [Nat.add_mul]
-          omega
-    have hrem : b % 16 * 256 + c < 4096 := by omega
-    rw [htot, Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hrem, Nat.zero_add]
-  have hdiv6 : (a * 65536 + b * 256 + c) / 2 ^ 6 = a * 1024 + b * 4 + c / 64 := by
-    change (a * 65536 + b * 256 + c) / 64 = a * 1024 + b * 4 + c / 64
-    have hc64 : c = 64 * (c / 64) + c % 64 := (Nat.div_add_mod c 64).symm
-    have htot : a * 65536 + b * 256 + c = c % 64 + 64 * (a * 1024 + b * 4 + c / 64) := by
-      calc
-        a * 65536 + b * 256 + c
-        _ = a * 65536 + b * 256 + (64 * (c / 64) + c % 64) := by rw [← hc64]
-        _ = c % 64 + 64 * (a * 1024 + b * 4 + c / 64) := by omega
-    have hrem : c % 64 < 64 := Nat.mod_lt _ (by decide)
-    rw [htot, Nat.add_mul_div_left _ _ (by decide), Nat.div_eq_of_lt hrem, Nat.zero_add]
-  rw [hdiv18, hdiv12, hdiv6]
-  refine ⟨Nat.mod_eq_of_lt (by omega), ?_, ?_, ?_⟩
-  · have htot : a * 16 + b / 16 = (a % 4 * 16 + b / 16) + 64 * (a / 4) := by
-      have ha4 : a = 4 * (a / 4) + a % 4 := (Nat.div_add_mod a 4).symm
-      calc
-        a * 16 + b / 16
-        _ = (4 * (a / 4) + a % 4) * 16 + b / 16 := by rw [← ha4]
-        _ = (a % 4 * 16 + b / 16) + 64 * (a / 4) := by
-          rw [Nat.add_mul]
-          omega
-    rw [htot, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega)]
-  · have htot : a * 1024 + b * 4 + c / 64 = (b % 16 * 4 + c / 64) + 64 * (a * 16 + b / 16) := by
-      have hb16 : b = 16 * (b / 16) + b % 16 := (Nat.div_add_mod b 16).symm
-      calc
-        a * 1024 + b * 4 + c / 64
-        _ = a * 1024 + (16 * (b / 16) + b % 16) * 4 + c / 64 := by rw [← hb16]
-        _ = (b % 16 * 4 + c / 64) + 64 * (a * 16 + b / 16) := by
-          rw [Nat.add_mul]
-          omega
-    rw [htot, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt (by omega)]
-  · have htot : a * 65536 + b * 256 + c = c + 64 * (a * 1024 + b * 4) := by omega
-    rw [htot, Nat.add_mul_mod_self_left]
+  have h18 : (a * 65536 + b * 256 + c) / 262144 = a / 4 := by omega
+  have h12 : (a * 65536 + b * 256 + c) / 4096 = a * 16 + b / 16 := by omega
+  have h6 : (a * 65536 + b * 256 + c) / 64 = a * 1024 + b * 4 + c / 64 := by omega
+  have hm18 : (a / 4) % 64 = a / 4 := Nat.mod_eq_of_lt (by omega)
+  have hm12 : (a * 16 + b / 16) % 64 = (a % 4) * 16 + b / 16 := by
+    have hq : a * 16 + b / 16 = (a / 4) * 64 + ((a % 4) * 16 + b / 16) := by omega
+    rw [hq, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt (by omega)]
+  have hm6 : (a * 1024 + b * 4 + c / 64) % 64 = (b % 16) * 4 + c / 64 := by
+    have hq : a * 1024 + b * 4 + c / 64 = (a * 16 + b / 16) * 64 + ((b % 16) * 4 + c / 64) := by
+      omega
+    rw [hq, Nat.mul_add_mod_self_right, Nat.mod_eq_of_lt (by omega)]
+  have hm0 : (a * 65536 + b * 256 + c) % 64 = c % 64 := by
+    have hq : a * 65536 + b * 256 + c = (a * 1024 + b * 4) * 64 + c := by omega
+    rw [hq, Nat.mul_add_mod_self_right]
+  change (a * 65536 + b * 256 + c) / 262144 % 64 = a / 4 ∧
+    (a * 65536 + b * 256 + c) / 4096 % 64 = (a % 4) * 16 + b / 16 ∧
+    (a * 65536 + b * 256 + c) / 64 % 64 = (b % 16) * 4 + c / 64 ∧
+    (a * 65536 + b * 256 + c) % 64 = c % 64
+  rw [h18, h12, h6]
+  exact ⟨hm18, hm12, hm6, hm0⟩
 
 private theorem b64_u64_div_mod (a b c : UInt8) :
     let w : UInt64 := (a.toUInt64 <<< 16) ||| (b.toUInt64 <<< 8) ||| c.toUInt64
@@ -727,50 +668,32 @@ private theorem b64Val_exec_eq (c : UInt8) :
         ¬(97 ≤ c.toNat ∧ c.toNat ≤ 122) →
         ¬(48 ≤ c.toNat ∧ c.toNat ≤ 57) → c ≠ '+' → c ≠ '/' → b64Val c = none) := by
   have hc := c.toNat_lt
-  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_,
-    fun h => ?_, fun h1 h2 h3 h4 h5 => ?_⟩
-  · have hsub : (c - 65).toUInt64.toNat = c.toNat - 65 := by
-      rw [UInt8.toNat_toUInt64,
-        UInt8.toNat_sub_of_le c 65
-          (UInt8.le_iff_toNat_le.mpr
-            (by
-              simp only [UInt8.reduceToNat]; exact h.1))]
-      simp
-    refine
-      ⟨?_, by
-        rw [hsub]; omega⟩
-    rw [hsub]
-    simp [b64Val, h]
-  · have hsub : ((c - 97).toUInt64 + 26).toNat = c.toNat - 97 + 26 := by
-      rw [UInt64.toNat_add, UInt8.toNat_toUInt64,
-        UInt8.toNat_sub_of_le c 97
-          (UInt8.le_iff_toNat_le.mpr
-            (by
-              simp only [UInt8.reduceToNat]; exact h.1))]
+  have hsub : ∀ (k : UInt8), k.toNat ≤ c.toNat → (c - k).toUInt64.toNat = c.toNat - k.toNat := by
+    intro k hk
+    rw [UInt8.toNat_toUInt64, UInt8.toNat_sub_of_le c k (UInt8.le_iff_toNat_le.mpr hk)]
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, ?_, ?_, fun h1 h2 h3 h4 h5 => ?_⟩
+  · have hs : (c - 65).toUInt64.toNat = c.toNat - 65 := by
+      simpa using hsub 65 h.1
+    rw [hs]
+    exact ⟨by simp [b64Val, h], by omega⟩
+  · have hs : ((c - 97).toUInt64 + 26).toNat = c.toNat - 97 + 26 := by
+      rw [UInt64.toNat_add, hsub 97 h.1]
       simp
       omega
-    refine
-      ⟨?_, by
-        rw [hsub]; omega⟩
-    rw [hsub]
-    simp [b64Val, show ¬(65 ≤ c.toNat ∧ c.toNat ≤ 90) by omega, h]
-  · have hsub : ((c - 48).toUInt64 + 52).toNat = c.toNat - 48 + 52 := by
-      rw [UInt64.toNat_add, UInt8.toNat_toUInt64,
-        UInt8.toNat_sub_of_le c 48
-          (UInt8.le_iff_toNat_le.mpr
-            (by
-              simp only [UInt8.reduceToNat]; exact h.1))]
+    rw [hs]
+    exact ⟨by simp [b64Val, show ¬(65 ≤ c.toNat ∧ c.toNat ≤ 90) by omega, h], by omega⟩
+  · have hs : ((c - 48).toUInt64 + 52).toNat = c.toNat - 48 + 52 := by
+      rw [UInt64.toNat_add, hsub 48 h.1]
       simp
       omega
-    refine
-      ⟨?_, by
-        rw [hsub]; omega⟩
-    rw [hsub]
-    simp [b64Val, show ¬(65 ≤ c.toNat ∧ c.toNat ≤ 90) by omega,
-      show ¬(97 ≤ c.toNat ∧ c.toNat ≤ 122) by omega, h]
-  · subst h
+    rw [hs]
+    exact ⟨by simp [b64Val, show ¬(65 ≤ c.toNat ∧ c.toNat ≤ 90) by omega,
+      show ¬(97 ≤ c.toNat ∧ c.toNat ≤ 122) by omega, h], by omega⟩
+  · intro h
+    subst h
     decide
-  · subst h
+  · intro h
+    subst h
     decide
   · simp [b64Val, h1, h2, h3, show c ≠ 43 from h4, show c ≠ 47 from h5]
 
@@ -960,6 +883,29 @@ private theorem u8_tail2_low_lt (b : UInt8) : ((b.toUInt64 &&& 15) <<< 2).toNat 
     Nat.reduceMod, Nat.shiftLeft_eq, h15]
   omega
 
+/-- Helper closing the 1-byte and 2-byte `writeTail` bit-shift identities. -/
+private theorem b64_tail_shifts (a b : UInt8) :
+    (a.toUInt64 >>> 2).toNat = a.toNat / 4 ∧
+    ((a.toUInt64 &&& 3) <<< 4).toNat = (a.toNat % 4) * 16 ∧
+    (((a.toUInt64 &&& 3) <<< 4) ||| (b.toUInt64 >>> 4)).toNat =
+      (a.toNat % 4) * 16 + b.toNat / 16 ∧
+    ((b.toUInt64 &&& 15) <<< 2).toNat = (b.toNat % 16) * 4 := by
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  have h3 : a.toNat &&& 3 = a.toNat % 4 := Nat.and_two_pow_sub_one_eq_mod _ 2
+  have h15 : b.toNat &&& 15 = b.toNat % 16 := Nat.and_two_pow_sub_one_eq_mod _ 4
+  have hmid :
+      (a.toNat % 4 * 2 ^ 4) % 2 ^ 64 ||| b.toNat / 2 ^ 4 = a.toNat % 4 * 16 + b.toNat / 16 := by
+    rw [Nat.mod_eq_of_lt (by omega)]
+    simpa [Nat.shiftLeft_eq] using
+      (Nat.shiftLeft_add_eq_or_of_lt (a := a.toNat % 4) (show b.toNat / 16 < 2 ^ 4 by omega)).symm
+  refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals
+    simp only [UInt64.toNat_or, UInt64.toNat_shiftRight, UInt64.toNat_shiftLeft, UInt64.toNat_and,
+      UInt8.toNat_toUInt64, UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow,
+      Nat.shiftLeft_eq, h3, h15, hmid]
+    try omega
+
 mp prove writeTail by
   mp_vcgen
   all_goals try have := w.inside
@@ -969,134 +915,69 @@ mp prove writeTail by
       Window.end, Window.len, Window.start_lo, Window.start_hi, Slice.len, Scalar.toNat,
       Scalar.bound, id_eq, Nat.zero_add, Nat.add_zero, sizeMax_eq, UInt64.reduceToNat,
       beq_iff_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.le_refl _
-      | omega
+  all_goals try first | exact trivial | exact Nat.le_refl _ | omega
   case pre.Millipede.Examples.Ssh.Base64.b64CharExec.else.then => exact u8_shr2_lt _
   case pre.Millipede.Examples.Ssh.Base64.b64CharExec.else.then => exact u8_tail1_lt _
   case pre.Millipede.Examples.Ssh.Base64.b64CharExec.else.else => exact u8_shr2_lt _
   case pre.Millipede.Examples.Ssh.Base64.b64CharExec.else.else => exact u8_tail2_mid_lt _ _
   case pre.Millipede.Examples.Ssh.Base64.b64CharExec.else.else => exact u8_tail2_low_lt _
-  case
-    post.then =>
-    have hempty : Window.rest rd_data rd = [] := Window.rest_empty rd_data rd (by omega)
-    rw [hempty, h_then]
+  case post.then =>
+    rw [Window.rest_empty rd_data rd (by omega), h_then]
     simp [encode]
     exact Or.inl h_then
   case post.else.then =>
-    have h0 : rd.lo < rd_data.toList.length := by omega
+    have hlo : rd.lo < rd_data.len := by
+      simp only [Slice.len]
+      omega
     have hlen1 : (Window.rest rd_data rd).length = 1 := by
       rw [Window.rest_length_of_slice]
       omega
-    have hrest : Window.rest rd_data rd = [rd_data.toVector[rd.lo]'h0] :=
-      list_eq_one hlen1
-        (by
-          have he := (reader_elem_eq rd_data rd 0 (by omega)).symm
-          exact he)
-    have _ha := (rd_data.toVector[rd.lo]'h0).toNat_lt
-    have hand : ∀ n : Nat, n &&& 3 = n % 4 := fun n => Nat.and_two_pow_sub_one_eq_mod n 2
-    have hmod1 :
-      (rd_data.toVector[rd.lo]'h0).toNat % 4 * 16 % 18446744073709551616 =
-        (rd_data.toVector[rd.lo]'h0).toNat % 4 * 16 :=
-      Nat.mod_eq_of_lt (by omega)
-    have hc0 : _ = b64Char ((rd_data.toVector[rd.lo]'h0).toNat / 4) :=
-      UInt8.toNat_inj.mp
-        (by
-          simpa [UInt8.ofNat_toNat, UInt64.toNat_shiftRight, UInt8.toNat_toUInt64,
-            UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow] using h_b64CharExec)
-    have hc1 : _ = b64Char (((rd_data.toVector[rd.lo]'h0).toNat % 4) * 16) :=
-      UInt8.toNat_inj.mp
-        (by
-          simpa [UInt8.ofNat_toNat, UInt64.toNat_shiftLeft, UInt64.toNat_and, UInt8.toNat_toUInt64,
-            UInt64.reduceToNat, Nat.reduceMod, Nat.shiftLeft_eq, hand, hmod1] using h_b64CharExec_2)
-    have hfin : ∀ (u : Window rd.lo rd.hi), u.lo = u.hi →
-        Window.rest rd_data u = [] := fun u hu =>
-      Window.rest_empty rd_data u hu
+    have hrest : Window.rest rd_data rd = [rd_data.toVector[rd.lo]'hlo] :=
+      list_eq_one hlen1 (reader_elem_eq rd_data rd 0 (by omega)).symm
+    have hs := b64_tail_shifts (rd_data.toVector[rd.lo]'hlo) 0
+    have hc0 : _ = b64Char ((rd_data.toVector[rd.lo]'hlo).toNat / 4) :=
+      UInt8.toNat_inj.mp (by simpa [UInt8.ofNat_toNat, hs.1] using h_b64CharExec)
+    have hc1 : _ = b64Char (((rd_data.toVector[rd.lo]'hlo).toNat % 4) * 16) :=
+      UInt8.toNat_inj.mp (by simpa [UInt8.ofNat_toNat, hs.2.1] using h_b64CharExec_2)
+    have hfin : ∀ (u : Window rd.lo rd.hi), u.lo = u.hi → Window.rest rd_data u = [] :=
+      fun u hu => Window.rest_empty rd_data u hu
     rw [hrest, hc0, hc1]
     simp only [encode, padByte]
     repeat'
       first
-      | apply And.intro
-      | rfl
-      | trivial
-      | omega
-      | exact hfin _ (by omega)
-      |
-        grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
+      | apply And.intro | rfl | trivial | omega | exact hfin _ (by omega)
+      | grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
           List.nil_append]
   case post.else.else =>
-    have h0 : rd.lo < rd_data.toList.length := by omega
-    have h1 : rd.lo + 1 < rd_data.toList.length := by omega
+    have hlo0 : rd.lo < rd_data.len := by
+      simp only [Slice.len]
+      omega
+    have hlo1 : rd.lo + 1 < rd_data.len := by
+      simp only [Slice.len]
+      omega
     have hlen2 : (Window.rest rd_data rd).length = 2 := by
       rw [Window.rest_length_of_slice]
       omega
-    have hrest :
-      Window.rest rd_data rd = [rd_data.toVector[rd.lo]'h0, rd_data.toVector[rd.lo + 1]'h1] :=
+    have hrest : Window.rest rd_data rd =
+        [rd_data.toVector[rd.lo]'hlo0, rd_data.toVector[rd.lo + 1]'hlo1] :=
       list_eq_two hlen2 (reader_elem_eq rd_data rd 0 (by omega)).symm
         (reader_elem_eq rd_data rd 1 (by omega)).symm
-    have _ha := (rd_data.toVector[rd.lo]'h0).toNat_lt
-    have hb := (rd_data.toVector[rd.lo + 1]'h1).toNat_lt
-    have hand3 : ∀ n : Nat, n &&& 3 = n % 4 := fun n => Nat.and_two_pow_sub_one_eq_mod n 2
-    have hand15 : ∀ n : Nat, n &&& 15 = n % 16 := fun n => Nat.and_two_pow_sub_one_eq_mod n 4
-    have hmid :
-      (((rd_data.toVector[rd.lo]'h0).toNat % 4 * 2 ^ 4) % 2 ^ 64 |||
-          (rd_data.toVector[rd.lo + 1]'h1).toNat / 2 ^ 4) =
-        (rd_data.toVector[rd.lo]'h0).toNat % 4 * 16 +
-          (rd_data.toVector[rd.lo + 1]'h1).toNat / 16 := by
-      have hm1 : (rd_data.toVector[rd.lo]'h0).toNat % 4 * 2 ^ 4 < 2 ^ 64 := by omega
-      rw [Nat.mod_eq_of_lt hm1,
-        show
-          ((rd_data.toVector[rd.lo]'h0).toNat % 4) * 2 ^ 4 =
-            ((rd_data.toVector[rd.lo]'h0).toNat % 4) <<< 4
-          by rw [Nat.shiftLeft_eq],
-        show
-          (rd_data.toVector[rd.lo + 1]'h1).toNat / 2 ^ 4 =
-            (rd_data.toVector[rd.lo + 1]'h1).toNat / 16
-          by rfl,
-        ← Nat.shiftLeft_add_eq_or_of_lt (show _ / 16 < 2 ^ 4 by omega), Nat.shiftLeft_eq]
-    have hmod2 :
-      (rd_data.toVector[rd.lo + 1]'h1).toNat % 16 * 4 % 18446744073709551616 =
-        (rd_data.toVector[rd.lo + 1]'h1).toNat % 16 * 4 :=
-      Nat.mod_eq_of_lt (by omega)
-    have hc0 : _ = b64Char ((rd_data.toVector[rd.lo]'h0).toNat / 4) :=
-      UInt8.toNat_inj.mp
-        (by
-          simpa [UInt8.ofNat_toNat, UInt64.toNat_shiftRight, UInt8.toNat_toUInt64,
-            UInt64.reduceToNat, Nat.reduceMod, Nat.shiftRight_eq_div_pow] using h_b64CharExec)
-    have hc1 :
-      _ =
-        b64Char
-          ((rd_data.toVector[rd.lo]'h0).toNat % 4 * 16 +
-            (rd_data.toVector[rd.lo + 1]'h1).toNat / 16) :=
-      UInt8.toNat_inj.mp
-        (by
-          simpa [UInt8.ofNat_toNat, UInt64.toNat_or, UInt64.toNat_shiftRight,
-            UInt64.toNat_shiftLeft, UInt64.toNat_and, UInt8.toNat_toUInt64, UInt64.reduceToNat,
-            Nat.reduceMod, Nat.shiftRight_eq_div_pow, Nat.shiftLeft_eq, hand3, hmid] using
-            h_b64CharExec_2)
-    have hc2 : _ = b64Char ((rd_data.toVector[rd.lo + 1]'h1).toNat % 16 * 4) :=
-      UInt8.toNat_inj.mp
-        (by
-          simpa [UInt8.ofNat_toNat, UInt64.toNat_shiftLeft, UInt64.toNat_and, UInt8.toNat_toUInt64,
-            UInt64.reduceToNat, Nat.reduceMod, Nat.shiftLeft_eq, hand15, hmod2] using
-            h_b64CharExec_3)
-    have hfin : ∀ (u : Window rd.lo rd.hi), u.lo = u.hi →
-        Window.rest rd_data u = [] := fun u hu =>
-      Window.rest_empty rd_data u hu
+    have hs := b64_tail_shifts (rd_data.toVector[rd.lo]'hlo0) (rd_data.toVector[rd.lo + 1]'hlo1)
+    have hc0 : _ = b64Char ((rd_data.toVector[rd.lo]'hlo0).toNat / 4) :=
+      UInt8.toNat_inj.mp (by simpa [UInt8.ofNat_toNat, hs.1] using h_b64CharExec)
+    have hc1 : _ = b64Char ((rd_data.toVector[rd.lo]'hlo0).toNat % 4 * 16 +
+        (rd_data.toVector[rd.lo + 1]'hlo1).toNat / 16) :=
+      UInt8.toNat_inj.mp (by simpa [UInt8.ofNat_toNat, hs.2.2.1] using h_b64CharExec_2)
+    have hc2 : _ = b64Char ((rd_data.toVector[rd.lo + 1]'hlo1).toNat % 16 * 4) :=
+      UInt8.toNat_inj.mp (by simpa [UInt8.ofNat_toNat, hs.2.2.2] using h_b64CharExec_3)
+    have hfin : ∀ (u : Window rd.lo rd.hi), u.lo = u.hi → Window.rest rd_data u = [] :=
+      fun u hu => Window.rest_empty rd_data u hu
     rw [hrest, hc0, hc1, hc2]
     simp only [encode, padByte]
     repeat'
       first
-      | apply And.intro
-      | rfl
-      | trivial
-      | omega
-      | exact hfin _ (by omega)
-      |
-        grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
+      | apply And.intro | rfl | trivial | omega | exact hfin _ (by omega)
+      | grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
           List.nil_append]
 
 -- Encode every byte in `r` to RFC 4648 Base64 in `w`, emptying `r`.
@@ -1120,16 +1001,20 @@ public mp def encodeBase64 (r : &mut Reader UInt8) (w : &mut Writer UInt8) requi
     writeTriple (&mut w) a b c
   writeTail (&mut w) (&mut r)
 
+/-- Combine the prefix encoded in `encodeBase64`'s loop with the tail encoded by `writeTail`. -/
+private theorem encode_split_triples {r_data : Slice UInt8} {r : Window 0 r_data.len}
+    {r' : Window r.lo r.hi} {k : Nat} (hk : k = (r.hi - r.lo) / 3)
+    (hwin : r'.lo = r.lo + 3 * k ∧ r'.hi = r.hi) :
+    encode ((Window.rest r_data r).take (3 * k)) ++ encode (Window.rest r_data r') =
+      encode (Window.rest r_data r) := by
+  have hlen := Window.rest_length_of_slice r_data r
+  rw [← encode_append_of_mod3 _ _ (list_take_len_mod3 _ _ (by omega)),
+    Window.rest_advance r_data r r' (3 * k) hwin.1 hwin.2, List.take_append_drop]
+
 mp prove encodeBase64 by
   mp_vcgen
   all_goals try have := r.inside
   all_goals try have := w.inside
-  all_goals
-    try
-      have hwbnd : ∀ (u : Window 0 w_data.toList.length), u.hi ≤ 4294967295 := fun u => by
-        have := u.inside
-        simp only [sizeMax_eq] at this
-        omega
   all_goals try have hsp := Range.split_usize hsplit
   all_goals
     simp only [encodeBase64.Pre, encodeBase64.Post, writeTriple.Pre, writeTriple.Post,
@@ -1138,146 +1023,63 @@ mp prove encodeBase64 by
       Vector.length_toList, Scalar.toNat, id_eq, range_usize_length, List.length_append,
       List.length_singleton, List.length_nil, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
       ↓reduceIte, sizeMax_eq] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.le_refl _
-      | exact hwbnd _
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      |
-        (exact
-            ⟨Nat.le_refl _,
-              (congrArg List.length ‹_ = w_data'.toList›).trans (Vector.length_toList)⟩)
-      | (exact (congrArg List.length ‹_ = w_data'.toList›).trans (Vector.length_toList))
-      | ( have hx : x.toList.length = r_data.toList.length :=
-            congrArg List.length ‹x.toList = r_data.toList›
-          omega)
-      | ( obtain ⟨_, _, _, _, _⟩ := hinv
-          have hcur_eq : cur = pref.length := hsp.1
-          have hlt : pref.length < (r.hi - r.lo) / 3 := by
-            have hf : decide ((r.hi - r.lo) / 3 ≤ cur) = false := by
-              cases h : decide ((r.hi - r.lo) / 3 ≤ cur) <;> simp_all <;> try omega
-            have := of_decide_eq_false hf
-            omega
-          rw [Nat.min_eq_left (by omega)] at *
-          rw [show Scalar.bound Nat = 4294967296 from by decide] at *
-          omega)
-      | ( obtain ⟨_, _, _, _, _⟩ := hinv
-          have := Nat.min_le_right pref.length ((r.hi - r.lo) / 3)
-          omega)
-      | omega
-  all_goals
-    try
-      exfalso
-      obtain ⟨_, _, _, _, _⟩ := hinv
-      have hcur_eq : cur = pref.length := hsp.1
-      have hlt : pref.length < (r.hi - r.lo) / 3 := by
-        have hf : decide ((r.hi - r.lo) / 3 ≤ cur) = false := by
-          cases h : decide ((r.hi - r.lo) / 3 ≤ cur) <;> simp_all <;> try omega
-        have := of_decide_eq_false hf
-        omega
-      rw [Nat.min_eq_left (by omega)] at *
+  all_goals try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
+  all_goals try first
+    | exact trivial | exact Nat.le_refl _ | omega
+    | (fail_if_success show _ ∧ _ ∧ _ ∧ _ ∧ _
+       fail_if_success show (_ ∧ _ ∧ _ ∧ _) ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
+  all_goals try (
+    have hlt : pref.length < (r.hi - r.lo) / 3 := by
+      have hf := of_decide_eq_false (by cases h : decide ((r.hi - r.lo) / 3 ≤ cur) <;> simp_all <;> omega)
       omega
+    rw [Nat.min_eq_left (by omega)] at hinv
+    first
+    | omega
+    | (exfalso
+       omega))
   case loop_entry => simp [encode]
   case loop_step.else =>
-    obtain ⟨hre, hrl, hwe, hwp, hwb⟩ := hinv
-    have hr := r.inside
-    have hcur_eq : cur = pref.length := hsp.1
-    have hcur : pref.length < (r.hi - r.lo) / 3 := by
-      have hf : decide ((r.hi - r.lo) / 3 ≤ cur) = false := by
-        cases h : decide ((r.hi - r.lo) / 3 ≤ cur) <;> simp_all <;> omega
-      have := of_decide_eq_false hf
+    have hlt : pref.length < (r.hi - r.lo) / 3 := by
+      have hf := of_decide_eq_false (by cases h : decide ((r.hi - r.lo) / 3 ≤ cur) <;> simp_all <;> omega)
       omega
-    have hm0 : min pref.length ((r.hi - r.lo) / 3) = pref.length := Nat.min_eq_left (by omega)
-    have hm1 : min (pref.length + 1) ((r.hi - r.lo) / 3) = pref.length + 1 :=
-      Nat.min_eq_left (by omega)
-    rw [hm0] at hrl hwp hwb
+    rw [Nat.min_eq_left (by omega)] at hinv
+    rw [Nat.min_eq_left (by omega)]
     have hrem : 3 * pref.length + 3 ≤ (Window.rest r_data r).length := by
       rw [Window.rest_length_of_slice]
       omega
     have h0 := reader_elem_eq r_data r (3 * pref.length) (by omega)
     have h1 := reader_elem_eq r_data r (3 * pref.length + 1) (by omega)
     have h2 := reader_elem_eq r_data r (3 * pref.length + 2) (by omega)
-    try rw [hm1]
-    repeat'
-      first
-      | apply And.intro
-      | rfl
-      | trivial
-      | exact Nat.le_refl _
-      | (rw [‹_ = w_data'.toList›, Vector.length_toList])
-      | omega
-      | ( have htk := list_take_succ3 (Window.rest r_data r) (3 * pref.length) hrem
-          have hmod := list_take_len_mod3 (Window.rest r_data r) pref.length (by omega)
-          have hstep := h_writeTriple.1.1
-          rw [show 3 * (pref.length + 1) = 3 * pref.length + 3 by omega]
-          rw [show (List.take (r.hi - r.lo) (List.drop r.lo r_data.toList)) = Window.rest r_data r
-              from rfl] at hwb ⊢
-          rw [htk, encode_append_of_mod3 _ _ hmod, encode_triple_eq]
-          simp_all [List.append_assoc, UInt8.ofNat_toNat])
+    refine ⟨by omega, by omega, by omega, by omega, ?_⟩
+    have htk := list_take_succ3 (Window.rest r_data r) (3 * pref.length) hrem
+    have hmod := list_take_len_mod3 (Window.rest r_data r) pref.length (by omega)
+    have hstep := h_writeTriple.1.1
+    rw [show 3 * (pref.length + 1) = 3 * pref.length + 3 by omega]
+    change _ = _ ++ encode ((Window.rest r_data r).take (3 * pref.length + 3))
+    have hwb := hinv.2.2.2.2
+    rw [hinv.2.2.2.1] at hwb
+    rw [htk, encode_append_of_mod3 _ _ hmod, encode_triple_eq]
+    simp_all [Window.rest, List.append_assoc, Nat.add_assoc, UInt8.ofNat_toNat]
   case loop_step.then =>
-    obtain ⟨hre, hrl, hwe, hwp, hwb⟩ := hinv
-    have hm0 : min pref.length ((r.hi - r.lo) / 3) = (r.hi - r.lo) / 3 := by
-      have ht : (r.hi - r.lo) / 3 ≤ pref.length := by
-        have := of_decide_eq_true (by cases h : decide ((r.hi - r.lo) / 3 ≤ cur) <;> simp_all)
-        omega
-      exact Nat.min_eq_right ht
-    have hm1 : min 4294967295 ((r.hi - r.lo) / 3) = (r.hi - r.lo) / 3 := Nat.min_eq_right (by omega)
-    rw [hm0] at hrl hwp hwb
-    rw [hm1]
-    exact ⟨hre, hrl, hwe, hwp, hwb⟩
+    have hge : (r.hi - r.lo) / 3 ≤ pref.length := by
+      have := of_decide_eq_true (by cases h : decide ((r.hi - r.lo) / 3 ≤ cur) <;> simp_all)
+      omega
+    rw [Nat.min_eq_right hge] at hinv
+    rw [Nat.min_eq_right (by omega)]
+    exact hinv
+  case loop_exit =>
+    rw [Nat.min_eq_right (by omega)] at hinv
+    have hwt := h_writeTail.1
+    have hwb := hinv.2.2.2.2
+    rw [hinv.2.2.2.1] at hwb
+    have heq := encode_split_triples rfl ⟨hinv.2.1, hinv.1⟩
+    refine ⟨⟨?_, by omega, by omega, ?_⟩, by omega⟩
+    · simp only [Window.rest] at hwt hwb heq ⊢
+      simp_all [List.append_assoc]
+    · simp_all [Window.rest]
   all_goals
-    try
-      obtain ⟨hre, hrl, hwe, hwp, hwb⟩ := hinv
-      have hm1 : min 4294967295 ((r.hi - r.lo) / 3) = (r.hi - r.lo) / 3 :=
-        Nat.min_eq_right (by omega)
-      rw [hm1] at hrl hwp hwb
-      have htk_eq :
-        (Window.rest r_data r).take (3 * ((r.hi - r.lo) / 3)) ++ Window.rest r_data r' =
-          Window.rest r_data r := by
-        have hdrop :
-          Window.rest r_data r' = (Window.rest r_data r).drop (3 * ((r.hi - r.lo) / 3)) := by
-          rw [Window.rest_advance r_data r r' (3 * ((r.hi - r.lo) / 3)) (by omega) (by omega)]
-        rw [hdrop]
-        exact List.take_append_drop _ _
-      have hlen_r : (Window.rest r_data r).length = r.hi - r.lo :=
-        Window.rest_length_of_slice r_data r
-      have hmod : ((Window.rest r_data r).take (3 * ((r.hi - r.lo) / 3))).length % 3 = 0 :=
-        list_take_len_mod3 _ _ (by omega)
-      have hwt := h_writeTail.1.1
-      have hwt_lo := h_writeTail.1.2.1
-      have hwt_hi := h_writeTail.1.2.2.1
-      have hrem := h_writeTail.1.2.2.2
-      have hsub :
-        ∀ {a b : Nat} {s : Slice UInt8} {u : Window a b},
-          Window.rest s u = [] → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-        fun {_ _ _ u} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-      have hlen_eq :
-        (r.hi - r.lo + 2) / 3 =
-          (r.hi - r.lo) / 3 + (r.hi - (r.lo + 3 * ((r.hi - r.lo) / 3)) + 2) / 3 := by
-        omega
-      have hwd := w_data.bounded
-      simp only [sizeMax_eq] at hwd
-      first
-      |
-        exact
-          ⟨by
-            have := hsub hrem; omega, by
-            have := hsub hrem; omega, by
-            have := hsub hrem; omega, by
-            have := hsub hrem; omega⟩
-      | exact ⟨by omega, by omega, by omega, hwbnd _⟩
-      | ( refine ⟨⟨?_, by omega, by omega, ?_⟩, by omega⟩
-          · have heq :
-              encode (List.take (3 * ((r.hi - r.lo) / 3)) (Window.rest r_data r)) ++
-                  encode (Window.rest r_data r') =
-                encode (Window.rest r_data r) := by
-              rw [← encode_append_of_mod3 _ _ hmod, htk_eq]
-            simp only [Window.rest] at hwt hwb heq ⊢
-            simp_all [List.append_assoc]
-          · simp_all [Window.rest])
+    grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq]
 
 private mp def readAndDecodeQuad (rd : &mut Reader UInt8) (w : &mut Writer UInt8) requires
   4 ≤ rd.len ∧ w.pos + 3 ≤ w.end ensures
@@ -1492,6 +1294,26 @@ private theorem decodeFinalQuad_eq3 {c0 c1 c2 c3 : UInt8} {v0 v1 v2 : Nat} (h2 :
       some [UInt8.ofNat (v0 * 4 + v1 / 16), UInt8.ofNat ((v1 % 16) * 16 + v2 / 4)] := by
   simp [decode, decodeFinalQuad, h2, h3, hv0, hv1, hv2, hm]
 
+/-- Bitmask divisibility helper for `v &&& 15` (`% 16`) and `v &&& 3` (`% 4`). -/
+private theorem u64_and_mask_zero (v : UInt64) :
+    ((v &&& 15) = 0 ↔ v.toNat % 16 = 0) ∧ ((v &&& 3) = 0 ↔ v.toNat % 4 = 0) := by
+  have hm15 : v.toNat &&& 15 = v.toNat % 16 := Nat.and_two_pow_sub_one_eq_mod _ 4
+  have hm3 : v.toNat &&& 3 = v.toNat % 4 := Nat.and_two_pow_sub_one_eq_mod _ 2
+  constructor <;> constructor <;> intro h
+  · have h0 := congrArg UInt64.toNat h
+    simpa [UInt64.toNat_and, hm15] using h0
+  · exact UInt64.toNat_inj.mp (by simpa [UInt64.toNat_and, hm15] using h)
+  · have h0 := congrArg UInt64.toNat h
+    simpa [UInt64.toNat_and, hm3] using h0
+  · exact UInt64.toNat_inj.mp (by simpa [UInt64.toNat_and, hm3] using h)
+
+/-- Helper closing the unpadded `readAndDecodeFinalQuad` branch from a 4-byte list match. -/
+private theorem decode_final_unpadded {c0 c1 c2 c3 : UInt8} {a0 a1 a2 a3 : UInt8} {tail : List UInt8}
+    (hc3 : c3 ≠ padByte) (heq : a0 :: a1 :: a2 :: a3 :: tail = [c0, c1, c2, c3]) :
+    decode (a0 :: a1 :: a2 :: a3 :: tail) = decodeQuad a0 a1 a2 a3 := by
+  cases heq
+  simp only [decode, decodeFinalQuad, hc3, and_false, ↓reduceIte]
+
 mp prove readAndDecodeFinalQuad by
   mp_vcgen
   all_goals try have := rd.inside
@@ -1504,44 +1326,21 @@ mp prove readAndDecodeFinalQuad by
       Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq, UInt64.reduceToNat,
       UInt8.ofNat_toNat, beq_iff_eq, bne_iff_ne, and_true, true_and, reduceCtorEq, false_implies,
       true_implies] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.le_refl _
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      | (exact ⟨Nat.le_refl _, (congrArg List.length ‹_ = w_data.toList›)⟩)
-      | ( have hb :
-            ∀ {s t : Slice UInt8} (u : Window 0 s.toList.length),
-              t.toList = s.toList →
-                0 ≤ u.lo ∧ u.lo ≤ u.hi ∧
-                  u.hi ≤ t.toList.length ∧ t.toList.length ≤ 4294967295 :=
-            fun u heq => by
-            have := u.inside
-            simp only [sizeMax_eq] at this
-            rw [heq]
-            exact this
-          exact hb _ (by assumption))
-      | ( have hsb :
-            ∀ {s t : Slice UInt8} (u : Window 0 s.toList.length) (v : Window 0 t.toList.length)
-              (x : Window v.lo v.hi),
-              v.lo = u.lo ∧ v.hi = u.hi →
-                u.lo ≤ x.lo ∧ x.lo ≤ x.hi ∧ x.hi ≤ u.hi ∧ u.hi ≤ 4294967295 :=
-            fun u v x ⟨_hlo, _hhi⟩ => by
-            have := u.inside
-            have := x.inside
-            simp only [sizeMax_eq] at *
-            omega
-          exact hsb _ _ _ (by assumption))
-      | ( exfalso
-          have hl0 := (h_b64ValExec.1 _ h_b64ValExec_ok).2
-          have hl1 := (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).2
-          try have hl2 := (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).2
-          first
-          | exact absurd (b64_byte0_lt _ _ hl0 hl1) (by assumption)
-          | exact absurd (b64_byte1_lt _ _ hl1 hl2) (by assumption))
-      | omega
+  all_goals try first
+    | exact trivial | exact Nat.le_refl _ | omega
+    | (exfalso
+       have hl0 := (h_b64ValExec.1 _ h_b64ValExec_ok).2
+       have hl1 := (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).2
+       try have hl2 := (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).2
+       first
+       | exact absurd (b64_byte0_lt _ _ hl0 hl1) (by assumption)
+       | exact absurd (b64_byte1_lt _ _ hl1 hl2) (by assumption))
+    | (fail_if_success show _ ∧ _
+       fail_if_success show decode _ = none
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
+    | (fail_if_success show (∃ _, _) ∧ _
+       fail_if_success show decode _ = none ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
     have hpad : padByte = 61 := by decide
     have hlen4 : (Window.rest rd_data rd).length = 4 := by
@@ -1551,144 +1350,54 @@ mp prove readAndDecodeFinalQuad by
       list_eq_four hlen4 (by simpa using (reader_elem_eq rd_data rd 0 (by omega)).symm)
         (reader_elem_eq rd_data rd 1 (by omega)).symm (reader_elem_eq rd_data rd 2 (by omega)).symm
         (reader_elem_eq rd_data rd 3 (by omega)).symm
-  case post.then.then.b64ValExec_err =>
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp only [hpad, h_then, h_then_2, h_b64ValExec.2 h_b64ValExec_err, and_self, ↓reduceIte,
-      Option.bind_eq_bind, Option.bind_none]
-  case post.then.then.b64ValExec_ok.b64ValExec_err =>
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp only [hpad, h_then, h_then_2, (h_b64ValExec.1 _ h_b64ValExec_ok).1,
-      h_b64ValExec_2.2 h_b64ValExec_err, and_self, ↓reduceIte, Option.bind_eq_bind,
-      Option.bind_some, Option.bind_none]
-  case
-    post.then.then.b64ValExec_ok.b64ValExec_ok.then =>
-    have hmod_ne : ∀ v : UInt64, (v &&& 15) ≠ 0 → v.toNat % 16 ≠ 0 := fun v hv heq => by
-      have hm : v.toNat &&& 15 = v.toNat % 16 := Nat.and_two_pow_sub_one_eq_mod _ 4
-      exact hv (UInt64.toNat_inj.mp (by simp only [UInt64.toNat_and, UInt64.reduceToNat, hm, heq]))
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp only [hpad, h_then, h_then_2, (h_b64ValExec.1 _ h_b64ValExec_ok).1,
-      (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).1, hmod_ne _ h_then_3, and_self, ↓reduceIte,
-      Option.bind_eq_bind, Option.bind_some]
-  case
-    post.then.then.b64ValExec_ok.b64ValExec_ok.else =>
+  case post.then.then.b64ValExec_ok.b64ValExec_ok.else =>
     obtain ⟨hv0, hl0⟩ := h_b64ValExec.1 _ h_b64ValExec_ok
     obtain ⟨hv1, hl1⟩ := h_b64ValExec_2.1 _ h_b64ValExec_ok_2
-    have hmod_eq : ∀ v : UInt64, (v &&& 15) = 0 → v.toNat % 16 = 0 := fun v hv => by
-      have hm : v.toNat &&& 15 = v.toNat % 16 := Nat.and_two_pow_sub_one_eq_mod _ 4
-      have h0 : (v &&& 15).toNat = 0 := by
-        rw [hv]; rfl
-      simp only [UInt64.toNat_and, UInt64.reduceToNat, hm] at h0
-      exact h0
-    have hdec :=
-      decodeFinalQuad_eq2 h_then_2 h_then hv0 hv1 (hmod_eq _ (Classical.not_not.mp h_else))
-    constructor
-    · refine
-        ⟨_, by
-          rw [hlist]; exact hdec, ?_, by
-          simp; omega, by omega, Window.rest_empty rd_data _ (by omega)⟩
-      rw [← b64_byte0 _ _ hl0 hl1]
-      grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
-        List.nil_append]
-    · omega
-  case post.then.else.b64ValExec_err =>
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp only [hpad, h_then, h_else, h_b64ValExec.2 h_b64ValExec_err, false_and, ↓reduceIte,
-      Option.bind_eq_bind, Option.bind_none]
-  case post.then.else.b64ValExec_ok.b64ValExec_err =>
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp only [hpad, h_then, h_else, (h_b64ValExec.1 _ h_b64ValExec_ok).1,
-      h_b64ValExec_2.2 h_b64ValExec_err, false_and, ↓reduceIte, Option.bind_eq_bind,
-      Option.bind_some, Option.bind_none]
-  case post.then.else.b64ValExec_ok.b64ValExec_ok.b64ValExec_err =>
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp only [hpad, h_then, h_else, (h_b64ValExec.1 _ h_b64ValExec_ok).1,
-      (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).1, h_b64ValExec_3.2 h_b64ValExec_err, false_and,
-      ↓reduceIte, Option.bind_eq_bind, Option.bind_some, Option.bind_none]
-  case
-    post.then.else.b64ValExec_ok.b64ValExec_ok.b64ValExec_ok.then =>
-    have hmod_ne : ∀ v : UInt64, (v &&& 3) ≠ 0 → v.toNat % 4 ≠ 0 := fun v hv heq => by
-      have hm : v.toNat &&& 3 = v.toNat % 4 := Nat.and_two_pow_sub_one_eq_mod _ 2
-      exact hv (UInt64.toNat_inj.mp (by simp only [UInt64.toNat_and, UInt64.reduceToNat, hm, heq]))
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp only [hpad, h_then, h_else, (h_b64ValExec.1 _ h_b64ValExec_ok).1,
-      (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).1, (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).1,
-      hmod_ne _ h_then_2, false_and, ↓reduceIte, Option.bind_eq_bind, Option.bind_some]
-  case
-    post.then.else.b64ValExec_ok.b64ValExec_ok.b64ValExec_ok.else =>
+    have hdec := decodeFinalQuad_eq2 h_then_2 h_then hv0 hv1
+      ((u64_and_mask_zero _).1.mp (Classical.not_not.mp h_else))
+    refine ⟨⟨_, by rwa [hlist], ?_, by simp; omega, by omega, Window.rest_empty rd_data _ (by omega)⟩,
+      by omega⟩
+    rw [← b64_byte0 _ _ hl0 hl1]
+    grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
+      List.nil_append]
+  case post.then.else.b64ValExec_ok.b64ValExec_ok.b64ValExec_ok.else =>
     obtain ⟨hv0, hl0⟩ := h_b64ValExec.1 _ h_b64ValExec_ok
     obtain ⟨hv1, hl1⟩ := h_b64ValExec_2.1 _ h_b64ValExec_ok_2
     obtain ⟨hv2, hl2⟩ := h_b64ValExec_3.1 _ h_b64ValExec_ok_3
-    have hmod_eq : ∀ v : UInt64, (v &&& 3) = 0 → v.toNat % 4 = 0 := fun v hv => by
-      have hm : v.toNat &&& 3 = v.toNat % 4 := Nat.and_two_pow_sub_one_eq_mod _ 2
-      have h0 : (v &&& 3).toNat = 0 := by
-        rw [hv]; rfl
-      simp only [UInt64.toNat_and, UInt64.reduceToNat, hm] at h0
-      exact h0
-    have hdec :=
-      decodeFinalQuad_eq3 h_else h_then hv0 hv1 hv2 (hmod_eq _ (Classical.not_not.mp h_else_2))
-    constructor
-    · refine
-        ⟨_, by
-          rw [hlist]; exact hdec, ?_, by
-          simp; omega, by omega, Window.rest_empty rd_data _ (by omega)⟩
-      rw [← b64_byte0 _ _ hl0 hl1, ← b64_byte1 _ _ hl1 hl2]
-      grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
-        List.nil_append]
-    · omega
+    have hdec := decodeFinalQuad_eq3 h_else h_then hv0 hv1 hv2
+      ((u64_and_mask_zero _).2.mp (Classical.not_not.mp h_else_2))
+    refine ⟨⟨_, by rwa [hlist], ?_, by simp; omega, by omega, Window.rest_empty rd_data _ (by omega)⟩,
+      by omega⟩
+    rw [← b64_byte0 _ _ hl0 hl1, ← b64_byte1 _ _ hl1 hl2]
+    grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
+      List.nil_append]
   case post.else.err =>
-    obtain ⟨c0, c1, c2, c3, tail, heq, hn⟩ := h_readAndDecodeQuad.1.2.1 h_err
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length},
-        s.toList = rd_data.toList →
-          u.lo = rd.lo ∧ u.hi = rd.hi → Window.rest s u = Window.rest rd_data rd :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    rw [hrest_eq (by assumption) (by assumption)] at heq
-    rw [heq] at hlist
-    injection hlist with _ hrest
-    injection hrest with _ hrest
-    injection hrest with _ hrest
-    injection hrest with hc3 hnil
-    constructor
-    · rw [heq, hnil]
-      unfold decode decodeFinalQuad
-      rw [hpad, hc3]
-      simp only [h_else, and_false, ↓reduceIte]
-      rw [← hc3]
-      exact hn
-    · omega
-  case
-    post.else.ok =>
-    obtain ⟨c0, c1, c2, c3, tail, out, heq, hqd, hlen, hwb, hwp, hwe, hrb⟩ :=
+    obtain ⟨a0, a1, a2, a3, tail, heq, hn⟩ := h_readAndDecodeQuad.1.2.1 h_err
+    have heq' : Window.rest rd_data rd = a0 :: a1 :: a2 :: a3 :: tail := by
+      simp_all only [Window.rest]
+    rw [heq'] at hlist ⊢
+    exact ⟨(decode_final_unpadded h_else hlist).trans hn, by omega⟩
+  case post.else.ok =>
+    obtain ⟨a0, a1, a2, a3, tail, out, heq, hqd, hlen, hwb, hwp, hwe, hrb⟩ :=
       h_readAndDecodeQuad.1.1 h_ok
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length},
-        s.toList = rd_data.toList →
-          u.lo = rd.lo ∧ u.hi = rd.hi → Window.rest s u = Window.rest rd_data rd :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    rw [hrest_eq (by assumption) (by assumption)] at heq
-    rw [heq] at hlist
-    injection hlist with _ hrest
-    injection hrest with _ hrest
-    injection hrest with _ hrest
-    injection hrest with hc3 hnil
-    constructor
-    · refine ⟨out, ?_, ?_, by omega, by omega, ?_⟩
-      · rw [heq, hnil]
-        unfold decode decodeFinalQuad
-        rw [hpad, hc3]
-        simp only [h_else, and_false, ↓reduceIte]
-        rw [← hc3]
-        exact hqd
-      · simp_all only [written]
-      · exact Window.rest_empty rd_data _ (by omega)
-    · omega
+    have heq' : Window.rest rd_data rd = a0 :: a1 :: a2 :: a3 :: tail := by
+      simp_all only [Window.rest]
+    rw [heq'] at hlist ⊢
+    refine ⟨⟨out, (decode_final_unpadded h_else hlist).trans hqd, ?_, by omega, by omega,
+      Window.rest_empty rd_data _ (by omega)⟩, by omega⟩
+    simp_all only [written]
+  all_goals
+    try have hv0 := (h_b64ValExec.1 _ h_b64ValExec_ok).1
+    try have hv1 := (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).1
+    try have hv2 := (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).1
+    try have hm16 := mt (u64_and_mask_zero _).1.mpr h_then_3
+    try have hm4 := mt (u64_and_mask_zero _).2.mpr h_then_2
+    try have hne0 := h_b64ValExec.2 h_b64ValExec_err
+    try have hne1 := h_b64ValExec_2.2 h_b64ValExec_err
+    try have hne2 := h_b64ValExec_3.2 h_b64ValExec_err
+    rw [hlist]
+    unfold decode decodeFinalQuad
+    simp_all [hpad]
 
 -- Strictly decode RFC 4648 Base64 bytes from `r` into `w`.
 public mp def decodeBase64 (r : &mut Reader UInt8) (w : &mut Writer UInt8) requires
@@ -1735,16 +1444,20 @@ public mp def decodeBase64 (r : &mut Reader UInt8) (w : &mut Writer UInt8) requi
   | ok _ =>
     return ok ()
 
+/-- If a 4k-aligned suffix of `Window.rest r_data r` fails `decode`, the whole input fails `decode`. -/
+private theorem decode_none_of_drop_4k {r_data : Slice UInt8} {r : Window 0 r_data.len}
+    {r' : Window r.lo r.hi} {k : Nat} (hwin : r'.lo = r.lo + 4 * k ∧ r'.hi = r.hi)
+    (hnone : decode (Window.rest r_data r') = none) : decode (Window.rest r_data r) = none := by
+  have hdrop : (Window.rest r_data r).drop (4 * k) = Window.rest r_data r' :=
+    (Window.rest_advance r_data r r' (4 * k) hwin.1 hwin.2).symm
+  cases htot : decode (Window.rest r_data r) with
+  | none => rfl
+  | some out => exact False.elim (decode_drop_4k_none k _ out (by rwa [hdrop]) htot)
+
 mp prove decodeBase64 by
   mp_vcgen
   all_goals try have := r.inside
   all_goals try have := w.inside
-  all_goals
-    try
-      have hwbnd : ∀ (u : Window 0 w_data.toList.length), u.hi ≤ 4294967295 := fun u => by
-        have := u.inside
-        simp only [sizeMax_eq] at this
-        omega
   all_goals try have hsp := Range.split_usize hsplit
   all_goals
     simp only [decodeBase64.Pre, decodeBase64.Post, readAndDecodeQuad.Pre, readAndDecodeQuad.Post,
@@ -1753,256 +1466,128 @@ mp prove decodeBase64 by
       Vector.length_toList, Scalar.toNat, id_eq, range_usize_length, List.length_append,
       List.length_singleton, List.length_nil, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
       ↓reduceIte, sizeMax_eq, beq_iff_eq, bne_iff_ne, and_true, true_and, reduceCtorEq,
-      false_implies, true_implies, not_false_eq_true, not_true_eq_false] at *
-  all_goals
-    try
-      first
-      | exact trivial
-      | exact Nat.le_refl _
-      | exact hwbnd _
-      | exact window_vec_bounds _ _ (by assumption)
-      | exact window_sub_vec_bounds _ _ _ (by assumption)
-      |
-        (exact
-            ⟨Nat.le_refl _,
-              (congrArg List.length ‹_ = w_data'.toList›).trans (Vector.length_toList)⟩)
-      | (exact (congrArg List.length ‹_ = w_data'.toList›).trans (Vector.length_toList))
-      | ( obtain ⟨_, _, hinv'⟩ := hinv
-          have hcur_eq : cur = pref.length := hsp.1
-          have hlt : pref.length < (r.hi - r.lo) / 4 - 1 := by
-            have hf : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) = false := by
-              cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> try omega
-            have := of_decide_eq_false hf
-            omega
-          have hff : ¬failed' = true := by assumption
-          rw [if_neg hff] at hinv'
-          rw [Nat.min_eq_left (by omega)] at hinv'
-          have hri := r'.inside
-          have hxlen :
-            ∀ {s : Slice UInt8},
-              s.toList = r_data.toList → s.toList.length = r_data.toList.length :=
-            fun h => congrArg List.length h
-          first
-          | (have := hxlen (by assumption); exact ⟨by omega, by omega, by omega, by omega⟩)
-          | ( have h_sub_eq :
-                ∀ {a b : Nat} {u : Window a b} {hi : Nat},
-                  u.hi = hi → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-                fun {_ _ u _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-              have hrb := h_sub_eq h_readAndDecodeQuad.1.2.2.1
-              exact ⟨by omega, by omega, by omega, by omega⟩)
-          | ( have h_sub_eq :
-                ∀ {a b : Nat} {u : Window a b} {hi : Nat},
-                  u.hi = hi → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-                fun {_ _ u _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-              have hwb := h_sub_eq h_readAndDecodeQuad.2
-              exact ⟨by omega, by omega, by omega, hwbnd _⟩)
-          | omega)
-      | ( obtain ⟨_, _, hinv'⟩ := hinv
-          have hff : ¬failed' = true := by assumption
-          rw [if_neg hff] at hinv'
-          have hm1 : min 4294967295 ((r.hi - r.lo) / 4 - 1) = (r.hi - r.lo) / 4 - 1 :=
-            Nat.min_eq_right (by omega)
-          rw [hm1] at hinv'
-          have hri := r'.inside
-          have hxlen :
-            ∀ {s : Slice UInt8},
-              s.toList = r_data.toList → s.toList.length = r_data.toList.length :=
-            fun h => congrArg List.length h
-          first
-          | (have := hxlen (by assumption); exact ⟨by omega, by omega, by omega, by omega⟩)
-          | ( have h_sub_fn :
-                ∀ {P : Prop} {s : Slice UInt8} {a b : Nat} {u : Window a b}
-                  {R S T U : List UInt8 → Prop},
-                  (P → ∃ out, R out ∧ S out ∧ T out ∧ U out ∧ Window.rest s u = []) →
-                    a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-                fun {_ _ _ _ u _ _ _ _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-              have hrb := h_sub_fn h_readAndDecodeFinalQuad.1.1
-              exact ⟨by omega, by omega, by omega, by omega⟩)
-          | ( have h_sub_eq :
-                ∀ {a b : Nat} {u : Window a b} {hi : Nat},
-                  u.hi = hi → a ≤ u.lo ∧ u.lo ≤ u.hi ∧ u.hi ≤ b :=
-                fun {_ _ u _} _ => ⟨u.inside.1, u.inside.2.1, u.inside.2.2.1⟩
-              have hwb := h_sub_eq h_readAndDecodeFinalQuad.2
-              exact ⟨by omega, by omega, by omega, hwbnd _⟩)
-          | omega)
-      | omega
+      false_implies, true_implies, not_false_eq_true, not_true_eq_false, Bool.false_eq_true] at *
+  all_goals try first
+    | exact trivial | exact Nat.le_refl _ | omega
+    | (fail_if_success show _ ∧ _ ∧ _
+       fail_if_success show (∃ _, _) ∧ _
+       fail_if_success show decode _ = none
+       fail_if_success show decode _ = none ∧ _
+       grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   case post.then =>
-    refine
-      ⟨[], by simp [Window.rest_empty r_data r (by omega), decode], by simp, by simp,
-        Window.rest_empty r_data r (by omega)⟩
+    refine ⟨[], by simp [Window.rest_empty r_data r (by omega), decode], by simp, by simp,
+      Window.rest_empty r_data r (by omega)⟩
   case post.else.then =>
-    exact
-      Classical.byContradiction fun hne => by
-        cases hd : decode (Window.rest r_data r) with
-        | none => exact hne hd
-        | some out =>
-          have hb := (decode_bounds hd).1
-          rw [Window.rest_length_of_slice] at hb
-          omega
+    cases hd : decode (Window.rest r_data r) with
+    | none => rfl
+    | some out =>
+      have hb := (decode_bounds hd).1
+      rw [Window.rest_length_of_slice] at hb
+      omega
   case loop_entry =>
     exact ⟨by omega, by omega, fun out hd => ⟨[], by simp, by simpa using hd, by simp⟩⟩
   case loop_step.else.else.then =>
-    obtain ⟨hre, hwe, hinv'⟩ := hinv
     cases failed' with
-    | true => exact ⟨hre, hwe, hinv'⟩
+    | true => exact hinv
     | false =>
-      simp only [Bool.false_eq_true, ↓reduceIte] at hinv' ⊢
-      obtain ⟨hrl, hwp, hinv_dec⟩ := hinv'
-      have hm0 : min pref.length ((r.hi - r.lo) / 4 - 1) = (r.hi - r.lo) / 4 - 1 := by
-        have hge : (r.hi - r.lo) / 4 - 1 ≤ pref.length := by
-          have ht : (r.hi - r.lo) / 4 - 1 ≤ cur :=
-            of_decide_eq_true
-              (by cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> omega)
-          omega
-        exact Nat.min_eq_right hge
-      have hm1 : min 4294967295 ((r.hi - r.lo) / 4 - 1) = (r.hi - r.lo) / 4 - 1 :=
-        Nat.min_eq_right (by omega)
-      rw [hm0] at hrl hwp hinv_dec
-      rw [hm1]
-      exact ⟨hre, hwe, hrl, hwp, hinv_dec⟩
+      have hge : (r.hi - r.lo) / 4 - 1 ≤ pref.length := by
+        have ht := of_decide_eq_true
+          (by cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> omega)
+        omega
+      simp only [Bool.false_eq_true, ↓reduceIte, Nat.min_eq_right hge,
+        Nat.min_eq_right (by omega : (r.hi - r.lo) / 4 - 1 ≤ 4294967295)] at hinv ⊢
+      exact hinv
   case loop_step.else.else.else.then =>
-    obtain ⟨hre, hwe, hinv'⟩ := hinv
-    have hft : failed' = true := by simpa using h_then
-    rw [if_pos hft] at hinv' ⊢
-    exact ⟨hre, hwe, hinv'⟩
+    simpa [h_then] using hinv
   case loop_step.else.else.else.else.err =>
-    obtain ⟨hre, hwe, hinv'⟩ := hinv
-    have hff : ¬failed' = true := by simpa using h_else_4
-    rw [if_neg hff] at hinv'
     have hlt : pref.length < (r.hi - r.lo) / 4 - 1 := by
-      have hf : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) = false := by
-        cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> omega
-      have := of_decide_eq_false hf
+      have hf := of_decide_eq_false
+        (by cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> omega)
       omega
-    have hm0 : min pref.length ((r.hi - r.lo) / 4 - 1) = pref.length := Nat.min_eq_left (by omega)
-    obtain ⟨hrl, hwp, _⟩ := hinv'
-    rw [hm0] at hrl hwp
+    simp only [h_else_4, Bool.false_eq_true, ↓reduceIte,
+      Nat.min_eq_left (by omega : pref.length ≤ (r.hi - r.lo) / 4 - 1)] at hinv
     obtain ⟨c0, c1, c2, c3, tail, heq, hnone⟩ := h_readAndDecodeQuad.1.2.1 h_err
-    have hre_step := h_readAndDecodeQuad.1.2.2.1
-    have hwe_step := h_readAndDecodeQuad.1.2.2.2
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    rw [hrest_eq (by assumption) (by assumption)] at heq
+    have heq' : Window.rest r_data r' = c0 :: c1 :: c2 :: c3 :: tail := by simp_all [Window.rest]
     have hlen : 5 ≤ (Window.rest r_data r').length := by
-      have hv := r'.inside
-      simp only [Window.rest, List.length_take, List.length_drop]
+      have := r'.inside
+      simp only [Window.rest, List.length_take, List.length_drop, sizeMax_eq] at *
       omega
-    have htail_none : decode (Window.rest r_data r') = none := by
-      rw [heq] at hlen ⊢
+    have htn : decode (Window.rest r_data r') = none := by
+      rw [heq'] at hlen ⊢
       cases tail with
       | nil => simp at hlen
       | cons _ _ => simp [decode, hnone]
-    refine ⟨by omega, by omega, Classical.byContradiction fun hsome => ?_⟩
-    cases htot : decode (Window.rest r_data r) with
-    | none => exact hsome htot
-    | some
-      out =>
-      have hdrop : (Window.rest r_data r).drop (4 * pref.length) = Window.rest r_data r' :=
-        (Window.rest_advance r_data r r' (4 * pref.length) (by omega) (by omega)).symm
-      exact decode_drop_4k_none pref.length (Window.rest r_data r) out (by rwa [hdrop]) htot
+    exact ⟨by omega, by omega, decode_none_of_drop_4k ⟨hinv.2.2.1, hinv.1⟩ htn⟩
   case loop_step.else.else.else.else.ok =>
-    obtain ⟨hre, hwe, hinv'⟩ := hinv
-    have hff : ¬failed' = true := by simpa using h_else_4
-    rw [if_neg hff] at hinv'
     have hlt : pref.length < (r.hi - r.lo) / 4 - 1 := by
-      have hf : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) = false := by
-        cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> omega
-      have := of_decide_eq_false hf
+      have hf := of_decide_eq_false
+        (by cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> omega)
       omega
-    have hm0 : min pref.length ((r.hi - r.lo) / 4 - 1) = pref.length := Nat.min_eq_left (by omega)
-    have hm1 : min (pref.length + 1) ((r.hi - r.lo) / 4 - 1) = pref.length + 1 :=
-      Nat.min_eq_left (by omega)
-    obtain ⟨hrl, hwp, hinv_dec⟩ := hinv'
-    rw [hm0] at hrl hwp hinv_dec
-    rw [hm1]
-    obtain
-      ⟨c0, c1, c2, c3, tail, headStep, heq, hqd, hlenStep, hwbStep, hwpStep, hweStep, hrlStep,
-        hreStep, hrbStep⟩ :=
-      h_readAndDecodeQuad.1.1 h_ok
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    rw [hrest_eq (by assumption) (by assumption)] at heq
-    rw [if_neg hff]
+    simp only [h_else_4, Bool.false_eq_true, ↓reduceIte,
+      Nat.min_eq_left (by omega : pref.length ≤ (r.hi - r.lo) / 4 - 1)] at hinv
+    simp only [h_else_4, Bool.false_eq_true, ↓reduceIte,
+      Nat.min_eq_left (by omega : pref.length + 1 ≤ (r.hi - r.lo) / 4 - 1)]
+    have hq := h_readAndDecodeQuad.1.1 h_ok
+    rcases hq with ⟨c0, c1, c2, c3, tail, headStep, heq, hqd, hlenStep, hrest⟩
+    obtain ⟨hwbStep, hwpStep, hrest2⟩ := hrest
+    obtain ⟨hweStep, hrlStep, hrest3⟩ := hrest2
+    obtain ⟨hreStep, hrbStep⟩ := hrest3
+    have heq' : Window.rest r_data r' = c0 :: c1 :: c2 :: c3 :: tail := by simp_all [Window.rest]
     refine ⟨by omega, by omega, by omega, by omega, fun out hdOut => ?_⟩
     have hlen : 5 ≤ (Window.rest r_data r').length := by
-      have hv := r'.inside
-      simp only [Window.rest, List.length_take, List.length_drop]
+      have := r'.inside
+      simp only [Window.rest, List.length_take, List.length_drop, sizeMax_eq] at *
       omega
     have hdec_cur : decode (Window.rest r_data r') = some (headStep ++ out) := by
-      rw [heq] at hlen ⊢
+      rw [heq'] at hlen ⊢
       cases htl : tail with
       | nil => simp [htl] at hlen
-      | cons d
-        tl =>
-        have hrb_eq :
-          ∀ {s : Slice UInt8} {a b : Nat} {u : Window a b} {v : Window r.lo r.hi},
-            s.toList = r_data.toList →
-              v.lo = u.lo ∧ v.hi = u.hi →
-              Window.rest s u = List.take (v.hi - v.lo) (List.drop v.lo r_data.toList) :=
-          fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-        rw [← hrb_eq (by assumption) (by assumption), hrbStep, htl] at hdOut
-        simp [decode, hqd, hdOut]
-    obtain ⟨prevHead, hprevLen, htot, hprevW⟩ := hinv_dec (headStep ++ out) hdec_cur
-    exact
-      ⟨prevHead ++ headStep, by
-        simp [hprevLen, hlenStep]; omega, by simpa [List.append_assoc] using htot, by
-        simp_all [List.append_assoc]⟩
+      | cons d tl =>
+        have hdOut' : decode (d :: tl) = some out := by
+          simp_all [Window.rest]
+        simp [decode, hqd, hdOut']
+    obtain ⟨prevHead, hprevLen, htot, hprevW⟩ := hinv.2.2.2.2 (headStep ++ out) hdec_cur
+    refine ⟨prevHead ++ headStep, ?_, by simpa [List.append_assoc] using htot,
+      by simp_all [List.append_assoc]⟩
+    simp [hprevLen, hlenStep]
+    omega
   case loop_exit.else.else.then => exact ⟨by simpa [h_then] using hinv.2.2, hinv.2.1⟩
   case loop_exit.else.else.else.ok =>
-    obtain ⟨_, hwe, hinv'⟩ := hinv
-    have hff : ¬failed' = true := by simpa using h_else_3
-    rw [if_neg hff] at hinv'
-    obtain ⟨hrl, hwp, hinv_dec⟩ := hinv'
-    have hm1 : min 4294967295 ((r.hi - r.lo) / 4 - 1) = (r.hi - r.lo) / 4 - 1 :=
-      Nat.min_eq_right (by omega)
-    rw [hm1] at hrl hwp hinv_dec
-    obtain ⟨tailOut, hdt, hwt, hwpt, hwet, hrbt⟩ := h_readAndDecodeFinalQuad.1.1 h_ok
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    rw [hrest_eq (by assumption) (by assumption)] at hdt
-    obtain ⟨head, hheadLen, htot, hwh⟩ := hinv_dec tailOut hdt
-    constructor
-    · exact
-        ⟨head ++ tailOut, htot, by simp_all [List.append_assoc], by
-          simp [hheadLen]; omega, by omega, by simp_all [Window.rest]⟩
-    · omega
+    simp only [h_else_3, Bool.false_eq_true, ↓reduceIte,
+      Nat.min_eq_right (by omega : (r.hi - r.lo) / 4 - 1 ≤ 4294967295)] at hinv
+    rcases h_readAndDecodeFinalQuad.1.1 h_ok with ⟨tailOut, hdt, hwt, hrem⟩
+    obtain ⟨hwpt, hwet, hrbt⟩ := hrem
+    have hdt' : decode (Window.rest r_data r') = some tailOut := by simp_all [Window.rest]
+    obtain ⟨head, hheadLen, htot, hwh⟩ := hinv.2.2.2.2 tailOut hdt'
+    refine ⟨⟨head ++ tailOut, htot, by simp_all [List.append_assoc], ?_, by omega,
+      by simp_all [Window.rest]⟩, by omega⟩
+    simp [hheadLen]
+    omega
   case loop_exit.else.else.else.err =>
-    obtain ⟨_, hwe, hinv'⟩ := hinv
-    have hff : ¬failed' = true := by simpa using h_else_3
-    rw [if_neg hff] at hinv'
-    obtain ⟨hrl, hwp, _⟩ := hinv'
-    have hm1 : min 4294967295 ((r.hi - r.lo) / 4 - 1) = (r.hi - r.lo) / 4 - 1 :=
-      Nat.min_eq_right (by omega)
-    rw [hm1] at hrl hwp
-    have hnone := h_readAndDecodeFinalQuad.1.2 h_err
-    have hrest_eq :
-      ∀ {s : Slice UInt8} {u : Window 0 s.toList.length} {v : Window r.lo r.hi},
-        s.toList = r_data.toList →
-          u.lo = v.lo ∧ u.hi = v.hi → Window.rest s u = Window.rest r_data v :=
-      fun hs ⟨hlo, hhi⟩ => by simp only [Window.rest, hs, hlo, hhi]
-    rw [hrest_eq (by assumption) (by assumption)] at hnone
-    have hdrop :
-      (Window.rest r_data r).drop (4 * ((r.hi - r.lo) / 4 - 1)) = Window.rest r_data r' :=
-      (Window.rest_advance r_data r r' (4 * ((r.hi - r.lo) / 4 - 1)) (by omega) (by omega)).symm
-    constructor
-    · exact
-        Classical.byContradiction fun hsome => by
-          cases htot : decode (Window.rest r_data r) with
-          | none => exact hsome htot
-          | some out =>
-            exact
-              decode_drop_4k_none ((r.hi - r.lo) / 4 - 1) (Window.rest r_data r) out
-                (by rwa [hdrop]) htot
-    · omega
+    simp only [h_else_3, Bool.false_eq_true, ↓reduceIte,
+      Nat.min_eq_right (by omega : (r.hi - r.lo) / 4 - 1 ≤ 4294967295)] at hinv
+    have hnone' : decode (Window.rest r_data r') = none := by
+      have := h_readAndDecodeFinalQuad.1.2 h_err
+      simp_all [Window.rest]
+    exact ⟨decode_none_of_drop_4k ⟨hinv.2.2.1, hinv.1⟩ hnone', by omega⟩
+  all_goals
+    try have := r'.inside
+    try have := w'.inside
+    try rw [sizeMax_eq] at *
+    try (
+      have hlt : pref.length < (r.hi - r.lo) / 4 - 1 := by
+        have hf := of_decide_eq_false
+          (by cases h : decide ((r.hi - r.lo) / 4 - 1 ≤ cur) <;> simp_all <;> omega)
+        omega
+      simp only [h_else_4, Bool.false_eq_true, ↓reduceIte,
+      Nat.min_eq_left (by omega : pref.length ≤ (r.hi - r.lo) / 4 - 1)] at hinv)
+    try (
+      simp only [h_else_3, ↓reduceIte,
+        Nat.min_eq_right (by omega : (r.hi - r.lo) / 4 - 1 ≤ 4294967295)] at hinv)
+    first
+    | omega
+    | exact ⟨by omega, by omega⟩
+    | grind (splits := 4) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq]
 
 end Millipede.Examples.Ssh.Base64
 

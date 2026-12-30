@@ -46,7 +46,7 @@ public mp def serverCloseSocketsAndExit (tcpMode : Bool) (outFd listenFd : UInt6
 public mp def serverBannerInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
+  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
   r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.proc.ptyOpen = false ∧ r'.phase = .init ∧
   r'.auth = r.auth ∧
   r'.pipe.cipher.active = false ∧ Trace.Always PreAuthFsSafe events ∧
@@ -57,15 +57,34 @@ public mp def serverBannerInner (r : &mut ServerRoot) requires
 /- Run `.init` banner exchange step of the SSH/SFTP server reactor. -/
 public mp def serverStepBanner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
-  ServerRoot.Inv r' ∧ Trace.Always PreAuthFsSafe events : Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .bannerExchanged ∨ r'.phase = .rejected) ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
   match serverBannerInner (&mut r) with
   | err _ => serverFailReject (&mut r)
   | ok _ => r.phase := .bannerExchanged
 
 /- Run one post-channel step of the SSH/SFTP server reactor. -/
 public mp def serverStepSftp (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
-  ServerRoot.Inv r' ∧
-  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) :
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r.phase.rank < SessionPhase.authenticated.rank ∨ r.phase = .rejected ∨ r.phase = .closed →
+    Trace.Always PreAuthFsSafe events) ∧
+  (r.cfg.hasRoot = true ∧
+    (r.phase = .sftpReady ∨ r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen) →
+    Trace.Always JailedFsEvent events) ∧
+  (r.phase = .channelOpen →
+    r'.phase = .channelOpen ∨ r'.phase = .sftpReady ∨
+    r'.phase = .shellActive ∨ r'.phase = .rejected) ∧
+  (r.phase = .shellActive →
+    r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) ∧
+  (r.phase = .sftpReady → r'.phase = .sftpOpen ∨ r'.phase = .rejected) ∧
+  (r.phase = .sftpOpen →
+    r'.phase = .sftpOpen ∨ r'.phase = .sftpHandleOpen ∨
+    r'.phase = .closed ∨ r'.phase = .rejected) ∧
+  (r.phase = .sftpHandleOpen → r'.phase = .closed ∨ r'.phase = .rejected) ∧
+  (r.phase = .closed → r'.phase = .closed) ∧
+  (r.phase = .rejected → r'.phase = .rejected) ∧
+  (r.phase = .kexInit ∨ r.phase = .kexDone ∨ r.phase = .newKeys → r'.phase = .rejected) :
   Unit := do
   match r.phase with
   | .channelOpen =>
@@ -89,7 +108,37 @@ public mp def serverStepSftp (r : &mut ServerRoot) requires ServerRoot.Inv r ens
 /- Run one step of the SSH/SFTP server reactor. -/
 public mp def serverStep (r : &mut ServerRoot) requires ServerRoot.Inv r ensures
   ServerRoot.Inv r' ∧
-  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) :
+  (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always PreAuthFsSafe events) ∧
+  r'.cfg = r.cfg ∧
+  (r.closed = true → r'.closed = true ∧ r'.phase = r.phase ∧ Trace.Always PreAuthFsSafe events) ∧
+  (r.phase = .authenticated ∨ r.phase = .rejected ∨ r.phase = .closed →
+    Trace.Always PreAuthFsSafe events) ∧
+  (r.cfg.hasRoot = true ∧
+    (r.phase = .sftpReady ∨ r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen) →
+    Trace.Always JailedFsEvent events) ∧
+  (r.phase = .init → r'.phase = .init ∨ r'.phase = .bannerExchanged ∨ r'.phase = .rejected) ∧
+  (r.phase = .bannerExchanged →
+    r'.phase = .bannerExchanged ∨ r'.phase = .userAuth ∨ r'.phase = .rejected) ∧
+  (r.phase = .userAuth →
+    r'.phase = .userAuth ∨ r'.phase = .authenticated ∨ r'.phase = .rejected) ∧
+  (r.phase = .authenticated →
+    r'.phase = .authenticated ∨ r'.phase = .channelOpen ∨ r'.phase = .rejected) ∧
+  (r.phase = .channelOpen →
+    r'.phase = .channelOpen ∨ r'.phase = .sftpReady ∨
+    r'.phase = .shellActive ∨ r'.phase = .rejected) ∧
+  (r.phase = .shellActive →
+    r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) ∧
+  (r.phase = .sftpReady →
+    r'.phase = .sftpReady ∨ r'.phase = .sftpOpen ∨ r'.phase = .rejected) ∧
+  (r.phase = .sftpOpen →
+    r'.phase = .sftpOpen ∨ r'.phase = .sftpHandleOpen ∨
+    r'.phase = .closed ∨ r'.phase = .rejected) ∧
+  (r.phase = .sftpHandleOpen →
+    r'.phase = .sftpHandleOpen ∨ r'.phase = .closed ∨ r'.phase = .rejected) ∧
+  (r.phase = .closed → r'.phase = .closed) ∧
+  (r.phase = .rejected → r'.phase = .rejected) ∧
+  (r.phase = .kexInit ∨ r.phase = .kexDone ∨ r.phase = .newKeys →
+    r'.phase = r.phase ∨ r'.phase = .rejected) :
   Unit := do
   if r.closed then
     serverClosePtyIfOpen r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd

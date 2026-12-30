@@ -85,7 +85,7 @@ public mp def serverBuildLargeChannelDataPayload (remoteId : UInt32) (sftpPayloa
 public mp def sftpSendLarge (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (sftpPayload : &[UInt8]) (kexOutBuf : &mut Arr UInt8 1920)
   requires sftpPayload.len ≤ 1024 ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let dl := serverBuildLargeChannelDataPayload remoteId sftpPayload (&mut kexOutBuf)
   if dl == 0 || dl > sessionPayloadMax then
     return err ()
@@ -133,7 +133,7 @@ mp prove encodeSftpStatusBuf2 by
 public mp def sftpReplyStatus (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (code : UInt64) ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let sLen := encodeSftpStatusBuf2 (&mut sftpOutBuf) reqId code
   if sLen > 1024 then
     return err ()
@@ -169,7 +169,7 @@ public mp def encodeSftpAttrsBuf (sftpOutBuf : &mut Arr UInt8 1024) (reqId : UIn
 public mp def sftpReplyAttrs (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (st16 : &Arr UInt8 16) ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let sz := readLE8 (&st16[0...<16]) 0
   let mode := readLE4 (&st16[0...<16]) 8
   let mtime := readLE4 (&st16[0...<16]) 12
@@ -216,7 +216,7 @@ mp prove encodeSftpHandleBuf2 by
 public mp def sftpReplyHandle (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId slot : UInt32) ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let sLen := encodeSftpHandleBuf2 (&mut sftpOutBuf) reqId slot
   if sLen > 1024 then
     return err ()
@@ -263,7 +263,8 @@ mp prove encodeSftpDataBuf by
 public mp def sftpReplyData (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (dataBuf : &[UInt8]) requires
-  dataBuf.len ≤ 512 ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  dataBuf.len ≤ 512 ensures
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let sLen := encodeSftpDataBuf (&mut sftpOutBuf) reqId dataBuf
   if sLen > 1024 then
     return err ()
@@ -284,7 +285,7 @@ public mp def parseSftpHdrFromPkt (pkt : &[UInt8]) (bufC : &mut Arr UInt8 sessio
 public mp def serverRecvSftpHdr (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (bufC : &mut Arr UInt8 sessionBannerMax) (minLen : usize)
   requires sftpHdrLen ≤ minLen ∧ minLen ≤ sessionBannerMax ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit SftpHdr := do
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit SftpHdr := do
   let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
@@ -294,7 +295,8 @@ public mp def serverRecvSftpHdr (pipe : &mut PacketPipe) (psec : &mut PacketSec)
 `remoteId` and send it. -/
 public mp def serverSendSftpPkt (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (bufA bufB : &mut Arr UInt8 sessionBannerMax) (sLen : usize) requires
-  sLen ≤ sessionSftpDataMax ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  sLen ≤ sessionSftpDataMax ensures
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let dl := buildChannelDataTo remoteId (&bufA[0...<sLen]) (&mut bufB[0...<sessionBannerMax])
   if dl == 0 || dl > sessionBannerMax then
     return err ()
@@ -309,7 +311,7 @@ public mp def encodeSftpVersionBuf (bufA : &mut Arr UInt8 sessionBannerMax) ensu
 /- Stage 5a: process SFTP v3 `INIT` and reply with `VERSION`. -/
 public mp def serverSftpInit (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (bufA bufB bufC : &mut Arr UInt8 sessionBannerMax) ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let h := try? serverRecvSftpHdr (&mut pipe) (&mut psec) (&mut bufC) sftpHdrLen
   if h.pktType != fxpInit then
     return err ()
@@ -321,7 +323,7 @@ public mp def serverSftpOpen (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (handles : &mut Sftp.HandleTable) (handleSlot : &mut UInt32)
   (sftpOutBuf : &mut Arr UInt8 1024) (bufC : &mut Arr UInt8 sessionBannerMax)
   (kexOutBuf : &mut Arr UInt8 1920) ensures
-  pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let h := try? serverRecvSftpHdr (&mut pipe) (&mut psec) (&mut bufC) sftpHdrLen
   if h.pktType != fxpOpen then
     return err ()
@@ -338,6 +340,7 @@ public mp def serverCloseChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec
   (ch : &mut Sftp.Channel)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → ch'.phase.toNat = 3) : Result Unit Unit := do
   let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax || pipe.io.pkt[0] != sshMsgChannelClose then
@@ -353,6 +356,7 @@ public mp def serverSftpClose (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (kexOutBuf : &mut Arr UInt8 1920)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → ch'.phase.toNat = 3) : Result Unit Unit := do
   let h := try? serverRecvSftpHdr (&mut pipe) (&mut psec) (&mut bufC) sftpHandleFrameLen
   if h.pktType != fxpClose then
@@ -449,7 +453,8 @@ mp prove encodeSftpRealpathName by
 public mp def sftpReplyReaddir (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (dentBuf : &Arr UInt8 512) (nb64 : UInt64)
-  ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  ensures pipe'.cipher.active = pipe.cipher.active ∧
+    Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   if nb64 > 512 then
     return err ()
   let total := encodeSftpReaddirName (&mut sftpOutBuf) reqId (&dentBuf) nb64.toUsize
@@ -462,7 +467,8 @@ private mp def sftpReplyRealpathPath (pipe : &mut PacketPipe) (psec : &mut Packe
   (remoteId : UInt32) (sftpOutBuf : &mut Arr UInt8 1024) (kexOutBuf : &mut Arr UInt8 1920)
   (reqId : UInt32) (path : &[UInt8])
   requires 1 ≤ path.len ∧ path.len ≤ 255
-  ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  ensures pipe'.cipher.active = pipe.cipher.active ∧
+    Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let total := encodeSftpRealpathPath (&mut sftpOutBuf) reqId path
   if total > 1024 then
     return err ()
@@ -473,7 +479,8 @@ subsystem teardown. -/
 private mp def sftpSendExitStatus (remoteId exitCode : UInt32) (pipe : &mut PacketPipe)
   (psec : &mut PacketSec)
   ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-    pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys :
+    pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys ∧
+    Trace.Always PreAuthFsSafe events :
   Result Unit Unit := do
   let mut buf : Arr UInt8 sftpExitStatusReqLen := .replicate _ 0
   let mut w := buf.writer
@@ -488,7 +495,8 @@ private mp def sftpSendExitStatus (remoteId exitCode : UInt32) (pipe : &mut Pack
 private mp def sftpDrainPeerCloseStep (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (done : &mut Bool)
   ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-    pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys : Unit := do
+    pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys ∧
+    Trace.Always PreAuthFsSafe events : Unit := do
   if !done then
     match recvAppPkt (&mut pipe) (&mut psec) with
     | err _ => done := true
@@ -502,7 +510,8 @@ private mp def sftpDrainPeerCloseStep (pipe : &mut PacketPipe) (psec : &mut Pack
 cleanly with FIN instead of RST. -/
 private mp def sftpDrainPeerClose (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-    pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys : Unit := do
+    pipe'.cipher.epoch = pipe.cipher.epoch ∧ psec'.cipherKeys = psec.cipherKeys ∧
+    Trace.Always PreAuthFsSafe events : Unit := do
   let mut done := false
   sftpDrainPeerCloseStep (&mut pipe) (&mut psec) (&mut done)
   sftpDrainPeerCloseStep (&mut pipe) (&mut psec) (&mut done)
@@ -518,7 +527,8 @@ private mp def sftpRxRefillStep (r : &mut ServerRoot)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty ∧ r'.sftp.rxLen ≤ sftpRxBufCap64 : Result Unit Unit := do
+    r'.pty = r.pty ∧ r'.sftp.rxLen ≤ sftpRxBufCap64 ∧
+    Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let n := try? recvAppPkt (&mut r.pipe) (&mut r.pipeSec)
   if n < 1 || n > sessionPayloadMax then
     return err ()
@@ -565,7 +575,8 @@ private mp def sftpRxEnsureBytes (r : &mut ServerRoot) (need : UInt64)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty ∧ (result = ok () → r'.sftp.rxLen ≤ sftpRxBufCap64) : Result Unit Unit := do
+    r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events ∧
+    (result = ok () → r'.sftp.rxLen ≤ sftpRxBufCap64) : Result Unit Unit := do
   if r.sftp.rxLen > sftpRxBufCap64 then
     return err ()
   let mut failed := false
@@ -573,7 +584,8 @@ private mp def sftpRxEnsureBytes (r : &mut ServerRoot) (need : UInt64)
       Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
       r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
       r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-      r'.pty = r.pty ∧ r'.sftp.rxLen ≤ sftpRxBufCap64 ∧ Guarded.rel r r' do
+      r'.pty = r.pty ∧ r'.sftp.rxLen ≤ sftpRxBufCap64 ∧
+      Trace.Always PreAuthFsSafe events ∧ Guarded.rel r r' do
     if !failed && r.sftp.rxLen < need && !r.sftp.remoteEof && !r.sftp.remoteClose &&
         r.sftp.rxLen ≤ 4096 then
       match sftpRxRefillStep (&mut r) with
@@ -590,7 +602,7 @@ private mp def sftpRxDrainChunk (r : &mut ServerRoot) (rem : &mut UInt64)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty : Result Unit Unit := do
+    r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let chunk64 : UInt64 := if rem > 512 then 512 else rem
   try? sftpRxEnsureBytes (&mut r) chunk64
   if r.sftp.rxLen < chunk64 || r.sftp.rxLen > sftpRxBufCap64 || chunk64 > rem then
@@ -612,14 +624,14 @@ private mp def sftpRxDrainBytes (r : &mut ServerRoot) (total : UInt64)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty : Result Unit Unit := do
+    r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   let mut rem : UInt64 := total
   let mut failed := false
   for _ in 0...<260 invariant _ _ =>
       Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
       r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
       r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-      r'.pty = r.pty ∧ Guarded.rel r r' do
+      r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events ∧ Guarded.rel r r' do
     if !failed && rem > 0 then
       match sftpRxDrainChunk (&mut r) (&mut rem) with
       | ok _ => let _ := 0
@@ -636,7 +648,7 @@ private mp def sftpStreamWriteParseHdr (r : &mut ServerRoot) (reqIdOut : &mut UI
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty : Result Unit Unit := do
+    r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   try? sftpRxEnsureBytes (&mut r) sftpWriteHdrLen64
   if r.sftp.rxLen < sftpWriteHdrLen64 || r.sftp.rxLen > sftpRxBufCap64 then
     return err ()
@@ -658,7 +670,7 @@ private mp def sftpStreamWriteChunk (r : &mut ServerRoot) (slot : UInt32)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty : Result Unit Unit := do
+    r'.pty = r.pty ∧ Trace.Always JailedFsEvent events : Result Unit Unit := do
   let chunk64 : UInt64 := if rem > 512 then 512 else rem
   try? sftpRxEnsureBytes (&mut r) chunk64
   if r.sftp.rxLen < chunk64 || r.sftp.rxLen > sftpRxBufCap64 || chunk64 > rem then
@@ -702,7 +714,7 @@ private mp def serverSftpStreamWrite (r : &mut ServerRoot)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty : Result Unit Bool := do
+    r'.pty = r.pty ∧ Trace.Always JailedFsEvent events : Result Unit Bool := do
   let mut reqId : UInt32 := 0
   let mut slot64 : UInt64 := 0
   let mut curOff : UInt64 := 0
@@ -716,7 +728,7 @@ private mp def serverSftpStreamWrite (r : &mut ServerRoot)
       Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
       r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
       r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-      r'.pty = r.pty ∧ Guarded.rel r r' do
+      r'.pty = r.pty ∧ Trace.Always JailedFsEvent events ∧ Guarded.rel r r' do
     if !streamErr && rem > 0 then
       match sftpStreamWriteChunk (&mut r) slot (&mut writeOk) (&mut curOff) (&mut rem) with
       | ok _ => let _ := 0
@@ -731,7 +743,8 @@ private mp def serverSftpStreamWrite (r : &mut ServerRoot)
 /- Open a jailed SFTP path using `tryOpenBeneath` when `hasRoot`, or `tryOpen` otherwise. -/
 public mp def serverOpenJailedPath (hasRoot : Bool) (rootFd : UInt64) (rootLen : UInt64)
   (joined : &Arr UInt8 256) (jLen : usize) (openFlags mode : UInt64)
-  requires rootLen ≤ 255 ∧ jLen ≤ 256 ensures True : Result Unit UInt64 := do
+  requires rootLen ≤ 255 ∧ jLen ≤ 256
+  ensures hasRoot = true → Trace.Always JailedFsEvent events : Result Unit UInt64 := do
   if hasRoot then
     let rLen := rootLen.toUsize
     if jLen > rLen + 1 then
@@ -752,7 +765,8 @@ RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryLstatPath` otherwise. -/
 private mp def serverLstatJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
   (joined : &Arr UInt8 256) (jLen : usize) (st16 : &mut Arr UInt8 16)
   requires rootLen ≤ 255 ∧ jLen ≤ 256
-  ensures hasRoot = true → ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lstat_beneath" :
+  ensures (hasRoot = true → ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lstat_beneath") ∧
+    (hasRoot = true → Trace.Always JailedFsEvent events) :
   Result Unit Unit := do
   if hasRoot then
     let rLen := rootLen.toUsize
@@ -774,8 +788,9 @@ RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryMkdirAt` otherwise. -/
 private mp def serverMkdirJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
   (joined : &Arr UInt8 256) (jLen : usize) (mode : UInt64)
   requires rootLen ≤ 255 ∧ jLen ≤ 256
-  ensures hasRoot = true ∧ result = ok () →
-    ∃ e, events = [e] ∧ e.call.name = .cfn "mp_mkdir_beneath" : Result Unit Unit := do
+  ensures (hasRoot = true ∧ result = ok () →
+      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_mkdir_beneath") ∧
+    (hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Unit := do
   if hasRoot then
     let rLen := rootLen.toUsize
     if jLen > rLen + 1 then
@@ -794,8 +809,9 @@ RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryUnlinkAt` otherwise. -/
 private mp def serverUnlinkJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
   (joined : &Arr UInt8 256) (jLen : usize) (uFlags : UInt64)
   requires rootLen ≤ 255 ∧ jLen ≤ 256
-  ensures hasRoot = true ∧ result = ok () →
-    ∃ e, events = [e] ∧ e.call.name = .cfn "mp_unlink_beneath" : Result Unit Unit := do
+  ensures (hasRoot = true ∧ result = ok () →
+      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_unlink_beneath") ∧
+    (hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Unit := do
   if hasRoot then
     let rLen := rootLen.toUsize
     if jLen > rLen + 1 then
@@ -814,8 +830,9 @@ RESOLVE_NO_SYMLINKS)` when `hasRoot`, or `tryRenameAt` otherwise. -/
 private mp def serverRenameJailedPath (hasRoot : Bool) (rootFd rootLen : UInt64)
   (oldJoined : &Arr UInt8 256) (oJLen : usize) (newJoined : &Arr UInt8 256) (nJLen : usize)
   requires rootLen ≤ 255 ∧ oJLen ≤ 256 ∧ nJLen ≤ 256
-  ensures hasRoot = true ∧ result = ok () →
-    ∃ e, events = [e] ∧ e.call.name = .cfn "mp_rename_beneath" : Result Unit Unit := do
+  ensures (hasRoot = true ∧ result = ok () →
+      ∃ e, events = [e] ∧ e.call.name = .cfn "mp_rename_beneath") ∧
+    (hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Unit := do
   if hasRoot then
     let rLen := rootLen.toUsize
     if oJLen > rLen + 1 && nJLen > rLen + 1 then
@@ -837,7 +854,7 @@ public mp def serverSftpHandleOpen (r : &mut ServerRoot) (pktType : UInt8) (reqI
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut relBuf : Arr UInt8 256 := .replicate _ 0
   let mut pflags : UInt64 := 0
@@ -906,7 +923,8 @@ public mp def serverSftpHandleWrite (r : &mut ServerRoot) (reqId : UInt32) (sl64
   requires Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024 ensures
   Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
   r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
-  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty : Result Unit Bool := do
+  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  Trace.Always JailedFsEvent events : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut offset : UInt64 := 0
   let mut dataBuf : Arr UInt8 512 := .replicate _ 0
@@ -951,7 +969,8 @@ public mp def serverSftpHandleRead (r : &mut ServerRoot) (reqId : UInt32) (sl64 
   requires Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024 ensures
   Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
   r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
-  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty : Result Unit Bool := do
+  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  Trace.Always JailedFsEvent events : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut offset : UInt64 := 0
   let mut reqLen64 : UInt64 := 0
@@ -995,7 +1014,8 @@ public mp def serverSftpHandleIo (r : &mut ServerRoot) (pktType : UInt8) (reqId 
   (sl64 : UInt64) requires Sftp.Channel.Wf r.chan ∧ 9 ≤ sl64 ∧ sl64 ≤ 1024 ensures
   Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
   r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
-  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty : Result Unit Bool := do
+  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  Trace.Always JailedFsEvent events : Result Unit Bool := do
   if pktType == fxpClose then
     let sl := sl64.toUsize
     match decodeSftpSlot (&r.sftp.sftpBuf[sftpHdrLen...<sl]) with
@@ -1031,7 +1051,7 @@ public mp def serverSftpDoReaddirSend (r : &mut ServerRoot) (reqId : UInt32) (sl
   Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ Trace.Always JailedFsEvent events : Result Unit Bool := do
   let mut dentBuf : Arr UInt8 512 := .replicate _ 0
   match tryGetdents64 r.sftp.handleFds[slot64.toUsize] (&mut dentBuf) with
   | err _ =>
@@ -1053,7 +1073,7 @@ public mp def serverSftpDoReaddir (r : &mut ServerRoot) (reqId : UInt32) (sl64 :
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ Trace.Always JailedFsEvent events : Result Unit Bool := do
   let sl := sl64.toUsize
   match decodeSftpSlot (&r.sftp.sftpBuf[sftpHdrLen...<sl]) with
   | err _ =>
@@ -1075,7 +1095,7 @@ private mp def serverSftpHandleRealpath (r : &mut ServerRoot) (reqId : UInt32) (
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut relBuf : Arr UInt8 256 := .replicate _ 0
   let mut unusedFlags : UInt64 := 0
@@ -1108,7 +1128,7 @@ private mp def serverSftpHandleRename (r : &mut ServerRoot) (reqId : UInt32) (sl
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Bool := do
   let sl := sl64.toUsize
   let mut oldBuf : Arr UInt8 256 := .replicate _ 0
   let mut newBuf : Arr UInt8 256 := .replicate _ 0
@@ -1163,7 +1183,7 @@ private mp def serverSftpHandleFsOps (r : &mut ServerRoot) (pktType : UInt8) (re
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Bool := do
   if pktType == fxpRename then
     return serverSftpHandleRename (&mut r) reqId sl64
   let sl := sl64.toUsize
@@ -1226,7 +1246,7 @@ public mp def serverSftpHandleReaddir (r : &mut ServerRoot) (pktType : UInt8) (r
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Bool := do
   if pktType == fxpReaddir then
     return serverSftpDoReaddir (&mut r) reqId sl64
   if pktType == fxpRealpath then
@@ -1241,7 +1261,7 @@ public mp def serverSftpHandleStatDir (r : &mut ServerRoot) (pktType : UInt8) (r
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Bool := do
   let sl := sl64.toUsize
   if pktType == fxpLstat || pktType == fxpStat || pktType == fxpSetstat then
     let mut relBuf : Arr UInt8 256 := .replicate _ 0
@@ -1310,6 +1330,7 @@ public mp def serverSftpHandleClose (r : &mut ServerRoot) requires
   Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
   r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
   (result = ok false → r'.chan = r.chan) ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  Trace.Always PreAuthFsSafe events ∧
   (r.chan.phase.toNat ≥ 2 → r'.chan.phase.toNat ≥ 2) ∧
   (result = ok true → r'.chan.phase.toNat = 3) : Result Unit Bool := do
   serverSftpCloseAllHandles (&mut r.sftp.handles) (&r.sftp.handleFds)
@@ -1330,7 +1351,7 @@ public mp def serverSftpDispatchPkt (r : &mut ServerRoot) (pktType : UInt8) (req
   sl64 ≤ 1024 ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
   r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
   r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty = r.pty : Result Unit Bool := do
+  r'.pty = r.pty ∧ (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) : Result Unit Bool := do
   if pktType == fxpOpen || pktType == fxpOpendir then
     return serverSftpHandleOpen (&mut r) pktType reqId sl64
   if pktType == fxpClose || pktType == fxpRead || pktType == fxpWrite then
@@ -1352,7 +1373,7 @@ private mp def sftpRxTakeIntoSftpBuf (r : &mut ServerRoot) (total64 : UInt64)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty : Result Unit SftpHdr := do
+    r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events : Result Unit SftpHdr := do
   try? sftpRxEnsureBytes (&mut r) total64
   if r.sftp.rxLen < total64 || r.sftp.rxLen > sftpRxBufCap64 then
     return err ()
@@ -1374,6 +1395,7 @@ public mp def serverSftpDispatch (r : &mut ServerRoot) requires
   Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.cfg = r.cfg ∧
   r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧ r'.transport = r.transport ∧
   (result = ok false → r'.chan = r.chan) ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) ∧
   (r.chan.phase.toNat ≥ 2 → r'.chan.phase.toNat ≥ 2) ∧
   (result = ok true → r'.chan.phase.toNat = 3) : Result Unit Bool := do
   try? sftpRxEnsureBytes (&mut r) 4
@@ -1410,7 +1432,7 @@ private mp def serverSftpInitStream (r : &mut ServerRoot)
   ensures Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
     r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
     r'.transport = r.transport ∧ r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧
-    r'.pty = r.pty : Result Unit Unit := do
+    r'.pty = r.pty ∧ Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   try? sftpRxEnsureBytes (&mut r) 4
   if r.sftp.rxLen < 4 || r.sftp.rxLen > sftpRxBufCap64 then
     return err ()
@@ -1436,7 +1458,8 @@ private mp def serverSftpInitStream (r : &mut ServerRoot)
 /- Inner helper for `serverSftpInit` in `.sftpReady`. -/
 public mp def serverSftpInitInner (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .sftpReady ensures
-  ServerRoot.Inv r' ∧ r'.phase = .sftpReady : Result Unit Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = .sftpReady ∧
+  Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   if r.cfg.hasRoot then
     return serverSftpInitStream (&mut r)
   return serverSftpInit (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId
@@ -1445,13 +1468,18 @@ public mp def serverSftpInitInner (r : &mut ServerRoot)
 /- Inner helper for stdio `serverSftpOpen`. -/
 public mp def serverSftpOpenInner (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .sftpOpen ensures
-  ServerRoot.Inv r' ∧ r'.phase = .sftpOpen : Result Unit Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = .sftpOpen ∧
+  Trace.Always PreAuthFsSafe events : Result Unit Unit := do
   return serverSftpOpen (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId (&mut r.sftp.handles)
     (&mut r.sftp.handleSlot) (&mut r.sftp.sftpOutBuf) (&mut r.scratch.bufC) (&mut r.kex.kexOutBuf)
 
 /- Run `.sftpOpen` step of the SSH/SFTP server reactor. -/
 public mp def serverStepSftpOpen (r : &mut ServerRoot) requires
-  ServerRoot.Inv r ∧ r.phase = .sftpOpen ensures ServerRoot.Inv r' : Unit := do
+  ServerRoot.Inv r ∧ r.phase = .sftpOpen ensures
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r.cfg.hasRoot = true → Trace.Always JailedFsEvent events) ∧
+  (r'.phase = .sftpOpen ∨ r'.phase = .sftpHandleOpen ∨
+    r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   if r.cfg.hasRoot then
     match serverSftpDispatch (&mut r) with
     | err _ => serverFailReject (&mut r)
@@ -1470,8 +1498,9 @@ public mp def serverStepSftpOpen (r : &mut ServerRoot) requires
 public mp def serverSftpCloseInner (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .sftpHandleOpen ensures
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
+  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
   r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .sftpHandleOpen ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → ServerRoot.Inv r') : Result Unit Unit := do
   return serverSftpClose (&mut r.pipe) (&mut r.pipeSec) (&mut r.sftp.handles) r.sftp.handleSlot
     (&mut r.sftp.sftpOutBuf) (&mut r.chan) (&mut r.scratch.bufC) (&mut r.kex.kexOutBuf)

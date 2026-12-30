@@ -376,6 +376,7 @@ public mp def serverOpenChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (ch : &mut Sftp.Channel)
   requires Sftp.Channel.Wf ch ensures
   Sftp.Channel.Wf ch' ∧ pipe'.cipher.active = pipe.cipher.active ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → ch'.phase.toNat = 1) :
   Result Unit Unit := do
   let n := try? recvAppPkt (&mut pipe) (&mut psec)
@@ -405,7 +406,9 @@ public mp def serverOpenChannel (pipe : &mut PacketPipe) (psec : &mut PacketSec)
 /- Run `.bannerExchanged` KEX step of the SSH/SFTP server reactor. -/
 public mp def serverStepKex (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .bannerExchanged ensures
-  ServerRoot.Inv r' ∧ Trace.Always PreAuthFsSafe events : Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .userAuth ∨ r'.phase = .rejected) ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
   match serverStageKex (&mut r) with
   | err _ => serverFailReject (&mut r)
   | ok _ => r.phase := .userAuth
@@ -414,17 +417,14 @@ public mp def serverStepKex (r : &mut ServerRoot) requires
 public mp def serverStageAuthInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .userAuth ensures
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
+  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
   r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.proc.ptyOpen = false ∧ r'.phase = .userAuth ∧
   r'.pipe.cipher.active = true ∧ r'.pipe.cipher.epoch = r.pipe.cipher.epoch ∧
   r'.tr.sessionId = r.tr.sessionId ∧
   r'.cfg.expectedUserPk = r.cfg.expectedUserPk ∧ Trace.Always PreAuthFsSafe events ∧
   (result = ok false → r'.transport.state = .userAuth ∧ r'.auth.phase ≠ .succeeded) ∧
   (result = ok true → r'.transport.state = .connected ∧ r'.auth.phase = .succeeded ∧
-    ∃ (user service pkBlob sig64 : List UInt8),
-      user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
-      Ed25519.edVerifySpec r'.cfg.expectedUserPk.toList
-        (userAuthSignDataSpec r'.tr.sessionId.toList user service pkBlob) sig64 = true) :
+    AuthBinding r'.cfg.expectedUserPk.toList r'.tr.sessionId.toList) :
   Result Unit Bool := do
   return serverStageAuth (&mut r.pipe) (&mut r.pipeSec) (&mut r.transport) (&mut r.auth)
     (&r.tr.sessionId) (&r.cfg.expectedUserPk) (&mut r.scratch.signDataBuf) (&mut r.scratch.bufB)
@@ -432,7 +432,9 @@ public mp def serverStageAuthInner (r : &mut ServerRoot) requires
 /- Run `.userAuth` step of the SSH/SFTP server reactor. -/
 public mp def serverStepUserAuth (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .userAuth ensures
-  ServerRoot.Inv r' ∧ Trace.Always PreAuthFsSafe events : Unit := do
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .userAuth ∨ r'.phase = .authenticated ∨ r'.phase = .rejected) ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
   match serverStageAuthInner (&mut r) with
   | err _ => serverFailReject (&mut r)
   | ok authed =>
@@ -443,16 +445,20 @@ public mp def serverStepUserAuth (r : &mut ServerRoot) requires
 public mp def serverOpenChannelInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .authenticated ensures
   Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg.rootLen ≤ 255 ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
+  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
   r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .authenticated ∧
   r'.transport = r.transport ∧ r'.pipe.cipher.active = true ∧ r'.auth = r.auth ∧
   r'.tr.sessionId = r.tr.sessionId ∧ r'.cfg.expectedUserPk = r.cfg.expectedUserPk ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.chan.phase.toNat = 1 ∧ r'.pty.proc.ptyOpen = false) : Result Unit Unit := do
   return serverOpenChannel (&mut r.pipe) (&mut r.pipeSec) (&mut r.chan)
 
 /- Run `.authenticated` channel open step of the SSH/SFTP server reactor. -/
 public mp def serverStepAuthenticated (r : &mut ServerRoot) requires
-  ServerRoot.Inv r ∧ r.phase = .authenticated ensures ServerRoot.Inv r' : Unit := do
+  ServerRoot.Inv r ∧ r.phase = .authenticated ensures
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .channelOpen ∨ r'.phase = .rejected) ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
   match serverOpenChannelInner (&mut r) with
   | err _ => serverFailReject (&mut r)
   | ok _ => r.phase := .channelOpen

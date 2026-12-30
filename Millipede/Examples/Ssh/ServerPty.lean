@@ -126,7 +126,8 @@ public mp def serverFinishShellCleanup (pipe : &mut PacketPipe) (psec : &mut Pac
 /- Close PTY master, reap child process, zeroize keys, and transition to `.closed` or `.rejected`. -/
 public mp def serverFinishShell (r : &mut ServerRoot) (isFailure : Bool)
   requires ServerRoot.Inv r ∧ (isFailure = false → r.phase = .shellActive)
-  ensures ServerRoot.Inv r' : Unit := do
+  ensures ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+    (r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   serverFinishShellCleanup (&mut r.pipe) (&mut r.pipeSec) (&mut r.sec.hostSk)
     (&r.pty.proc) r.chan.remoteId isFailure r.pty.localEof r.pty.remoteClose
   r.pty.proc.ptyOpen := false
@@ -329,6 +330,15 @@ public mp def serverRecvAndDecodeChannelReq (r : &mut ServerRoot) (req : &mut De
     return err ()
   return ok ()
 
+/- Update `ptyCmdLen` when transitioning into `.shellActive`. -/
+private mp def updatePtyCmdLen (ptyCmdLen : &mut usize) (kind : UInt8) (str1Len : UInt64)
+  requires ptyCmdLen ≤ 256 ∧ str1Len ≤ 256
+  ensures ptyCmdLen' ≤ 256 : Unit := do
+  if kind == reqKindExec then
+    ptyCmdLen := str1Len.toUsize
+  else
+    ptyCmdLen := 0
+
 /- Receive and dispatch one `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen`. -/
 public mp def serverChannelOpenInner (r : &mut ServerRoot)
   requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures
@@ -343,18 +353,22 @@ public mp def serverChannelOpenInner (r : &mut ServerRoot)
   try? serverRecvAndDecodeChannelReq (&mut r) (&mut req)
   let next := serverHandleChannelReqIo (&mut r.pipe) (&mut r.pipeSec) (&mut r.chan)
     (&mut r.pty.ptsNameBuf) (&r.pty.ptyCmd) (&req) (&mut r.pty.proc)
-  let newCmdLen : usize :=
-    if next == 2 then
-      if req.kind == reqKindExec then req.str1Len.toUsize else 0
-    else
-      r.pty.ptyCmdLen
-  r.pty.ptyCmdLen := newCmdLen
-  return ok next
+  if next == 0 then
+    return ok 0
+  if next == 1 then
+    return ok 1
+  if next == 2 then
+    updatePtyCmdLen (&mut r.pty.ptyCmdLen) req.kind req.str1Len
+    return ok 2
+  return ok 3
 
 /- Handle an `SSH_MSG_CHANNEL_REQUEST` in `.channelOpen` (`"pty-req"`, `"sftp"`, `"shell"`,
 `"exec"`, `"env"`, or unknown requests). -/
 public mp def serverStepChannelOpen (r : &mut ServerRoot)
-  requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures ServerRoot.Inv r' : Unit := do
+  requires ServerRoot.Inv r ∧ r.phase = .channelOpen ensures
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .channelOpen ∨ r'.phase = .sftpReady ∨
+    r'.phase = .shellActive ∨ r'.phase = .rejected) : Unit := do
   match serverChannelOpenInner (&mut r) with
   | err _ => serverFailReject (&mut r)
   | ok next =>
@@ -419,7 +433,7 @@ public mp def serverHandleShellPacket (pkt : &[UInt8]) (ptyOpen : Bool) (ptyMast
 /- Handle `revPty` readiness during `serverStepShellPoll`. -/
 public mp def serverPollReadPty (r : &mut ServerRoot) (revPty : UInt64) (doneOut : &mut Bool)
   requires ServerRoot.Inv r ∧ r.phase = .shellActive
-  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
+  ensures ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = r.phase : Unit := do
   if !doneOut && (revPty &&& (pollIn ||| pollHup)) != 0 then
     let n := fdRead r.pty.proc.ptyMasterFd (&mut r.pty.shellInBuf[0...<1024])
     if n > 0 && n ≤ 1024 then
@@ -477,7 +491,7 @@ private mp def serverDrainOnePkt (pipe : &mut PacketPipe) (psec : &mut PacketSec
 public mp def serverStepShellDrain (r : &mut ServerRoot)
   (doneOut failOut : &mut Bool)
   requires ServerRoot.Inv r ∧ r.phase = .shellActive
-  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
+  ensures ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = r.phase : Unit := do
   serverDrainOnePkt (&mut r.pipe) (&mut r.pipeSec) r.chan.remoteId r.pty.proc.ptyOpen
     r.pty.proc.ptyMasterFd (&mut r.pty.shellInBuf) (&mut r.scratch.bufA)
     (&mut r.pty.modesBuf) (&mut r.pty.remoteEof) (&mut r.pty.remoteClose)
@@ -487,7 +501,7 @@ public mp def serverStepShellDrain (r : &mut ServerRoot)
 public mp def serverPollReadSock (r : &mut ServerRoot)
   (revSock : UInt64) (doneOut failOut : &mut Bool)
   requires ServerRoot.Inv r ∧ r.phase = .shellActive
-  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
+  ensures ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = r.phase : Unit := do
   if !doneOut && (revSock &&& pollIn) != 0 then
     serverStepShellDrain (&mut r) (&mut doneOut) (&mut failOut)
   else if !doneOut && (revSock &&& (pollHup ||| pollErr)) != 0 then
@@ -504,7 +518,7 @@ public mp def serverPollTwoOk (fd0 ev0 fd1 ev1 timeout : UInt64) (rev0 rev1 : &m
 public mp def serverStepShellPoll (r : &mut ServerRoot)
   (doneOut failOut : &mut Bool)
   requires ServerRoot.Inv r ∧ r.phase = .shellActive
-  ensures ServerRoot.Inv r' ∧ r'.phase = r.phase : Unit := do
+  ensures ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = r.phase : Unit := do
   let mut done := false
   let mut fail := false
   let mut revSock : UInt64 := 0
@@ -519,7 +533,9 @@ public mp def serverStepShellPoll (r : &mut ServerRoot)
 
 /- Drain one buffered SSH packet during `.shellActive` and finish if `done`. -/
 public mp def serverStepShellDrainAndFinish (r : &mut ServerRoot)
-  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures ServerRoot.Inv r' : Unit := do
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   let mut done := false
   let mut fail := false
   serverStepShellDrain (&mut r) (&mut done) (&mut fail)
@@ -528,7 +544,9 @@ public mp def serverStepShellDrainAndFinish (r : &mut ServerRoot)
 
 /- Poll socket and PTY during `.shellActive` and finish if `done`. -/
 public mp def serverStepShellPollAndFinish (r : &mut ServerRoot)
-  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures ServerRoot.Inv r' : Unit := do
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   let mut done := false
   let mut fail := false
   serverStepShellPoll (&mut r) (&mut done) (&mut fail)
@@ -537,7 +555,9 @@ public mp def serverStepShellPollAndFinish (r : &mut ServerRoot)
 
 /- Poll-based multiplexing step between encrypted SSH TCP socket and PTY master fd. -/
 public mp def serverStepShell (r : &mut ServerRoot)
-  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures ServerRoot.Inv r' : Unit := do
+  requires ServerRoot.Inv r ∧ r.phase = .shellActive ensures
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧
+  (r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   if !r.pty.proc.ptyOpen then
     serverFinishShell (&mut r) true
   else if r.pipe.io.inp.pos < r.pipe.io.inp.len then

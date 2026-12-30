@@ -300,40 +300,100 @@ public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
     expectedHostPk := r.tr.expectedHostPk.toList
     userPk := r.tr.userPk.toList }
 
-/-- Concrete buffer-length well-formedness on `ClientRoot`. -/
-public abbrev ClientRoot.BufWf (r : ClientRoot) : Prop :=
-  r.cfg.testPathLen ≤ 255 ∧
-  r.cfg.execCmdLen ≤ 255 ∧
-  r.tr.vcLen ≤ 256 ∧
-  r.tr.vsLen ≤ 256 ∧
-  r.tr.icLen ≤ 2048 ∧
-  r.tr.isLen ≤ 512
+/-- Verified Ed25519 host-key pinning witness over `sessionId`. -/
+@[expose, grind =]
+public def HostKeyPin (expectedHostPk sessionId : List UInt8) : Prop :=
+  ∃ (sig64 : List UInt8), sig64.length = 64 ∧
+    Ed25519.edVerifySpec expectedHostPk sessionId sig64 = true
+
+/-- Concrete buffer-length well-formedness on `ClientRoot`. This is proof-only evidence. -/
+public structure ClientRoot.BufWf (r : ClientRoot) : Prop where
+  /-- SFTP test path length fits in 255 bytes. -/
+  testPathLenLe : r.cfg.testPathLen ≤ 255
+  /-- `--exec` command length fits in 255 bytes. -/
+  execCmdLenLe : r.cfg.execCmdLen ≤ 255
+  /-- Client banner length fits in 256 bytes. -/
+  vcLenLe : r.tr.vcLen ≤ 256
+  /-- Server banner length fits in 256 bytes. -/
+  vsLenLe : r.tr.vsLen ≤ 256
+  /-- Client `KEXINIT` payload length fits in 2048 bytes. -/
+  icLenLe : r.tr.icLen ≤ 2048
+  /-- Server `KEXINIT` payload length fits in 512 bytes. -/
+  isLenLe : r.tr.isLen ≤ 512
+
+/-- Unfolding equivalence for `ClientRoot.BufWf` used by `mp.autoProve`. -/
+@[grind =]
+public theorem ClientRoot.BufWf.iff (r : ClientRoot) :
+    r.BufWf ↔
+      r.cfg.testPathLen ≤ 255 ∧ r.cfg.execCmdLen ≤ 255 ∧ r.tr.vcLen ≤ 256 ∧
+      r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
 
 /-- Protocol-level invariant on the abstract `SshClientModel`, including `A2` Ed25519
-host-key pinning over `sessionId`. -/
-public abbrev SshClientModel.Inv (m : SshClientModel) : Prop :=
-  Sftp.Channel.Wf m.chan ∧
-  (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
-  (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
-  (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
-  (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-    m.transportState = .connected ∧ m.cipherActive = true) ∧
-  (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-    m.chan.phase.toNat ≥ 2) ∧
-  (m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-    ∃ (sig64 : List UInt8), sig64.length = 64 ∧
-      Ed25519.edVerifySpec m.expectedHostPk m.sessionId sig64 = true)
+host-key pinning over `sessionId`. This is proof-only evidence. -/
+public structure SshClientModel.Inv (m : SshClientModel) : Prop where
+  /-- Active session channel state is well-formed. -/
+  chanWf : Sftp.Channel.Wf m.chan
+  /-- `.init` starts with `.init` transport and inactive AEAD cipher. -/
+  initState : m.phase = .init → m.transportState = .init ∧ m.cipherActive = false
+  /-- `.bannerExchanged` has `.bannerSent` transport and inactive AEAD cipher. -/
+  bannerState : m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false
+  /-- `.userAuth` has `.userAuth` transport and active AEAD cipher. -/
+  userAuthState : m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true
+  /-- Post-auth active phases have `.connected` transport and active AEAD cipher. -/
+  postAuthState :
+    m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+      m.transportState = .connected ∧ m.cipherActive = true
+  /-- `.sftpReady` and subsequent active SFTP phases require channel phase ≥ 2. -/
+  sftpReadyPhase :
+    m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+      m.chan.phase.toNat ≥ 2
+  /-- Post-KEX active phases carry a verified Ed25519 host-key signature over `sessionId`. -/
+  hostKeyPinned :
+    m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+      HostKeyPin m.expectedHostPk m.sessionId
+
+/-- Unfolding equivalence for `SshClientModel.Inv` used by `mp.autoProve`. -/
+@[grind =]
+public theorem SshClientModel.Inv.iff (m : SshClientModel) :
+    m.Inv ↔
+      Sftp.Channel.Wf m.chan ∧
+      (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
+      (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
+      (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
+      (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+        m.transportState = .connected ∧ m.cipherActive = true) ∧
+      (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+        m.chan.phase.toNat ≥ 2) ∧
+      (m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+        HostKeyPin m.expectedHostPk m.sessionId) := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
 
 /-- Coupled invariant relating `ClientRoot.phase` to `transport.state`, `chan`,
-transcript lengths, AEAD cipher activation, and `A2` Ed25519 host-key pinning. -/
-public abbrev ClientRoot.Inv (r : ClientRoot) : Prop :=
-  r.model.Inv ∧ r.BufWf
+transcript lengths, AEAD cipher activation, and `A2` Ed25519 host-key pinning. This is proof-only
+evidence. -/
+public structure ClientRoot.Inv (r : ClientRoot) : Prop where
+  /-- Abstract protocol-level invariant on `r.model`. -/
+  modelInv : r.model.Inv
+  /-- Concrete buffer-length well-formedness on `r`. -/
+  bufWf : r.BufWf
 
 /-- `ClientRoot.Inv` factors cleanly into the abstract `SshClientModel.Inv` and concrete
-`ClientRoot.BufWf`. Holds definitionally by `Iff.rfl`. -/
+`ClientRoot.BufWf`. -/
+@[grind =]
 public theorem ClientRoot.Inv_iff_model (r : ClientRoot) :
     ClientRoot.Inv r ↔ r.model.Inv ∧ r.BufWf :=
-  Iff.rfl
+  ⟨fun h => ⟨h.modelInv, h.bufWf⟩, fun ⟨h1, h2⟩ => ⟨h1, h2⟩⟩
 
 /-- Calling-convention admission lemma for `Channel.encodeChannelRequestExec` used by `mp_vcgen`
 in `ClientSftp` and `ClientPty`.

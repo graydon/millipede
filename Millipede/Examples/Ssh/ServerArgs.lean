@@ -44,12 +44,16 @@ public structure ServerCliArgs where
   expectedUserPk : Arr UInt8 32
   deriving Data
 
+attribute [local grind =] Args.ReadsFile Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Load server host key from `--host-key` CLI flag; returns `ok true` if loaded, `ok false` if
 absent. -/
 set_option maxRecDepth 2048 in
 public mp def serverInitHostKey (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (ks : &mut KeyFileScratch) (hostSk : &mut Arr (Secret UInt8) 32)
-  (hostPk : &mut Arr UInt8 32) requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
+  (hostPk : &mut Arr UInt8 32) requires cmdLen ≤ 4096 ensures
+  Trace.Always Args.ReadsFile events : Result Unit Bool := do
   let mut valBuf : Arr UInt8 256 := .replicate _ 0
   match findFlagValue (&cmdBuf) cmdLen (&"--host-key") (&mut valBuf) with
   | ok klen =>
@@ -66,7 +70,7 @@ public mp def serverInitHostKey (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 set_option maxRecDepth 2048 in
 public mp def serverInitAuthKeys (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (ks : &mut KeyFileScratch) (expectedUserPk : &mut Arr UInt8 32)
-  requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
+  requires cmdLen ≤ 4096 ensures Trace.Always Args.ReadsFile events : Result Unit Bool := do
   let mut valBuf : Arr UInt8 256 := .replicate _ 0
   match findFlagValue (&cmdBuf) cmdLen (&"--authorized-keys") (&mut valBuf) with
   | ok alen =>
@@ -82,7 +86,7 @@ public mp def serverInitAuthKeys (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 public mp def serverInitLoadKeys (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (ks : &mut KeyFileScratch) (hostSk : &mut Arr (Secret UInt8) 32)
   (hostPk expectedUserPk : &mut Arr UInt8 32) (testKeys : Bool)
-  requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
+  requires cmdLen ≤ 4096 ensures Trace.Always Args.ReadsFile events : Result Unit Bool := do
   let gotHost := try? serverInitHostKey (&cmdBuf) cmdLen (&mut ks) (&mut hostSk) (&mut hostPk)
   let gotAuth := try? serverInitAuthKeys (&cmdBuf) cmdLen (&mut ks) (&mut expectedUserPk)
   return ok ((gotHost && gotAuth) || testKeys)
@@ -126,8 +130,8 @@ public mp def serverInitRootPath (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 is active. -/
 public mp def serverInitTcpAccept (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
-  ServerRoot.Inv r' ∧ r'.phase = r.phase ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧
-  r'.auth = r.auth ∧
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = r.phase ∧
+  r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧ r'.auth = r.auth ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.phase = .init) : Result Unit Unit := do
   if !r.cfg.tcpMode || r.pipe.outFd != stdoutFd then
@@ -161,12 +165,26 @@ public mp def serverInitDefaultKeys (hostSk : &mut Arr (Secret UInt8) 32)
   releaseArr32 (&userPkSec) (&mut expectedUserPk)
   zeroizeSec32 (&mut userSkSec)
 
+/- Open the configured `--root` jail directory when `hasRoot` is true. -/
+private mp def serverInitOpenRoot (hasRoot : Bool) (rootPath : &Arr UInt8 256) (rootLen : usize)
+  (rootFdOut : &mut UInt64) requires rootLen ≤ 255
+  ensures Trace.Always Args.ReadsFile events : Result Unit Unit := do
+  if !hasRoot then
+    return ok ()
+  match tryOpen (&rootPath[0...<rootLen]) (oRdonly ||| oDirectory) 0 with
+  | ok rfd =>
+    rootFdOut := rfd
+    return ok ()
+  | err _ =>
+    return err ()
+
 /- Parse CLI flags `--listen`, `--root`, `--host-key`, `--authorized-keys`, `--test-keys` into
-`cli`, returning the configured `--root` path length. -/
+`cli`, opening `--root` if configured and returning the configured `--root` path length. -/
 public mp def serverInitFromArgs (cmdBuf : &mut Arr UInt8 4096)
   (ks : &mut KeyFileScratch) (hostSk : &mut Arr (Secret UInt8) 32)
-  (cli : &mut ServerCliArgs)
-  ensures ∀ l, result = ok l → l ≤ 255 : Result Unit usize := do
+  (cli : &mut ServerCliArgs) (rootFdOut : &mut UInt64)
+  ensures (∀ l, result = ok l → l ≤ 255) ∧ Trace.Always Args.ReadsFile events :
+  Result Unit usize := do
   let cmdLen := Args.readCmdline (&mut cmdBuf)
   let useTestKeys := hasFlag (&cmdBuf) cmdLen (&"--test-keys")
   cli.testKeys := useTestKeys
@@ -179,12 +197,14 @@ public mp def serverInitFromArgs (cmdBuf : &mut Arr UInt8 4096)
   cli.keysLoaded := kl
   if !kl then
     return err ()
+  try? serverInitOpenRoot cli.hasRoot (&cli.rootPath) rlen (&mut rootFdOut)
   return ok rlen
 
 /- Initialise `ServerRoot` from CLI arguments and OpenSSH key files. -/
 set_option maxRecDepth 2048 in
 public mp def serverInit (r : &mut ServerRoot) ensures
-  ServerRoot.Inv r' : Unit := do
+  ServerRoot.Inv r' ∧ (r'.phase = .init ∨ r'.phase = .rejected) ∧
+  Trace.Always Args.ReadsFile events : Unit := do
   HandleTable.reset (&mut r.sftp.handles)
   Input.start (&mut r.pipe.io.inp) stdinFd
   CipherState.init (&mut r.pipe.cipher)
@@ -196,15 +216,11 @@ public mp def serverInit (r : &mut ServerRoot) ensures
   let mut initOk := true
   let mut rootFd : UInt64 := 0
   match serverInitFromArgs (&mut r.scratch.cmdBuf) (&mut r.scratch.keyScratch)
-      (&mut r.sec.hostSk) (&mut cli) with
+      (&mut r.sec.hostSk) (&mut cli) (&mut rootFd) with
   | ok rl =>
     rootLen := rl
     initOk := true
   | err _ => initOk := false
-  if initOk && cli.hasRoot then
-    match tryOpen (&cli.rootPath[0...<rootLen]) (oRdonly ||| oDirectory) 0 with
-    | ok rfd => rootFd := rfd
-    | err _ => initOk := false
   let tcpModeByte : UInt8 := if cli.tcpMode then 1 else 0
   let hasRootByte : UInt8 := if cli.hasRoot then 1 else 0
   let keysMode : UInt8 := if !initOk || !cli.keysLoaded then 0 else if cli.testKeys then 2 else 1

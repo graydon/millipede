@@ -57,6 +57,45 @@ public def PreAuthFsSafe (e : Event) : Prop :=
   e.call.name ≠ .cfn "mp_pwrite" ∧
   e.call.name ≠ .cfn "mp_getdents64"
 
+/-- Trace predicate excluding all five unjailed path-based filesystem externs (`mp_open`,
+`mp_lstat_path`, `mp_mkdirat`, `mp_unlinkat`, `mp_renameat`), permitting only kernel-enforced
+`*_beneath` operations, handle-fd syscalls (`pread`, `pwrite`, `getdents64`), and non-FS events. -/
+@[expose]
+public def JailedFsEvent (e : Event) : Prop :=
+  e.call.name ≠ .cfn "mp_open" ∧
+  e.call.name ≠ .cfn "mp_lstat_path" ∧
+  e.call.name ≠ .cfn "mp_mkdirat" ∧
+  e.call.name ≠ .cfn "mp_unlinkat" ∧
+  e.call.name ≠ .cfn "mp_renameat"
+
+/-- Every `PreAuthFsSafe` event is also `JailedFsEvent`. -/
+@[grind ->]
+public theorem jailedFsEvent_of_preAuthFsSafe (e : Event) (h : PreAuthFsSafe e) :
+    JailedFsEvent e := by
+  grind [PreAuthFsSafe, JailedFsEvent]
+
+/-- Every `Trace.Always PreAuthFsSafe` trace is also `Trace.Always JailedFsEvent`. -/
+@[grind ->]
+public theorem trace_always_jailedFsEvent_of_preAuthFsSafe (w : List Event)
+    (h : Trace.Always PreAuthFsSafe w) :
+    Trace.Always JailedFsEvent w :=
+  Trace.Always.mono h jailedFsEvent_of_preAuthFsSafe
+
+/-- Every raw Linux syscall event satisfies `JailedFsEvent`. -/
+@[grind →]
+public theorem jailedFsEvent_of_syscall (n : Nat) (e : Event) (h : e.call.name = .syscall n) :
+    JailedFsEvent e := by
+  simp [JailedFsEvent, h]
+
+/-- Every `*_beneath` or `mp_fstat_size` filesystem extern satisfies `JailedFsEvent`. -/
+@[grind →]
+public theorem jailedFsEvent_of_beneath (e : Event)
+    (h : e.call.name = .cfn "mp_open_beneath" ∨ e.call.name = .cfn "mp_lstat_beneath" ∨
+      e.call.name = .cfn "mp_mkdir_beneath" ∨ e.call.name = .cfn "mp_unlink_beneath" ∨
+      e.call.name = .cfn "mp_rename_beneath" ∨ e.call.name = .cfn "mp_fstat_size") :
+    JailedFsEvent e := by
+  rcases h with h | h | h | h | h | h <;> simp [JailedFsEvent, h]
+
 /-- Immutable server configuration loaded at `serverInit` and frozen thereafter. This is data. -/
 public structure ServerConfig where
   /-- Whether to listen on TCP (`127.0.0.1:<listenPort>`) instead of stdio. -/
@@ -148,6 +187,20 @@ public theorem trace_always_preAuthFsSafe_of_isSyscall (w : List Event)
   · simp [PreAuthFsSafe, hn]
   · simp [PreAuthFsSafe, hn]
   · simp [PreAuthFsSafe, hn]
+
+/-- Every `Trace.Calls (.syscall n)` trace satisfies `Trace.Always JailedFsEvent`. -/
+@[grind ->]
+public theorem trace_always_jailedFsEvent_of_syscall (n : Nat) (w : List Event)
+    (h : Trace.Always (Trace.Calls (.syscall n)) w) :
+    Trace.Always JailedFsEvent w :=
+  trace_always_jailedFsEvent_of_preAuthFsSafe w (trace_always_preAuthFsSafe_of_syscall n w h)
+
+/-- Every `IsSyscallEvent` trace satisfies `Trace.Always JailedFsEvent`. -/
+@[grind ->]
+public theorem trace_always_jailedFsEvent_of_isSyscall (w : List Event)
+    (h : Trace.Always IsSyscallEvent w) :
+    Trace.Always JailedFsEvent w :=
+  trace_always_jailedFsEvent_of_preAuthFsSafe w (trace_always_preAuthFsSafe_of_isSyscall w h)
 
 /-- Long-term host secret key material (zeroized on close or error). This is data. -/
 public structure ServerSecret where
@@ -391,54 +444,123 @@ public abbrev ServerRoot.model (r : ServerRoot) : SshServerModel :=
     hostPk := r.cfg.hostPk.toList
     expectedUserPk := r.cfg.expectedUserPk.toList }
 
-/-- Concrete buffer-length well-formedness on `ServerRoot`. -/
-public abbrev ServerRoot.BufWf (r : ServerRoot) : Prop :=
-  r.cfg.rootLen ≤ 255 ∧
-  r.tr.vcLen ≤ 256 ∧
-  r.tr.vsLen ≤ 256 ∧
-  r.tr.icLen ≤ 2048 ∧
-  r.tr.isLen ≤ 512 ∧
-  r.pty.ptyCmdLen ≤ 256
+/-- Session-bound Ed25519 user-authentication witness over `sessionId`. -/
+@[expose, grind =]
+public def AuthBinding (expectedUserPk sessionId : List UInt8) : Prop :=
+  ∃ (user service pkBlob sig64 : List UInt8),
+    user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
+    Ed25519.edVerifySpec expectedUserPk
+      (userAuthSignDataSpec sessionId user service pkBlob) sig64 = true
+
+/-- Concrete buffer-length well-formedness on `ServerRoot`. This is proof-only evidence. -/
+public structure ServerRoot.BufWf (r : ServerRoot) : Prop where
+  /-- SFTP root path length fits in 255 bytes. -/
+  rootLenLe : r.cfg.rootLen ≤ 255
+  /-- Client banner length fits in 256 bytes. -/
+  vcLenLe : r.tr.vcLen ≤ 256
+  /-- Server banner length fits in 256 bytes. -/
+  vsLenLe : r.tr.vsLen ≤ 256
+  /-- Client `KEXINIT` payload length fits in 2048 bytes. -/
+  icLenLe : r.tr.icLen ≤ 2048
+  /-- Server `KEXINIT` payload length fits in 512 bytes. -/
+  isLenLe : r.tr.isLen ≤ 512
+  /-- PTY `exec` command length fits in 256 bytes. -/
+  ptyCmdLenLe : r.pty.ptyCmdLen ≤ 256
+
+/-- Unfolding equivalence for `ServerRoot.BufWf` used by `mp.autoProve`. -/
+@[grind =]
+public theorem ServerRoot.BufWf.iff (r : ServerRoot) :
+    r.BufWf ↔
+      r.cfg.rootLen ≤ 255 ∧ r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧
+      r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ∧ r.pty.ptyCmdLen ≤ 256 := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
 
 /-- Protocol-level invariant on the abstract `SshServerModel` (independent of concrete buffer
-layouts), including `A2` session-bound Ed25519 user-authentication binding. -/
-public abbrev SshServerModel.Inv (m : SshServerModel) : Prop :=
-  Spec.UserAuthWf m.auth ∧
-  0 < m.auth.maxAttempts ∧
-  Sftp.Channel.Wf m.chan ∧
-  (m.ptyOpen = true → m.phase = .shellActive) ∧
-  (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
-  (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
-  (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
-  (m.phase.rank < SessionPhase.authenticated.rank → m.auth.phase ≠ .succeeded) ∧
-  (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-    m.auth.phase = .succeeded ∧ m.transportState = .connected ∧ m.cipherActive = true ∧
-    ∃ (user service pkBlob sig64 : List UInt8),
-      user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
-      Ed25519.edVerifySpec m.expectedUserPk
-        (userAuthSignDataSpec m.sessionId user service pkBlob) sig64 = true) ∧
-  (m.phase = .channelOpen → m.chan.phase.toNat = 1) ∧
-  (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-    m.chan.phase.toNat ≥ 2)
+layouts), including `A2` session-bound Ed25519 user-authentication binding. This is proof-only
+evidence. -/
+public structure SshServerModel.Inv (m : SshServerModel) : Prop where
+  /-- User-authentication state machine is well-formed. -/
+  authWf : Spec.UserAuthWf m.auth
+  /-- Positive retry limit on authentication attempts. -/
+  maxAttemptsPos : 0 < m.auth.maxAttempts
+  /-- Active session channel state is well-formed. -/
+  chanWf : Sftp.Channel.Wf m.chan
+  /-- A PTY master descriptor can only be open in `.shellActive`. -/
+  ptyOnlyInShell : m.ptyOpen = true → m.phase = .shellActive
+  /-- `.init` starts with `.init` transport and inactive AEAD cipher. -/
+  initState : m.phase = .init → m.transportState = .init ∧ m.cipherActive = false
+  /-- `.bannerExchanged` has `.bannerSent` transport and inactive AEAD cipher. -/
+  bannerState : m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false
+  /-- `.userAuth` has `.userAuth` transport and active AEAD cipher. -/
+  userAuthState : m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true
+  /-- Pre-auth phases never mark user authentication as succeeded. -/
+  preAuthNotSucceeded : m.phase.rank < SessionPhase.authenticated.rank → m.auth.phase ≠ .succeeded
+  /-- Post-auth active phases carry `.succeeded` auth, `.connected` transport, active AEAD, and a
+  verified session-bound Ed25519 user-authentication signature (`AuthBinding`). -/
+  postAuthBound :
+    m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+      m.auth.phase = .succeeded ∧ m.transportState = .connected ∧ m.cipherActive = true ∧
+      AuthBinding m.expectedUserPk m.sessionId
+  /-- `.channelOpen` requires channel phase 1 (confirmed open). -/
+  channelOpenPhase : m.phase = .channelOpen → m.chan.phase.toNat = 1
+  /-- `.sftpReady` and subsequent active SFTP phases require channel phase ≥ 2. -/
+  sftpReadyPhase :
+    m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+      m.chan.phase.toNat ≥ 2
+
+/-- Unfolding equivalence for `SshServerModel.Inv` used by `mp.autoProve`. -/
+@[grind =]
+public theorem SshServerModel.Inv.iff (m : SshServerModel) :
+    m.Inv ↔
+      Spec.UserAuthWf m.auth ∧ 0 < m.auth.maxAttempts ∧ Sftp.Channel.Wf m.chan ∧
+      (m.ptyOpen = true → m.phase = .shellActive) ∧
+      (m.phase = .init → m.transportState = .init ∧ m.cipherActive = false) ∧
+      (m.phase = .bannerExchanged → m.transportState = .bannerSent ∧ m.cipherActive = false) ∧
+      (m.phase = .userAuth → m.transportState = .userAuth ∧ m.cipherActive = true) ∧
+      (m.phase.rank < SessionPhase.authenticated.rank → m.auth.phase ≠ .succeeded) ∧
+      (m.phase.rank ≥ SessionPhase.authenticated.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+        m.auth.phase = .succeeded ∧ m.transportState = .connected ∧ m.cipherActive = true ∧
+        AuthBinding m.expectedUserPk m.sessionId) ∧
+      (m.phase = .channelOpen → m.chan.phase.toNat = 1) ∧
+      (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
+        m.chan.phase.toNat ≥ 2) := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
 
 /-- Coupled invariant relating `ServerRoot.phase` to `transport.state`, `auth.phase`, `chan`,
-transcript lengths, PTY confinement, AEAD cipher activation, and `A2` Ed25519 user-auth binding. -/
-public abbrev ServerRoot.Inv (r : ServerRoot) : Prop :=
-  r.model.Inv ∧ r.BufWf
+transcript lengths, PTY confinement, AEAD cipher activation, and `A2` Ed25519 user-auth binding.
+This is proof-only evidence. -/
+public structure ServerRoot.Inv (r : ServerRoot) : Prop where
+  /-- Abstract protocol-level invariant on `r.model`. -/
+  modelInv : r.model.Inv
+  /-- Concrete buffer-length well-formedness on `r`. -/
+  bufWf : r.BufWf
 
 /-- `ServerRoot.Inv` factors cleanly into the abstract `SshServerModel.Inv` and concrete
-`ServerRoot.BufWf`. Holds definitionally by `Iff.rfl`. -/
+`ServerRoot.BufWf`. -/
+@[grind =]
 public theorem ServerRoot.Inv_iff_model (r : ServerRoot) :
     ServerRoot.Inv r ↔ r.model.Inv ∧ r.BufWf :=
-  Iff.rfl
+  ⟨fun h => ⟨h.modelInv, h.bufWf⟩, fun ⟨h1, h2⟩ => ⟨h1, h2⟩⟩
 
 /- Close all active SFTP file/directory handles on channel close or error. -/
 public mp def serverSftpCloseAllHandles (handles : &mut Sftp.HandleTable)
-  (handleFds : &Arr UInt64 16) ensures Trace.Always PreAuthFsSafe events : Unit := do
+  (handleFds : &Arr UInt64 16) ensures
+  Trace.Always PreAuthFsSafe events ∧ ∀ i < 16, handles'.active[i]! = false : Unit := do
   for i in 0...<16 invariant _ _ => Trace.Always PreAuthFsSafe events do
     if handles.active[i] then
       closeQuietly handleFds[i]
       handles.active[i] := false
+  HandleTable.reset (&mut handles)
 
 /- Close `--root` directory fd if open. -/
 public mp def serverCloseRootFd (hasRoot : Bool) (rootFd : &mut UInt64)
@@ -452,6 +574,7 @@ public mp def serverZeroizeSecrets (r : &mut ServerRoot) ensures
   r'.cfg = r.cfg ∧ r'.phase = r.phase ∧ r'.closed = r.closed ∧ r'.failed = r.failed ∧
   r'.transport = r.transport ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.tr = r.tr ∧
   r'.pty = r.pty ∧ r'.pipe.cipher.active = false ∧
+  (∀ i < 16, r'.sftp.handles.active[i]! = false) ∧
   Trace.Always PreAuthFsSafe events : Unit := do
   serverSftpCloseAllHandles (&mut r.sftp.handles) (&r.sftp.handleFds)
   serverCloseRootFd r.cfg.hasRoot (&mut r.sftp.rootFd)
@@ -471,7 +594,8 @@ public mp def serverFailReject (r : &mut ServerRoot) requires
   Spec.UserAuthWf r.auth ∧ r.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r.chan ∧
   r.cfg.rootLen ≤ 255 ∧ r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧
   r.tr.isLen ≤ 512 ∧ r.pty.ptyCmdLen ≤ 256 ensures
-  ServerRoot.Inv r' ∧ r'.closed = true ∧ r'.failed = true ∧ r'.phase = .rejected ∧
+  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.closed = true ∧ r'.failed = true ∧
+  r'.phase = .rejected ∧ (∀ i < 16, r'.sftp.handles.active[i]! = false) ∧
   Trace.Always PreAuthFsSafe events : Unit := do
   serverZeroizeSecrets (&mut r)
   serverClosePtyIfOpen r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd
@@ -485,7 +609,9 @@ public mp def serverFailReject (r : &mut ServerRoot) requires
 public mp def serverCloseClean (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧
   (r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen ∨ r.phase = .shellActive ∨ r.phase = .closed)
-  ensures ServerRoot.Inv r' ∧ r'.closed = true ∧ r'.phase = .closed : Unit := do
+  ensures ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.closed = true ∧ r'.phase = .closed ∧
+  (∀ i < 16, r'.sftp.handles.active[i]! = false) ∧
+  Trace.Always PreAuthFsSafe events : Unit := do
   serverZeroizeSecrets (&mut r)
   serverClosePtyIfOpen r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd
   r.pty.proc.ptyOpen := false
