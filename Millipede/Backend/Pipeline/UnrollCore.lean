@@ -313,22 +313,22 @@ public theorem loopSafeOk_sound {width : Nat} {pre : List (Instr Nat)} {lp : Loo
     {post : List (Instr Nat)} (h : loopSafeOk width pre lp post = true) :
     LoopSafe width pre lp post := by
   simp only [loopSafeOk, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
-  refine
-    { loLt := by simp [h]
-      hiLt := by simp [h]
-      counterNeTest := by simp [h]
-      boundNe := fun b hbeq => by
-        have hb := h.1.1.2
-        rw [hbeq] at hb
-        simpa using hb
+  obtain ⟨hPre, hOuter⟩ := h
+  obtain ⟨hInit, hBody⟩ := hPre
+  obtain ⟨hBounds, hBound⟩ := hInit
+  exact
+    { loLt := hBounds.1.1
+      hiLt := hBounds.1.2
+      counterNeTest := hBounds.2
+      boundNe := fun b hbeq => by simpa [hbeq] using hBound
       bodyNoCall := fun i hi => by
-        have hbi := h.1.2 i hi
+        have hbi := hBody i hi
         cases i <;> simp_all
-      bodyUses := fun i hi r hr => by simp [h.1.2 i hi, hr]
-      bodyDefs := fun i hi r hr => by simp [h.1.2 i hi, hr]
-      bodyJumps := fun i hi t ht => by simp [h.1.2 i hi, ht]
-      outerUses := fun i hi r hr => by simp [h.2 i hi, hr]
-      outerJumps := fun i hi t ht => by simp [h.2 i hi, ht] }
+      bodyUses := fun i hi r hr => by simp [hBody i hi, hr]
+      bodyDefs := fun i hi r hr => by simp [hBody i hi, hr]
+      bodyJumps := fun i hi t ht => by simp [hBody i hi, ht]
+      outerUses := fun i hi r hr => by simp [hOuter i hi, hr]
+      outerJumps := fun i hi t ht => by simp [hOuter i hi, ht] }
 
 /-- Map labels in `internal` to `base + idx`, keeping external labels unchanged. -/
 @[expose]

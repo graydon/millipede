@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LinSem
+public import Millipede.Compile.LinTicks
 public import Millipede.Backend.LinStep
 
 /-!
@@ -23,9 +24,14 @@ Shared simulation frameworks live in the second half of this module. `FactMap` p
 association-list lookup, slot-update, and fact-insertion lemmas. `BlockDomain` and
 `ValBlockDomain` lift straight-line basic-block passes that reset at labels across `runSteps`,
 discharging unchanged, resetting, and kill-only instructions via `BlockStep`. `CfgSim` lifts
-zero-or-more-step relational simulations across `runSteps`, and `DataflowSim` specializes lockstep
-same-state equality to a per-state invariant. `LiveRelCtx` and its identity-renaming helper `LiveRelCtx.step_id` discharge single-step relational
-simulation over all Lin instructions under slot and label renamings.
+zero-or-more-step relational simulations across `runSteps`, `DataflowSim` specializes lockstep
+same-state equality to a per-state invariant, `CfgFactDomain` with `CfgFactPass` and
+`keeps_of_cfgFact` factors validated per-PC CFG dataflow and liveness simulations, and
+`LoopSimCtx` with `StrongAt` factors strong-induction loop-transform simulations. `LiveRelCtx`
+with `LiveKeptOut.toStepOne`, `LiveKeptOut.toStep`, and `LiveRelCtx.step_id` discharges
+single-step relational simulation over all Lin instructions under slot and label renamings, and
+`ZeroChargeEdge` with `ranked_of_edges` and `scaled_add_lt` supports scaled `Lin.Ranked`
+preservation.
 -/
 
 namespace Millipede.Backend.Opt
@@ -258,10 +264,10 @@ public theorem setVal_ne {L : Type} [DecidableEq L] {width : Nat} (vals : L → 
 
 /-- Writing a slot's current word back to itself leaves the valuation unchanged. -/
 public theorem setVal_self {L : Type} [DecidableEq L] {width : Nat} (vals : L → Word width)
-    (dst : L) : setVal vals dst (vals dst) = vals := by
-  funext k
-  simp only [setVal]
-  split <;> simp_all
+    (dst : L) : setVal vals dst (vals dst) = vals :=
+  funext fun k => by
+    simp only [setVal]
+    split <;> simp_all
 
 /-- Updating slot `dst` leaves any operand distinct from `.loc dst` unchanged. -/
 public theorem eval_setVal_ne {L : Type} [DecidableEq L] {width : Nat} (vals : L → Word width)
@@ -272,11 +278,8 @@ public theorem eval_setVal_ne {L : Type} [DecidableEq L] {width : Nat} (vals : L
 
 /-- Prepending a valid fact preserves a per-element invariant. -/
 public theorem hold_cons {α : Type} {P : α → Prop} {head : α} {tail : List α} (hHead : P head) :
-    (∀ x ∈ tail, P x) → ∀ x ∈ head :: tail, P x := by
-  intro hTail x hx
-  rcases List.mem_cons.mp hx with rfl | hx'
-  · exact hHead
-  · exact hTail x hx'
+    (∀ x ∈ tail, P x) → ∀ x ∈ head :: tail, P x := fun hTail x hx =>
+  (List.mem_cons.mp hx).elim (fun h => by rwa [h]) (hTail x)
 
 /-- Prepending a valid fact and truncating with `List.take` preserves a per-element invariant. -/
 public theorem hold_cons_take {α : Type} {P : α → Prop} {head : α} {tail : List α} {limit : Nat}
@@ -484,14 +487,15 @@ private theorem runSteps_forwardRewrite {width : Nat} {σ : Type} {dom : BlockDo
       cases hst : step setting code state with
       | none => simp [hst] at hrun
       | some c =>
+        rw [hst] at hrun
         cases c with
-        | returned _ => simpa [hst] using hrun
+        | returned _ => simpa using hrun
         | running next =>
           exact
             runSteps_forwardRewrite hStep steps
               (forwardHold_active_next dom ⟨setting, code, state, next, instr, hget, hst⟩
                 (by simpa only [hact] using hn next hst))
-              (by simpa [hst] using hrun)
+              hrun
 
 /-- A `BlockDomain` satisfying its single-step preservation proof keeps what any function
 returns. -/
@@ -629,7 +633,7 @@ public theorem step_noncall_vals {width : Nat} (run : StepRun width)
   | mk setting code state next instr hi
     h =>
     dsimp only at notCall hx ⊢
-    have ofMapEq :
+    have ofMap :
       ∀ {α : Type} {o : Option α} {f : α → State Nat width},
         o.map (fun a => Config.running (f a)) = some (.running next) →
           (∀ a, (f a).vals x = state.vals x) → next.vals x = state.vals x :=
@@ -650,7 +654,7 @@ public theorem step_noncall_vals {width : Nat} (run : StepRun width)
       first
       | rw [step_load setting hi] at h
       | rw [step_loadIdx setting hi] at h
-      exact ofMapEq h fun _ => FactMap.setVal_ne _ _ (by simpa [defsOf] using hx)
+      exact ofMap h fun _ => FactMap.setVal_ne _ _ (by simpa [defsOf] using hx)
     | store
     | storeIdx
     | jmp =>
@@ -658,7 +662,7 @@ public theorem step_noncall_vals {width : Nat} (run : StepRun width)
       | rw [step_store setting hi] at h
       | rw [step_storeIdx setting hi] at h
       | rw [step_jmp setting hi] at h
-      exact ofMapEq h fun _ => rfl
+      exact ofMap h fun _ => rfl
     | syscall =>
       rw [step_syscall setting hi] at h
       obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
@@ -678,7 +682,7 @@ public theorem step_noncall_vals {width : Nat} (run : StepRun width)
       | rw [step_jnz setting hi] at h
       | rw [step_jcmp setting hi] at h
       split at h
-      · exact ofMapEq h fun _ => rfl
+      · exact ofMap h fun _ => rfl
       · cases h
         rfl
     | ret =>
@@ -744,11 +748,8 @@ public theorem ValBlockDomain.stepKill {width : Nat} {σ : Type} {vdom : ValBloc
   intro hSame hDef
   refine bs.unchanged (by simp [ValBlockDomain.toBlock, hSame]) fun next _ hs => ?_
   have hi := bs.atOld
-  cases hI : bs.instr with
-  | frameAddr d _
-  | load d w a o
-  | loadIdx d w b idx sc o =>
-    rw [hI] at hi hDef hSame
+  cases hI : bs.instr <;> rw [hI] at hi hDef hSame <;> try exact False.elim hDef
+  all_goals
     subst hDef
     first
     | ( rw [step_frameAddr bs.setting hi] at hs
@@ -759,10 +760,7 @@ public theorem ValBlockDomain.stepKill {width : Nat} {σ : Type} {vdom : ValBloc
     | ( rw [step_loadIdx bs.setting hi] at hs
         obtain ⟨_, -, hs⟩ := Option.map_eq_some_iff.mp hs
         cases hs)
-    simpa [ValBlockDomain.toBlock, hSame] using vdom.holdKill bs.state.vals bs.abs d _ bs.hold
-  | _ =>
-    rw [hI] at hDef
-    exact False.elim hDef
+    simpa [ValBlockDomain.toBlock, hSame] using vdom.holdKill bs.state.vals bs.abs _ _ bs.hold
 
 /-- A `ValBlockDomain` whose single-step obligation holds keeps what any function returns. -/
 public theorem ValBlockDomain.keeps {width : Nat} {σ : Type} (vdom : ValBlockDomain width σ)
@@ -812,13 +810,14 @@ public theorem step_pc_branch {width : Nat} (run : StepRun width) : StepPcBranch
         jumpTarget instr = some l →
           state.jump code l = some (.running next) →
           StepPcBranch ⟨setting, code, state, next, instr, hi, h⟩ :=
-      fun {l} ht hj => by
+      fun ht hj => by
       obtain ⟨_, hf, eq⟩ := Option.map_eq_some_iff.mp hj
       cases eq
-      exact .jump l ht hf rfl
-    cases instr
-    case jmp l => exact ofJump rfl ((step_jmp setting hi).symm.trans h)
-    case jnz _ l | jcmp _ _ _
+      exact .jump _ ht hf rfl
+    cases instr with
+    | jmp l => exact ofJump rfl ((step_jmp setting hi).symm.trans h)
+    | jnz _ l
+    | jcmp _ _ _
       l =>
       first
       | rw [step_jnz setting hi] at h
@@ -827,10 +826,10 @@ public theorem step_pc_branch {width : Nat} (run : StepRun width) : StepPcBranch
       · exact ofJump rfl h
       · cases h
         exact .fall rfl rfl
-    case ret =>
+    | ret =>
       rw [step_ret setting hi] at h
       cases h
-    all_goals exact .fall (step_nonJump_pc setting hi trivial h) rfl
+    | _ => exact .fall (step_nonJump_pc setting hi trivial h) rfl
 
 /-- A step that keeps running transitions to a successor of the executed instruction. -/
 public theorem step_successor {width : Nat} (setting : Setting Nat width) {code : List (Instr Nat)}
@@ -926,17 +925,14 @@ public theorem CfgSim.runSteps_out (sim : CfgSim L₁ L₂ width) :
     | some cfg₁ =>
       rw [hs] at hrun
       obtain ⟨k, c', hStep⟩ := sim.stepSim state state' cfg₁ inv hs
-      cases cfg₁ with
-      | returned out =>
-        simp only [runSteps_returned, Option.some.injEq] at hrun
-        rw [← hrun]
-        exact ⟨k, c', hStep.1, hStep.2⟩
-      | running next =>
-        cases c' with
-        | returned _ => cases hStep.2
-        | running next' =>
-          obtain ⟨k', c'', hTail⟩ := sim.runSteps_out hStep.2 hrun
-          exact ⟨k + k', c'', by rw [runSteps_add, hStep.1, Option.bind_some, hTail.ran], hTail.rel⟩
+      cases cfg₁ <;> cases c' <;> try exact False.elim hStep.2
+      · obtain ⟨k', c'', hTail⟩ := sim.runSteps_out hStep.2 hrun
+        exact ⟨k + k', c'', by rw [runSteps_add, hStep.1, Option.bind_some, hTail.ran], hTail.rel⟩
+      · simp only [runSteps_returned, Option.some.injEq] at hrun
+        exact
+          ⟨k, _, hStep.1, by
+            rw [← hrun]
+            exact hStep.2⟩
 
 /-- Multi-step relational simulation specialized to returning runs. -/
 public theorem CfgSim.runSteps_returned (sim : CfgSim L₁ L₂ width) :
@@ -1385,12 +1381,13 @@ private theorem LiveRelPre.valsSet1 (pre : LiveRelPre c) {d : Nat} (hd : defsOf 
 
 /-- Fallthrough `LiveKeptOut` witness for a single-slot defining instruction. -/
 private theorem LiveRelPre.finishSet1 (pre : LiveRelPre c) {d : Nat} {val : Word width}
-    (hd : defsOf c.instr = [d] ∧ fallsThrough c.instr = true)
+    (hd : defsOf c.instr = [d])
     (hNew : step c.dst c.code' c.new = some (c.new.next (setVal c.new.vals (c.loc d) val)))
     (hMov : ∀ y, c.instr = .mov d (.loc y) → val = c.old.vals y) :
     LiveKeptOut c (c.old.next (setVal c.old.vals d val)) :=
-  ⟨_, hNew, pre.mem, pre.world, pre.cost, pre.calls, pre.valsSet1 hd.1 val hMov,
-    .fallthrough rfl rfl hd.2⟩
+  ⟨_, hNew, pre.mem, pre.world, pre.cost, pre.calls, pre.valsSet1 hd val hMov,
+    .fallthrough rfl rfl
+      (by cases hI : c.instr <;> rw [hI] at hd <;> simp_all [defsOf, fallsThrough])⟩
 
 /-- Single-step relational simulation for pure register and load instructions. -/
 private theorem LiveRelCtx.step_kept_data (c : LiveRelCtx M width) (pre : LiveRelPre c)
@@ -1407,50 +1404,39 @@ private theorem LiveRelCtx.step_kept_data (c : LiveRelCtx M width) (pre : LiveRe
   | bin d op lhs rhs
   | frameAddr d off =>
     rw [hI] at hi hj
-    have hd : defsOf c.instr = [d] ∧ fallsThrough c.instr = true := by
-      simp [hI, defsOf, fallsThrough]
     first
-    | ( rw [step_mov c.src hi] at hstep
-        cases hstep
-        exact
-          pre.finishSet1 hd
-            (by rw [step_mov c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx]]) fun _ hm =>
-            by
-            cases hI.symm.trans hm
-            rfl)
-    | ( rw [step_bin c.src hi] at hstep
-        cases hstep
-        exact
-          pre.finishSet1 hd
-            (by
-              rw [step_bin c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
-                pre.evalOp fun _ hx => by simp [hI, usesOf, hx]])
-            (by simp [hI]))
-    | ( rw [step_frameAddr c.src hi] at hstep
-        cases hstep
-        exact
-          pre.finishSet1 hd (by rw [step_frameAddr c.dst hj, pre.settings.dataAddr]) (by simp [hI]))
-  | load d w addr off =>
-    rw [hI] at hi hj
-    rw [step_load c.src hi] at hstep
-    obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    exact
-      pre.finishSet1 (by simp [hI, defsOf, fallsThrough])
-        (by
-          simpa [pre.evalOp (op := addr) fun _ hx => by simp [hI, usesOf, hx], pre.mem, hv] using
-            step_load c.dst hj)
-        (by simp [hI])
+    | rw [step_mov c.src hi] at hstep
+    | rw [step_bin c.src hi] at hstep
+    | rw [step_frameAddr c.src hi] at hstep
+    cases hstep
+    refine pre.finishSet1 (by simp [hI, defsOf]) ?_ ?_
+    · first
+      | rw [step_mov c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx]]
+      |
+        rw [step_bin c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
+          pre.evalOp fun _ hx => by simp [hI, usesOf, hx]]
+      | rw [step_frameAddr c.dst hj, pre.settings.dataAddr]
+    · first
+      | ( intro _ hm
+          cases hI.symm.trans hm
+          rfl)
+      | simp [hI]
+  | load d w addr off
   | loadIdx d w b idx sc off =>
     rw [hI] at hi hj
-    rw [step_loadIdx c.src hi] at hstep
+    first
+    | rw [step_load c.src hi] at hstep
+    | rw [step_loadIdx c.src hi] at hstep
     obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    exact
-      pre.finishSet1 (by simp [hI, defsOf, fallsThrough])
-        (by
-          simpa [pre.evalOp (op := b) fun _ hx => by simp [hI, usesOf, hx],
-            pre.evalOp (op := idx) fun _ hx => by simp [hI, usesOf, hx], pre.mem, hv] using
-            step_loadIdx c.dst hj)
-        (by simp [hI])
+    refine pre.finishSet1 (by simp [hI, defsOf]) ?_ (by simp [hI])
+    first
+    |
+      simpa [pre.evalOp (op := addr) fun _ hx => by simp [hI, usesOf, hx], pre.mem, hv] using
+        step_load c.dst hj
+    |
+      simpa [pre.evalOp (op := b) fun _ hx => by simp [hI, usesOf, hx],
+        pre.evalOp (op := idx) fun _ hx => by simp [hI, usesOf, hx], pre.mem, hv] using
+        step_loadIdx c.dst hj
   | _ => simp [hI] at hKind
 
 /-- Single-step relational simulation for stores, calls, and syscalls. -/
@@ -1513,9 +1499,7 @@ private theorem LiveRelCtx.step_kept_call (c : LiveRelCtx M width) (pre : LiveRe
       ⟨_, hNew, rfl, rfl, pre.cost, congrArg (· + 1) pre.calls,
         pre.valsSet1 (by simp [hI, defsOf]) _ (by simp [hI]),
         .fallthrough rfl rfl (by simp [hI, fallsThrough])⟩
-  | _ =>
-    rw [hI] at hKind
-    exact False.elim hKind
+  | _ => simp [hI] at hKind
 
 /-- Single-step relational simulation for control flow, labels, ticks, and returns. -/
 private theorem LiveRelCtx.step_kept_ctl (c : LiveRelCtx M width) (pre : LiveRelPre c)
@@ -1533,27 +1517,27 @@ private theorem LiveRelCtx.step_kept_ctl (c : LiveRelCtx M width) (pre : LiveRel
         defsOf c.instr = [] →
         c.old.jump c.code l = some cfg →
         step c.dst c.code' c.new = c.new.jump c.code' (c.flab l) → LiveKeptOut c cfg :=
-    fun {l} ht hnd hOld hNew => by
+    fun ht hnd hOld hNew => by
     obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp hOld
-    obtain ⟨p', hp'⟩ := pre.labels l p ht hp
+    obtain ⟨p', hp'⟩ := pre.labels _ p ht hp
     exact
       ⟨{ c.new with pc := p' }, by simp only [hNew, State.jump, hp', Option.map_some], pre.mem,
-        pre.world, pre.cost, pre.calls, pre.noDefOk hnd, .jumped l ht hp hp'⟩
+        pre.world, pre.cost, pre.calls, pre.noDefOk hnd, .jumped _ ht hp hp'⟩
   cases hI : c.instr with
-  | label _ =>
-    rw [hI] at hi hj
-    rw [step_label c.src hi] at hstep
-    cases hstep
-    exact
-      ⟨_, step_label c.dst hj, pre.mem, pre.world, pre.cost, pre.calls,
-        pre.noDefOk (by simp [hI, defsOf]), .fallthrough rfl rfl (by simp [hI, fallsThrough])⟩
+  | label _
   | tick _ =>
     rw [hI] at hi hj
-    rw [step_tick c.src hi] at hstep
-    cases hstep
-    exact
-      ⟨_, step_tick c.dst hj, pre.mem, pre.world, congrArg (· + _) pre.cost, pre.calls,
-        pre.noDefOk (by simp [hI, defsOf]), .fallthrough rfl rfl (by simp [hI, fallsThrough])⟩
+    first
+    | ( rw [step_label c.src hi] at hstep
+        cases hstep
+        exact
+          ⟨_, step_label c.dst hj, pre.mem, pre.world, pre.cost, pre.calls,
+            pre.noDefOk (by simp [hI, defsOf]), .fallthrough rfl rfl (by simp [hI, fallsThrough])⟩)
+    | ( rw [step_tick c.src hi] at hstep
+        cases hstep
+        exact
+          ⟨_, step_tick c.dst hj, pre.mem, pre.world, congrArg (· + _) pre.cost, pre.calls,
+            pre.noDefOk (by simp [hI, defsOf]), .fallthrough rfl rfl (by simp [hI, fallsThrough])⟩)
   | jmp l =>
     rw [hI] at hi hj
     rw [step_jmp c.src hi] at hstep
@@ -1593,6 +1577,35 @@ public theorem LiveRelCtx.step_kept (c : LiveRelCtx M width) (pre : LiveRelPre c
   case mov | bin | frameAddr | load | loadIdx => exact c.step_kept_data pre hstep (by simp [hI])
   case store | storeIdx | call | syscall => exact c.step_kept_call pre hstep (by simp [hI])
   case label | tick | jmp | jnz | jcmp | ret => exact c.step_kept_ctl pre hstep (by simp [hI])
+
+/-- Turn a `LiveKeptOut` witness into a `CfgSim` target step using a multi-step continuation for
+`.running` states. -/
+public theorem LiveKeptOut.toStep {Rel : State Nat width → State M width → Prop}
+    {cfg : Config Nat width} (hOut : LiveKeptOut c cfg)
+    (hRun :
+      ∀ old1 new1,
+        cfg = .running old1 →
+          LiveRunOut c old1 new1 →
+          ∃ steps' new2,
+            runSteps c.dst c.code' steps' (.running c.new) = some (.running new2) ∧ Rel old1 new2) :
+    ∃ steps' cfg',
+      runSteps c.dst c.code' steps' (.running c.new) = some cfg' ∧ ConfigRel Rel cfg cfg' := by
+  cases cfg with
+  | returned out => exact ⟨1, .returned out, (runSteps_one ..).trans hOut, rfl⟩
+  | running old1 =>
+    obtain ⟨new1, out⟩ := hOut
+    obtain ⟨steps', new2, hStep⟩ := hRun old1 new1 rfl out
+    exact ⟨steps', .running new2, hStep.1, hStep.2⟩
+
+/-- Turn a `LiveKeptOut` witness into a one-step `CfgSim` target match when `.running` states
+satisfy `Rel`. -/
+public theorem LiveKeptOut.toStepOne {Rel : State Nat width → State M width → Prop}
+    {cfg : Config Nat width} (hOut : LiveKeptOut c cfg)
+    (hRun : ∀ old1 new1, cfg = .running old1 → LiveRunOut c old1 new1 → Rel old1 new1) :
+    ∃ steps' cfg',
+      runSteps c.dst c.code' steps' (.running c.new) = some cfg' ∧ ConfigRel Rel cfg cfg' :=
+  hOut.toStep fun old1 new1 hEq out =>
+    ⟨1, new1, (runSteps_one ..).trans out.stepped, hRun old1 new1 hEq out⟩
 
 end LiveRelStep
 
@@ -1649,5 +1662,223 @@ public theorem LiveRelCtx.step_id {width : Nat} (c : LiveRelCtx Nat width)
               ((pre.closed x hx).elim (fun hd => .inr (by simpa [defsOf, hI] using hd)) fun heq =>
                 .inl (by simp only [callBase, hset, pre.calls, heq])) }
       hstep
+
+/-! ## Validated per-PC CFG dataflow and liveness simulation -/
+
+/-- State agreement between `old` and `new` on `pc`, memory, world, cost, call count, and every
+slot live at `old.pc`. This is proof-only evidence. -/
+public structure LiveAgree {width : Nat} (live : List (List Nat)) (old new : State Nat width) :
+    Prop where
+  /-- both states sit at the same program counter -/
+  pc : new.pc = old.pc
+  /-- both states have identical memory -/
+  mem : new.mem = old.mem
+  /-- both states have identical external world state -/
+  world : new.world = old.world
+  /-- both states have identical accumulated cost -/
+  cost : new.cost = old.cost
+  /-- both states have identical call counts -/
+  calls : new.calls = old.calls
+  /-- both states agree on every slot live at `old.pc` -/
+  vals : ∀ x ∈ liveAt live old.pc, new.vals x = old.vals x
+
+/-- A validated per-PC CFG fact-table simulation domain over location type `M`. Each program
+counter `pc` carries a static fact `factAt pc : Fact`, `Rel f old new` relates source and target
+states under `f`, and `stepAt` simulates every valid instruction step into zero or more target
+steps preserving `Rel`. This is a mix: settings, codes, `factAt`, and `Rel` are data, while
+`stepAt` is proof-only evidence. -/
+public structure CfgFactDomain (M : Type) [DecidableEq M] (width : Nat) (Fact : Type) where
+  /-- source execution setting -/
+  srcSetting : Setting Nat width
+  /-- target execution setting -/
+  dstSetting : Setting M width
+  /-- original instruction sequence -/
+  srcCode : List (Instr Nat)
+  /-- transformed instruction sequence -/
+  dstCode : List (Instr M)
+  /-- static dataflow or liveness fact attached to each source program counter -/
+  factAt : Nat → Fact
+  /-- relational invariant between source and target states under a fact -/
+  Rel : Fact → State Nat width → State M width → Prop
+  /-- every valid source instruction step simulates into zero or more target steps preserving
+  `Rel` at the successor's fact -/
+  stepAt :
+    ∀ (old : State Nat width) (new : State M width) (instr : Instr Nat) (cfg : Config Nat width),
+      Rel (factAt old.pc) old new →
+        srcCode[old.pc]? = some instr →
+        step srcSetting srcCode old = some cfg →
+        ∃ steps' cfg',
+          runSteps dstSetting dstCode steps' (.running new) = some cfg' ∧
+            ConfigRel (fun s s' => Rel (factAt s.pc) s s') cfg cfg'
+
+/-- View a `CfgFactDomain` as a `CfgSim`, discharging out-of-bounds `pc` via `step_none`. -/
+@[expose]
+public def CfgFactDomain.toCfgSim {M : Type} [DecidableEq M] {width : Nat} {Fact : Type}
+    (dom : CfgFactDomain M width Fact) : CfgSim Nat M width
+    where
+  srcSetting := dom.srcSetting
+  dstSetting := dom.dstSetting
+  srcCode := dom.srcCode
+  dstCode := dom.dstCode
+  Inv := fun s s' => dom.Rel (dom.factAt s.pc) s s'
+  stepSim := fun old new cfg hrel hstep => by
+    cases hi : dom.srcCode[old.pc]? with
+    | none => simp [step_none dom.srcSetting hi] at hstep
+    | some instr => exact dom.stepAt old new instr cfg hrel hi hstep
+
+/-- Whole-function per-PC CFG fact simulation bundle for `keeps_of_cfgFact`. This is a mix:
+`factAt` and `Rel` are data, while `entry` and `stepAt` are proof-only evidence. -/
+public structure CfgFactPass (width : Nat) (Fact : Type) (fn : Fn Nat)
+    (code' : List (Instr Nat)) where
+  /-- static dataflow or liveness fact attached to each source program counter -/
+  factAt : Nat → Fact
+  /-- relational invariant between source and target states under a setting and fact -/
+  Rel : Setting Nat width → Fact → State Nat width → State Nat width → Prop
+  /-- entry reaches a `Rel`-related target state at `factAt 0` -/
+  entry :
+    ∀ (setting : Setting Nat width) (st : State Nat width),
+      st.pc = 0 →
+        ∃ steps0 st',
+          runSteps setting code' steps0 (.running st) = some (.running st') ∧
+            Rel setting (factAt 0) st st'
+  /-- every valid source instruction step simulates into zero or more target steps preserving
+  `Rel` at the successor's fact -/
+  stepAt :
+    ∀ (setting : Setting Nat width) (old new : State Nat width) (instr : Instr Nat)
+      (cfg : Config Nat width),
+      Rel setting (factAt old.pc) old new →
+        fn.code[old.pc]? = some instr →
+        step setting fn.code old = some cfg →
+        ∃ steps' cfg',
+          runSteps setting code' steps' (.running new) = some cfg' ∧
+            ConfigRel (fun s s' => Rel setting (factAt s.pc) s s') cfg cfg'
+
+/-- Any per-PC validated CFG fact simulation over `Nat` slots whose entry reaches `factAt 0`
+preserves what a function returns, via `CfgFactDomain.toCfgSim`. -/
+public theorem keeps_of_cfgFact {width : Nat} {Fact : Type} {fn : Fn Nat} {code' : List (Instr Nat)}
+    (pass : CfgFactPass width Fact fn code') : Keeps width fn (withCode fn code') :=
+  keeps_of_runSteps fun setting st steps out hpc hrun => by
+    obtain ⟨steps0, st', hEntry⟩ := pass.entry setting st hpc
+    let dom : CfgFactDomain Nat width Fact :=
+      ⟨setting, setting, fn.code, code', pass.factAt, pass.Rel setting, pass.stepAt setting⟩
+    obtain ⟨steps1, hrun1⟩ :=
+      dom.toCfgSim.runSteps_returned (state := st) (state' := st')
+        (by simpa [dom, CfgFactDomain.toCfgSim, hpc] using hEntry.2)
+        (by simpa [dom, CfgFactDomain.toCfgSim] using hrun)
+    refine ⟨steps0 + steps1, ?_⟩
+    rw [runSteps_add, hEntry.1, Option.bind_some]
+    exact hrun1
+
+/-! ## Strong-induction loop-transform simulation -/
+
+/-- Context for a strong-induction relational simulation between `srcCode` and `dstCode` returning
+`out`. This is data. -/
+public structure LoopSimCtx (width : Nat) where
+  /-- execution setting shared by both codes -/
+  setting : Setting Nat width
+  /-- original instruction sequence -/
+  srcCode : List (Instr Nat)
+  /-- transformed instruction sequence -/
+  dstCode : List (Instr Nat)
+  /-- state relation maintained across simulation steps -/
+  Rel : State Nat width → State Nat width → Prop
+  /-- expected return value and cost -/
+  out : Returned width
+
+/-- Strong induction hypothesis for `ctx` strictly below step budget `fuel`. -/
+public abbrev LoopSimCtx.IH {width : Nat} (ctx : LoopSimCtx width) (fuel : Nat) : Prop :=
+  ∀ f',
+    f' < fuel →
+      ∀ a b,
+        ctx.Rel a b →
+          runSteps ctx.setting ctx.srcCode f' (.running a) = some (.returned ctx.out) →
+          ∃ nf, runSteps ctx.setting ctx.dstCode nf (.running b) = some (.returned ctx.out)
+
+/-- A returning run of `ctx.srcCode` from `old` within `fuel` steps, paired with the strong
+induction hypothesis below `fuel`. This is a mix: `fuel` is data, while `ran` and `ih` are
+proof-only evidence. -/
+public structure StrongAt {width : Nat} (ctx : LoopSimCtx width) (old : State Nat width) where
+  /-- remaining step budget in `ctx.srcCode` -/
+  fuel : Nat
+  /-- `ctx.srcCode` returns `ctx.out` from `old` within `fuel` steps -/
+  ran : runSteps ctx.setting ctx.srcCode fuel (.running old) = some (.returned ctx.out)
+  /-- strong induction hypothesis for strictly shorter runs -/
+  ih : ctx.IH fuel
+
+/-- Run a `LoopSimCtx` by strong induction on `fuel` to match any returning trace of `ctx.srcCode`
+in `ctx.dstCode`. -/
+public theorem LoopSimCtx.run_strong {width fuel : Nat} (ctx : LoopSimCtx width)
+    (hStep :
+      ∀ (old new : State Nat width),
+        StrongAt ctx old →
+          ctx.Rel old new →
+          ∃ nf, runSteps ctx.setting ctx.dstCode nf (.running new) = some (.returned ctx.out))
+    {old new : State Nat width} (hrel : ctx.Rel old new)
+    (hrun : runSteps ctx.setting ctx.srcCode fuel (.running old) = some (.returned ctx.out)) :
+    ∃ nf, runSteps ctx.setting ctx.dstCode nf (.running new) = some (.returned ctx.out) := by
+  induction fuel using Nat.strongRecOn generalizing old new with
+  | ind fuel ih => exact hStep old new ⟨fuel, hrun, ih⟩ hrel
+
+/-- Advance a `LoopSimCtx` from `at_` and `new` by matching one source step into a target run
+preserving `ConfigRel ctx.Rel`. -/
+public theorem StrongAt.step_cfg {width : Nat} {ctx : LoopSimCtx width} {old new : State Nat width}
+    (at_ : StrongAt ctx old)
+    (hStep :
+      ∀ cfg,
+        step ctx.setting ctx.srcCode old = some cfg →
+          ∃ steps' cfg',
+            runSteps ctx.setting ctx.dstCode steps' (.running new) = some cfg' ∧
+              ConfigRel ctx.Rel cfg cfg') :
+    ∃ nf, runSteps ctx.setting ctx.dstCode nf (.running new) = some (.returned ctx.out) := by
+  have hrun := at_.ran
+  cases hf : at_.fuel with
+  | zero => simp [hf, runSteps] at hrun
+  | succ f =>
+    simp only [hf, runSteps] at hrun
+    cases hstep : step ctx.setting ctx.srcCode old with
+    | none => simp [hstep] at hrun
+    | some cfg =>
+      rw [hstep] at hrun
+      obtain ⟨steps', cfg', hMatch⟩ := hStep cfg hstep
+      cases cfg <;> cases cfg' <;> try exact False.elim hMatch.2
+      · obtain ⟨nf, hnf⟩ := at_.ih f (by omega) _ _ hMatch.2 hrun
+        exact ⟨steps' + nf, by rw [runSteps_add, hMatch.1, Option.bind_some, hnf]⟩
+      · simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun
+        exact ⟨steps', by simpa [hMatch.2.trans hrun] using hMatch.1⟩
+
+/-! ## Scaled `Ranked` preservation helpers -/
+
+/-- A zero-charge control-flow edge in `code` from `pc` to `q`. This is a mix: `pc`, `instr`,
+and `q` are data, while the remaining fields are proof-only evidence. -/
+public structure ZeroChargeEdge (code : List (Instr Nat)) where
+  /-- source program counter -/
+  pc : Nat
+  /-- instruction at `pc` -/
+  instr : Instr Nat
+  /-- successor program counter -/
+  q : Nat
+  /-- `instr` sits at `pc` in `code` -/
+  atPc : code[pc]? = some instr
+  /-- `instr` has zero tick charge -/
+  ch0 : instr.charge = 0
+  /-- `q` is a successor of `instr` at `pc` -/
+  succ : q ∈ instr.succs code pc
+  /-- `q` is a valid index in `code` -/
+  valid : (code[q]?).isSome
+
+/-- Construct `Ranked code rank span` by proving the rank bound and decrease on every
+`ZeroChargeEdge`. -/
+public theorem ranked_of_edges {code : List (Instr Nat)} {rank : Nat → Nat} {span : Nat}
+    (below : ∀ pc instr, code[pc]? = some instr → rank pc < span)
+    (falls : ∀ e : ZeroChargeEdge code, rank e.q < rank e.pc) : Ranked code rank span :=
+  ⟨below, fun pc instr hpc hch q hq hval => falls ⟨pc, instr, q, hpc, hch, hq, hval⟩⟩
+
+/-- Scaling a strict rank inequality `r < s` by `k + 2` leaves room for an additive offset up to
+`k + 1`. -/
+public theorem scaled_add_lt {r s k off : Nat} (hlt : r < s) (hoff : off ≤ k + 1) :
+    r * (k + 2) + off < s * (k + 2) := by
+  have hm := Nat.mul_le_mul_right (k + 2) hlt
+  rw [Nat.succ_mul] at hm
+  omega
 
 end Millipede.Backend.Opt
