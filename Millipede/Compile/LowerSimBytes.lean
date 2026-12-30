@@ -200,12 +200,12 @@ public theorem Reaches.store {width : Flat.Width} {base : Flat.Operand} {offset 
 
 /-- The pieces `ps` cover the bytes from offset `start` to offset `stop` in order, each piece
 starting where the one before it ends. -/
-public def Tiles : List (Nat × Flat.Width) → Nat → Nat → Prop
+private def Tiles : List (Nat × Flat.Width) → Nat → Nat → Prop
   | [], start, stop => start = stop
   | (o, width) :: ps, start, stop => o = start ∧ Tiles ps (start + width.bytes) stop
 
 /-- Appending two contiguous tilings produces a tiling of the combined span. -/
-public theorem Tiles.append :
+private theorem Tiles.append :
     ∀ {xs ys : List (Nat × Flat.Width)} {a b c : Nat},
       Tiles xs a b → Tiles ys b c → Tiles (xs ++ ys) a c
   | [], _, _, _, _, h₁, h₂ => by
@@ -215,7 +215,7 @@ public theorem Tiles.append :
   | (o, width) :: xs, _, _, _, _, ⟨ho, h₁⟩, h₂ => ⟨ho, Tiles.append h₁ h₂⟩
 
 /-- A sequence of `n` consecutive word-width pieces tiles `[0, wordBytes * n)`. -/
-public theorem Tiles.words (wordBytes : Nat) (hw : wordBytes = 4 ∨ wordBytes = 8) :
+private theorem Tiles.words (wordBytes : Nat) (hw : wordBytes = 4 ∨ wordBytes = 8) :
     ∀ n : Nat,
       Tiles
         ((List.range n).map fun i => (wordBytes * i, if wordBytes = 8 then Flat.Width.w8 else .w4))
@@ -255,7 +255,7 @@ private theorem pieces_tiles (wordBytes size : Nat) (hw : wordBytes = 4 ∨ word
 
 /-- Each piece of a covering starts at or after the covering's start and ends at or before its
 stop. -/
-public theorem Tiles.le :
+private theorem Tiles.le :
     ∀ {ps : List (Nat × Flat.Width)} {start stop : Nat}, Tiles ps start stop → start ≤ stop
   | [], _, _, h => Nat.le_of_eq h
   | (_, _) :: _, _, _, ⟨_, h⟩ => Nat.le_trans (Nat.le_add_right _ _) (Tiles.le h)
@@ -827,6 +827,7 @@ public theorem Ends.loop {body : Flat.Stmt} (inv : Nat → Flat.State w → Prop
 
 /-! ## Copying bytes -/
 
+/-- Writing an empty byte list leaves memory unchanged. -/
 public theorem writeBytes_nil (mem : Memory) (addr : Nat) : mem.writeBytes addr [] = mem := by
   cases mem
   simp only [Memory.writeBytes, List.length_nil]
@@ -1148,6 +1149,7 @@ public theorem PiecesRun.reaches {w : Nat} {ctx : Flat.Ctx w} {copy : ByteCopy} 
 
 /-! ## Loops over words -/
 
+/-- Composes two `SameBut` relations when the second's modified slots are a subset of the first's. -/
 private theorem SameBut.trans_sub {temps more : List Nat} {f g h : Flat.Frame w}
     (first : SameBut temps f g) (second : SameBut more g h) (sub : ∀ n ∈ more, n ∈ temps) :
     SameBut temps f h :=
@@ -1195,7 +1197,7 @@ private theorem Reaches.advance {wordBytes : Nat} {addrs : List Nat} (nodup : ad
 /-- The loop `wordLoop` writes: its word size, its counter and test slots, the address slots it
 advances by `wordBytes` after each word, the code of one word, and the number of words. This is
 data. -/
-public structure WordLoop where
+private structure WordLoop where
   /-- the number of bytes per word -/
   wordBytes : Nat
   /-- the slot of the iteration counter -/
@@ -1210,7 +1212,7 @@ public structure WordLoop where
   words : Nat
 
 /-- The body of the loop, as `wordLoop` writes it. -/
-public def WordLoop.body (c : WordLoop) : Flat.Stmt :=
+private def WordLoop.body (c : WordLoop) : Flat.Stmt :=
   seqs
     ([.bin c.test .ult (.slot c.counter) (.imm c.words), .ite (.slot c.test) .skip (.br 1), .tick 1,
         c.piece] ++
@@ -1219,7 +1221,7 @@ public def WordLoop.body (c : WordLoop) : Flat.Stmt :=
 
 /-- The state `st` of a word loop started from `st₀` after `i` iterations, whose pieces leave
 memory `memAt i` and change the slots `temps`. This is proof-only evidence. -/
-public structure WordLoop.At {w : Nat} (c : WordLoop) (temps : List Nat) (memAt : Nat → Memory)
+private structure WordLoop.At {w : Nat} (c : WordLoop) (temps : List Nat) (memAt : Nat → Memory)
     (st₀ st : Flat.State w) (i : Nat) : Prop where
   /-- the pieces so far have written memory -/
   mem : st.mem = memAt i
@@ -1235,7 +1237,7 @@ public structure WordLoop.At {w : Nat} (c : WordLoop) (temps : List Nat) (memAt 
 
 /-- A word loop together with its temporary slots and per-iteration memory trajectory. This is
 data. -/
-public structure WordLoopSpec where
+private structure WordLoopSpec where
   /-- the loop parameters -/
   loop : WordLoop
   /-- temporary slots modified by each piece -/
@@ -1246,7 +1248,7 @@ public structure WordLoopSpec where
 /-- What a word loop needs: its word size fits, its slots are distinct, its count fits a word,
 initial memory matches `memAt 0`, and each piece advances memory by one iteration while changing
 only `temps`. This is proof-only evidence. -/
-public structure WordLoop.Ready {w : Nat} (ctx : Flat.Ctx w) (spec : WordLoopSpec)
+private structure WordLoop.Ready {w : Nat} (ctx : Flat.Ctx w) (spec : WordLoopSpec)
     (st₀ : Flat.State w) : Prop where
   /-- the words are 32 or 64 bits wide -/
   bits : w = 32 ∨ w = 64
@@ -1270,7 +1272,7 @@ public structure WordLoop.Ready {w : Nat} (ctx : Flat.Ctx w) (spec : WordLoopSpe
             SameBut spec.temps st.frame frame'
 
 /-- Outcome of running a word loop from `st₀` to `st'`. This is proof-only evidence. -/
-public structure WordLoopOutcome {w : Nat} (ctx : Flat.Ctx w) (spec : WordLoopSpec)
+private structure WordLoopOutcome {w : Nat} (ctx : Flat.Ctx w) (spec : WordLoopSpec)
     (st₀ st' : Flat.State w) : Prop where
   /-- the loop code reaches `st'` -/
   reaches :
@@ -1518,7 +1520,7 @@ private theorem WordLoop.step {w : Nat} {d : WordLoopStepCtx w} (req : WordLoopS
 /-- A word loop from a state whose memory is `spec.memAt 0` runs its pieces: its counter starts
 at zero, and while words are left the body charges one unit, runs one and branches back, and then
 it leaves by `br 1`. -/
-public theorem WordLoop.reaches {w : Nat} {ctx : Flat.Ctx w} {spec : WordLoopSpec}
+private theorem WordLoop.reaches {w : Nat} {ctx : Flat.Ctx w} {spec : WordLoopSpec}
     {st₀ : Flat.State w} (ready : WordLoop.Ready ctx spec st₀) :
     ∃ st', WordLoopOutcome ctx spec st₀ st' := by
   have apart := LoopSlotsApart.of_nodup ready.distinct
@@ -1802,6 +1804,7 @@ public theorem copyBytes_reaches {alloc after : Alloc} {slots : CopySlots} {copy
 
 /-! ## `zeroBytes` -/
 
+/-- Writing `m` zero bytes followed by `n` zero bytes writes `m + n` zero bytes. -/
 private theorem writeBytes_zeros (mem : Memory) (addr m n : Nat) :
     (mem.writeBytes addr (Layout.zeros m)).writeBytes (addr + m) (Layout.zeros n) =
       mem.writeBytes addr (Layout.zeros (m + n)) := by

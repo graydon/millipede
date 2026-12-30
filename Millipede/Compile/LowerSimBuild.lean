@@ -365,7 +365,7 @@ private def partWrite (scope : Scope) (a o : Nat) : (Ty × Nat) × Atom → M Fl
   return .seq c (← copy scope.width pty src (.mem a (o + poff)))
 
 /-- Membership and memory placement of a cell in scope. Proof-only evidence. -/
-public structure MemCellIn {width : Width} (run : Run width) (scope : Scope) (c : Cell)
+private structure MemCellIn {width : Width} (run : Run width) (scope : Scope) (c : Cell)
     (addr : Nat) : Prop where
   /-- the cell belongs to `cellsOf run scope` -/
   mem : c ∈ cellsOf run scope
@@ -375,7 +375,7 @@ public structure MemCellIn {width : Width} (run : Run width) (scope : Scope) (c 
   pos : 0 < c.ty.size width
 
 /-- A cell in memory with bytes shares no byte with a destination, which is fresh storage. -/
-public theorem StoreReady.apart {alloc : Alloc} {a o x : Nat} {c : Cell}
+private theorem StoreReady.apart {alloc : Alloc} {a o x : Nat} {c : Cell}
     (ready : StoreReady run scope alloc st fst ty (.mem a o)) (pos : 0 < ty.size width)
     (cell : MemCellIn run scope c x) :
     x + c.ty.size width ≤ (fst.frame.slots a).toNat + o ∨
@@ -851,7 +851,7 @@ private theorem notMem_tick {low : Lowered} {msg : String} {k : Nat × Nat → M
   | wide _ _ => simp [hd, memDest, M.bind_ok] at h
 
 /-- Result produced by the memory-building branch of `Before.built`. This is data. -/
-public structure BuiltMemRes (width : Width) where
+private structure BuiltMemRes (width : Width) where
   /-- code executed after the initial `.tick 1` -/
   rest : Flat.Stmt
   /-- Flat state before adding loop cost -/
@@ -862,7 +862,7 @@ public structure BuiltMemRes (width : Width) where
   charged : Nat
 
 /-- Post-state of the memory branch of `Before.built`. Proof-only evidence. -/
-public structure BuiltMemOut {width : Width} (run : Run width) (low : Lowered) (chk : Checked)
+private structure BuiltMemOut {width : Width} (run : Run width) (low : Lowered) (chk : Checked)
     (st : State) (fst : Flat.State width.bits) (ty : Ty) (v : Val) (a o : Nat)
     (res : BuiltMemRes width) : Prop where
   /-- overall lowered statement is `.seq (.tick 1) res.rest` -/
@@ -883,7 +883,7 @@ public structure BuiltMemOut {width : Width} (run : Run width) (low : Lowered) (
 
 /-- Obligations needed by `Before.built` to finish a value constructed in memory. Proof-only
 evidence. -/
-public structure BuildPlan {width : Width} (run : Run width) (low : Lowered) (chk : Checked)
+private structure BuildPlan {width : Width} (run : Run width) (low : Lowered) (chk : Checked)
     (st : State) (fst : Flat.State width.bits) (ty : Ty) (v : Val) : Prop where
   /-- checked type is `some ty` -/
   chkTy : chk.ty = some ty
@@ -903,7 +903,7 @@ public structure BuildPlan {width : Width} (run : Run width) (low : Lowered) (ch
 /-- A term that builds its value in memory finishes with it: with no destination its code is
 the tick, which `plan.other` gives, and at a destination in memory its code after the tick leaves
 the value's encoding over the destination's bytes and changes nothing else but temporaries. -/
-public theorem Before.built {low : Lowered} {chk : Checked} {e : Exp}
+private theorem Before.built {low : Lowered} {chk : Checked} {e : Exp}
     (before : Before run low chk e st fst) (plan : BuildPlan run low chk st fst ty v) :
     ∃ fuel,
       Finish run low.scope low.before chk.ty low.dest fst ⟨.normal v, st.tick⟩

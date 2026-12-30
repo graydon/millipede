@@ -6,12 +6,10 @@ import Millipede.Core.Sem
 /-!
 # Simulation of wide 64-bit binary operations on 32-bit targets
 
-Simulation proofs for arithmetic and bitwise cases of `binWideCode`:
-- `binWide_add_reaches`: 64-bit `add` and `addW`
-- `binWide_sub_reaches`: 64-bit `sub` and `subW`
-- `binWide_mul_reaches`: 64-bit `mul` and `mulW`
-- `binWide_mulHi_reaches`: upper 64 bits of unsigned 64×64 multiplication
-- `binWide_bits_reaches`: 64-bit `band`, `bor`, and `bxor`
+Simulation proofs for arithmetic and bitwise cases of `binWideCode`. `binWide_add_reaches` handles
+64-bit `add` and `addW`, `binWide_sub_reaches` handles `sub` and `subW`, `binWide_mul_reaches`
+handles `mul` and `mulW`, `binWide_mulHi_reaches` handles the upper 64 bits of unsigned 64×64
+multiplication, and `binWide_bits_reaches` handles `band`, `bor`, and `bxor`.
 -/
 
 namespace Millipede.Lower.Sim
@@ -776,7 +774,8 @@ private theorem binWide_res_mul {ty : Scalar} {a b : Nat} {v : Val} (hty : ty = 
         omega
     omega
 
-/-- Proof obligations for lifting a single pure `WideBinCtx` execution into `WidePairPost`. -/
+/-- Proof obligations for lifting a single pure `WideBinCtx` execution into `WidePairPost`. This is
+proof-only evidence. -/
 private structure WidePureReq (c : WideBinCtx) (slotsAdded : Nat) (finalFrame : Flat.Frame 32) :
     Prop where
   /-- allocator advances only `nextSlot` by `slotsAdded` -/

@@ -7,12 +7,11 @@ import Millipede.Core.Sem
 /-!
 # Simulation of wide 64-bit binary operations on 32-bit targets
 
-Simulation proofs for shifts, division, modulo, and top-level dispatch of `binWideCode`:
-- `binWide_shl_reaches`: 64-bit left shift (`shl`)
-- `binWide_shr_reaches`: 64-bit logical and arithmetic right shift (`shr`)
-- `binWide_udiv_reaches`: unsigned 64-bit division and modulo
-- `binWide_sdiv_reaches`: signed 64-bit division and modulo
-- `binWideCode_reaches`: top-level dispatch for all non-comparison 64-bit binary operators
+Simulation proofs for shifts, division, modulo, and top-level dispatch of `binWideCode`.
+`binWide_shl_reaches` handles 64-bit left shifts, `binWide_shr_reaches` handles logical and
+arithmetic right shifts, `binWide_udiv_reaches` and `binWide_sdiv_reaches` handle unsigned and
+signed 64-bit division and modulo, and `binWideCode_reaches` dispatches all non-comparison 64-bit
+binary operators.
 -/
 
 namespace Millipede.Lower.Sim
@@ -1620,7 +1619,7 @@ private def sdivPrefixCode (m : SdivMidCtx) : Flat.Stmt :=
             .mov (m.base.alloc.nextSlot + 9) m.base.rhsHi]),
       m.divCode]
 
-/-- Evidence established by the signed division/modulo prefix. -/
+/-- Evidence established by the signed division/modulo prefix. This is proof-only evidence. -/
 private structure SdivMidOut (m : SdivMidCtx) : Prop where
   /-- `alloc1` grows from `alloc + 10` -/
   n1Le : m.base.alloc.nextSlot + 10 ≤ m.alloc1.nextSlot
@@ -2458,6 +2457,15 @@ private theorem binWide_div_reaches {c : WideBinCtx} (req : WideBinReq c)
   · exact binWide_udiv_reaches req hop hTy hbNe0
   · exact binWide_sdiv_reaches req hop hTy hbNe0
 
+/-- Repackages a four-conjunct non-membership hypothesis into `NotInWideOps`. -/
+private theorem NotInWideOps.of_and {slot : Nat} {alo ahi blo bhi : Flat.Operand}
+    (h :
+      slot ∉ operandSlots alo ∧
+        slot ∉ operandSlots ahi ∧ slot ∉ operandSlots blo ∧ slot ∉ operandSlots bhi) :
+    NotInWideOps slot alo ahi blo bhi := by
+  obtain ⟨hAlo, hAhi, hRhs⟩ := h
+  exact ⟨hAlo, hAhi, hRhs.1, hRhs.2⟩
+
 /-- Running `binWideCode` computes the 64-bit wide binary operation into `(rlo, rhi)`. -/
 -- readability-allow: binders (public LowerSimWideBin API called by LowerSimValueProofs)
 public theorem binWideCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {code : Flat.Stmt}
@@ -2482,13 +2490,9 @@ public theorem binWideCode_reaches {ctx : Flat.Ctx 32} {alloc after : Alloc} {co
     (happly : Core.BinOp.apply .w32 op ty a b = some v)
     (hne : op ≠ .eq ∧ op ≠ .ne ∧ op ≠ .lt ∧ op ≠ .le) :
     WidePairPost ctx alloc after code rlo rhi st v := by
-  let rloNot' : NotInWideOps rlo alo ahi blo bhi :=
-    ⟨by simp_all, by simp_all, by simp_all, by simp_all⟩
-  let rhiNot' : NotInWideOps rhi alo ahi blo bhi :=
-    ⟨by simp_all, by simp_all, by simp_all, by simp_all⟩
   let args : WideBinArgs alloc rlo rhi alo ahi blo bhi st.frame a b :=
-    ⟨hrlo_lt, hrhi_lt, hrNe, aloBelow, ahiBelow, bloBelow, bhiBelow, rloNot', rhiNot', ha, hb, halo,
-      hahi, hblo, hbhi⟩
+    ⟨hrlo_lt, hrhi_lt, hrNe, aloBelow, ahiBelow, bloBelow, bhiBelow, NotInWideOps.of_and rloNot,
+      NotInWideOps.of_and rhiNot, ha, hb, halo, hahi, hblo, hbhi⟩
   let req :
     WideBinReq ⟨ctx, alloc, after, code, op, ty, rlo, rhi, alo, ahi, blo, bhi, st, a, b, v⟩ :=
     ⟨hty, lowered, args, happly⟩

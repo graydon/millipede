@@ -178,13 +178,13 @@ public theorem grows_toDestWide (w : Core.Width) (ty : Core.Ty) (d : Dest)
   grows
 
 /-- Lowering 64-bit two's-complement negation grows the allocation state. -/
-public theorem grows_neg64Code (s1 s2 : Flat.Operand) (t1 t2 : Nat) :
+private theorem grows_neg64Code (s1 s2 : Flat.Operand) (t1 t2 : Nat) :
     Grows (neg64Code s1 s2 t1 t2) := by
   unfold neg64Code
   grows
 
 /-- Lowering 64-bit unsigned division grows the allocation state. -/
-public theorem grows_udiv64Code (alo ahi blo bhi : Flat.Operand) (qlo qhi rlo rhi : Nat) :
+private theorem grows_udiv64Code (alo ahi blo bhi : Flat.Operand) (qlo qhi rlo rhi : Nat) :
     Grows (udiv64Code alo ahi blo bhi qlo qhi rlo rhi) := by
   unfold udiv64Code
   grows

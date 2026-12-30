@@ -10,11 +10,10 @@ by `neg64Code`, `udiv64Code`, `binWideCode`, and `binWideCmpCode`. This module p
 helper sequences for negation, comparison, and restoring unsigned division compute the exact
 64-bit Core results.
 
-Key theorems in this module:
-- `WidePairPost.of_execPure`: lifts straight-line register-only executions into `WidePairPost`.
-- `neg64Code_reaches`: proves 64-bit two's-complement negation on two 32-bit limbs.
-- `binWideCmpCode_reaches`: proves 64-bit equality and signed or unsigned ordering comparisons.
-- `udiv64Code_reaches`: proves 64-iteration restoring unsigned 64-bit division and remainder.
+`WidePairPost.of_execPure` lifts straight-line register-only executions into `WidePairPost`.
+`neg64Code_reaches` proves 64-bit two's-complement negation on two 32-bit limbs.
+`binWideCmpCode_reaches` proves 64-bit equality and signed or unsigned ordering comparisons.
+`udiv64Code_reaches` proves 64-iteration restoring unsigned 64-bit division and remainder.
 -/
 
 namespace Millipede.Lower.Sim
@@ -163,14 +162,6 @@ public theorem execPure_slots {w : Nat} {fr fr' : Flat.Frame w} {code : Flat.Stm
   | br
   | ret
   | tick => cases h
-
-/-- Straight-line register execution preserves any operand whose slots are not written. -/
-public theorem execPure_eval {w : Nat} {fr fr' : Flat.Frame w} {code : Flat.Stmt}
-    {op : Flat.Operand} (h : execPure fr code = some fr')
-    (hne : ∀ m ∈ operandSlots op, m ∉ pureWrites code) : op.eval fr' = op.eval fr := by
-  cases op with
-  | imm _ => rfl
-  | slot m => exact execPure_slots h (hne m (by simp [operandSlots]))
 
 /-- An operand evaluates identically in two frames that agree on `operandSlots op`. -/
 public theorem operand_eval_congr {w : Nat} {f₁ f₂ : Flat.Frame w} (op : Flat.Operand)
