@@ -372,52 +372,57 @@ private theorem ChainReadyWide.test (step : ChainWideStep)
               .ite (.slot step.slotBoth) step.thenCode step.elseCode])
           step.fst o ∧
         step.goal o := by
-  let v₁ :=
-    Flat.BinOp.eval .eq (step.lo.eval step.fst.frame) (BitVec.ofNat 32 (step.caseVal % 2 ^ 32))
-  let v₂ :=
-    Flat.BinOp.eval .eq (step.hi.eval step.fst.frame) (BitVec.ofNat 32 (step.caseVal / 2 ^ 32))
-  let v₃ := Flat.BinOp.eval .band v₁ v₂
-  let f₁ : Flat.State 32 := { step.fst with frame := step.fst.frame.set step.slotLo v₁ }
-  let f₂ : Flat.State 32 := { f₁ with frame := f₁.frame.set step.slotHi v₂ }
-  let f₃ : Flat.State 32 := { f₂ with frame := f₂.frame.set step.slotBoth v₃ }
-  have aboveLo := ob.aboveLo
-  have aboveHi := ob.aboveHi
-  have aboveBoth := ob.aboveBoth
-  have fresh₁ := OnlyFresh.set (fst := step.fst) aboveLo v₁
-  have fresh₂ : OnlyFresh step.alloc step.fst f₂ :=
-    fresh₁.trans (OnlyFresh.set (fst := f₁) (by omega) v₂)
-  have fresh₃ : OnlyFresh step.alloc step.fst f₃ :=
-    fresh₂.trans (OnlyFresh.set (fst := f₂) (by omega) v₃)
-  have r₁ :
-    Reaches step.ctx (.bin step.slotLo .eq step.lo (.imm (step.caseVal % 2 ^ 32))) step.fst f₁ :=
-    Reaches.bin step.fst step.slotLo .eq step.lo (.imm (step.caseVal % 2 ^ 32))
-  have hhi₁ : step.hi.eval f₁.frame = step.hi.eval step.fst.frame :=
-    fresh₁.operand (fun j hj => ready.below j (.inr hj))
-  have r₂ :
-    Reaches step.ctx (.bin step.slotHi .eq step.hi (.imm (step.caseVal / 2 ^ 32))) f₁ f₂ := by
-    simpa [f₁, v₂, hhi₁] using Reaches.bin f₁ step.slotHi .eq step.hi (.imm (step.caseVal / 2 ^ 32))
-  have ht₁ : f₂.frame.slots step.slotLo = v₁ := by
-    simp [f₂, f₁, Frame.set_slots, show step.slotLo ≠ step.slotHi by omega]
-  have r₃ :
-    Reaches step.ctx (.bin step.slotBoth .band (.slot step.slotLo) (.slot step.slotHi)) f₂ f₃ := by
-    simpa only [f₃, v₃, Flat.Operand.eval, ht₁,
-      show f₂.frame.slots step.slotHi = v₂ by simp [f₂, Frame.set_slots]] using
-      Reaches.bin f₂ step.slotBoth .band (.slot step.slotLo) (.slot step.slotHi)
-  have ht : f₃.frame.slots step.slotBoth = v₃ := by simp [f₃, Frame.set_slots]
+  let xs : List Flat.Stmt :=
+    [.bin step.slotLo .eq step.lo (.imm (step.caseVal % 2 ^ 32)),
+      .bin step.slotHi .eq step.hi (.imm (step.caseVal / 2 ^ 32)),
+      .bin step.slotBoth .band (.slot step.slotLo) (.slot step.slotHi)]
+  have hHiUntouched :
+    step.hi.eval
+        (step.fst.frame.set step.slotLo
+          (Flat.BinOp.eval .eq (step.lo.eval step.fst.frame)
+            (BitVec.ofNat 32 (step.caseVal % 2 ^ 32)))) =
+      step.hi.eval step.fst.frame :=
+    (OnlyFresh.set ob.aboveLo _).operand fun j hj => ready.below j (.inr hj)
+  have hPhase :
+    FreshPhase step.ctx step.alloc step.alloc (seqs xs) step.fst fun fst' =>
+      fst'.frame.slots step.slotBoth =
+        Flat.BinOp.eval .band
+          (Flat.BinOp.eval .eq (step.lo.eval step.fst.frame)
+            (BitVec.ofNat 32 (step.caseVal % 2 ^ 32)))
+          (Flat.BinOp.eval .eq (step.hi.eval step.fst.frame)
+            (BitVec.ofNat 32 (step.caseVal / 2 ^ 32))) :=
+    FreshPhase.of_isPure (code := seqs xs) (by simp [xs, seqs, isPure])
+      (fun d hd => by
+        simp only [xs, seqs, pureWrites, List.mem_append, List.mem_singleton] at hd
+        have := ob.aboveLo
+        have := ob.aboveHi
+        have := ob.aboveBoth
+        omega)
+      (Alloc.Grows.refl _)
+      (by
+        have := ob.aboveHi
+        have hNe : step.slotLo ≠ step.slotHi := by omega
+        simp only [xs, seqs, runPure, Frame.set_slots, ↓reduceIte, Operand.eval_imm,
+          Operand.eval_slot, hNe, hHiUntouched])
+  obtain ⟨fst', r⟩ := hPhase
+  have hBoth := r.post
   obtain ⟨o, ends, goal⟩ :=
-    ob.next f₃ fresh₃ (by rw [fresh₃.operand (fun j hj => ready.below j (.inl hj)), ready.loWord])
-      (by rw [fresh₃.operand (fun j hj => ready.below j (.inr hj)), ready.hiWord])
-  refine ⟨o, Ends.seqs_cons r₁ (Ends.seqs_cons r₂ (Ends.seqs_cons r₃ ?_)), goal⟩
-  by_cases same : step.scrutVal = step.caseVal
-  · have hv₃ : v₃ = BitVec.ofNat 32 1 := by
-      simp [v₃, v₁, v₂, Flat.BinOp.eval, ready.loWord, ready.hiWord, same]
-    exact
-      Ends.ite_true ⟨step.ctx, .slot step.slotBoth, step.thenCode, step.elseCode, f₃, o⟩
-        (by simp [ht, hv₃]) (by simpa [same] using ends)
-  · have hv₃ : v₃ = 0#32 := by
-      simpa only [v₃, v₁, v₂, ready.loWord, ready.hiWord] using
-        wide_eq_zero_of_ne ready.small ob.caseSmall same
-    exact Ends.ite_false (by simp [ht, hv₃]) (by simpa [same] using ends)
+    ob.next fst' r.fresh (by rw [r.fresh.operand fun j hj => ready.below j (.inl hj), ready.loWord])
+      (by rw [r.fresh.operand fun j hj => ready.below j (.inr hj), ready.hiWord])
+  have hIte :
+    Ends step.ctx (seqs [.ite (.slot step.slotBoth) step.thenCode step.elseCode]) fst' o := by
+    by_cases same : step.scrutVal = step.caseVal
+    · exact
+        Ends.ite_true ⟨step.ctx, .slot step.slotBoth, step.thenCode, step.elseCode, fst', o⟩
+          (by
+            simp only [Operand.eval_slot, hBoth, ready.loWord, ready.hiWord, same, Flat.BinOp.eval]
+            decide)
+          (by simpa [same] using ends)
+    · have hZero : fst'.frame.slots step.slotBoth = 0#32 := by
+        simpa only [hBoth, ready.loWord, ready.hiWord] using
+          wide_eq_zero_of_ne ready.small ob.caseSmall same
+      exact Ends.ite_false (by simp [Flat.Operand.eval, hZero]) (by simpa [same] using ends)
+  exact ⟨o, Ends.seqs_append (xs := xs) r.reaches hIte (by simp), goal⟩
 
 /-- Fixed environment shared across the recursive steps of `casesWide_ends`. This is data. -/
 private structure CasesWideEnv where
@@ -908,12 +913,9 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
     rcases hw32s with h | h <;> simp [h, Scalar.bytes, Width.bytes, Width.w32]
   have g₁ := simGrows_atomWide hWide.1
   have g₂ := simGrows_lowerExp hDflt.1
-  obtain ⟨fst₁, wideAtom⟩ :=
-    atomWide_word_out (query :=
-      ⟨⟨s.base.run, s.base.low.scope, s.midSrc, s.base.state.tick,
-          { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩,
-        m₁, s.term.scrut, wideCode, alo, ahi, s.scalar, s.scrutVal⟩)
-      ok.invMid hWide.1 ok.scrutEval hwLt
+  have hWidePh :=
+    FreshPhase.of_atomWide (call := ⟨s.term.scrut, s.scalar, s.scrutVal, wideCode, alo, ahi, m₁⟩)
+      ok.invMid ⟨hWide.1, ok.scrutEval, hwLt⟩
   have hsmall : s.scrutVal < 2 ^ 64 := by
     have hlt := ok.before.inv.tick.atom_lt ok.scrutEval
     rcases hw32s with h | h <;> simpa [h, Scalar.size] using hlt
@@ -927,25 +929,26 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
       Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
         s.base.flatState s.out,
       s.scrutVal⟩
-  let bs : SwitchBranchState s := ⟨m₁, m₂, dfltCode, fst₁⟩
-  have branchReady : SwitchBranchReady bs :=
-    ⟨g₁, hDflt.1, switchCasesWide_grows (env := env) hChain.1, wideAtom.fresh⟩
   obtain ⟨o, ends, finish⟩ :=
-    casesWide_ends env s.term.cases s.term.arms m₂ s.base.low.after chain fst₁ hChain.1
-      { loWord := wideAtom.lo, hiWord := wideAtom.hi
-        below := fun j hj => by
-          dsimp only [env] at hj
-          exact
-            Nat.lt_of_lt_of_le (hbelow j (by rcases hj with hj | hj <;> simp [hj, operandSlots]))
-              g₂.slots
-        small := hsmall, casesSmall := hcasesSmall } (switch_dflt_ends ok branchReady sims.dflt)
-      (switch_arm_ends ok branchReady sims.arms)
+    hWidePh.then_ends (tailCode := chain) (goal :=
+      Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+        s.base.flatState s.out)
+      fun fst₁ fresh₁ hWords =>
+      let bs : SwitchBranchState s := ⟨m₁, m₂, dfltCode, fst₁⟩
+      have branchReady : SwitchBranchReady bs :=
+        ⟨g₁, hDflt.1, switchCasesWide_grows (env := env) hChain.1, fresh₁⟩
+      casesWide_ends env s.term.cases s.term.arms m₂ s.base.low.after chain fst₁ hChain.1
+        { loWord := hWords.1, hiWord := hWords.2
+          below := fun j hj => by
+            dsimp only [env] at hj
+            exact
+              Nat.lt_of_lt_of_le (hbelow j (by rcases hj with hj | hj <;> simp [hj, operandSlots]))
+                g₂.slots
+          small := hsmall, casesSmall := hcasesSmall } (switch_dflt_ends ok branchReady sims.dflt)
+        (switch_arm_ends ok branchReady sims.arms)
   obtain ⟨_, fuel, ran⟩ :=
-    Ends.seq_normal (Reaches.tick (ctx := s.base.run.flat) s.base.flatState 1)
-      (Ends.seq_normal wideAtom.reach ends)
-  refine ⟨fuel, ?_⟩
-  rw [← codeEq, ran]
-  exact finish
+    Ends.seq_normal (Reaches.tick (ctx := s.base.run.flat) s.base.flatState 1) ends
+  exact ⟨fuel, by simpa only [← codeEq, ran] using finish⟩
 
 /-- A word-sized scalar `match` simulates when its arms and default do. -/
 private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : SwitchStartOk s)

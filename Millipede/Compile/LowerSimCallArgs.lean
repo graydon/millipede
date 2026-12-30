@@ -523,13 +523,12 @@ private theorem argWords_sext32 {width : Width} {ctx : Sext32ArgCtx width} (inp 
     subst bits
     rfl
   subst hw64
-  obtain ⟨fst', hStep⟩ :=
-    sext32_reaches inp.bits ⟨ctx.flatCtx, ctx.mid, ctx.fst, ctx.mid.nextSlot, ctx.op⟩
-      (Nat.le_refl _)
-  obtain ⟨reach, fresh, slotEq⟩ := hStep
+  obtain ⟨fst', r⟩ :=
+    FreshPhase.of_sext32 (ctx := ctx.flatCtx) (a := ctx.mid) (b := ctx.mid) (fst := ctx.fst) (dst :=
+      ctx.mid.nextSlot) (op := ctx.op) inp.bits (Nat.le_refl _) (Alloc.Grows.refl _)
   exact
-    ⟨fst', reach, fresh, ctx.bytes, inp.enc, inp.blen, by
-      simp only [inp.bits, and_true, inp.w32, ↓reduceIte, slotEq, inp.opMod]⟩
+    ⟨fst', r.reaches, r.fresh, ctx.bytes, inp.enc, inp.blen, by
+      simp only [inp.bits, and_true, inp.w32, ↓reduceIte, r.post, inp.opMod]⟩
 
 /-- Output code, operand list, and allocator produced by `argWords`. This is data. -/
 private structure ArgWordsRes where
@@ -1041,19 +1040,6 @@ private theorem argWords_word_mem_w32 {width : Width} {r : WordMemReadCtx width}
     rw [← inp.readM]
     simp [wNot64, inp.slotEq, Nat.mod_eq_of_lt ltW]
 
-/-- Named projection of `bytesToWord_fresh`. This is proof-only evidence. -/
-private structure BytesToWordOut {width : Width} (ctx : Flat.Ctx width.bits) (alloc after : Alloc)
-    (code : Flat.Stmt) (dstSlot : Nat) (bytes : List UInt8) (fst fst' : Flat.State width.bits) :
-    Prop where
-  /-- execution reaches `fst'` -/
-  reach : Reaches ctx code fst fst'
-  /-- only temporaries above `alloc` change -/
-  fresh : OnlyFresh alloc fst fst'
-  /-- `after.nextSlot` advances by two past `alloc.nextSlot` -/
-  nextEq : after.nextSlot = alloc.nextSlot + 2
-  /-- destination slot holds `bytesToNat bytes` -/
-  slotEq : fst'.frame.slots dstSlot = BitVec.ofNat width.bits (Layout.bytesToNat bytes)
-
 /-- A memory-backed single-word argument produces `ArgsWordsOut`. -/
 private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : WordMemIn c) :
     ∃ fst',
@@ -1087,31 +1073,21 @@ private theorem argWords_word_mem {width : Width} {c : WordMemCtx width} (inp : 
         { c.mid with nextSlot := c.mid.nextSlot + 1 } =
       .ok (read, a₂) := by
     simpa [inp.start.inv.scopeWidth, wb] using readOk
-  obtain ⟨fst₂, hReadStep⟩ :=
-    bytesToWord_fresh ⟨c.arg.invCtx.run.flat, c.mid, a₂, c.size, c.slot, 0, read, c.fstMid⟩ readOk'
+  obtain ⟨fst₂, rRead⟩ :=
+    FreshPhase.of_bytesToWord (ctx := c.arg.invCtx.run.flat) (stF := c.fstMid) readOk'
       { bits := width.valid, srcBelow := Nat.lt_succ_of_lt tBelow,
-        dstBelow := Nat.lt_succ_self c.mid.nextSlot,
-        apart := by
-          dsimp only
-          omega
-        small := inp.clsWord.small,
+        dstBelow := Nat.lt_succ_self c.mid.nextSlot, apart := by omega, small := inp.clsWord.small,
         fits := by
-          dsimp only
           rcases Nat.eq_zero_or_pos c.size with zero | pos
           · have hLt := (c.fstMid.frame.slots c.slot).isLt
             omega
           · have hFit := fits pos
             omega
         readable }
-  simp only [BytesToWordFreshRun, Nat.add_zero] at hReadStep
-  have bwOut :
-    BytesToWordOut c.arg.invCtx.run.flat c.mid a₂ read c.mid.nextSlot
-      (c.fstMid.mem.readBytes (c.fstMid.frame.slots c.slot).toNat c.size) c.fstMid fst₂ := by
-    constructor <;> grind
-  have nextEq := bwOut.nextEq
+  have hNextEq := rRead.post.1
   have readIn : WordMemReadIn ⟨c, bytes, read, a₂, fst₂⟩ :=
-    ⟨inp, enc, len, readM, bwOut.reach, bwOut.fresh, show c.mid.nextSlot < a₂.nextSlot by omega,
-      bwOut.slotEq, rest₃⟩
+    ⟨inp, enc, len, readM, rRead.reaches, rRead.fresh, show c.mid.nextSlot < a₂.nextSlot by omega,
+      by simpa only [Nat.add_zero] using rRead.post.2, rest₃⟩
   rcases width.valid with bits | bits
   · exact argWords_word_mem_w32 readIn bits
   · exact argWords_word_mem_w64 readIn bits

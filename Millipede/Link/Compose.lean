@@ -148,6 +148,87 @@ public theorem FlatCompiled.backend_split {L : LinkTarget} {flatFn : Flat.Fn}
         Backend.runFn L.kit.conv L.wordBits servicedFn = .ok allocated :=
   Bytes.bind_eq_ok.mp compiled.backend
 
+/-- Inputs for lifting a returning Flat run through `serviceLowerFn` and `Backend.runFn` under a
+world-interval guard. This is a mix of data and proof-only evidence. -/
+public structure AllocatedRunGuardedSite (L : LinkTarget) where
+  /-- target machine environment -/
+  env : L.Env
+  /-- call environment implementing `L.os.serviceCalls` under `guard` -/
+  calls : CallEnv L.wordBits
+  /-- world-interval guard satisfied by the run -/
+  guard : World → World → Prop
+  /-- source Flat function -/
+  flatFn : Flat.Fn
+  /-- register-allocated Lin function -/
+  allocated : Lin.Fn (Lin.Loc L.Reg)
+  /-- stack pointer at entry -/
+  sp : BitVec L.wordBits
+  /-- machine memory at entry -/
+  machMem : Memory
+  /-- source Lin memory at entry -/
+  linMem : Memory
+  /-- world at entry -/
+  world : World
+  /-- argument words at entry -/
+  args : List (BitVec L.wordBits)
+  /-- Flat interpreter fuel -/
+  fuel : Nat
+  /-- returned Flat outcome and cost -/
+  out : Flat.Returned L.wordBits
+  /-- every call in `calls` appends to `world` -/
+  callsAppend : ∀ sym w a m o, calls sym w a m = some o → w <+: o.world
+  /-- `L.syscalls env` is `SyscallSpec.linux` -/
+  syscalls : L.syscalls env = SyscallSpec.linux
+  /-- `guard` is inherited by sub-intervals -/
+  guardSub : ∀ {a b c d}, a <+: b → c <+: d → guard a d → guard b c
+  /-- `calls` implements every OS service entry of `L` under `guard` -/
+  impl : ImplementsServicesGuarded L guard (L.syscalls env) (L.oracle env) calls
+  /-- the overall run satisfies `guard` -/
+  guardHolds : guard world out.outcome.world
+
+/-- A returning Flat run yields a matching `Lin.Fn.Runs` of the register-allocated function across
+both `serviceLowerFn` and `Backend.runFn` under a world-interval guard. -/
+public theorem flat_allocated_runs_guarded {L : LinkTarget} (proved : L.Facts)
+    (s : AllocatedRunGuardedSite L)
+    (backend :
+      (serviceLowerFn L.os (Linearize.fn s.flatFn) >>= Backend.runFn L.kit.conv L.wordBits) =
+        .ok s.allocated)
+    (ran :
+      s.flatFn.run { env := s.calls, oracle := L.oracle s.env, syscalls := L.syscalls s.env } s.fuel
+          (L.dataAddrAt (L.frameOf s.allocated) s.sp) s.world s.args
+          (Backend.withMachineBlock s.linMem s.machMem (L.dataAddrAt (L.frameOf s.allocated) s.sp)
+            (L.frameOf s.allocated).dataBytes) =
+        .returned s.out) :
+    s.allocated.Runs
+      { oracle := L.oracle s.env, syscalls := L.syscalls s.env, calls := s.calls,
+        dataAddr := L.dataAddrAt (L.frameOf s.allocated) s.sp, junk := fun _ _ => 0,
+        clobbered := L.kit.conv.callClobbers }
+      s.args
+      (Backend.withMachineBlock s.linMem s.machMem (L.dataAddrAt (L.frameOf s.allocated) s.sp)
+        (L.frameOf s.allocated).dataBytes)
+      s.world s.out := by
+  obtain ⟨servicedFn, hServ, hRun⟩ := Bytes.bind_eq_ok.mp backend
+  exact
+    Backend.runFn_sound (by rcases proved.wordBits_eq with h | h <;> omega) ⟨_, _, hRun⟩
+      ⟨_, _,
+        { oracle := rfl, syscalls := rfl, calls := rfl, dataAddr := rfl, srcKeeps := fun _ => rfl,
+          dstClobbers := fun _ clobbers => clobbers }⟩
+      ⟨s.args, _, s.world⟩ s.out
+      (serviceLowerFn_runs_guarded
+        { target := L
+          setting :=
+            Linearize.setting
+              { env := s.calls, oracle := L.oracle s.env, syscalls := L.syscalls s.env }
+              (L.dataAddrAt (L.frameOf s.allocated) s.sp)
+          guard := s.guard
+          noClobber := fun _ => rfl
+          callsAppend := s.callsAppend
+          syscalls := s.syscalls
+          guardSub := s.guardSub
+          impl := s.impl } hServ
+        ⟨s.guardHolds,
+          Linearize.correct L.wordBits ⟨_, _, ⟨s.args, _, s.world⟩⟩ s.flatFn s.fuel s.out ran⟩)
+
 /-- Inputs for lifting a returning Flat run through `serviceLowerFn` and `Backend.runFn`. This is a
 mix of data and proof-only evidence. -/
 public structure AllocatedRunSite (L : LinkTarget) where

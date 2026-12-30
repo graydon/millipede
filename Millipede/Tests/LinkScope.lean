@@ -104,7 +104,8 @@ fields:
   Millipede.Link.FnBuild.codeCalls : ∀ (sym : String),
       sym ∈ Backend.callSyms self.allocated.code →
         sym ∈ self.core.body.callees ∨
-          sym ∈ List.map (fun x => x.fst) (Lower.externSites self.core.body) ∨ sym ∈ serviceSymbols L.toolchain
+          sym ∈ List.map (fun x => x.fst) (Lower.externSites self.core.body) ∨
+            program.servicesEnabled = true ∧ sym ∈ serviceSymbols L.toolchain
   Millipede.Link.FnBuild.calleesNotService : ∀ (sym : String),
       sym ∈ self.core.body.callees → ¬sym ∈ serviceSymbols L.toolchain
 constructor:
@@ -146,7 +147,8 @@ constructor:
       ∀ (sym : String),
         sym ∈ Backend.callSyms allocated.code →
           sym ∈ core.body.callees ∨
-            sym ∈ List.map (fun x => x.fst) (Lower.externSites core.body) ∨ sym ∈ serviceSymbols L.toolchain)
+            sym ∈ List.map (fun x => x.fst) (Lower.externSites core.body) ∨
+              program.servicesEnabled = true ∧ sym ∈ serviceSymbols L.toolchain)
     (calleesNotService : ∀ (sym : String), sym ∈ core.body.callees → ¬sym ∈ serviceSymbols L.toolchain) :
     FnBuild program
 -/
@@ -273,6 +275,12 @@ fields:
   Millipede.Link.UnitPlaced.declsNotService : (∀ (f : Core.Fn),
         f ∈ step.module.fns → f.params.isEmpty = true → ¬f.name ∈ serviceSymbols L.toolchain) ∧
       ∀ (decl : Core.Decl), decl ∈ step.known → decl.generic = none → ¬decl.name ∈ serviceSymbols L.toolchain
+  Millipede.Link.UnitPlaced.noDisabledService : program.servicesEnabled = false →
+      ∀ (parts : Driver.UnitParts L.toolchain),
+        Driver.compileUnitParts L.toolchain step.imports step.module = Except.ok parts →
+          ∀ (allocated : Lin.Fn (Lin.Loc L.toolchain.Reg)),
+            allocated ∈ parts.allocated.fns →
+              ∀ (sym : String), sym ∈ Backend.callSyms allocated.code → ¬sym ∈ serviceSymbols L.toolchain
 constructor:
   Millipede.Link.UnitPlaced.mk {L : LinkTarget} {program : ProgramCode L} {step : CompileStep}
     (code :
@@ -298,7 +306,14 @@ constructor:
     (syscalls : L.syscalls program.env = L.toolchain.syscalls) (services : ServiceProgramSpec program)
     (declsNotService :
       (∀ (f : Core.Fn), f ∈ step.module.fns → f.params.isEmpty = true → ¬f.name ∈ serviceSymbols L.toolchain) ∧
-        ∀ (decl : Core.Decl), decl ∈ step.known → decl.generic = none → ¬decl.name ∈ serviceSymbols L.toolchain) :
+        ∀ (decl : Core.Decl), decl ∈ step.known → decl.generic = none → ¬decl.name ∈ serviceSymbols L.toolchain)
+    (noDisabledService :
+      program.servicesEnabled = false →
+        ∀ (parts : Driver.UnitParts L.toolchain),
+          Driver.compileUnitParts L.toolchain step.imports step.module = Except.ok parts →
+            ∀ (allocated : Lin.Fn (Lin.Loc L.toolchain.Reg)),
+              allocated ∈ parts.allocated.fns →
+                ∀ (sym : String), sym ∈ Backend.callSyms allocated.code → ¬sym ∈ serviceSymbols L.toolchain) :
     UnitPlaced program step
 -/
 #guard_msgs in
@@ -345,13 +360,13 @@ info: structure Millipede.Link.ProgramBuiltPremises (L : LinkTarget) (run : Head
 number of parameters: 3
 fields:
   Millipede.Link.ProgramBuiltPremises.proved : L.Facts
-  Millipede.Link.ProgramBuiltPremises.format : LinkFormat L
+  Millipede.Link.ProgramBuiltPremises.format : LinkFormat L run
   Millipede.Link.ProgramBuiltPremises.assumptions : HeadlineRun.Assumptions L.target run
   Millipede.Link.ProgramBuiltPremises.linked : HeadlineRun.CLinked L run
   Millipede.Link.ProgramBuiltPremises.compiles : Steps L.toolchain run.units steps
 constructor:
   Millipede.Link.ProgramBuiltPremises.mk {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
-    (proved : L.Facts) (format : LinkFormat L) (assumptions : HeadlineRun.Assumptions L.target run)
+    (proved : L.Facts) (format : LinkFormat L run) (assumptions : HeadlineRun.Assumptions L.target run)
     (linked : HeadlineRun.CLinked L run) (compiles : Steps L.toolchain run.units steps) :
     ProgramBuiltPremises L run steps
 -/
@@ -388,10 +403,11 @@ fields:
         (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym ∧ f.params.isEmpty = true) ∧
           (∃ addr, self.program.symbolAddr sym = some addr) ∧
             self.program.sigs sym = some run.entry.reactorSig ∧
-              L.stubStack (run.rootBytes L.width) + self.program.symbolStack sym ≤ run.config.stackSize ∧
+              L.stubStack (run.rootBytes L.width) + (self.program.symbolStack sym + self.program.stackPad) ≤
+                  run.config.stackSize ∧
                 ∀ (bound : Nat),
                   run.built.stackBound = some bound →
-                    L.stubStack (run.rootBytes L.width) + self.program.symbolStack sym ≤ bound
+                    L.stubStack (run.rootBytes L.width) + (self.program.symbolStack sym + self.program.stackPad) ≤ bound
   Millipede.Link.ProgramBuilt.initSteps : ∀ (bound : Nat),
       run.built.stepBound = some bound →
         ∃ cost,
@@ -419,10 +435,11 @@ constructor:
           (∃ step, step ∈ steps ∧ ∃ f, f ∈ step.module.fns ∧ f.name = sym ∧ f.params.isEmpty = true) ∧
             (∃ addr, program.symbolAddr sym = some addr) ∧
               program.sigs sym = some run.entry.reactorSig ∧
-                L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ run.config.stackSize ∧
+                L.stubStack (run.rootBytes L.width) + (program.symbolStack sym + program.stackPad) ≤
+                    run.config.stackSize ∧
                   ∀ (bound : Nat),
                     run.built.stackBound = some bound →
-                      L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ bound)
+                      L.stubStack (run.rootBytes L.width) + (program.symbolStack sym + program.stackPad) ≤ bound)
     (initSteps :
       ∀ (bound : Nat),
         run.built.stepBound = some bound →

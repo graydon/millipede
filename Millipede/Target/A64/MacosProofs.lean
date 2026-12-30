@@ -6,6 +6,7 @@ public import Millipede.Target.A64.LinkFacts
 public import Millipede.Link.CHeadline
 public import Millipede.Object.LinkProofs
 public import Millipede.Object.MachOLoadProofs
+import Millipede.Link.ImportLink
 import Millipede.Backend.SelOverlay
 import Millipede.Link.ReactorCall
 
@@ -624,697 +625,67 @@ private structure MacosLoadInputs where
   /-- loaded process image -/
   loaded : Loader.Loaded
 
-/-- The link and loader state for a Mach-O executable linked from `inp.objects`: the underlying base
-`LoadedLink` on `baseImage`, the Mach-O `LinkedImports` evidence, the code and slot bases of the
-four libSystem stubs, and the `ImageFits` / `ImportsFit` facts from `MachO.load`. This is a mix of
-data and proof-only evidence. -/
-private structure MacosLoadedLink (inp : MacosLoadInputs) where
-  /-- AArch64 import thunk template used by `Linker.linkImports` -/
-  thunk : Linker.Thunk
-  /-- base linked image before attaching Mach-O import descriptors -/
-  baseImage : Obj.Image
-  /-- symbol resolution produced by the base linker -/
-  resolution : Linker.Resolution
-  /-- kind runs computed by the base linker -/
-  runs : List Linker.KindRun
-  /-- virtual base address of the four libSystem stub thunks -/
-  code : Nat
-  /-- virtual base address of the four libSystem import slots -/
-  slots : Nat
-  /-- underlying `LoadedLink` for `baseImage` -/
-  link : Link.LoadedLink
-  /-- `link.resolution` equals `resolution` -/
-  resolutionEq : link.resolution = resolution
-  /-- `link.opts` equals `MachO.linkOptions inp.opts` -/
-  optsEq : link.opts = MachO.linkOptions inp.opts
-  /-- primary `__TEXT` segment of `inp.image` -/
-  codeSeg : Obj.Segment
-  /-- remaining segments of `inp.image` after `codeSeg` -/
-  restSegs : List Obj.Segment
-  /-- `__DATA` segment holding the import slots -/
-  dataSeg : Obj.Segment
-  /-- `link.objects` prepends the synthetic libSystem import object to `inp.objects` -/
-  objectsEq :
-    link.objects = Linker.importObject .aarch64 thunk MachO.libSystemImports :: inp.objects
-  /-- `inp.opts.prelude` is empty -/
-  preludeEq : inp.opts.prelude = []
-  /-- `link.image` equals `baseImage` -/
-  imageEq : link.image = baseImage
-  /-- `link.config` equals `inp.config` -/
-  configEq : link.config = inp.config
-  /-- `Linker.LinkedImports` evidence connecting `baseImage` and `inp.image` -/
-  linkedImports :
-    Linker.LinkedImports inp.objects (MachO.linkOptions inp.opts) inp.image thunk baseImage
-      resolution runs code slots
-  /-- `inp.loaded` is `Loader.Loaded.ofImage inp.config inp.image` -/
-  loadedIs : inp.loaded = Loader.Loaded.ofImage inp.config inp.image
-  /-- the loaded stack satisfies `Loader.StackPlaced 0` -/
-  stackPlaced : Loader.StackPlaced 0 inp.config inp.loaded
-  /-- `inp.image` fits the Mach-O writer layout -/
-  imageFits : MachO.ImageFits inp.image codeSeg restSegs
-  /-- the four libSystem imports fit in `codeSeg` and `dataSeg` -/
-  importsFit : MachO.ImportsFit inp.image codeSeg dataSeg
-  /-- `inp.loaded.mappings` equals `link.loaded.mappings` -/
-  mappingsEq : inp.loaded.mappings = link.loaded.mappings
-  /-- `inp.loaded.executableRegions` equals `link.loaded.executableRegions` -/
-  execRegionsEq : inp.loaded.executableRegions = link.loaded.executableRegions
-  /-- `inp.loaded.memory.regions` equals `link.loaded.memory.regions` -/
-  memRegionsEq : inp.loaded.memory.regions = link.loaded.memory.regions
-  /-- `inp.loaded.entry` equals `link.bias + baseImage.entry` -/
-  entryEq : inp.loaded.entry = link.bias + baseImage.entry
-  /-- `inp.loaded.stackPointer` equals `inp.config.stackTop` -/
-  spEq : inp.loaded.stackPointer = inp.config.stackTop
-  /-- each AArch64 libSystem stub thunk is 24 bytes long -/
-  thunkLen : thunk.bytes.length = 24
-  /-- the stub code starts at `codeSeg.vaddr` -/
-  codeEqVaddr : code = codeSeg.vaddr
-
-/-- Intermediate Mach-O base-link outputs produced by `Linker.linkImports`. This is data. -/
-private structure MacosImportData where
-  /-- AArch64 import thunk template -/
-  thunk : Linker.Thunk
-  /-- base linked image before attaching Mach-O import descriptors -/
-  baseImage : Obj.Image
-  /-- symbol resolution produced by the base linker -/
-  resolution : Linker.Resolution
-  /-- kind runs computed by the base linker -/
-  runs : List Linker.KindRun
-  /-- virtual base address of the four libSystem stub thunks -/
-  code : Nat
-  /-- virtual base address of the four libSystem import slots -/
-  slots : Nat
-
-/-- The loaded Mach-O image shares mappings, executable regions, and memory regions with the base
-loaded image. -/
-private theorem macos_loaded_regions_eq {inp : MacosLoadInputs} {d : MacosImportData}
-    (hli :
-      Linker.LinkedImports inp.objects (MachO.linkOptions inp.opts) inp.image d.thunk d.baseImage
-        d.resolution d.runs d.code d.slots)
-    (hloaded : inp.loaded = Loader.Loaded.ofImage inp.config inp.image)
-    (himpFalse : inp.image.imports.isEmpty = false)
-    (hbaseEmpty : d.baseImage.imports.isEmpty = true) :
-    let baseLoaded := Loader.Loaded.ofImage inp.config d.baseImage
-    inp.loaded.mappings = baseLoaded.mappings ∧
-      inp.loaded.executableRegions = baseLoaded.executableRegions ∧
-      inp.loaded.memory.regions = baseLoaded.memory.regions := by
-  dsimp only
-  rw [hloaded]
-  dsimp only [Loader.Loaded.ofImage]
-  rw [hli.segments, hli.entry, hli.positionIndependent, hbaseEmpty, himpFalse]
-  simp only [ite_eq_right Bool.false_ne_true, Loader.Loaded.ofSegments]
-  exact ⟨rfl, rfl, rfl⟩
-
-/-- The AArch64 libSystem thunk template is 24 bytes long. -/
-private theorem macos_thunk_len {opts : Linker.LinkOptions} {thunk : Linker.Thunk}
-    (hthunk : Linker.thunkOf (MachO.linkOptions opts).machine = some thunk) :
-    thunk.bytes.length = 24 := by
-  simp only [MachO.linkOptions, Linker.thunkOf, Option.some.injEq] at hthunk
-  rw [← hthunk]
-  decide
-
-/-- Proof-only obligations for constructing the base `Link.LoadedLink` underneath a Mach-O image. -/
-private structure MacosBaseLinkReady (inp : MacosLoadInputs) (d : MacosImportData) : Prop where
-  /-- `inp.opts.prelude` is empty -/
-  preludeEq : inp.opts.prelude = []
-  /-- `Linker.LinkedImports` evidence for `d` -/
-  linkedImports :
-    Linker.LinkedImports inp.objects (MachO.linkOptions inp.opts) inp.image d.thunk d.baseImage
-      d.resolution d.runs d.code d.slots
-  /-- `inp.loaded` is `Loader.Loaded.ofImage inp.config inp.image` -/
-  loadedIs : inp.loaded = Loader.Loaded.ofImage inp.config inp.image
-  /-- `inp.image` has non-empty imports -/
-  impFalse : inp.image.imports.isEmpty = false
-  /-- `d.baseImage` has empty imports -/
-  baseEmpty : d.baseImage.imports.isEmpty = true
-  /-- loaded mappings of `inp.loaded` are disjoint -/
-  disjoint : Loader.disjointRegions (inp.loaded.mappings.map Loader.Mapping.region) = true
-  /-- loaded mappings of `inp.loaded` satisfy Mach-O size bounds -/
-  sized :
-    ∀ mp ∈ inp.loaded.mappings,
-      mp.bytes.length ≤ mp.region.size ∧ mp.region.base + mp.region.size ≤ 2 ^ 47
-  /-- load bias is 16 KiB aligned -/
-  bias16 : inp.config.loadBias % 16384 = 0
-
-/-- The base `Link.LoadedLink` for `d.baseImage` underlying a linked and loaded Mach-O image. -/
-private def macosBaseLoadedLink {inp : MacosLoadInputs} {d : MacosImportData}
-    (ready : MacosBaseLinkReady inp d) : Link.LoadedLink :=
-  let baseObjs := Linker.importObject .aarch64 d.thunk MachO.libSystemImports :: inp.objects
-  have hobjs :
-    Linker.importObject (MachO.linkOptions inp.opts).machine d.thunk
-            (MachO.linkOptions inp.opts).imports ::
-          (MachO.linkOptions inp.opts).prelude ++
-        inp.objects =
-      baseObjs := by
-    simp [baseObjs, MachO.linkOptions, ready.preludeEq]
-  have hloadedEq :=
-    macos_loaded_regions_eq ready.linkedImports ready.loadedIs ready.impFalse ready.baseEmpty
-  { objects := baseObjs
-    opts := MachO.linkOptions inp.opts
-    image := d.baseImage
-    resolution := d.resolution
+/-- View `inp` as a `Link.ImportLinkInput` using `MachO.linkOptions inp.opts`. -/
+private abbrev MacosLoadInputs.toImport (inp : MacosLoadInputs) : Link.ImportLinkInput :=
+  { objects := inp.objects
+    opts := inp.opts
+    formatOpts := MachO.linkOptions inp.opts
+    image := inp.image
     config := inp.config
-    loaded := Loader.Loaded.ofImage inp.config d.baseImage
-    linked := by
-      rw [← hobjs]
-      exact ready.linkedImports.baseOk
-    resolved := by
-      have h := ready.linkedImports.resolved
-      rw [ready.linkedImports.runsIs] at h
-      simpa [hobjs] using h
-    state := by simp [Loader.Loaded.ofImage, ready.baseEmpty]
-    disjoint := by
-      rw [← hloadedEq.1]
-      exact ready.disjoint
-    sized := fun mp hmp => by
-      apply ready.sized mp
-      rw [hloadedEq.1]
-      exact hmp
-    biasAligned := fun _ => by
-      change inp.config.loadBias % 4096 = 0
-      have := ready.bias16
-      omega }
+    loaded := inp.loaded }
 
-/-- Constructing `MacosLoadedLink` from `ObjectFormat.macho.link` and `MachO.load`. -/
-private theorem macosLoadedLink_of {inp : MacosLoadInputs} (hpre : inp.opts.prelude = [])
+/-- Constructing a `Link.ImportLoadedLink` from `ObjectFormat.macho.link` and `MachO.load`. -/
+private theorem macosImportLink_of {inp : MacosLoadInputs}
     (hlink : ObjectFormat.macho.link inp.objects inp.opts = .ok inp.image)
     (hload :
       ObjectFormat.macho.load inp.config (ObjectFormat.macho.writeExecutable inp.image) =
         .ok inp.loaded) :
-    Nonempty (MacosLoadedLink inp) := by
+    Nonempty (Link.ImportLoadedLink inp.toImport) := by
   simp only [ObjectFormat.macho, bind, Except.bind, Pure.pure, Except.pure] at hlink hload
   split at hlink
   · cases hlink
-  · rename_i imgRes hlinkImp
-    split at hlink
-    · cases hlink
-    · cases hlink
-      rename_i hfitsNeg
-      have hfits : MachO.imageFits inp.image = true := by simpa using hfitsNeg
-      rcases Linker.linkImports_ok hlinkImp with ⟨hnoImp, -⟩ |
-        ⟨_, thunk, baseImage, resolution, runs, code, slots, hli⟩
-      · simp [MachO.linkOptions, MachO.libSystemImports] at hnoImp
-      · let d : MacosImportData := ⟨thunk, baseImage, resolution, runs, code, slots⟩
-        obtain ⟨codeSeg, restSegs, himgFits⟩ := MachO.imageFits_fits hfits
-        have himpLen : inp.image.imports.length = 4 := by
-          rw [hli.importsLength]
-          rfl
-        rcases himgFits.imports with himpNil | ⟨dataSeg, himpFit⟩
-        · simp [himpNil] at himpLen
-        · have hloaded := MachO.load_executableBytes hfits inp.loaded hload
-          obtain ⟨hdisj, hsized⟩ := MachO.load_mappings hfits hload
-          have hcodeEq : code = codeSeg.vaddr := by
-            have h1 :=
-              (hli.importEach 0 (by omega)
-                  (by
-                    rw [← hli.importsLength]
-                    omega)).2.2.1
-            have h2 := (himpFit.each 0 (by omega)).1
-            omega
-          obtain ⟨_, baseSpec⟩ := Linker.link_spec ⟨_, _, _, hli.baseOk⟩
-          have himpFalse : inp.image.imports.isEmpty = false := by
-            cases h : inp.image.imports <;> simp_all
-          have hbaseEmpty : baseImage.imports.isEmpty = true := by
-            rw [baseSpec.noImports]
-            rfl
-          have hloadedEq := macos_loaded_regions_eq (d := d) hli hloaded himpFalse hbaseEmpty
-          let hbaseLink :=
-            macosBaseLoadedLink (d := d)
-              ⟨hpre, hli, hloaded, himpFalse, hbaseEmpty, hdisj, hsized,
-                MachO.load_bias_aligned hload⟩
-          have hbiasEq :
-            (if inp.image.positionIndependent then inp.config.loadBias else 0) =
-              hbaseLink.bias := by
-            unfold Link.LoadedLink.bias
-            dsimp only [hbaseLink, macosBaseLoadedLink, d]
-            rw [hli.positionIndependent]
-            rfl
-          refine
-            ⟨⟨thunk, baseImage, resolution, runs, code, slots, hbaseLink, rfl, rfl, codeSeg,
-                restSegs, dataSeg, rfl, hpre, rfl, rfl, hli, hloaded, MachO.load_stackPlaced hload,
-                himgFits, himpFit, hloadedEq.1, hloadedEq.2.1, hloadedEq.2.2, ?_, ?_,
-                macos_thunk_len hli.thunkIs, hcodeEq⟩⟩
-          · rw [hloaded]
-            simp [Loader.Loaded.ofImage, himpFalse, hli.entry, hbiasEq]
-            rfl
-          · rw [hloaded]
-            simp [Loader.Loaded.ofImage, Loader.Loaded.ofSegments, himpFalse]
-
-namespace MacosLoadedLink
-
-/-- All user-code pieces of a Mach-O executable, lying strictly above the 4 libSystem stubs. -/
-private def userCode {inp : MacosLoadInputs} (m : MacosLoadedLink inp) : List CodePiece :=
-  m.link.textCode.filter fun p => decide (m.link.bias + m.code + 96 ≤ p.base)
-
-/-- The linked Mach-O image carries exactly the four libSystem imports. -/
-private theorem imports_four {inp : MacosLoadInputs} (m : MacosLoadedLink inp) :
-    inp.image.imports.length = 4 ∧ inp.image.imports.isEmpty = false := by
-  have hlen : inp.image.imports.length = 4 := by
-    rw [m.linkedImports.importsLength]
-    rfl
-  exact ⟨hlen, by cases h : inp.image.imports <;> simp_all⟩
-
-/-- The load bias of `inp.image` agrees with `m.link.bias`. -/
-private theorem bias_eq {inp : MacosLoadInputs} (m : MacosLoadedLink inp) :
-    (if inp.image.positionIndependent then inp.config.loadBias else 0) = m.link.bias := by
-  unfold Link.LoadedLink.bias
-  rw [m.imageEq, m.configEq, ← m.linkedImports.positionIndependent]
-
-/-- The segments of `m.link.image` split into `m.codeSeg :: m.restSegs`. -/
-private theorem segments_eq {inp : MacosLoadInputs} (m : MacosLoadedLink inp) :
-    m.link.image.segments = m.codeSeg :: m.restSegs := by
-  rw [m.imageEq, ← m.linkedImports.segments]
-  exact m.imageFits.segments.1
-
-/-- The unique `.text` segment of `m.link.image` is `m.codeSeg`. -/
-private theorem codeSeg_eq {inp : MacosLoadInputs} (m : MacosLoadedLink inp) {seg : Obj.Segment}
-    (hseg : seg ∈ m.link.image.segments) (hk : seg.kind = .text) : seg = m.codeSeg := by
-  rw [m.segments_eq] at hseg
-  exact (List.mem_cons.mp hseg).elim id fun hrest => absurd hk (m.imageFits.segments.2.2 seg hrest)
-
-/-- The loaded import table maps each image import to its biased thunk address. -/
-private theorem impList_eq {inp : MacosLoadInputs} (m : MacosLoadedLink inp) :
-    inp.loaded.imports =
-      inp.image.imports.map fun imp =>
-        { symbol := imp.symbol, entry := m.link.bias + imp.thunk } := by
-  simpa [Loader.Loaded.ofImage, m.imports_four.2, m.bias_eq] using
-    congrArg Loader.Loaded.imports m.loadedIs
-
-/-- Bounds and exact addresses of the four loaded Mach-O libSystem stubs. -/
-private theorem imports_bounds {inp : MacosLoadInputs} (m : MacosLoadedLink inp) :
-    inp.loaded.imports.length = 4 ∧
-      (∀ (i : Nat) (hi4 : i < 4) (hi : i < inp.loaded.imports.length),
-        inp.loaded.imports[i].symbol = MachO.libSystemImports[i].symbol ∧
-          inp.loaded.imports[i].entry = m.link.bias + m.code + 24 * i ∧
-          m.link.bias + m.code ≤ inp.loaded.imports[i].entry ∧
-          inp.loaded.imports[i].entry + 24 ≤ m.link.bias + m.code + 96) ∧
-      m.link.bias + m.code + 96 ≤ 2 ^ 47 := by
-  have himpLen := m.imports_four.1
-  refine ⟨by rw [m.impList_eq, List.length_map, himpLen], fun i hi4 hi => ?_, ?_⟩
-  · have hie :=
-      m.linkedImports.importEach i (by omega)
-        (by
-          rw [← m.linkedImports.importsLength]
-          omega)
-    simp only [m.impList_eq, List.getElem_map, hie.2.1, hie.2.2.1, m.thunkLen]
-    exact ⟨rfl, by omega, by omega, by omega⟩
-  · have hmap :=
-      (m.link.segment_mapped
-          (by
-            rw [m.segments_eq]
-            exact .head _)).2
-    have hroom := m.importsFit.room.1
-    have himpSz : MachO.stubSize * inp.image.imports.length = 96 := by
-      rw [himpLen]
-      rfl
-    rw [m.codeEqVaddr]
-    omega
-
-/-- Finding a loaded Mach-O import by its 64-bit entry address uniquely returns `imp`. -/
-private theorem find_import {inp : MacosLoadInputs} (m : MacosLoadedLink inp)
-    {imp : Loader.LoadedImport} (hmem : imp ∈ inp.loaded.imports) :
-    inp.loaded.imports.find? (fun x => BitVec.ofNat 64 x.entry == BitVec.ofNat 64 imp.entry) =
-      some imp := by
-  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem
-  obtain ⟨_, hbounds, _⟩ := m.imports_bounds
-  rw [List.find?_eq_some_iff_getElem]
-  refine ⟨by simp, i, hi, rfl, fun j hj => ?_⟩
-  have hbi := hbounds i (by omega) hi
-  have hbj := hbounds j (by omega) (by omega)
-  simp only [Bool.not_eq_true', beq_eq_false_iff_ne, ne_eq]
-  intro heq
-  have hnat := congrArg BitVec.toNat heq
-  simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : inp.loaded.imports[i].entry < 2 ^ 64),
-    Nat.mod_eq_of_lt (by omega : inp.loaded.imports[j].entry < 2 ^ 64)] at hnat
-  omega
-
-/-- The unique `__DATA` segment `m.dataSeg` lies in `m.restSegs`, separate from `m.codeSeg`. -/
-private theorem dataSeg_in_restSegs {inp : MacosLoadInputs} (m : MacosLoadedLink inp) :
-    m.dataSeg ∈ m.restSegs := by
-  have hdataMemF :=
-    List.mem_filter.mp
-      (by
-        rw [m.importsFit.unique]
-        exact .head _ : m.dataSeg ∈ _)
-  have hdataIn : m.dataSeg ∈ m.codeSeg :: m.restSegs := by
-    rw [← m.imageFits.segments.1]
-    exact hdataMemF.1
+  rename_i imgRes hlinkImp
+  split at hlink
+  · cases hlink
+  cases hlink
+  rename_i hfitsNeg
+  have hfits : MachO.imageFits inp.image = true := by simpa using hfitsNeg
+  obtain ⟨hdisj, hsized⟩ := MachO.load_mappings hfits hload
+  have hbias := MachO.load_bias_aligned hload
   exact
-    (List.mem_cons.mp hdataIn).elim
-      (fun heq => by
-        exfalso
-        have hkind := m.imageFits.segments.2.1
-        rw [← heq, of_decide_eq_true hdataMemF.2] at hkind
-        cases hkind)
-      id
+    Link.ImportLoadedLink.ofLinkImports
+      { linked := hlinkImp
+        importsNonEmpty := rfl
+        entryEq := rfl
+        width64 := rfl
+        loadedIs := MachO.load_executableBytes hfits inp.loaded hload
+        disjoint := hdisj
+        sized := hsized
+        biasAligned := fun _ => by
+          change inp.config.loadBias % 4096 = 0
+          dsimp only [MachO.pageSize] at hbias
+          omega }
 
-/-- Text bytes in `inp.loaded.memory` agree with `m.link.loaded.memory`, because import slots live
-in `__DATA`. -/
-private theorem text_bytes_eq {inp : MacosLoadInputs} (m : MacosLoadedLink inp) {addr : Nat}
-    (hlo : m.link.bias + m.codeSeg.vaddr ≤ addr)
-    (hhi : addr < m.link.bias + m.codeSeg.vaddr + m.codeSeg.bytes.length) :
-    inp.loaded.memory.bytes addr = m.link.loaded.memory.bytes addr := by
-  have hdataRest := m.dataSeg_in_restSegs
-  have hdisj := m.link.disjoint
-  rw [m.link.loaded_eq, m.segments_eq] at hdisj
-  have hdisj1 :
-    Loader.disjointRegions
-        ((Loader.imageMapping m.link.bias m.codeSeg).region ::
-          ((m.restSegs.map (Loader.imageMapping m.link.bias) ++
-                [Loader.stackMapping m.link.config]).map
-            (·.region))) =
-      true := by
-    simpa [Loader.Loaded.ofSegments] using hdisj
-  simp only [Loader.disjointRegions, Bool.and_eq_true, List.all_eq_true] at hdisj1
-  have hnoOv :=
-    hdisj1.1 (Loader.imageMapping m.link.bias m.dataSeg).region
-      (List.mem_map.mpr
-        ⟨_, List.mem_append_left _ (List.mem_map.mpr ⟨m.dataSeg, hdataRest, rfl⟩), rfl⟩)
-  have hcodeSz :=
-    (m.link.segment_mapped
-        (by
-          rw [m.segments_eq]
-          exact .head _)).2.1
-  have hdataSz :=
-    (m.link.segment_mapped
-        (by
-          rw [m.segments_eq]
-          exact .tail _ hdataRest)).2.1
-  have ⟨himpLen, himpFalse⟩ := m.imports_four
-  have hdataRoom := m.importsFit.room.2
-  have hnotSlot :
-    (inp.image.imports.any fun imp => Loader.inSlot m.link.bias imp addr) = false := by
-    rw [Bool.eq_false_iff]
-    intro hany
-    obtain ⟨_, himp, hin⟩ := List.any_eq_true.mp hany
-    obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp himp
-    simp only [Loader.inSlot, Bool.and_eq_true, decide_eq_true_eq,
-      (m.importsFit.each i hi).2.1] at hin
-    have hov :
-      Loader.regionsOverlap (Loader.imageMapping m.link.bias m.codeSeg).region
-          (Loader.imageMapping m.link.bias m.dataSeg).region =
-        true := by
-      unfold Loader.regionsOverlap Loader.imageMapping
-      simp only [Bool.and_eq_true, decide_eq_true_eq]
-      exact ⟨⟨⟨by omega, by omega⟩, by omega⟩, by omega⟩
-    simp [hov] at hnoOv
-  rw [congrFun (congrArg (fun x => x.memory.bytes) m.loadedIs) addr, m.link.loaded_eq]
-  simp only [Loader.Loaded.ofImage, himpFalse, Bool.false_eq_true, ↓reduceIte, m.bias_eq,
-    Loader.slotBytes, hnotSlot, Loader.Loaded.ofSegments, m.imageEq, m.configEq,
-    ← m.linkedImports.segments]
-
-/-- Witness unpacking a code piece from `Link.LoadedLink.textCode`. This is data. -/
-private structure TextCodeWitness where
-  /-- source text segment -/
-  seg : Obj.Segment
-  /-- starting byte offset within `seg` -/
-  low : Nat
-  /-- byte length of the code slice -/
-  count : Nat
-
-/-- Proof-only evidence that `piece` arises from `w` inside `m.link.textCode`. -/
-private structure TextCodePiece (m : Link.LoadedLink) (piece : CodePiece) (w : TextCodeWitness) :
-    Prop where
-  /-- `w.seg` is a segment of `m.image` -/
-  inSegs : w.seg ∈ m.image.segments
-  /-- `w.seg` is a `.text` segment -/
-  isText : w.seg.kind = .text
-  /-- `w.low` lies within `w.seg.bytes.length` -/
-  lowLe : w.low ≤ w.seg.bytes.length
-  /-- `w.low + w.count` lies within `w.seg.bytes.length` -/
-  countLe : w.low + w.count ≤ w.seg.bytes.length
-  /-- `piece` equals the slice at `m.bias + w.seg.vaddr + w.low` of length `w.count` -/
-  pieceEq :
-    piece =
-      { base := m.bias + w.seg.vaddr + w.low
-        bytes := (w.seg.bytes.drop w.low).take w.count }
-
-/-- Every piece of `m.textCode` comes from a `.text` segment slice described by `TextCodePiece`. -/
-private theorem textCode_witness {m : Link.LoadedLink} {piece : CodePiece}
-    (hp : piece ∈ m.textCode) : ∃ w : TextCodeWitness, TextCodePiece m piece w := by
-  simp only [Link.LoadedLink.textCode, List.mem_flatMap, List.mem_filter, beq_iff_eq] at hp
-  obtain ⟨seg, hsegKind, hlowMem⟩ := hp
-  obtain ⟨low, hlowRange, hcountMem⟩ := hlowMem
-  simp only [List.mem_map, List.mem_range] at hlowRange hcountMem
-  obtain ⟨count, hcountRange, hpieceEq⟩ := hcountMem
-  exact
-    ⟨⟨seg, low, count⟩,
-      { inSegs := hsegKind.1
-        isText := hsegKind.2
-        lowLe := by
-          dsimp only
-          omega
-        countLe := by
-          dsimp only
-          omega
-        pieceEq := hpieceEq.symm }⟩
-
-/-- Every piece of `m.userCode` is placed and executable under `macosTarget` in any environment
-whose executable predicate matches `defaultExecAt && macosImportFree`. -/
-private theorem userCode_in {inp : MacosLoadInputs} (m : MacosLoadedLink inp)
-    {env : macosTarget.Env}
-    (hexec :
-      ∀ addr count,
-        macosTarget.executable env addr count =
-          (Link.defaultExecAt inp.loaded addr count &&
-            macosImportFree inp.loaded.imports addr count)) :
-    macosTarget.CodeIn env inp.loaded.memory m.userCode := by
-  let baseEnv : MachEnv := A64.machEnv (fun _ _ => default) inp.loaded
-  have hbaseIn : A64.link.CodeIn baseEnv m.link.loaded.memory m.link.textCode :=
-    m.link.textCode_in
-      (fun addr count => by simp [baseEnv, Backend.linuxEnv, MachEnv.executable, m.execRegionsEq])
-      (by cases m.link.opts.machine <;> decide)
-  intro piece hp
-  simp only [userCode, List.mem_filter, decide_eq_true_eq] at hp
-  obtain ⟨htc, habove⟩ := hp
-  have hpBase := hbaseIn piece htc
-  obtain ⟨w, hw⟩ := textCode_witness htc
-  have hsegEq := m.codeSeg_eq hw.inSegs hw.isText
-  have hpieceEq := hw.pieceEq
-  have hlowLe := hw.lowLe
-  have hcountLe := hw.countLe
-  rw [hsegEq] at hpieceEq hlowLe hcountLe
-  subst hpieceEq
-  have hlen : (List.take w.count (List.drop w.low m.codeSeg.bytes)).length = w.count := by
-    simp
-    omega
-  have hread :
-    inp.loaded.memory.readBytes (m.link.bias + m.codeSeg.vaddr + w.low) w.count =
-      m.link.loaded.memory.readBytes (m.link.bias + m.codeSeg.vaddr + w.low) w.count :=
-    List.map_congr_left fun i hi =>
-      m.text_bytes_eq (by omega)
-        (by
-          have hlt := List.mem_range.mp hi
-          omega)
-  have hfree :
-    macosImportFree inp.loaded.imports (m.link.bias + m.codeSeg.vaddr + w.low) w.count = true := by
-    rw [macosImportFree, List.all_eq_true]
-    intro imp himp
-    obtain ⟨idx, hidx, rfl⟩ := List.mem_iff_getElem.mp himp
-    obtain ⟨_, hbounds, hlt47⟩ := m.imports_bounds
-    have hb := hbounds idx (by omega) hidx
-    have himpLt : inp.loaded.imports[idx].entry < 2 ^ 64 := by omega
-    rw [m.codeEqVaddr] at hb hlt47 habove
-    dsimp only at habove
-    simp [Backend.inRange, BitVec.toNat_ofNat, Nat.mod_eq_of_lt himpLt]
-    omega
-  have hdefExec :
-    Link.defaultExecAt inp.loaded (m.link.bias + m.codeSeg.vaddr + w.low) w.count = true := by
-    have hf := hpBase.fetchable
-    simpa [A64.link, baseEnv, A64.machEnv, Backend.linuxEnv, MachEnv.executable, Link.defaultExecAt,
-      hlen] using hf
-  refine
-    ⟨by
-      rw [hlen, hread]
-      simpa [hlen] using hpBase.bytesAt, by
-      rw [hlen, hexec, hdefExec, hfree]
-      rfl, fun i hi => by
-      simp only [Memory.writable, m.memRegionsEq]
-      exact hpBase.readOnly i hi, hpBase.noWrap⟩
-
-/-- Proof-only evidence that a placed user function lives in `m.userCode` strictly above the four
-libSystem stubs. -/
-private structure UserFnPlaced {inp : MacosLoadInputs} (m : MacosLoadedLink inp) (fn : PlacedFn)
-    (addr : Nat) (bytes : List UInt8) : Prop where
-  /-- `fn.name` resolves to `addr` -/
-  symbol : m.link.symbolAddr fn.name = some addr
-  /-- `addr` is aligned to `A64.target.codeAlign` -/
-  aligned : A64.target.codeAlign ∣ addr
-  /-- `addr` lies strictly above the four 24-byte libSystem stubs -/
-  aboveStubs : m.link.bias + m.code + 96 ≤ addr
-  /-- every loaded import entry lies strictly below `addr` -/
-  aboveImports : ∀ imp ∈ inp.loaded.imports, imp.entry < addr
-  /-- patching `fn.asm` at `addr` yields `bytes` -/
-  patched :
-    ∀ placement : Placement,
-      placement.codeBase = addr →
-        placement.symbolAddr = m.link.symbolAddr → patchedBytes placement fn.asm = some bytes
-  /-- the patched code piece belongs to `m.userCode` -/
-  inUserCode : { base := addr, bytes } ∈ m.userCode
-
-/-- Inputs for placing a single user function from `inp.objects` into `m.userCode`. This is a mix
-of data and proof-only evidence. -/
-private structure UserFnReq (inp : MacosLoadInputs) where
-  /-- index of the source object in `inp.objects` -/
-  position : Nat
-  /-- source object file -/
-  obj : Obj.Object
-  /-- placed function within `obj` -/
-  fn : PlacedFn
-  /-- `obj` sits at `position` in `inp.objects` -/
-  atPos : inp.objects[position]? = some obj
-  /-- `fn` is placed in `obj` under `A64.link.textLayout` -/
-  placed : FnPlaced A64.link.textLayout obj fn
-  /-- every relocation of `fn.asm` is PC-relative and fits inside `fn.asm.bytes` -/
-  relocs :
-    ∀ r ∈ fn.asm.relocs,
-      r.kind.isAbsolute = false ∧ r.offset + Linker.fieldWidth r.kind ≤ fn.asm.bytes.length
-
-/-- Every valid function in `inp.objects` is placed in `m.userCode` strictly above all 4 libSystem
-stubs. -/
-private theorem fn_placed_user {inp : MacosLoadInputs} (m : MacosLoadedLink inp)
-    (req : UserFnReq inp) : ∃ addr bytes, UserFnPlaced m req.fn addr bytes := by
-  obtain ⟨addr, bytes, hfat⟩ :=
-    m.link.fn_placed (layout := A64.link.textLayout)
-      ⟨req.position + 1, req.obj, req.fn, by
-        rw [m.objectsEq]
-        exact req.atPos, req.placed, req.relocs, by decide, by decide⟩
-  obtain ⟨secBytes, hsec⟩ := req.placed.text
-  obtain ⟨symIdx, hsymIdx, hsymEq⟩ := List.mem_iff_getElem.mp req.placed.symbol
-  have hsymAbove :=
-    m.linkedImports.textSymbolAbove (by simpa [MachO.linkOptions, m.preludeEq] using req.atPos)
-      (List.getElem?_eq_some_iff.mpr ⟨hsymIdx, hsymEq⟩) rfl
-      (by
-        rw [hsec.1]
-        rfl : req.obj.sections[0]? = some ⟨".text", .text, A64.link.textLayout.fnAlign, secBytes⟩)
-      rfl
-  rw [← m.resolutionEq] at hsymAbove
-  obtain ⟨ex, hexFind, hexAddr⟩ := hsymAbove.2 rfl
-  have hexAddrSym : m.link.symbolAddr req.fn.name = some (m.link.bias + ex.addr) := by
-    simp [Link.LoadedLink.symbolAddr, hexFind]
-  have hfatSym := hfat.symbol
-  rw [hexAddrSym] at hfatSym
-  cases hfatSym
-  have habove : m.link.bias + m.code + 96 ≤ m.link.bias + ex.addr := by
-    rw [hexAddr]
-    rw [m.thunkLen, show (MachO.linkOptions inp.opts).imports.length = 4 from rfl] at hsymAbove
-    omega
-  refine
-    ⟨m.link.bias + ex.addr, bytes,
-      { symbol := hexAddrSym
-        aligned := Nat.dvd_trans (by decide : 4 ∣ 16) hfat.aligned
-        aboveStubs := habove
-        aboveImports := fun imp himp => by
-          obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp himp
-          have hlen4 := m.imports_bounds.1
-          have hb := (m.imports_bounds.2.1 i (by omega) hi).2.2.2
-          omega
-        patched := hfat.patched
-        inUserCode := by
-          simp only [userCode, List.mem_filter, decide_eq_true_eq]
-          exact ⟨hfat.piece, habove⟩ }⟩
-
-/-- For each import index `i`, `m.linkedImports.importEach` yields the export entry at
-`inp.image.imports[i].thunk` in `m.link.resolution.exports`. -/
-private theorem linkedImports_export_at {inp : MacosLoadInputs} (m : MacosLoadedLink inp) {i : Nat}
-    (hi : i < inp.image.imports.length) :
-    ∃ ex,
-      m.link.resolution.exports.find? (fun ex => decide (ex.name = inp.image.imports[i].symbol)) =
-          some ex ∧
-        ex.addr = inp.image.imports[i].thunk := by
-  have hie :=
-    m.linkedImports.importEach i hi
-      (by
-        rw [← m.linkedImports.importsLength]
-        omega)
-  dsimp only at hie
-  have ⟨_, _, hThunkTail⟩ := hie
-  have ⟨_, _, hSymAndEx⟩ := hThunkTail
-  obtain ⟨ex, hexFind, hexRest⟩ := hSymAndEx.2
-  rw [m.resolutionEq]
-  exact ⟨ex, hexFind, hexRest.1⟩
-
-/-- Each loaded Mach-O import symbol resolves to `imp.entry` in `m.link.symbolAddr`. -/
-private theorem import_symbolAddr {inp : MacosLoadInputs} (m : MacosLoadedLink inp)
-    {imp : Loader.LoadedImport} (hmem : imp ∈ inp.loaded.imports) :
-    m.link.symbolAddr imp.symbol = some imp.entry := by
-  obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hmem
-  have hmemEq := congrArg (·[i]?) m.impList_eq
-  have hiImp : i < inp.image.imports.length := by
-    have h4 := m.imports_four.1
-    have hb := m.imports_bounds.1
-    omega
-  obtain ⟨ex, hexFind, hexAddr⟩ := m.linkedImports_export_at hiImp
-  simp only [List.getElem?_eq_some_iff.mpr ⟨hi, rfl⟩, List.getElem?_map,
-    List.getElem?_eq_some_iff.mpr ⟨hiImp, rfl⟩, Option.map_some, Option.some.injEq] at hmemEq
-  rw [hmemEq]
-  simp only [Link.LoadedLink.symbolAddr, hexFind, Option.map_some]
-  exact congrArg (m.link.bias + ·) hexAddr |> congrArg some
-
-/-- The entry symbol `inp.opts.entry` resolves to `inp.loaded.entry` in `m.link.symbolAddr`. -/
-private theorem entry_symbolAddr {inp : MacosLoadInputs} (m : MacosLoadedLink inp) :
-    m.link.symbolAddr inp.opts.entry = some inp.loaded.entry := by
-  obtain ⟨linkData, linkSpec⟩ := Linker.link_spec ⟨_, _, _, m.linkedImports.baseOk⟩
-  have hresOk := linkSpec.resolved
-  have hexFind := linkSpec.entryFound
-  have hexEntry := linkSpec.imageEntry
-  have hres1 := m.link.resolved
-  rw [m.objectsEq, m.optsEq] at hres1
-  simp only [MachO.linkOptions, m.preludeEq] at hresOk hres1
-  simp only [List.singleton_append] at hresOk
-  rw [hresOk] at hres1
-  have hResEq : linkData.resolution = m.link.resolution := Except.ok.inj hres1
-  dsimp only at hexFind hexEntry
-  rw [hResEq, show (MachO.linkOptions inp.opts).entry = inp.opts.entry from rfl] at hexFind
-  rw [m.entryEq]
-  simp [Link.LoadedLink.symbolAddr, hexFind, hexEntry]
-
-/-- Proof-only evidence that `inp` matches the objects, options, and image of `built`. -/
-private structure MacosBuildInputs (inp : MacosLoadInputs) (built : Link.Build) : Prop where
-  /-- the build objects match `inp.objects` -/
-  objectsEq : built.objects = inp.objects
-  /-- `inp.opts` uses entry `"_start"` and `built.cSymbols` -/
-  optsEq : inp.opts = { entry := "_start", cSymbols := built.cSymbols }
-  /-- the built image matches `inp.image` -/
-  imageEq : built.image = inp.image
-
-/-- Under a Mach-O link, `Build.cAddress` equals `m.link.symbolAddr`. -/
-private theorem symbolAddr_eq_cAddress {inp : MacosLoadInputs} (m : MacosLoadedLink inp)
-    {built : Link.Build} (hb : MacosBuildInputs inp built) (sym : String) :
-    Link.Build.cAddress macosToolchain built inp.config sym = m.link.symbolAddr sym := by
-  unfold Link.Build.cAddress
-  have hopts' : { entry := macosToolchain.entrySymbol, cSymbols := built.cSymbols } = inp.opts := by
-    rw [hb.optsEq]
-    rfl
-  have hresIn :
+/-- `ObjectFormat.macho.resolveInputs` matches `(m.link.objects, m.link.opts)`. -/
+private theorem macos_resolveInputs_eq {inp : MacosLoadInputs}
+    (m : Link.ImportLoadedLink inp.toImport) {built : Link.Build}
+    (ready :
+      built.objects = inp.objects ∧
+        inp.opts = { entry := "_start", cSymbols := built.cSymbols } ∧ inp.opts.prelude = []) :
     macosToolchain.objectFormat.resolveInputs built.objects
         { entry := macosToolchain.entrySymbol, cSymbols := built.cSymbols } =
       (m.link.objects, m.link.opts) := by
-    rw [hb.objectsEq, hopts']
-    simp only [macosToolchain, ObjectFormat.macho, Linker.linkImportInputs]
-    have hth : Linker.thunkOf (MachO.linkOptions inp.opts).machine = some m.thunk := by
-      simpa [MachO.linkOptions] using m.linkedImports.thunkIs
-    rw [show (MachO.linkOptions inp.opts).imports.isEmpty = false from rfl, hth]
-    simp only [Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.getD_some]
-    rw [m.objectsEq, m.optsEq]
-    simp only [MachO.linkOptions, m.preludeEq]
+  obtain ⟨hObj, hOpts, _⟩ := ready
+  have hopts' : { entry := macosToolchain.entrySymbol, cSymbols := built.cSymbols } = inp.opts := by
+    rw [hOpts]
     rfl
-  have hsym :
-    Link.symbolAddress m.link.objects m.link.opts sym =
-      Option.map (·.addr) (m.link.resolution.exports.find? fun ex => decide (ex.name = sym)) := by
-    unfold Link.symbolAddress Link.symbolExports Link.exportAddress
-    rw [m.link.resolved]
-    simp only [Except.toOption, bind, Option.map_some, Option.bind_some,
-      show (fun (ex : Linker.Export) => ex.name == sym) = (fun ex => decide (ex.name = sym)) from
-          funext fun ex => by
-            rw [Bool.eq_iff_iff]
-            simp]
-  rw [hresIn]
-  dsimp only
-  rw [hsym, hb.imageEq, m.bias_eq]
-  unfold Link.LoadedLink.symbolAddr
-  cases m.link.resolution.exports.find? fun ex => decide (ex.name = sym) <;> simp [Nat.add_comm]
-
-end MacosLoadedLink
+  rw [hObj, hopts']
+  simp only [macosToolchain, ObjectFormat.macho, Linker.linkImportInputs]
+  have hth : Linker.thunkOf (MachO.linkOptions inp.opts).machine = some m.thunk :=
+    m.linkedImports.thunkIs
+  rw [show (MachO.linkOptions inp.opts).imports.isEmpty = false from rfl, hth]
+  simp only [Bool.false_eq_true, ↓reduceIte, Option.map_some, Option.getD_some]
+  rw [m.objectsEq, m.optsEq]
 
 /-! ## `macosLink`, target facts, and Mach-O `LinkFormat` -/
 
@@ -1366,8 +737,8 @@ private theorem macosService_none_of_not_mem {sym : String}
 
 /-- Proof-only evidence that a macOS service symbol `sym` appears as a loaded import `imp` in `m`
 below `2 ^ 64` and resolves to `imp.entry` in `m.link.symbolAddr`. -/
-private structure MacosServiceImport (inp : MacosLoadInputs) (m : MacosLoadedLink inp)
-    (sym : String) (imp : Loader.LoadedImport) : Prop where
+private structure MacosServiceImport (inp : MacosLoadInputs)
+    (m : Link.ImportLoadedLink inp.toImport) (sym : String) (imp : Loader.LoadedImport) : Prop where
   /-- `imp` belongs to `inp.loaded.imports` -/
   mem : imp ∈ inp.loaded.imports
   /-- `imp` carries symbol `sym` -/
@@ -1379,11 +750,15 @@ private structure MacosServiceImport (inp : MacosLoadInputs) (m : MacosLoadedLin
 
 /-- Every macOS service symbol appears as a loaded import in `m` below `2 ^ 64` and resolves to its
 import stub entry in `m.link.symbolAddr`. -/
-private theorem MacosLoadedLink.service_import_exists {inp : MacosLoadInputs}
-    (m : MacosLoadedLink inp) {sym : String}
+private theorem macos_service_import_exists {inp : MacosLoadInputs}
+    (m : Link.ImportLoadedLink inp.toImport) {sym : String}
     (hSvc : sym ∈ Link.serviceSymbols macosLink.toolchain) :
     ∃ imp, MacosServiceImport inp m sym imp := by
-  obtain ⟨hLen, hBounds, hLt47⟩ := m.imports_bounds
+  have hb := m.imports_bounds
+  have hLen := hb.len
+  have hBounds := hb.entry
+  dsimp only [MacosLoadInputs.toImport, MachO.linkOptions] at hLen hBounds
+  have hLen4 : inp.loaded.imports.length = 4 := hLen
   simp only [Link.serviceSymbols, Os.macos, Option.getD_some, List.map_cons, List.map_nil,
     List.mem_cons, List.not_mem_nil, or_false] at hSvc
   have mkAt :
@@ -1394,21 +769,21 @@ private theorem MacosLoadedLink.service_import_exists {inp : MacosLoadInputs}
     have hMem : inp.loaded.imports[i]'(by omega) ∈ inp.loaded.imports := List.getElem_mem (by omega)
     have hAddr := m.import_symbolAddr hMem
     rw [hSym] at hAddr
-    have hb := (hBounds i hi4 (by omega)).2.2.2
-    exact ⟨inp.loaded.imports[i]'(by omega), ⟨hMem, hSym, hAddr, by omega⟩⟩
+    exact ⟨inp.loaded.imports[i]'(by omega), ⟨hMem, hSym, hAddr, m.import_entry_lt_64 hMem⟩⟩
   rcases hSvc with rfl | rfl | rfl | rfl
-  · exact mkAt 0 (by decide) (hBounds 0 (by decide) (by omega)).1
-  · exact mkAt 1 (by decide) (hBounds 1 (by decide) (by omega)).1
-  · exact mkAt 2 (by decide) (hBounds 2 (by decide) (by omega)).1
-  · exact mkAt 3 (by decide) (hBounds 3 (by decide) (by omega)).1
+  · exact mkAt 0 (by decide) (hBounds 0 (by omega) (by decide)).symbol
+  · exact mkAt 1 (by decide) (hBounds 1 (by omega) (by decide)).symbol
+  · exact mkAt 2 (by decide) (hBounds 2 (by omega) (by decide)).symbol
+  · exact mkAt 3 (by decide) (hBounds 3 (by omega) (by decide)).symbol
 
 /-- Any symbol placed strictly above all loaded imports is not a macOS service symbol. -/
-private theorem MacosLoadedLink.not_service_of_aboveImports {inp : MacosLoadInputs}
-    (m : MacosLoadedLink inp) {sym : String} {addr : Nat} (hSym : m.link.symbolAddr sym = some addr)
+private theorem macos_not_service_of_aboveImports {inp : MacosLoadInputs}
+    (m : Link.ImportLoadedLink inp.toImport) {sym : String} {addr : Nat}
+    (hSym : m.link.symbolAddr sym = some addr)
     (hAbove : ∀ imp ∈ inp.loaded.imports, imp.entry < addr) :
     sym ∉ Link.serviceSymbols macosLink.toolchain := by
   intro hSvc
-  obtain ⟨imp, hImp⟩ := m.service_import_exists hSvc
+  obtain ⟨imp, hImp⟩ := macos_service_import_exists m hSvc
   have hEq : addr = imp.entry := Option.some.inj (hSym.symm.trans hImp.addr)
   have hLt := hAbove imp hImp.mem
   omega
@@ -1430,7 +805,7 @@ private theorem macosLink_target_eq : macosLink.target = A64.macos := by
 /-- Service-call specification for `macosLink`: `macosServiceCalls` implements every pair in
 `Os.macos.serviceCalls`, appends events and keeps memory regions, and defers to `calls` on all
 non-service symbols. -/
-private theorem macosServiceSpec : Link.ServiceCallsSpec macosLink where
+private theorem macosServiceSpec : Link.ServiceCallsSpec macosLink (fun _ _ => True) where
   nonService oracle calls sym hNot := by
     funext world args mem
     simp [macosLink, macosServiceCalls, macosService_none_of_not_mem hNot]
@@ -1440,7 +815,8 @@ private theorem macosServiceSpec : Link.ServiceCallsSpec macosLink where
     split at hCall
     · exact Link.perform_appends_regions (c := ⟨oracle, world, mem, _, out⟩) hCall
     · cases hCall
-  implements oracle calls num sym hMem world args mem out hArity hPerf := by
+  guardSub _ _ _ := trivial
+  implements oracle calls num sym hMem world args mem out hArity hPerf _ := by
     have hSvc : macosService sym = some num := by
       simp only [Os.macos, Option.getD_some, List.mem_cons, List.not_mem_nil, or_false,
         Prod.mk.injEq] at hMem
@@ -1498,7 +874,8 @@ private theorem macosLink_cfacts : macosLink.CFacts where
 
 /-- Request parameters and proof obligations for realising a macOS libSystem service call at a
 resolved stub address in `m`. This is a mix of data and proof-only evidence. -/
-private structure MacosServiceRealiseReq {inp : MacosLoadInputs} (m : MacosLoadedLink inp) where
+private structure MacosServiceRealiseReq {inp : MacosLoadInputs}
+    (m : Link.ImportLoadedLink inp.toImport) where
   /-- oracle supplying syscall results -/
   oracle : Oracle
   /-- loaded C function entries -/
@@ -1522,12 +899,12 @@ private structure MacosServiceRealiseReq {inp : MacosLoadInputs} (m : MacosLoade
 
 /-- Calling a macOS service symbol at its resolved stub address in `m` realises `macosServiceCalls`
 within any cost bound that is either unbounded or at least `1`. -/
-private theorem MacosLoadedLink.service_realises {inp : MacosLoadInputs} (m : MacosLoadedLink inp)
-    (req : MacosServiceRealiseReq m) :
+private theorem macos_service_realises {inp : MacosLoadInputs}
+    (m : Link.ImportLoadedLink inp.toImport) (req : MacosServiceRealiseReq m) :
     macosLink.RealisesWithin (macosLink.withC (macosLink.loadEnv req.oracle inp.loaded) req.entries)
       m.userCode req.addr req.need false req.cost fun _ _ world args mem outcome =>
       macosLink.serviceCalls req.oracle req.calls req.sym world args mem = some outcome := by
-  obtain ⟨imp, hImp⟩ := m.service_import_exists req.isService
+  obtain ⟨imp, hImp⟩ := macos_service_import_exists m req.isService
   have hAddrEq : req.addr = imp.entry := Option.some.inj (req.placed.symm.trans hImp.addr)
   obtain ⟨number, hNum⟩ := macosService_of_mem req.isService
   have hImpSvc : macosService imp.symbol = some number := by
@@ -1551,47 +928,55 @@ private theorem MacosLoadedLink.service_realises {inp : MacosLoadInputs} (m : Ma
       Nat.le_trans (hRan.2.2.2 1 rfl) (req.costPos c hc)⟩
 
 /-- Builds a `Link.LoadedImage` for a linked and loaded arm64 macOS Mach-O executable. -/
-private theorem macosLoadedImage_of {inp : MacosLoadInputs} (hPre : inp.opts.prelude = [])
+private theorem macosLoadedImage_of {oracle : Oracle} {entries : List CEntry}
+    {inp : MacosLoadInputs} (hPre : inp.opts.prelude = [])
     (hLink : macosLink.objectFormat.link inp.objects inp.opts = .ok inp.image)
     (hLoad :
       macosLink.objectFormat.load inp.config (macosLink.objectFormat.writeExecutable inp.image) =
         .ok inp.loaded) :
-    Nonempty (Link.LoadedImage macosLink inp.objects inp.opts inp.image inp.config inp.loaded) := by
-  obtain ⟨m⟩ := macosLoadedLink_of hPre hLink hLoad
+    Nonempty
+      (Link.LoadedImage macosLink {} oracle entries inp.objects inp.opts inp.image inp.config
+        inp.loaded) := by
+  obtain ⟨m⟩ := macosImportLink_of hLink hLoad
   refine
     ⟨{  code := m.userCode
         symbolAddr := m.link.symbolAddr
         symbolAddr_eq := fun built hObj hOpts hImg sym => by
           rw [macosLink_toolchain_eq]
-          exact (m.symbolAddr_eq_cAddress ⟨hObj, hOpts, hImg⟩ sym).symm
+          exact
+            (m.symbolAddr_eq_cAddress (macos_resolveInputs_eq m ⟨hObj, hOpts, hPre⟩) hImg sym).symm
         entry_symbolAddr := m.entry_symbolAddr
-        codeIn := fun env hExec => m.userCode_in hExec
+        codeIn := fun env hExec => m.userCode_in rfl hExec
         fn_placed := fun position obj fn hFound hPlaced hRelocs => by
-          obtain ⟨addr, bytes, hUser⟩ :=
-            m.fn_placed_user ⟨position, obj, fn, hFound, hPlaced, hRelocs⟩
+          obtain ⟨addr, bytes, hUser⟩ := m.fn_placed_user macosLink_facts ⟨hFound, hPlaced, hRelocs⟩
           exact
             ⟨addr, bytes,
-              ⟨hUser.symbol, hUser.aligned,
-                m.not_service_of_aboveImports hUser.symbol hUser.aboveImports, hUser.patched,
-                hUser.inUserCode⟩⟩
+              ⟨hUser.symbolAddr, hUser.aligned,
+                macos_not_service_of_aboveImports m hUser.symbolAddr hUser.aboveImports,
+                hUser.patched, hUser.piece⟩⟩
         serviceAddr_lt := fun sym hSvc addr hPlaced => by
-          obtain ⟨imp, hImp⟩ := m.service_import_exists hSvc
+          obtain ⟨imp, hImp⟩ := macos_service_import_exists m hSvc
           obtain rfl : addr = imp.entry := Option.some.inj (hPlaced.symm.trans hImp.addr)
           exact hImp.addrLt
         serviceRealises :=
-          fun oracle entries hOra hSys hExec hNoC sym hSvc addr need cost calls hPlaced hRoom
-            hCost =>
-          m.service_realises
+          fun _ hOra hSys hExec hNoC sym hSvc addr need cost calls hPlaced hRoom hCost =>
+          macos_service_realises m
             ⟨oracle, entries, sym, addr, need, cost, calls, hSvc, hPlaced, hCost⟩ }⟩
 
 /-- `Link.LinkFormat` instantiation for `arm64-macos` with Mach-O images and libSystem service
 stubs. -/
-private theorem macosLinkFormat : Link.LinkFormat macosLink where
-  serviceSpec := macosServiceSpec
+private theorem macosLinkFormat (run : Link.HeadlineRun) : Link.LinkFormat macosLink run where
+  serviceGuard := ⟨fun _ _ => True, macosServiceSpec, fun _s _v _w _r _h => trivial⟩
   loadStack _ _ _ hLoad := MachO.load_stackPlaced hLoad
-  loadedImage objects opts image config loaded hPre hLink hLoad :=
-    macosLoadedImage_of (inp := ⟨objects, opts, image, config, loaded⟩) hPre hLink hLoad
-  serviceShadowOk _ _ _ := Nat.zero_le _
+  policyAndImage :=
+    ⟨{},
+      { headroom := fun h => by simpa using h
+        boundedZero := fun _ => rfl
+        enabledStack := fun _ => Nat.zero_le _
+        noDisabledService := fun h => by cases h
+        shadowOk := fun _d _hd _hs _hs2 h1 => ⟨Nat.zero_le _, fun _ => Nat.zero_le _, h1⟩ },
+      fun objects opts image hPre hLink hLoad =>
+      macosLoadedImage_of (inp := ⟨objects, opts, image, run.config, run.loaded⟩) hPre hLink hLoad⟩
 
 /-! ## Reactor execution and the headline theorems on macOS -/
 
@@ -1627,7 +1012,7 @@ private theorem macos_placed {run : Link.HeadlineRun} (code : Link.ReactorCode m
 private theorem macos_stackFits {run : Link.HeadlineRun} (code : Link.ReactorCode macosLink run)
     (assumptions : run.Assumptions macosLink.target) : Link.StackFits macosLink run :=
   code.stackFits_of
-    ⟨macosLink_facts, macosLinkFormat.loadStack, fun _ => by
+    ⟨macosLink_facts, fun _ _ _ hLoad => MachO.load_stackPlaced hLoad, fun _ => by
       simp only [A64.reactorStack, Backend.roundUp16]
       omega⟩
     assumptions
@@ -2019,7 +1404,8 @@ public theorem a64_macos_headline : Headline.Statement A64.macos := by
   exact
     Compose.link_headline_of A64.macosLink_facts A64.macosLinkFormat
       (fun h =>
-        reactorSim_of A64.macosLink_facts A64.macosLinkFormat.loadStack A64.macosReactorRun h)
+        reactorSim_of A64.macosLink_facts (fun _ _ _ hLoad => MachO.load_stackPlaced hLoad)
+          A64.macosReactorRun h)
 
 /-- Every `arm64-macos` program compiled one module at a time and linked with C units or C symbols
 into a Mach-O executable safely simulates the source reactor on `A64.macosSemanticsC`. -/
@@ -2027,7 +1413,8 @@ public theorem a64_macos_cheadline : A64.macosCStatement := by
   have h :=
     Compose.link_cheadline_of A64.macosLink_facts A64.macosLinkFormat A64.macosLink_cfacts
       (fun h =>
-        reactorSim_of A64.macosLink_facts A64.macosLinkFormat.loadStack A64.macosReactorRun h)
+        reactorSim_of A64.macosLink_facts (fun _ _ _ hLoad => MachO.load_stackPlaced hLoad)
+          A64.macosReactorRun h)
   unfold A64.macosCStatement
   unfold Headline.CStatement at h
   rw [A64.macosLink_target_eq, A64.macosLink_toolchain_eq] at h

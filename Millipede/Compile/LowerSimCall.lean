@@ -456,6 +456,28 @@ private theorem hiddenSpan_info {width : Width} {c : HiddenReadyCtx width} {off 
       (by simp [varCell, Cell.span])
   constructor <;> grind
 
+/-- Computes the hidden result buffer address into two consecutive fresh slots as a `FreshPhase`. -/
+private theorem hiddenAddr_phase {width : Width} {c : HiddenReadyCtx width} {u : HiddenUnpackParts}
+    (hData : c.invCtx.flatState.frame.dataAddr = c.invCtx.run.dataAddr)
+    (hAbove : c.invCtx.alloc.nextSlot ≤ u.afterAlloc.nextSlot)
+    (growsH : Alloc.Grows c.invCtx.alloc c.after) :
+    FreshPhase c.invCtx.run.flat c.invCtx.alloc c.after
+      (.seq (.frameAddr u.afterAlloc.nextSlot u.off)
+        (.bin (u.afterAlloc.nextSlot + 1) .add (.slot u.afterAlloc.nextSlot) (.imm 0)))
+      c.invCtx.flatState fun fst₂ =>
+      fst₂.frame.slots u.afterAlloc.nextSlot =
+          BitVec.ofNat width.bits (c.invCtx.run.dataAddr + u.off) ∧
+        fst₂.frame.slots (u.afterAlloc.nextSlot + 1) =
+          BitVec.ofNat width.bits (c.invCtx.run.dataAddr + u.off) :=
+  (FreshPhase.of_frameAddr (dst := u.afterAlloc.nextSlot) (off := u.off) (post := fun fst₁ =>
+        fst₁.frame.slots u.afterAlloc.nextSlot =
+          BitVec.ofNat width.bits (c.invCtx.run.dataAddr + u.off))
+        hAbove (Alloc.Grows.refl _) (by simp [Frame.set_slots, hData])).seq
+    fun _ _ hSlot0 =>
+    FreshPhase.of_bin (dst := u.afterAlloc.nextSlot + 1) (op := .add) (lhs :=
+      .slot u.afterAlloc.nextSlot) (rhs := .imm 0) (by omega) growsH
+      (by simp [Frame.set_slots, Flat.Operand.eval, Flat.BinOp.eval, hSlot0])
+
 /-- Hidden-buffer branch of `hiddenOf_ready`. -/
 private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width} {bytes : Nat}
     (inp : HiddenReadyIn c bytes) : ∃ fst', HiddenReadyOut c fst' := by
@@ -481,31 +503,18 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
   have hLt : c.invCtx.run.dataAddr + u.off < 2 ^ width.bits := by
     have := hSpan.fits
     omega
-  let fst₁ : Flat.State width.bits :=
-    { c.invCtx.flatState with
-      frame :=
-        c.invCtx.flatState.frame.set u.afterAlloc.nextSlot
-          (BitVec.ofNat width.bits (c.invCtx.flatState.frame.dataAddr + u.off)) }
-  let fst₂ : Flat.State width.bits :=
-    { fst₁ with
-      frame :=
-        fst₁.frame.set (u.afterAlloc.nextSlot + 1)
-          (Flat.BinOp.add.eval (Flat.Operand.eval fst₁.frame (.slot u.afterAlloc.nextSlot))
-            (Flat.Operand.eval fst₁.frame (.imm 0))) }
   have hSizeEq : c.sig.result.size width = bytes := uOk.sizeEq
-  refine ⟨fst₂, ?_, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _), ?_, ?_⟩
+  obtain ⟨fst₂, r⟩ := hiddenAddr_phase (u := u) inp.inv.dataAddr (by omega) growsH
+  refine ⟨fst₂, ?_, r.fresh, ?_, ?_⟩
   · rw [← uOk.hidEq]
-    exact
-      (Reaches.frameAddr (ctx := c.invCtx.run.flat) c.invCtx.flatState u.afterAlloc.nextSlot
-            u.off).seq
-        (Reaches.bin fst₁ (u.afterAlloc.nextSlot + 1) .add (.slot u.afterAlloc.nextSlot) (.imm 0))
+    exact r.reaches
   · rw [inp.clsEq, ← uOk.hidEq]
     exact
-      ⟨c.invCtx.run.dataAddr + u.off, by
-        simp [fst₂, Flat.BinOp.eval, fst₁, inp.inv.dataAddr, Nat.mod_eq_of_lt hLt], by
-        rw [← hSizeEq]
-        exact hSpan.fits, by simpa [fst₂, fst₁, ← hSizeEq] using hSpan.writable, fun cell hc t ht =>
+      ⟨c.invCtx.run.dataAddr + u.off, by simp [Flat.Operand.eval, r.post.2, Nat.mod_eq_of_lt hLt],
         by
+        rw [← hSizeEq]
+        exact hSpan.fits, by simpa [r.fresh.mem, ← hSizeEq] using hSpan.writable,
+        fun cell hc t ht => by
         rw [Span.disjoint_comm]
         simpa [← hSizeEq] using hSpan.apart cell hc t ht⟩
   · rw [inp.clsEq, ← uOk.hidEq]
@@ -515,9 +524,9 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
         by simpa only [inp.inv.scopeWidth] using uOk.copyOk, by simp [slotsEq],
         Nat.lt_add_of_pos_right (by decide),
         show c.invCtx.alloc.nextSlot ≤ u.afterAlloc.nextSlot + 2 by omega, by
-        simp [fst₂, Flat.BinOp.eval, fst₁, inp.inv.dataAddr, Nat.mod_eq_of_lt hLt], by
-        simp [fst₂, fst₁, inp.inv.dataAddr, Nat.mod_eq_of_lt hLt], lo,
-        show u.off + bytes ≤ c.after.dataTop by omega, hSizeEq⟩
+        simp [Flat.Operand.eval, r.post.2, Nat.mod_eq_of_lt hLt], by
+        simp [r.post.1, Nat.mod_eq_of_lt hLt], lo, show u.off + bytes ≤ c.after.dataTop by omega,
+        hSizeEq⟩
 
 /-- The code of a call's hidden result pointer changes only temporaries and leaves words that
 `HiddenWords` accepts, a fresh buffer when the result goes through one. -/

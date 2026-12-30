@@ -64,6 +64,14 @@ public structure UnitPlaced {L : LinkTarget} (program : ProgramCode L) (step : C
   declsNotService :
     (∀ f ∈ step.module.fns, f.params.isEmpty = true → f.name ∉ serviceSymbols L.toolchain) ∧
       ∀ decl ∈ step.known, decl.generic = none → decl.name ∉ serviceSymbols L.toolchain
+  /-- when OS service calls are disabled, no allocated function of the module calls an OS service
+  symbol -/
+  noDisabledService :
+    program.servicesEnabled = false →
+      ∀ parts : Driver.UnitParts L.toolchain,
+        Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
+          ∀ allocated ∈ parts.allocated.fns,
+            ∀ sym ∈ Backend.callSyms allocated.code, sym ∉ serviceSymbols L.toolchain
 
 /-- What the theorem of one compile assumes: it is a compile of a program, of a module or of an
 instance, none of whose functions is generic, its functions have distinct names, the setting gives
@@ -864,6 +872,26 @@ private theorem fnBuild_calleesNotService (setting : UnitSetting program step)
   · rw [← dn]
     exact setting.placed.declsNotService.2 d dm dg
 
+/-- Every call symbol in the allocated code of `fnAt` is a source callee, an extern call, or an
+enabled OS service symbol. -/
+private theorem fnBuild_codeCalls (setting : UnitSetting program step)
+    {parts : UnitParts L.toolchain} (compiled : Compiled step parts) {index : Nat}
+    (fnAt : Compiled.At step parts index) :
+    ∀ sym ∈ Backend.callSyms fnAt.fn.allocated.code,
+      sym ∈ fnAt.fn.core.body.callees ∨
+        sym ∈ (Lower.externSites fnAt.fn.core.body).map Prod.fst ∨
+        program.servicesEnabled = true ∧ sym ∈ serviceSymbols L.toolchain :=
+  fun sym member =>
+  have facts := Driver.compiledFn_facts fnAt.compiled
+  (checkCodeCalls_os facts.calls sym member).imp_right fun h =>
+    h.imp_right fun hSvc =>
+      match hEn : program.servicesEnabled with
+      | true => ⟨rfl, hSvc⟩
+      | false =>
+        absurd hSvc
+          (setting.placed.noDisabledService hEn parts compiled.stepFacts.partsOk fnAt.fn.allocated
+            (List.mem_of_find?_eq_some facts.allocated) sym member)
+
 /-- The function at a position of a concrete module has a `FnBuild`, read off its compile: its
 stages are found by its position, its code is placed where the setting places its symbol, and its
 declaration is the unit's at the position. -/
@@ -925,7 +953,7 @@ theorem fnBuild_at (setting : UnitSetting program step) {parts : UnitParts L.too
         knownCost := fun _ _ f => (setting.known_decl f).2.2.1
         sized := fun b h => fnAt.covers.sized b (declFacts.2.2.2.symm.trans h)
         knownSized := fun _ _ f => (setting.known_decl f).2.2.2
-        codeCalls := checkCodeCalls_os facts.calls
+        codeCalls := fnBuild_codeCalls setting compiled fnAt
         calleesNotService := fnBuild_calleesNotService setting compiled fnAt }, rfl,
       ⟨fnAt.found, rfl, coreMem, fnBuild_sourceCalls setting compiled fnAt⟩⟩
 

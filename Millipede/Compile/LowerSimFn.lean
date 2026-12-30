@@ -132,12 +132,13 @@ private structure Sext32Out {width : Width} (c : ReturnCtx width) (op : Flat.Ope
     (fstNext.frame.slots c.mid.nextSlot).toNat =
       Scalar.word .w64 .i32 ((op.eval c.fst.frame).toNat % 2 ^ 32)
 
-/-- `sext32_reaches` yields a named `Sext32Out`. -/
+/-- `FreshPhase.of_sext32` yields a named `Sext32Out`. -/
 private theorem sext32_step {width : Width} {c : ReturnCtx width} (bits : width.bits = 64)
     (op : Flat.Operand) : ∃ fstNext, Sext32Out c op fstNext := by
-  obtain ⟨fstNext, reach, hRest⟩ :=
-    sext32_reaches bits ⟨c.run.flat, c.mid, c.fst, c.mid.nextSlot, op⟩ (Nat.le_refl _)
-  exact ⟨fstNext, reach, hRest.1, hRest.2⟩
+  obtain ⟨fstNext, r⟩ :=
+    FreshPhase.of_sext32 (ctx := c.run.flat) (a := c.mid) (b := c.mid) (fst := c.fst) (dst :=
+      c.mid.nextSlot) (op := op) bits (Nat.le_refl _) (Alloc.Grows.refl _)
+  exact ⟨fstNext, r.reaches, r.fresh, r.post⟩
 
 /-- Data inputs for `return_sext32`. This is data. -/
 private structure ReturnSext32Spec (width : Width) where
@@ -651,21 +652,20 @@ private structure BytesToWordStepOk {width : Width} (step : BytesToWordStepIn wi
   readable :
     step.fst.mem.readable ((step.fst.frame.slots step.slot).toNat + step.offset) step.len = true
 
-/-- Running one `bytesToWord` step produces `BytesToWordStepOut`. -/
+/-- Running one `bytesToWord` step via `FreshPhase.of_bytesToWord` produces
+`BytesToWordStepOut`. -/
 private theorem bytesToWord_step {width : Width} {step : BytesToWordStepIn width}
     (ok : BytesToWordStepOk step) : ∃ fstNext, BytesToWordStepOut step fstNext := by
   have hBelow := ok.slotBelow
-  have hRes :=
-    bytesToWord_fresh
-      ⟨step.flat, step.alloc, step.allocAfter, step.len, step.slot, step.offset, step.code,
-        step.fst⟩
-      ok.lowered
+  obtain ⟨fstNext, r⟩ :=
+    FreshPhase.of_bytesToWord (ctx := step.flat) (stF := step.fst) ok.lowered
       { bits := width.valid, srcBelow := Nat.lt_trans hBelow (Nat.lt_succ_self _),
         dstBelow := Nat.lt_succ_self _, apart := Nat.ne_of_gt hBelow, small := ok.small,
         fits := ok.fits, readable := ok.readable }
-  obtain ⟨fstNext, hStep⟩ := hRes
-  have hSlot : step.allocAfter.nextSlot = step.alloc.nextSlot + 2 := by grind
-  exact ⟨fstNext, by grind, by grind, by omega, by grind⟩
+  have hSlotLt : step.alloc.nextSlot < step.allocAfter.nextSlot := by
+    have hNext := r.post.1
+    omega
+  exact ⟨fstNext, r.reaches, r.fresh, hSlotLt, r.post.2⟩
 
 /-- Extra preconditions for returning a one-word memory source. This is proof-only evidence. -/
 private structure MemOneOk {width : Width} (inp : EmitReturnIn width) (t o : Nat) : Prop where
@@ -1907,41 +1907,50 @@ private structure FnInitDestOut {width : Width} (inp : FnInitDestIn width)
   /-- slots read by `inp.dest` are unchanged -/
   kept : ∀ n ∈ destReads inp.dest, fst2.frame.slots n = inp.fstQ.frame.slots n
 
-/-- Zero-initializing a slot or pair temporary changes only fresh slots and keeps `destReads`. -/
+/-- Zero-initializing a slot or pair temporary runs as a `FreshPhase`, changing only fresh slots
+and keeping `destReads`. -/
 private theorem fn_init_dest {width : Width} {inp : FnInitDestIn width}
     (srcIs : TempSrc width inp.entry.fn.sig.result inp.dest inp.src)
     (temp :
       LetHome inp.entry.run { inp.entry.scope with vars := inp.vars } inp.afterParams inp.afterTemp
         ⟨inp.entry.fn.sig.result, inp.home, true⟩ inp.dest inp.fstQ) :
     ∃ fst2, FnInitDestOut inp fst2 := by
-  rcases srcIs with ⟨hD, -⟩ | ⟨n, hD, -⟩ | ⟨n, hD, -⟩ | ⟨n, _, hD, -⟩ | ⟨t, hD, -⟩
-  · exact ⟨inp.fstQ, by simp [hD, Reaches.skip], OnlyFresh.refl _ _, fun _ _ => rfl⟩
-  · have hSlots := temp.slotsAbove
-    rw [hD] at hSlots
-    exact
-      ⟨_, by
-        simp only [hD]
-        exact Reaches.mov _ _ _, OnlyFresh.set (hSlots n (by simp [destSlots])) _, by
-        simp [hD, destReads]⟩
-  · have hSlots := temp.slotsAbove
-    rw [hD] at hSlots
-    exact
-      ⟨_, by
-        simp only [hD]
-        exact (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
-        (OnlyFresh.set (hSlots n (by simp [destSlots])) _).trans
-          (OnlyFresh.set (hSlots (n + 1) (by simp [destSlots])) _),
-        by simp [hD, destReads]⟩
-  · have hSlots := temp.slotsAbove
-    rw [hD] at hSlots
-    exact
-      ⟨_, by
-        simp only [hD]
-        exact (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
-        (OnlyFresh.set (hSlots n (by simp [destSlots])) _).trans
-          (OnlyFresh.set (hSlots (n + 1) (by simp [destSlots])) _),
-        by simp [hD, destReads]⟩
-  · exact ⟨inp.fstQ, by simp [hD, Reaches.skip], OnlyFresh.refl _ _, fun _ _ => rfl⟩
+  have hPh :
+    FreshPhase inp.entry.flat inp.afterParams inp.afterParams
+      (match inp.dest with
+      | .slot n => .mov n (.imm 0)
+      | .pair n => .seq (.mov n (.imm 0)) (.mov (n + 1) (.imm 0))
+      | _ => .skip)
+      inp.fstQ
+      (fun fst2 => ∀ n ∈ destReads inp.dest, fst2.frame.slots n = inp.fstQ.frame.slots n) := by
+    rcases srcIs with ⟨hD, -⟩ | ⟨n, hD, -⟩ | ⟨n, hD, -⟩ | ⟨n, _, hD, -⟩ | ⟨t, hD, -⟩
+    · rw [hD]
+      exact FreshPhase.skip fun _ _ => rfl
+    · have hSlots := temp.slotsAbove
+      rw [hD] at hSlots ⊢
+      exact
+        FreshPhase.of_mov (hSlots n (by simp [destSlots])) (Alloc.Grows.refl _)
+          (by simp [destReads])
+    · have hSlots := temp.slotsAbove
+      rw [hD] at hSlots ⊢
+      exact
+        (FreshPhase.of_mov (dst := n) (src := .imm 0) (post := fun _ => True)
+              (hSlots n (by simp [destSlots])) (Alloc.Grows.refl _) trivial).seq
+          fun _ _ _ =>
+          FreshPhase.of_mov (hSlots (n + 1) (by simp [destSlots])) (Alloc.Grows.refl _)
+            (by simp [destReads])
+    · have hSlots := temp.slotsAbove
+      rw [hD] at hSlots ⊢
+      exact
+        (FreshPhase.of_mov (dst := n) (src := .imm 0) (post := fun _ => True)
+              (hSlots n (by simp [destSlots])) (Alloc.Grows.refl _) trivial).seq
+          fun _ _ _ =>
+          FreshPhase.of_mov (hSlots (n + 1) (by simp [destSlots])) (Alloc.Grows.refl _)
+            (by simp [destReads])
+    · rw [hD]
+      exact FreshPhase.skip fun _ _ => rfl
+  obtain ⟨fst2, r⟩ := hPh
+  exact ⟨fst2, r.reaches, r.fresh, r.post⟩
 
 /-- Checked metadata for a function's body extracted from `Check.fn` and `Borrow.fn`. This is
 proof-only evidence. -/

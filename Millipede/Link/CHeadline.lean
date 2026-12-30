@@ -140,9 +140,9 @@ public theorem HeadlineRun.CLinked.of_table {L : LinkTarget} (proved : L.Facts) 
 passes, `format`, the target's proof that its machine simulates the reactor and what it proves of
 the entries of C functions: it is `Compose.link_run_of` for the run whose machine holds the entries
 the table makes, which has what `CLinked` asks by `HeadlineRun.CLinked.of_table`. -/
-public theorem Compose.link_cheadline_of {L : LinkTarget} (proved : L.Facts) (format : LinkFormat L)
-    (cProved : L.CFacts) (reactorSim : ReactorCode.Holds L → ReactorSim L) :
-    Headline.CStatement L := by
+public theorem Compose.link_cheadline_of {L : LinkTarget} (proved : L.Facts)
+    (format : ∀ run, LinkFormat L run) (cProved : L.CFacts)
+    (reactorSim : ReactorCode.Holds L → ReactorSim L) : Headline.CStatement L := by
   intro meaning cUnits units cSymbols entry built oracle config loaded sourceStart calls entries
     assumptions sites table
   exact

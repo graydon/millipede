@@ -971,4 +971,97 @@ public theorem Callees.mono {e e' : Exp} (h : Callees run e) (within : SitesWith
   syscalls number sig mem := h.syscalls number sig (within.syscalls _ mem)
   oracle := h.oracle
 
+/-! ## Composable fresh-temporary lowering phases -/
+
+/-- Monotonicity of `OnlyFresh` when moving to an earlier allocation watermark. -/
+private theorem OnlyFresh.weaken {w : Nat} {a b : Alloc} {fst fst' : Flat.State w}
+    (h : OnlyFresh b fst fst') (le : a.nextSlot ≤ b.nextSlot) : OnlyFresh a fst fst' :=
+  ⟨fun n lt => h.slots n (Nat.lt_of_lt_of_le lt le), h.dataAddr, h.mem, h.world, h.cost⟩
+
+/-- Witness that executing `code` from `fst` falls through to `fst'` while modifying only fresh
+temporary slots at or above `alloc.nextSlot`, growing the allocator monotonically to `after`, and
+establishing `post fst'`. This is proof-only evidence. -/
+public structure FreshPhaseRun {w : Nat} (ctx : Flat.Ctx w) (alloc after : Alloc) (code : Flat.Stmt)
+    (post : Flat.State w → Prop) (fst fst' : Flat.State w) : Prop where
+  /-- execution of `code` from `fst` falls through to `fst'` -/
+  reaches : ∃ fuel, Flat.exec ctx fuel code fst = .normal fst'
+  /-- only fresh temporary slots at or above `alloc.nextSlot` change -/
+  fresh : OnlyFresh alloc fst fst'
+  /-- the allocator grows monotonically from `alloc` to `after` -/
+  grows : Alloc.Grows alloc after
+  /-- the postcondition holds at `fst'` -/
+  post : post fst'
+
+/-- Composable monadic lowering-phase simulation judgment: from `fst`, `code` falls through to
+some `fst'` modifying only fresh temporaries above `alloc`, growing the allocator to `after`,
+and satisfying `post fst'`. -/
+@[expose]
+public def FreshPhase {w : Nat} (ctx : Flat.Ctx w) (alloc after : Alloc) (code : Flat.Stmt)
+    (fst : Flat.State w) (post : Flat.State w → Prop) : Prop :=
+  ∃ fst', FreshPhaseRun ctx alloc after code post fst fst'
+
+section FreshPhaseRules
+
+-- Shared word width, Flat context, allocators, and starting state for `FreshPhase` combinators.
+variable {w : Nat} {ctx : Flat.Ctx w} {a b c : Alloc} {fst : Flat.State w}
+  {post P Q : Flat.State w → Prop}
+
+/-- Executes `.skip` as an identity lowering phase with unchanged allocator. -/
+public theorem FreshPhase.skip (hPost : post fst) : FreshPhase ctx a a .skip fst post :=
+  ⟨fst, ⟨1, rfl⟩, OnlyFresh.refl a fst, Alloc.Grows.refl a, hPost⟩
+
+/-- Executes a single `.mov dst src` into a fresh temporary slot as a `FreshPhase`. -/
+public theorem FreshPhase.of_mov {dst : Nat} {src : Flat.Operand} (hAbove : a.nextSlot ≤ dst)
+    (hGrows : Alloc.Grows a b)
+    (hPost : post { fst with frame := fst.frame.set dst (src.eval fst.frame) }) :
+    FreshPhase ctx a b (.mov dst src) fst post :=
+  ⟨_, ⟨1, rfl⟩, OnlyFresh.set hAbove _, hGrows, hPost⟩
+
+/-- Executes a single `.bin dst op lhs rhs` into a fresh temporary slot as a `FreshPhase`. -/
+public theorem FreshPhase.of_bin {dst : Nat} {op : Flat.BinOp} {lhs rhs : Flat.Operand}
+    (hAbove : a.nextSlot ≤ dst) (hGrows : Alloc.Grows a b)
+    (hPost :
+      post
+        { fst with
+          frame := fst.frame.set dst (op.eval (lhs.eval fst.frame) (rhs.eval fst.frame)) }) :
+    FreshPhase ctx a b (.bin dst op lhs rhs) fst post :=
+  ⟨_, ⟨1, rfl⟩, OnlyFresh.set hAbove _, hGrows, hPost⟩
+
+/-- Executes a single `.frameAddr dst off` into a fresh temporary slot as a `FreshPhase`. -/
+public theorem FreshPhase.of_frameAddr {dst off : Nat} (hAbove : a.nextSlot ≤ dst)
+    (hGrows : Alloc.Grows a b)
+    (hPost :
+      post { fst with frame := fst.frame.set dst (BitVec.ofNat w (fst.frame.dataAddr + off)) }) :
+    FreshPhase ctx a b (.frameAddr dst off) fst post :=
+  ⟨_, ⟨1, rfl⟩, OnlyFresh.set hAbove _, hGrows, hPost⟩
+
+/-- Sequences two fresh-temporary lowering phases over `.seq code₁ code₂`, composing execution,
+fresh-slot preservation, and monotonic allocator growth. -/
+public theorem FreshPhase.seq {code₁ code₂ : Flat.Stmt} (first : FreshPhase ctx a b code₁ fst P)
+    (second : ∀ fst₁, OnlyFresh a fst fst₁ → P fst₁ → FreshPhase ctx b c code₂ fst₁ Q) :
+    FreshPhase ctx a c (.seq code₁ code₂) fst Q := by
+  obtain ⟨fst₁, r₁⟩ := first
+  obtain ⟨fst₂, r₂⟩ := second fst₁ r₁.fresh r₁.post
+  obtain ⟨f₁, e₁⟩ := r₁.reaches
+  obtain ⟨f₂, e₂⟩ := r₂.reaches
+  exact
+    ⟨fst₂,
+      ⟨_, exec_seq_normal ⟨⟨ctx, code₁, fst⟩, code₂, f₁, f₂, fst₁, .normal fst₂⟩ e₁ e₂ (by simp)⟩,
+      r₁.fresh.trans (r₂.fresh.weaken r₁.grows.slots), r₁.grows.trans r₂.grows, r₂.post⟩
+
+end FreshPhaseRules
+
+/-- Wraps `atomOperand_word` directly as a `FreshPhase`. -/
+public theorem FreshPhase.of_atomOperand {res : Flat.Stmt × Flat.Operand} {atom : Atom}
+    (inv : Inv run scope a st fst) (lowered : atomOperand scope atom a = .ok (res, b)) :
+    ∀ {s : Scalar} {n : Nat},
+      atom.eval width st.cells = some (.scalar s n) →
+        FreshPhase run.flat a b res.1 fst fun fst' =>
+          res.2.eval fst'.frame = BitVec.ofNat width.bits (s.word width n) := by
+  intro s n value
+  obtain ⟨fuel, fst', hStep⟩ :=
+    atomOperand_word ⟨run, scope, a, st, fst, res.1, res.2, b, s, n⟩ inv lowered value
+  obtain ⟨hExec, hFresh, hOp⟩ := hStep
+  exact ⟨fst', ⟨fuel, hExec⟩, hFresh, grows_atomOperand scope atom a res b lowered, hOp⟩
+
 end Millipede.Lower.Sim

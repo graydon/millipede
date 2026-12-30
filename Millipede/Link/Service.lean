@@ -527,6 +527,19 @@ private theorem callServiceFn_sameSetting_runs (hs : ServiceCallSetting) {fn fn'
 /-! ## Target-level service-call contracts -/
 
 /-- `calls` implements every `(num, sym)` pair listed in `L.os.serviceCalls` against `syscalls` and
+`oracle` whenever `guard world out.world` holds. Vacuously true on Linux, where
+`L.os.serviceCalls = none`. -/
+@[expose]
+public def ImplementsServicesGuarded (L : LinkTarget) (guard : World → World → Prop)
+    (syscalls : SyscallSpec) (oracle : Oracle) (calls : CallEnv L.wordBits) : Prop :=
+  ∀ num sym,
+    (num, sym) ∈ L.os.serviceCalls.getD [] →
+      ∀ world args mem out,
+        (∃ arity, linuxSyscallArity num = some arity ∧ args.length = arity) →
+          syscalls.perform oracle world mem (BitVec.ofNat L.wordBits num :: args) = some out →
+          guard world out.world → calls sym world args mem = some out
+
+/-- `calls` implements every `(num, sym)` pair listed in `L.os.serviceCalls` against `syscalls` and
 `oracle`. Vacuously true on Linux, where `L.os.serviceCalls = none`. -/
 @[expose]
 public def ImplementsServices (L : LinkTarget) (syscalls : SyscallSpec) (oracle : Oracle)
@@ -537,6 +550,57 @@ public def ImplementsServices (L : LinkTarget) (syscalls : SyscallSpec) (oracle 
         (∃ arity, linuxSyscallArity num = some arity ∧ args.length = arity) →
           syscalls.perform oracle world mem (BitVec.ofNat L.wordBits num :: args) = some out →
           calls sym world args mem = some out
+
+/-- Lin execution setting for running a service-lowered function on `target` under a world-interval
+guard. This is a mix of data and proof-only evidence. -/
+public structure ServiceRunGuardedSetting where
+  /-- target whose OS service calls are being lowered -/
+  target : LinkTarget
+  /-- Lin execution setting -/
+  setting : Lin.Setting Nat target.wordBits
+  /-- world-interval predicate satisfied by the whole run and inherited by sub-intervals -/
+  guard : World → World → Prop
+  /-- calls do not clobber virtual locations -/
+  noClobber : ∀ loc, setting.clobbered loc = false
+  /-- every call in `setting.calls` appends to `world` -/
+  callsAppend : ∀ sym w args mem out, setting.calls sym w args mem = some out → w <+: out.world
+  /-- `setting.syscalls` is `SyscallSpec.linux` -/
+  syscalls : setting.syscalls = SyscallSpec.linux
+  /-- `guard` is inherited by sub-intervals -/
+  guardSub : ∀ {a b c d}, a <+: b → c <+: d → guard a d → guard b c
+  /-- `setting.calls` implements every entry of `target.os.serviceCalls` under `guard` -/
+  impl : ImplementsServicesGuarded target guard setting.syscalls setting.oracle setting.calls
+
+/-- `serviceLowerFn` preserves `Lin.Fn.Runs` whenever `rs` satisfies `ServiceRunGuardedSetting`
+and the whole run satisfies `rs.guard`. -/
+public theorem serviceLowerFn_runs_guarded (rs : ServiceRunGuardedSetting) {fn fn' : Lin.Fn Nat}
+    (ok : serviceLowerFn rs.target.os fn = .ok fn') {call : Lin.CallInputs rs.target.wordBits}
+    {out : Lin.Returned rs.target.wordBits}
+    (ready :
+      rs.guard call.world out.outcome.world ∧
+        fn.Runs rs.setting call.args call.mem call.world out) :
+    fn'.Runs rs.setting call.args call.mem call.world out := by
+  unfold serviceLowerFn at ok
+  cases hSvc : rs.target.os.serviceCalls with
+  | none =>
+    rw [hSvc] at ok
+    cases ok
+    exact ready.2
+  | some table =>
+    rw [hSvc] at ok
+    exact
+      callServiceFn_runs_guarded
+        { wordBits := rs.target.wordBits
+          table := table
+          setting := rs.setting
+          guard := rs.guard
+          noClobber := rs.noClobber
+          callsAppend := rs.callsAppend
+          syscalls := rs.syscalls
+          guardSub := rs.guardSub
+          implements := fun {num sym world args mem out} hmem har hperf hg =>
+            rs.impl num sym (by simpa [hSvc] using hmem) world args mem out har hperf hg }
+        ok ready
 
 /-- Lin execution setting for running a service-lowered function on `target`. This is a mix of
 data and proof-only evidence. -/
@@ -573,8 +637,8 @@ public theorem serviceLowerFn_runs (rs : ServiceRunSetting) {fn fn' : Lin.Fn Nat
 
 /-- Proof-only evidence that a target's `L.serviceCalls` overlay delegates on non-service symbols,
 appends events and preserves memory regions on service symbols, and implements `L.os.serviceCalls`
-against `SyscallSpec.linux`. -/
-public structure ServiceCallsSpec (L : LinkTarget) : Prop where
+against `SyscallSpec.linux` under the world-interval guard `guard`. -/
+public structure ServiceCallsSpec (L : LinkTarget) (guard : World → World → Prop) : Prop where
   /-- on non-service symbols, `L.serviceCalls` delegates to the underlying call environment -/
   nonService :
     ∀ oracle calls sym,
@@ -585,16 +649,23 @@ public structure ServiceCallsSpec (L : LinkTarget) : Prop where
       sym ∈ serviceSymbols L.toolchain →
         L.serviceCalls oracle calls sym world args mem = some out →
         world <+: out.world ∧ out.mem.regions = mem.regions
-  /-- `L.serviceCalls` implements every entry of `L.os.serviceCalls` against `SyscallSpec.linux` -/
+  /-- `guard` is inherited by sub-intervals -/
+  guardSub : ∀ {a b c d}, a <+: b → c <+: d → guard a d → guard b c
+  /-- `L.serviceCalls` implements every entry of `L.os.serviceCalls` against `SyscallSpec.linux`
+  under `guard` -/
   implements :
-    ∀ oracle calls, ImplementsServices L SyscallSpec.linux oracle (L.serviceCalls oracle calls)
+    ∀ oracle calls,
+      ImplementsServicesGuarded L guard SyscallSpec.linux oracle (L.serviceCalls oracle calls)
 
-/-- Every Linux ELF target with direct system calls satisfies `ServiceCallsSpec`. -/
+/-- Every Linux ELF target with direct system calls satisfies `ServiceCallsSpec` under the trivial
+guard `fun _ _ => True`. -/
 public theorem ServiceCallsSpec.linux {L : LinkTarget} (elf : IsElfLinux L) :
-    ServiceCallsSpec L where
+    ServiceCallsSpec L (fun _ _ => True)
+    where
   nonService oracle calls sym _ := congrFun (elf.serviceCalls_eq oracle calls) sym
   appends_regions oracle calls sym world args mem out hmem := by
     simp [serviceSymbols, elf.os_eq, Os.linux] at hmem
+  guardSub _ _ _ := trivial
   implements oracle calls num sym hmem := by simp [elf.os_eq, Os.linux] at hmem
 
 end Millipede.Link

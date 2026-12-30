@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimScope
+import Millipede.Compile.LowerSimCopy
 import Millipede.Meta.ProofTactics
 
 /-!
@@ -757,27 +758,6 @@ public theorem atomOperand_word_view {width : Width} (query : AtomWordQuery widt
   obtain ⟨exec, fresh, word⟩ := hStep
   exact ⟨fst', ⟨fuel, exec⟩, fresh, word⟩
 
-/-- Sequencing the tick, condition evaluation, and conditional branch outcome gives the final
-`Finish` for a conditional expression. -/
-private theorem ite_compose {width : Width} {s : BranchState width} {parts : IteParts}
-    (codeEq :
-      s.low.code =
-        (Flat.Stmt.tick 1).seq
-          (parts.condCode.seq (.ite parts.condOp parts.thenCode parts.elseCode)))
-    (reachCond : Reaches s.run.flat parts.condCode { s.fst with cost := s.fst.cost + 1 } s.fstAfter)
-    (iteEnds :
-      ∃ o,
-        Ends s.run.flat (.ite parts.condOp parts.thenCode parts.elseCode) s.fstAfter o ∧
-          Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out o) :
-    ∃ fuel,
-      Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out
-        (Flat.exec s.run.flat fuel s.low.code s.fst) := by
-  obtain ⟨o, ends, finish⟩ := iteEnds
-  obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick s.fst 1) (Ends.seq_normal reachCond ends)
-  refine ⟨fuel, ?_⟩
-  rw [codeEq, ran]
-  exact finish
-
 /-- The then-branch of a lowered conditional satisfies `IteBranch`. -/
 private theorem ItePartsOk.thenPart {ctx : ExprContext} {cond : Atom} {thenBranch elseBranch : Exp}
     {parts : IteParts} (ok : ItePartsOk ctx cond thenBranch elseBranch parts) :
@@ -811,48 +791,48 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
   | none => simp [condValue] at eval
   | some
     n =>
-    obtain ⟨fstCond, condRun⟩ :=
-      atomOperand_word_view
-        ⟨⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩, parts.afterCond,
-          cond, parts.condCode, parts.condOp, .bool, n⟩
-        before.inv.tick partsOk.condOk (evalScalar_bool_eval condValue)
-    have opWord :
-      parts.condOp.eval fstCond.frame = BitVec.ofNat width.bits (Core.Scalar.bool.word width n) :=
-      condRun.word
+    have hCondPh :=
+      FreshPhase.of_atomOperand before.inv.tick partsOk.condOk (evalScalar_bool_eval condValue)
     rw [condValue] at eval
-    match n, eval with
-    | 1, eval =>
-      -- condition is true, so run the then-branch
-      obtain ⟨o, ends, finish⟩ :=
-        branch_ends
-          ⟨run, low, chk, .ite cond thenBranch elseBranch, thenBranch,
-            ⟨low.scope, low.dest, parts.afterCond, parts.afterThen, parts.thenCode⟩, parts.tyThen,
-            st, fst, fstCond, out⟩
-          simThen
-          ⟨partsOk.thenPart, before, condRun.fresh, fun visit mem =>
-            soundIte visit (by simp [condValue, mem]), eval⟩
-      have nonzero : parts.condOp.eval fstCond.frame ≠ 0 := by
-        simp only [opWord]
-        rcases width.valid with h | h <;> simp [h]
-      exact
-        ite_compose partsOk.codeEq condRun.reach
-          ⟨o,
-            Ends.ite_true ⟨run.flat, parts.condOp, parts.thenCode, parts.elseCode, fstCond, o⟩
-              nonzero ends,
-            finish⟩
-    | 0, eval =>
-      -- condition is false, so run the else-branch
-      obtain ⟨o, ends, finish⟩ :=
-        branch_ends
-          ⟨run, low, chk, .ite cond thenBranch elseBranch, elseBranch,
-            ⟨low.scope, low.dest, parts.afterThen, low.after, parts.elseCode⟩, parts.tyElse, st,
-            fst, fstCond, out⟩
-          simElse
-          ⟨partsOk.elsePart, before, condRun.fresh, fun visit mem =>
-            soundIte visit (by simp [condValue, mem]), eval⟩
-      have iteEnds :=
-        Ends.ite_false (a := parts.thenCode) (cond := parts.condOp) (by simp [opWord]) ends
-      exact ite_compose partsOk.codeEq condRun.reach ⟨o, iteEnds, finish⟩
-    | _ + 2, eval => simp at eval
+    obtain ⟨o, ends, finish⟩ :=
+      hCondPh.then_ends (goal := Finish run low.scope low.before chk.ty low.dest fst out)
+        (tailCode := .ite parts.condOp parts.thenCode parts.elseCode)
+        fun fstCond freshCond opWord => by
+        match n, eval with
+        | 1,
+          eval =>
+          obtain ⟨o, ends, finish⟩ :=
+            branch_ends
+              ⟨run, low, chk, .ite cond thenBranch elseBranch, thenBranch,
+                ⟨low.scope, low.dest, parts.afterCond, parts.afterThen, parts.thenCode⟩,
+                parts.tyThen, st, fst, fstCond, out⟩
+              simThen
+              ⟨partsOk.thenPart, before, freshCond, fun visit mem =>
+                soundIte visit (by simp [condValue, mem]), eval⟩
+          have nonzero : parts.condOp.eval fstCond.frame ≠ 0 := by
+            simp only [opWord]
+            rcases width.valid with h | h <;> simp [h]
+          exact
+            ⟨o,
+              Ends.ite_true ⟨run.flat, parts.condOp, parts.thenCode, parts.elseCode, fstCond, o⟩
+                nonzero ends,
+              finish⟩
+        | 0,
+          eval =>
+          obtain ⟨o, ends, finish⟩ :=
+            branch_ends
+              ⟨run, low, chk, .ite cond thenBranch elseBranch, elseBranch,
+                ⟨low.scope, low.dest, parts.afterThen, low.after, parts.elseCode⟩, parts.tyElse, st,
+                fst, fstCond, out⟩
+              simElse
+              ⟨partsOk.elsePart, before, freshCond, fun visit mem =>
+                soundIte visit (by simp [condValue, mem]), eval⟩
+          exact
+            ⟨o, Ends.ite_false (a := parts.thenCode) (cond := parts.condOp) (by simp [opWord]) ends,
+              finish⟩
+        | _ + 2, eval => simp at eval
+    obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) ends
+    have hCode : low.code = _ := partsOk.codeEq
+    exact ⟨fuel, by simpa only [hCode, ran] using finish⟩
 
 end Millipede.Lower.Sim

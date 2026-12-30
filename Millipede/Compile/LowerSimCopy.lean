@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.LowerSimStore
+public import Millipede.Compile.LowerSimHoare
 import Millipede.Core.SemProofs
 
 /-!
@@ -891,6 +892,57 @@ private theorem copy_stored_slot {ctx : Flat.Ctx width.bits} {alloc mid after : 
         simp [opWord]⟩
   | mem a o => exact copy_slot_mem ready lowered
 
+/-- A copy that is not from memory to memory charges nothing and leaves what `Stored` says. -/
+public theorem copy_stored_flat {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
+    (ready : CopyReady homeOf alloc mid fst ty v src dest)
+    (lowered : copy width ty src dest mid = .ok (code, after))
+    (flat : ∀ a o b p, src = .mem a o → dest = .mem b p → False) :
+    ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' dest := by
+  cases dest with
+  | none =>
+    obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
+    exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _⟩
+  | slot _ => exact copy_stored_slot ready lowered
+  | pair _ =>
+    cases src with
+    | none =>
+      obtain ⟨rfl, -⟩ := ready.holds
+      have hFits := ready.fits
+      simp [destFits, Ty.isWide] at hFits
+    | word _ => simp [copy, M.refuse_ok] at lowered
+    | wide _ _ => exact copy_pair_wide ready lowered
+    | mem _ _ => exact copy_pair_mem ready lowered
+    | pair _ => exact copy_pair_pair ready lowered
+  | mem b p =>
+    cases src with
+    | none =>
+      obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
+      obtain ⟨rfl, rfl⟩ := ready.holds
+      exact
+        ⟨fst, Reaches.skip fst, [], by simp [Ty.encodeIn], by
+          simpa [writeBytes_nil] using OnlyFresh.refl alloc fst⟩
+    | pair f =>
+      cases srcAt_pair ready.holds with
+      | slice _ _ hTy =>
+        subst hTy
+        exact absurd ready.fits (by simp [destFits])
+      | wide w info =>
+        exact
+          copy_mem_wide (c := ⟨alloc, mid, after, fst, b, p, .slot f, .slot (f + 1), w⟩) info
+            (ready.room b p rfl) lowered
+    | wide lo hi =>
+      obtain ⟨w, info⟩ := WideSrcInfo.of_srcAt ready.holds
+      exact
+        copy_mem_wide (c := ⟨alloc, mid, after, fst, b, p, lo, hi, w⟩) info (ready.room b p rfl)
+          lowered
+    | word _ => exact copy_mem_word ready lowered
+    | mem a o => exact (flat a o b p rfl rfl).elim
+  | wide _ _ =>
+    cases src <;> simp [copy, M.pure_ok, M.refuse_ok] at lowered
+    obtain ⟨rfl, -⟩ := ready.holds
+    have hFits := ready.fits
+    simp [destFits, Ty.isWide] at hFits
+
 /-- `copy` leaves what `Stored` says, for every source and destination it accepts, at a cost
 higher by the iterations of its word loop, which the allocation state counts. -/
 public theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
@@ -898,123 +950,12 @@ public theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
     (lowered : copy width ty src dest mid = .ok (code, after)) :
     ∃ fst' charged,
       CopyStoredOutcome ctx homeOf alloc mid after code ty v fst fst' dest charged := by
-  have liftZero :
-    (∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' dest) →
-      ∃ fst' charged,
-        CopyStoredOutcome ctx homeOf alloc mid after code ty v fst fst' dest charged :=
-    fun ⟨fst', reach, stored⟩ =>
-    ⟨fst', 0, (grows_copy width ty src dest mid code after lowered).work, reach, stored⟩
-  cases dest with
-  | none =>
-    obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
-    exact liftZero ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _⟩
-  | slot n => exact liftZero (copy_stored_slot ready lowered)
-  | pair g =>
-    cases src with
-    | none =>
-      obtain ⟨rfl, -⟩ := ready.holds
-      have hFits := ready.fits
-      simp [destFits, Ty.isWide] at hFits
-    | word _ => simp [copy, M.refuse_ok] at lowered
-    | wide lo hi => exact liftZero (copy_pair_wide ready lowered)
-    | mem a o => exact liftZero (copy_pair_mem ready lowered)
-    | pair f => exact liftZero (copy_pair_pair ready lowered)
-  | mem b p =>
-    cases src with
-    | none =>
-      obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
-      obtain ⟨rfl, rfl⟩ := ready.holds
-      exact
-        liftZero
-          ⟨fst, Reaches.skip fst, [], by simp [Ty.encodeIn], by
-            simpa [writeBytes_nil] using OnlyFresh.refl alloc fst⟩
-    | pair f =>
-      cases srcAt_pair ready.holds with
-      | slice _ _ hTy =>
-        subst hTy
-        have hFits := ready.fits
-        cases hFits
-      | wide w info =>
-        exact
-          liftZero
-            (copy_mem_wide (c := ⟨alloc, mid, after, fst, b, p, .slot f, .slot (f + 1), w⟩) info
-              (ready.room b p rfl) lowered)
-    | wide lo hi =>
-      obtain ⟨w, info⟩ := WideSrcInfo.of_srcAt ready.holds
-      exact
-        liftZero
-          (copy_mem_wide (c := ⟨alloc, mid, after, fst, b, p, lo, hi, w⟩) info (ready.room b p rfl)
-            lowered)
-    | word op => exact liftZero (copy_mem_word ready lowered)
-    | mem a o => exact copy_mem_mem ready lowered
-  | wide _ _ =>
-    cases src <;> simp [copy, M.pure_ok, M.refuse_ok] at lowered
-    obtain ⟨rfl, -⟩ := ready.holds
-    have hFits := ready.fits
-    simp [destFits, Ty.isWide] at hFits
-
-/-- A copy that is not from memory to memory allocates no word loop. -/
-private theorem copy_work {alloc after : Alloc}
-    (lowered : copy width ty src dest alloc = .ok (code, after))
-    (flat : ∀ a o b p, src = .mem a o → dest = .mem b p → False) : after.work = alloc.work := by
-  cases dest with
-  | none => exact congrArg Alloc.work (M.pure_ok.1 lowered).2.symm
-  | slot n =>
-    cases src with
-    | pair _
-    | wide _ _ => simp [copy, M.refuse_ok] at lowered
-    | none
-    | word _ => exact congrArg Alloc.work (M.pure_ok.1 lowered).2.symm
-    | mem _ _ =>
-      obtain ⟨_, s1⟩ := BindStep.of_bind lowered
-      obtain ⟨_, s2⟩ := BindStep.of_bind s1.next
-      rw [← (wordBytes_ok s1.first).2, ← (accessOf_ok s2.first).2]
-      cases ty with
-      | scalar s =>
-        have hNext := s2.next
-        simp only at hNext
-        split at hNext <;> exact congrArg Alloc.work (M.pure_ok.1 hNext).2.symm
-      | _ => exact congrArg Alloc.work (M.pure_ok.1 s2.next).2.symm
-  | pair _ =>
-    cases src with
-    | word _ => simp [copy, M.refuse_ok] at lowered
-    | none
-    | pair _
-    | wide _ _ => exact congrArg Alloc.work (M.pure_ok.1 lowered).2.symm
-    | mem _ _ =>
-      obtain ⟨_, s1⟩ := BindStep.of_bind lowered
-      rw [← (accessOf_ok s1.first).2]
-      exact congrArg Alloc.work (M.pure_ok.1 s1.next).2.symm
-  | mem b p =>
-    cases src with
-    | none => exact congrArg Alloc.work (M.pure_ok.1 lowered).2.symm
-    | word _ =>
-      obtain ⟨_, s1⟩ := BindStep.of_bind lowered
-      obtain ⟨_, s2⟩ := BindStep.of_bind s1.next
-      rw [← (wordBytes_ok s1.first).2, ← (accessOf_ok s2.first).2]
-      exact congrArg Alloc.work (M.pure_ok.1 s2.next).2.symm
-    | pair _
-    | wide _ _ =>
-      obtain ⟨_, s1⟩ := BindStep.of_bind lowered
-      rw [← (accessOf_ok s1.first).2]
-      exact congrArg Alloc.work (M.pure_ok.1 s1.next).2.symm
-    | mem a o => exact (flat a o b p rfl rfl).elim
-  | wide _ _ =>
-    cases src <;> simp [copy, M.pure_ok, M.refuse_ok] at lowered
-    exact congrArg Alloc.work lowered.2.symm
-
-/-- A copy that is not from memory to memory charges nothing and leaves what `Stored` says. -/
-public theorem copy_stored_flat {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
-    (ready : CopyReady homeOf alloc mid fst ty v src dest)
-    (lowered : copy width ty src dest mid = .ok (code, after))
-    (flat : ∀ a o b p, src = .mem a o → dest = .mem b p → False) :
-    ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' dest := by
-  obtain ⟨fst', charged, hOut⟩ := copy_stored (ctx := ctx) ready lowered
-  obtain rfl : charged = 0 := by
-    have hWork := copy_work lowered flat
-    have hLe := hOut.1
-    omega
-  exact ⟨fst', hOut.2.1, hOut.2.2⟩
+  cases src <;> cases dest
+  case mem.mem => exact copy_mem_mem ready lowered
+  all_goals
+    obtain ⟨fst', reach, stored⟩ :=
+      copy_stored_flat (ctx := ctx) ready lowered fun _a _o _b _p hs hd => by cases hs <;> cases hd
+    exact ⟨fst', 0, (grows_copy width ty _ _ mid code after lowered).work, reach, stored⟩
 
 /-! ## Finding an atom -/
 
@@ -2361,5 +2302,93 @@ public theorem wordToBytes_reaches {w : Nat} (site : WordToBytesSite w)
           ⟨site.alloc, site.st, mid, site.size, site.word, site.dst, site.offset, o, pieceWidth⟩) ok
           inside fresh)
       (by simpa [Memory.natBytes, writeBytes_nil] using OnlyFresh.refl _ _)
+
+/-! ## Hoare and word-load bridges for `FreshPhase` -/
+
+section FreshPhaseBridges
+
+-- Shared Flat word width, context, allocators, and state for `FreshPhase` bridges.
+variable {w : Nat} {ctx : Flat.Ctx w} {a b : Alloc} {stF : Flat.State w} {P Q : Flat.State w → Prop}
+
+/-- Lifts a zero-cost `FlatSpec` with fresh-slot write-footprint into a `FreshPhase`. -/
+private theorem FreshPhase.of_flatSpec {code : Flat.Stmt}
+    (hSpec : FlatSpec ctx (Footprint.fresh a.nextSlot) 0 P code Q) (hP : P stF)
+    (hGrows : Alloc.Grows a b) : FreshPhase ctx a b code stF Q := by
+  obtain ⟨fst', r⟩ := hSpec stF hP
+  exact ⟨fst', r.reach, r.frame.toOnlyFresh, hGrows, r.post⟩
+
+/-- Lifts a straight-line register-only `Flat.Stmt` accepted by `isPure` whose writes are all
+fresh slots into a `FreshPhase`. -/
+public theorem FreshPhase.of_isPure {code : Flat.Stmt} (hp : isPure code = true)
+    (hw : ∀ d ∈ pureWrites code, a.nextSlot ≤ d) (hGrows : Alloc.Grows a b)
+    (hPost : Q { stF with frame := runPure stF.frame code }) : FreshPhase ctx a b code stF Q :=
+  FreshPhase.of_flatSpec
+    (FlatSpec.of_isPure hp (fun d hd => hw d hd) fun _ hEq => by
+      subst hEq
+      exact hPost)
+    rfl hGrows
+
+/-- Prepends a `FreshPhase` prefix before an `Ends`-producing tail over `.seq preCode tailCode`. -/
+public theorem FreshPhase.then_ends {preCode tailCode : Flat.Stmt} {goal : Flat.Outcome w → Prop}
+    (hPre : FreshPhase ctx a b preCode stF P)
+    (hTail : ∀ fst₁, OnlyFresh a stF fst₁ → P fst₁ → ∃ o, Ends ctx tailCode fst₁ o ∧ goal o) :
+    ∃ o, Ends ctx (.seq preCode tailCode) stF o ∧ goal o := by
+  obtain ⟨fst₁, r₁⟩ := hPre
+  obtain ⟨o, hEnd, hGoal⟩ := hTail fst₁ r₁.fresh r₁.post
+  exact ⟨o, Ends.seq_normal r₁.reaches hEnd, hGoal⟩
+
+/-- Wraps `bytesToWord_fresh` into a `FreshPhase`. -/
+public theorem FreshPhase.of_bytesToWord {size src off : Nat} {code : Flat.Stmt}
+    (lowered :
+      bytesToWord (w / 8) size src off a.nextSlot { a with nextSlot := a.nextSlot + 1 } =
+        .ok (code, b))
+    (ok : WordReadOk { a with nextSlot := a.nextSlot + 1 } stF size src off a.nextSlot) :
+    FreshPhase ctx a b code stF fun fst' =>
+      b.nextSlot = a.nextSlot + 2 ∧
+        fst'.frame.slots a.nextSlot =
+          BitVec.ofNat w
+            (Layout.bytesToNat (stF.mem.readBytes ((stF.frame.slots src).toNat + off) size)) := by
+  obtain ⟨fst', hRun⟩ := bytesToWord_fresh ⟨ctx, a, b, size, src, off, code, stF⟩ lowered ok
+  obtain ⟨hReach, hFresh, hPost⟩ := hRun
+  have hGrows : Alloc.Grows a b :=
+    (Alloc.Grows.bump a 1).trans
+      (by
+        have hLow := lowered
+        simp only [bytesToWord, M.bind_ok, freshSlot_ok, M.pure_ok] at hLow
+        obtain ⟨t, a₁, hStep⟩ := hLow
+        have ha₁ : a₁ = { a with nextSlot := a.nextSlot + 1 + 1 } := hStep.1.2
+        have hb : a₁ = b := hStep.2.2
+        rw [← hb, ha₁]
+        exact Alloc.Grows.bump _ 1)
+  exact ⟨fst', hReach, hFresh, hGrows, hPost⟩
+
+end FreshPhaseBridges
+
+section FreshPhaseSext32
+
+-- Shared target width, Flat context, allocators, and starting state for `FreshPhase.of_sext32`.
+variable {width : Width} {ctx : Flat.Ctx width.bits} {a b : Alloc} {fst : Flat.State width.bits}
+
+/-- Wraps `sext32_reaches` into a `FreshPhase`. -/
+public theorem FreshPhase.of_sext32 {dst : Nat} {op : Flat.Operand} (bits : width.bits = 64)
+    (ht : a.nextSlot ≤ dst) (hGrows : Alloc.Grows a b) :
+    FreshPhase ctx a b (sext32 dst op) fst fun fst' =>
+      (fst'.frame.slots dst).toNat =
+        Scalar.word .w64 .i32 ((op.eval fst.frame).toNat % 2 ^ 32) := by
+  obtain ⟨fst', hRun⟩ := sext32_reaches bits ⟨ctx, a, fst, dst, op⟩ ht
+  obtain ⟨hReach, hFresh, hPost⟩ := hRun
+  exact ⟨fst', hReach, hFresh, hGrows, hPost⟩
+
+end FreshPhaseSext32
+
+/-- Wraps `atomWide_word` directly as a `FreshPhase`. -/
+public theorem FreshPhase.of_atomWide (inv : Inv run scope alloc st fst) {call : AtomWideCall}
+    (ok : AtomWideCallOk width scope alloc st call) :
+    FreshPhase run.flat alloc call.after call.code fst fun fst' =>
+      call.lo.eval fst'.frame = BitVec.ofNat width.bits (call.val % 2 ^ width.bits) ∧
+        call.hi.eval fst'.frame = BitVec.ofNat width.bits (call.val / 2 ^ width.bits) := by
+  obtain ⟨fst', hRun⟩ := atomWide_word inv ok
+  obtain ⟨hReach, hFresh, hPost⟩ := hRun
+  exact ⟨fst', hReach, hFresh, grows_atomWide scope call.atom alloc _ call.after ok.lowered, hPost⟩
 
 end Millipede.Lower.Sim
