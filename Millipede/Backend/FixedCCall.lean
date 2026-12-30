@@ -40,8 +40,8 @@ public structure CCallViewOutcome {wordBits : Nat} (machMem : Memory) (hidden : 
   /-- every byte writable in the Lin outcome is writable in the machine outcome -/
   writable : ∀ a, outcome.mem.writable a 1 = true → machOut.mem.writable a 1 = true
 
-/-- Inputs to `cCallMeaning`: the oracle, C function entry, world, argument words, and memory.
-This is data. -/
+/-- The oracle, C function entry, world, argument words, and memory passed to `cCallMeaning`. This
+is data. -/
 public structure CCallCtx (wordBits : Nat) where
   /-- oracle answering extern calls -/
   oracle : Oracle
@@ -63,48 +63,44 @@ public theorem cCallMeaning_view {wordBits : Nat} {c : CCallCtx wordBits} {targe
     ∃ machOut,
       cCallMeaning c.oracle c.entry c.world c.args target.machMem = some machOut ∧
         CCallViewOutcome target.machMem target.hidden outcome machOut := by
-  cases c with
-  | mk oracle entry world args linMem =>
-    cases target with
-    | mk machMem hidden =>
-      dsimp only at view called ⊢
-      unfold cCallMeaning at called ⊢
-      simp only at called ⊢
-      split at called
-      · rename_i ok
-        obtain ⟨count, access⟩ := ok
-        simp only [Option.some.injEq] at called
-        subst called
-        obtain ⟨machAccess, inputs⟩ := view_buffers view access
-        simp only [count, machAccess, inputs, and_self, ↓reduceIte]
-        generalize World.callExtern oracle world _ = extern
-        generalize args.map (·.toNat) = words at *
-        generalize entry.buffers words = buffers at *
-        have linRegions :=
-          (writeBuffers_bytes words 0 buffers.writes linMem linMem extern.answer.bytesOut).1
-        have regions :=
-          (writeBuffers_bytes words 0 buffers.writes machMem linMem extern.answer.bytesOut).1
-        refine ⟨_, rfl, ?_⟩
-        exact
-          { sameResults := rfl
-            sameWorld := rfl
-            regions
-            visible := fun a nh =>
-              (writeBuffers_bytes words a buffers.writes machMem linMem _).2.2 (view.agree a nh)
-            hiddenBytes := fun a ih =>
-              (writeBuffers_bytes words a buffers.writes machMem linMem _).2.1 fun buf hb ins => by
-                have hVis :=
-                  MemView.visibleOfWritable view (SyscallBuffers.writes_writable access buf hb)
-                    ⟨ins.1, ins.2⟩
-                simp [ih] at hVis
-            readable := fun a h => by
-              rw [Memory.readable, linRegions] at h
-              obtain ⟨r, v⟩ := view.readable a h
-              exact ⟨by simpa [Memory.readable, regions] using r, v⟩
-            writable := fun a h => by
-              rw [Memory.writable, linRegions] at h
-              simpa [Memory.writable, regions] using view.writable a h }
-      · cases called
+  unfold cCallMeaning at called ⊢
+  simp only at called ⊢
+  split at called
+  · rename_i ok
+    obtain ⟨count, access⟩ := ok
+    simp only [Option.some.injEq] at called
+    subst called
+    obtain ⟨machAccess, inputs⟩ := view_buffers view access
+    simp only [count, machAccess, inputs, and_self, ↓reduceIte]
+    generalize World.callExtern c.oracle c.world _ = extern
+    generalize c.args.map (·.toNat) = words at *
+    generalize c.entry.buffers words = buffers at *
+    have linRegions :=
+      (writeBuffers_bytes words 0 buffers.writes c.mem c.mem extern.answer.bytesOut).1
+    have regions :=
+      (writeBuffers_bytes words 0 buffers.writes target.machMem c.mem extern.answer.bytesOut).1
+    refine ⟨_, rfl, ?_⟩
+    exact
+      { sameResults := rfl
+        sameWorld := rfl
+        regions
+        visible := fun a nh =>
+          (writeBuffers_bytes words a buffers.writes target.machMem c.mem _).2.2 (view.agree a nh)
+        hiddenBytes := fun a ih =>
+          (writeBuffers_bytes words a buffers.writes target.machMem c.mem _).2.1 fun buf hb ins =>
+            by
+            have hVis :=
+              MemView.visibleOfWritable view (SyscallBuffers.writes_writable access buf hb)
+                ⟨ins.1, ins.2⟩
+            simp [ih] at hVis
+        readable := fun a h => by
+          rw [Memory.readable, linRegions] at h
+          obtain ⟨r, v⟩ := view.readable a h
+          exact ⟨by simpa [Memory.readable, regions] using r, v⟩
+        writable := fun a h => by
+          rw [Memory.writable, linRegions] at h
+          simpa [Memory.writable, regions] using view.writable a h }
+  · cases called
 
 /-- A C call writes only buffers that may be written, so it keeps the regions and every byte that
 may not be written. -/
@@ -112,26 +108,23 @@ public theorem MemKept.of_cCallMeaning {wordBits : Nat} {c : CCallCtx wordBits}
     {outcome : CallOutcome wordBits}
     (called : cCallMeaning c.oracle c.entry c.world c.args c.mem = some outcome) :
     MemKept c.mem outcome.mem := by
-  cases c with
-  | mk oracle entry world args mem =>
-    dsimp only at called ⊢
-    unfold cCallMeaning at called
-    simp only at called
-    split at called
-    · rename_i ok
-      simp only [Option.some.injEq] at called
-      subst called
-      refine ⟨(writeBuffers_bytes _ 0 _ mem mem _).1, fun a notWritable => ?_⟩
-      refine
-        (writeBuffers_bytes _ a _ mem mem _).2.1 fun buf hbuf inside => by
-          have hWrite :=
-            writable_iff.mp (SyscallBuffers.writes_writable ok.2 buf hbuf)
-              (a - buf.addr (args.map (·.toNat))) (by omega)
-          have hAddr : buf.addr (args.map (·.toNat)) + (a - buf.addr (args.map (·.toNat))) = a := by
-            omega
-          rw [hAddr] at hWrite
-          simp [hWrite] at notWritable
-    · cases called
+  unfold cCallMeaning at called
+  simp only at called
+  split at called
+  · rename_i ok
+    simp only [Option.some.injEq] at called
+    subst called
+    refine ⟨(writeBuffers_bytes _ 0 _ c.mem c.mem _).1, fun a notWritable => ?_⟩
+    refine
+      (writeBuffers_bytes _ a _ c.mem c.mem _).2.1 fun buf hbuf inside => by
+        have hWrite :=
+          writable_iff.mp (SyscallBuffers.writes_writable ok.2 buf hbuf)
+            (a - buf.addr (c.args.map (·.toNat))) (by omega)
+        have hAddr :
+          buf.addr (c.args.map (·.toNat)) + (a - buf.addr (c.args.map (·.toNat))) = a := by omega
+        rw [hAddr] at hWrite
+        simp [hWrite] at notWritable
+  · cases called
 
 /-- Data identifying a single C call transition on target `t`. This is data. -/
 public structure CCallExitCtx (t : SelTarget) where

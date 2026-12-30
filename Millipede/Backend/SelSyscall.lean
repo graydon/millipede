@@ -42,16 +42,13 @@ public theorem perform_shape {width : Nat} {c : PerformCtx width} {out : CallOut
     (perform : c.spec.perform c.oracle c.world c.mem c.args = some out) :
     out.mem.regions = c.mem.regions ∧
       ∃ number rest result call, PerformCall c.world c.args out number rest result call := by
-  cases c with
-  | mk spec oracle world mem args =>
-    dsimp only at perform ⊢
-    unfold SyscallSpec.perform at perform
+  cases hargs : c.args with
+  | nil => simp [SyscallSpec.perform, hargs] at perform
+  | cons number rest =>
+    simp only [SyscallSpec.perform, hargs] at perform
     split at perform
     · cases perform
-    simp only at perform
-    split at perform
-    · cases perform
-      exact ⟨by split <;> rfl, _, _, _, _, rfl, rfl, rfl, rfl⟩
+      exact ⟨by split <;> rfl, number, rest, _, _, rfl, rfl, rfl, rfl⟩
     · cases perform
 
 /-- Data unpacked from a successful `SyscallSpec.perform` call. This is data. -/
@@ -126,54 +123,48 @@ public theorem perform_view {wordBits : Nat} {c : PerformCtx wordBits} {target :
     (perform : c.spec.perform c.oracle c.world c.mem c.args = some out) :
     ∃ out',
       PerformView c.spec c.oracle c.world c.mem target.machMem target.hidden c.args out out' := by
-  cases c with
-  | mk spec oracle world linMem args =>
-    cases target with
-    | mk machMem hidden =>
-      dsimp only at view perform ⊢
-      unfold SyscallSpec.perform at perform
-      split at perform
-      · cases perform
-      rename_i number rest
-      simp only at perform
-      by_cases access :
-        (spec.buffers number.toNat (rest.map (·.toNat))).accessible (rest.map (·.toNat)) linMem =
-          true
-      rotate_left
-      · simp [access] at perform
-      simp only [access, ↓reduceIte, Option.some.injEq] at perform
-      subst perform
-      obtain ⟨machAccess, inputs⟩ := view_buffers view access
-      cases hmach : spec.perform oracle world machMem (number :: rest) with
-      | none => simp [SyscallSpec.perform, machAccess] at hmach
-      | some out' =>
-        have hout' := hmach
-        simp only [SyscallSpec.perform, machAccess, ↓reduceIte, inputs, Option.some.injEq] at hout'
-        subst hout'
-        refine ⟨_, hmach, rfl, rfl, ?_, by split <;> rfl, fun a hidden' => ?_⟩
-        · -- the answer is written at the same buffer on both sides, which Lin sees
+  cases hargs : c.args with
+  | nil => simp [SyscallSpec.perform, hargs] at perform
+  | cons number rest =>
+    simp only [SyscallSpec.perform, hargs] at perform
+    by_cases access :
+      (c.spec.buffers number.toNat (rest.map (·.toNat))).accessible (rest.map (·.toNat)) c.mem =
+        true
+    rotate_left
+    · simp [access] at perform
+    simp only [access, ↓reduceIte, Option.some.injEq] at perform
+    subst perform
+    obtain ⟨machAccess, inputs⟩ := view_buffers view access
+    cases hmach : c.spec.perform c.oracle c.world target.machMem (number :: rest) with
+    | none => simp [SyscallSpec.perform, machAccess] at hmach
+    | some out' =>
+      have hout' := hmach
+      simp only [SyscallSpec.perform, machAccess, ↓reduceIte, inputs, Option.some.injEq] at hout'
+      subst hout'
+      refine ⟨_, hmach, rfl, rfl, ?_, by split <;> rfl, fun a hidden' => ?_⟩
+      · -- the answer is written at the same buffer on both sides, which Lin sees
+        split
+        · exact view
+        · refine
+            ⟨fun a notHidden => ?_, fun a h =>
+              view.readable a (by simpa [Memory.readable, Memory.writeBytes] using h), fun a h =>
+              view.writable a (by simpa [Memory.writable, Memory.writeBytes] using h)⟩
+          simp only [Memory.writeBytes]
           split
-          · exact view
-          · refine
-              ⟨fun a notHidden => ?_, fun a h =>
-                view.readable a (by simpa [Memory.readable, Memory.writeBytes] using h), fun a h =>
-                view.writable a (by simpa [Memory.writable, Memory.writeBytes] using h)⟩
-            simp only [Memory.writeBytes]
-            split
-            · rfl
-            · exact view.agree a notHidden
-        · split
           · rfl
-          · rename_i buf hbuf
-            have writable : linMem.writable (buf.addr (rest.map (·.toNat))) buf.len = true := by
-              simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access
-              exact access.2 buf (by simp [SyscallBuffers.writes, hbuf])
-            simp only [Memory.writeBytes, List.length_take]
-            split
-            · rename_i inside
-              rw [MemView.visibleOfWritable view writable ⟨inside.1, by omega⟩] at hidden'
-              cases hidden'
-            · rfl
+          · exact view.agree a notHidden
+      · split
+        · rfl
+        · rename_i buf hbuf
+          have writable : c.mem.writable (buf.addr (rest.map (·.toNat))) buf.len = true := by
+            simp only [SyscallBuffers.accessible, Bool.and_eq_true, List.all_eq_true] at access
+            exact access.2 buf (by simp [SyscallBuffers.writes, hbuf])
+          simp only [Memory.writeBytes, List.length_take]
+          split
+          · rename_i inside
+            rw [MemView.visibleOfWritable view writable ⟨inside.1, by omega⟩] at hidden'
+            cases hidden'
+          · rfl
 
 /-! ## The pattern -/
 
@@ -991,9 +982,9 @@ private structure PerformViewUnpacked {wordBits : Nat} (c : PerformCtx wordBits)
     (target : MemViewTarget) (out out' : CallOutcome wordBits) (u : PerformData wordBits) :
     Prop where
   /-- machine-memory view correspondence for the syscall -/
-  pv : PerformView c.spec c.oracle c.world c.mem target.machMem target.hidden c.args out out'
+  view : PerformView c.spec c.oracle c.world c.mem target.machMem target.hidden c.args out out'
   /-- unpacked syscall shape evidence -/
-  hu : PerformUnpacked c out u
+  unpacked : PerformUnpacked c out u
   /-- machine-memory syscall result phrased with the unpacked number and arguments -/
   machPerf : c.spec.perform c.oracle c.world target.machMem (u.number :: u.rest) = some out'
 
@@ -1004,11 +995,11 @@ private theorem perform_view_unpacked {wordBits : Nat} {c : PerformCtx wordBits}
     (perform : c.spec.perform c.oracle c.world c.mem c.args = some out) :
     ∃ (out' : CallOutcome wordBits) (u : PerformData wordBits),
       PerformViewUnpacked c target out out' u := by
-  obtain ⟨out', pv⟩ := perform_view (c := c) (target := target) view perform
-  obtain ⟨u, hu⟩ := perform_unpacked (c := c) perform
-  have machPerf := pv.perform
-  rw [hu.callShape.argsEq] at machPerf
-  exact ⟨out', u, pv, hu, machPerf⟩
+  obtain ⟨out', perfView⟩ := perform_view (c := c) (target := target) view perform
+  obtain ⟨u, unpacked⟩ := perform_unpacked (c := c) perform
+  have machPerf := perfView.perform
+  rw [unpacked.callShape.argsEq] at machPerf
+  exact ⟨out', u, perfView, unpacked, machPerf⟩
 
 /-- The pattern of a system call simulates Lin's step. It saves the registers of the save order
 live after the call, places the number and the arguments and traps, and unless the call ends the
@@ -1047,7 +1038,7 @@ public theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Pat
         Lin.Operand.evalList c.lin.vals c.args⟩)
       (target := ⟨t.mem _, c.frameAt.hidden (t.frameOf c.image.fn)⟩) agreesTrap.mem linSys.perform
   have ready' : t.trapReady preData.set (u.number :: u.rest) := by
-    rw [← pvu.hu.callShape.argsEq]
+    rw [← pvu.unpacked.callShape.argsEq]
     exact preOut.ready
   obtain ⟨next, trapOut⟩ :=
     syscall_trap_step ⟨laws, patterns⟩
@@ -1059,17 +1050,17 @@ public theorem syscall_pattern {t : SelTarget} (laws : t.Laws) (patterns : t.Pat
   by_cases ends : linuxSyscallExits u.number.toNat = true
   · exact
       .inr
-        ⟨trapOut.exits ends, by simp [hlin', trapOut.worldNext, pvu.pv.world],
+        ⟨trapOut.exits ends, by simp [hlin', trapOut.worldNext, pvu.view.world],
           ⟨u.number.toNat, by
-            simp [trapOut.worldNext, pvu.pv.world, pvu.hu.callShape.worldEq,
-              pvu.hu.callShape.nameEq],
+            simp [trapOut.worldNext, pvu.view.world, pvu.unpacked.callShape.worldEq,
+              pvu.unpacked.callShape.nameEq],
             ends⟩⟩
   obtain ⟨final, post⟩ := trapOut.notExits (by simpa using ends)
   obtain ⟨after, runPost, agreesAfter⟩ :=
     syscall_post_agrees ⟨laws, patterns⟩ (c :=
       ⟨c.image, c.frameAt, c.lin, c.mach, preData, next, final, c.args, c.dst, setup, _, outcome,
         out', result, pat⟩)
-      ⟨select_ok at_.placed.selected, hget, h, preOut, pre, pvu.pv, pvu.hu.keepsRegions,
+      ⟨select_ok at_.placed.selected, hget, h, preOut, pre, pvu.view, pvu.unpacked.keepsRegions,
         linSys.resultEq, trapOut.spNext, post⟩
   exact
     .inl

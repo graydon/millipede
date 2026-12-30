@@ -865,8 +865,8 @@ public theorem MemKept.of_storeWord {wordBits : Nat} {mem mem' : Memory} {count 
   obtain ⟨hwritable, rfl⟩ := storeWord_some.mp h
   exact MemKept.of_writeBytes _ hwritable (by simp [Memory.natBytes])
 
-/-- Inputs to `SyscallAbi.perform`: the ABI, syscall specification, oracle, and machine state.
-This is data. -/
+/-- The target ABI, syscall specification, oracle, and machine state passed to
+`SyscallAbi.perform`. This is data. -/
 public structure SyscallAbiCall (R : Type) (wordBits : Nat := 64) where
   /-- target system call ABI -/
   abi : SyscallAbi R
@@ -883,47 +883,43 @@ public theorem MemKept.of_perform {R : Type} {wordBits : Nat} {call : SyscallAbi
     {effect : SyscallEffect wordBits}
     (h : call.abi.perform call.spec call.oracle call.machine = some effect) :
     MemKept call.machine.mem effect.mem := by
-  cases call with
-  | mk abi spec oracle machine =>
-    dsimp only at h ⊢
-    simp only [SyscallAbi.perform, performService, Option.bind_eq_bind, Option.pure_def] at h
-    cases hReg : machine.regs abi.numberReg with
-    | none => simp [hReg] at h
-    | some rawNum =>
-      simp only [hReg, Option.bind_some] at h
-      cases hCanon : abi.canonical rawNum.toNat with
-      | none => simp [hCanon] at h
-      | some number =>
-        simp only [hCanon, Option.bind_some] at h
-        cases hArity : linuxSyscallArity number with
-        | none => simp [hArity] at h
-        | some arity =>
-          simp only [hArity, Option.bind_some] at h
-          cases hArgs : (abi.argRegs.take arity).mapM machine.regs with
-          | none => simp [hArgs] at h
-          | some args =>
-            simp only [hArgs, Option.bind_some] at h
-            cases hPerf :
-              spec.perform oracle machine.world machine.mem
-                (BitVec.ofNat wordBits number :: args) with
-            | none => simp [hPerf] at h
-            | some outcome =>
-              simp only [hPerf, Option.bind_some] at h
-              cases hHead : outcome.results.head? with
-              | none => simp [hHead] at h
-              | some result =>
-                simp only [hHead, Option.bind_some, Option.some.injEq] at h
-                subst h
-                simp only [SyscallSpec.perform] at hPerf
-                split at hPerf <;> cases hPerf
-                rename_i haccess
-                split
-                · exact ⟨rfl, fun _ _ => rfl⟩
-                · rename_i buf hout
-                  simp only [SyscallBuffers.accessible, SyscallBuffers.writes, hout,
-                    Option.toList_some, List.cons_append, List.all_cons,
-                    Bool.and_eq_true] at haccess
-                  exact MemKept.of_writeBytes _ haccess.2.1 (List.length_take_le _ _)
+  simp only [SyscallAbi.perform, performService, Option.bind_eq_bind, Option.pure_def] at h
+  cases hReg : call.machine.regs call.abi.numberReg with
+  | none => simp [hReg] at h
+  | some rawNum =>
+    simp only [hReg, Option.bind_some] at h
+    cases hCanon : call.abi.canonical rawNum.toNat with
+    | none => simp [hCanon] at h
+    | some number =>
+      simp only [hCanon, Option.bind_some] at h
+      cases hArity : linuxSyscallArity number with
+      | none => simp [hArity] at h
+      | some arity =>
+        simp only [hArity, Option.bind_some] at h
+        cases hArgs : (call.abi.argRegs.take arity).mapM call.machine.regs with
+        | none => simp [hArgs] at h
+        | some args =>
+          simp only [hArgs, Option.bind_some] at h
+          cases hPerf :
+            call.spec.perform call.oracle call.machine.world call.machine.mem
+              (BitVec.ofNat wordBits number :: args) with
+          | none => simp [hPerf] at h
+          | some outcome =>
+            simp only [hPerf, Option.bind_some] at h
+            cases hHead : outcome.results.head? with
+            | none => simp [hHead] at h
+            | some result =>
+              simp only [hHead, Option.bind_some, Option.some.injEq] at h
+              subst h
+              simp only [SyscallSpec.perform] at hPerf
+              split at hPerf <;> cases hPerf
+              rename_i haccess
+              split
+              · exact ⟨rfl, fun _ _ => rfl⟩
+              · rename_i buf hout
+                simp only [SyscallBuffers.accessible, SyscallBuffers.writes, hout,
+                  Option.toList_some, List.cons_append, List.all_cons, Bool.and_eq_true] at haccess
+                exact MemKept.of_writeBytes _ haccess.2.1 (List.length_take_le _ _)
 
 /-- The machine runs from `state` to `final` in at most two steps before each of which the stack
 pointer is as at the start, as `Laws.assembledRuns` asks of a step of `stepCode`. -/
@@ -1104,23 +1100,19 @@ public theorem SyscallAbi.perform_ready {R : Type} {wordBits : Nat}
           exitStatus :=
             if linuxSyscallExits inv.number.toNat then some ((inv.rest.headD 0).toNat % 256)
             else none } := by
-  cases call with
-  | mk abi spec oracle machine =>
-    cases inv with
-    | mk number rest outcome =>
-      dsimp only at ready h ⊢
-      obtain ⟨native, hNum⟩ := numberReg_spec ready.numberReg
-      have hargs : (abi.argRegs.take rest.length).mapM machine.regs = some rest :=
-        mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
-          have hiBound : i < abi.argRegs.length := by
-            simp at hi
-            omega
-          simpa using ready.args i hi' hiBound
-      simp only [SyscallAbi.perform, performService, hNum.reg, BitVec.toNat_ofNat,
-        Nat.mod_eq_of_lt hNum.lt, hNum.canon, ready.arity, hargs, BitVec.ofNat_toNat,
-        BitVec.setWidth_eq, h, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
-      rw [perform_results (c := ⟨spec, oracle, machine.world, machine.mem, number :: rest⟩) h]
-      rfl
+  obtain ⟨native, hNum⟩ := numberReg_spec ready.numberReg
+  have hargs : (call.abi.argRegs.take inv.rest.length).mapM call.machine.regs = some inv.rest :=
+    mapM_regs _ _ _ (by simp [ready.fits]) fun i hi hi' => by
+      have hiBound : i < call.abi.argRegs.length := by
+        simp at hi
+        omega
+      simpa using ready.args i hi' hiBound
+  simp only [SyscallAbi.perform, performService, hNum.reg, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt hNum.lt, hNum.canon, ready.arity, hargs, BitVec.ofNat_toNat,
+    BitVec.setWidth_eq, h, Option.bind_eq_bind, Option.bind_some, Option.pure_def]
+  rw [perform_results (c :=
+      ⟨call.spec, call.oracle, call.machine.world, call.machine.mem, inv.number :: inv.rest⟩) h]
+  rfl
 
 /-- Evidence that `abi` follows the kernel's generic Linux syscall numbering with six argument
 registers on a machine of at least 32 bits. This is proof-only evidence. -/

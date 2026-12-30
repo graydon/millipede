@@ -345,57 +345,51 @@ public theorem placeObject_fn {ctx : PlacedObjectCtx} (placedOk : PlacedObjectOk
     {name : String} {asm : AsmOut} (member : (name, asm) ∈ ctx.assembled) :
     ∃ fn : PlacedFn, PlacedFnAt ctx.layout ctx.obj name asm fn := by
   have ok := placedOk.ok
-  have positive := placedOk.positive
-  have fits := placedOk.fits
   simp only [placeObject, Bytes.bind_eq_ok, pure, Except.pure, Except.ok.injEq] at ok
   obtain ⟨relocs, relocsOk, hObj⟩ := ok
-  cases ctx with
-  | mk layout assembled externs
-    obj =>
-    dsimp only at hObj member positive fits relocsOk ⊢
-    subst hObj
-    have items := placeFns_items layout.fnAlign 0 assembled
-    have inOrder := placeFns_from positive 0 assembled
-    have aligned := placeFns_aligned layout.fnAlign 0 assembled
-    generalize placeFns layout.fnAlign 0 assembled = placed at items inOrder aligned relocsOk
-    have memberMap : (name, asm) ∈ placed.map (fun fn => (fn.name, fn.asm)) := by
-      rw [items]
-      exact member
-    obtain ⟨fn, fnMem, same⟩ := List.mem_map.mp memberMap
-    simp only [Prod.mk.injEq] at same
-    have fnFits :
-      ∀ other ∈ placed,
-        ∀ reloc ∈ other.asm.relocs, reloc.offset + fieldWidth reloc.kind ≤ other.asm.bytes.length :=
-      fun other otherMem => by
-      have hIn : (other.name, other.asm) ∈ assembled := by
-        rw [← items]
-        exact List.mem_map_of_mem otherMem
-      exact fits _ hIn
-    obtain ⟨before, after, rfl⟩ := List.append_of_mem fnMem
-    obtain ⟨early, late⟩ := inOrder.apart
-    obtain ⟨front, back, hSplit⟩ := flatMapM_append_ok relocsOk
-    obtain ⟨own, after', hCons⟩ := flatMapM_cons_ok hSplit.backOk
-    have hRelocsEq : relocs = front ++ (own ++ after') := by rw [hSplit.outEq, hCons.outEq]
-    let split : RelocSplit :=
-      { symbols := moduleSymbols (before ++ fn :: after) externs, before, fn, after, front,
-        back := after' }
-    have outside :=
-      relocs_outside_fn split
-        { frontOk := hSplit.frontOk, afterOk := hCons.tailOk, early, late, fnFits }
-    have inText : ∀ reloc ∈ relocs, reloc.sectionIdx = 0 := fun reloc relocMem => by
-      obtain ⟨_, _, hPart⟩ := flatMapM_ok_mem relocsOk reloc relocMem
-      obtain ⟨_, _, hMatch⟩ := fnRelocs_mem hPart.ok reloc hPart.inPart
-      exact hMatch.sectionIdx
-    obtain ⟨-, slices⟩ := foldl_textStep layout.padByte (before ++ fn :: after) [] inOrder
-    refine ⟨fn, same.1, same.2, ?_⟩
-    exact
-      { text := ⟨_, rfl, slices fn (by simp)⟩
-        aligned := aligned fn fnMem
-        symbol := List.mem_append_left _ (List.mem_map_of_mem (by simp))
-        global := fun _ symMem => by
-          simp only [moduleSymbols, List.mem_append, List.mem_map] at symMem
-          rcases symMem with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
-        relocs := ⟨front, own, after', by rw [hRelocsEq, List.append_assoc], hCons.headOk, outside⟩
-        inText }
+  rw [← hObj]
+  have items := placeFns_items ctx.layout.fnAlign 0 ctx.assembled
+  have inOrder := placeFns_from placedOk.positive 0 ctx.assembled
+  have aligned := placeFns_aligned ctx.layout.fnAlign 0 ctx.assembled
+  generalize placeFns ctx.layout.fnAlign 0 ctx.assembled = placed at items inOrder aligned relocsOk
+  have memberMap : (name, asm) ∈ placed.map (fun fn => (fn.name, fn.asm)) := by
+    rw [items]
+    exact member
+  obtain ⟨fn, fnMem, same⟩ := List.mem_map.mp memberMap
+  simp only [Prod.mk.injEq] at same
+  have fnFits :
+    ∀ other ∈ placed,
+      ∀ reloc ∈ other.asm.relocs, reloc.offset + fieldWidth reloc.kind ≤ other.asm.bytes.length :=
+    fun other otherMem => by
+    have hIn : (other.name, other.asm) ∈ ctx.assembled := by
+      rw [← items]
+      exact List.mem_map_of_mem otherMem
+    exact placedOk.fits _ hIn
+  obtain ⟨before, after, rfl⟩ := List.append_of_mem fnMem
+  obtain ⟨early, late⟩ := inOrder.apart
+  obtain ⟨front, back, hSplit⟩ := flatMapM_append_ok relocsOk
+  obtain ⟨own, after', hCons⟩ := flatMapM_cons_ok hSplit.backOk
+  have hRelocsEq : relocs = front ++ (own ++ after') := by rw [hSplit.outEq, hCons.outEq]
+  let split : RelocSplit :=
+    { symbols := moduleSymbols (before ++ fn :: after) ctx.externs, before, fn, after, front,
+      back := after' }
+  have outside :=
+    relocs_outside_fn split
+      { frontOk := hSplit.frontOk, afterOk := hCons.tailOk, early, late, fnFits }
+  have inText : ∀ reloc ∈ relocs, reloc.sectionIdx = 0 := fun reloc relocMem => by
+    obtain ⟨_, _, hPart⟩ := flatMapM_ok_mem relocsOk reloc relocMem
+    obtain ⟨_, _, hMatch⟩ := fnRelocs_mem hPart.ok reloc hPart.inPart
+    exact hMatch.sectionIdx
+  obtain ⟨-, slices⟩ := foldl_textStep ctx.layout.padByte (before ++ fn :: after) [] inOrder
+  refine ⟨fn, same.1, same.2, ?_⟩
+  exact
+    { text := ⟨_, rfl, slices fn (by simp)⟩
+      aligned := aligned fn fnMem
+      symbol := List.mem_append_left _ (List.mem_map_of_mem (by simp))
+      global := fun _ symMem => by
+        simp only [moduleSymbols, List.mem_append, List.mem_map] at symMem
+        rcases symMem with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
+      relocs := ⟨front, own, after', by rw [hRelocsEq, List.append_assoc], hCons.headOk, outside⟩
+      inText }
 
 end Millipede.Backend
