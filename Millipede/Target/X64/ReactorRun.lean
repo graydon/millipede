@@ -327,31 +327,35 @@ private structure ProloguePrefixOut (s : PrologueSite) (s10 : MachState) : Prop 
   /-- exit status is preserved -/
   exitStatus : s10.exitStatus = s.start.exitStatus
 
-/-- Outcome of pushing the null frame link and setting `rbp := rsp` after the saved registers are
-zeroed. This is proof-only evidence. -/
-private structure PrologueLinkOut (s : PrologueSite) (s6 s8 : MachState) : Prop where
-  /-- `push rbp` and `mov rbp, rsp` run within the prologue stack bounds -/
-  ran : target.RunsIn (s.top - reactorStack s.rootBytes) s.top [.push .rbp, .movRR .rbp .rsp] s6 s8
-  /-- `rsp` sits at `s.top - 8` -/
-  rsp : s8.regs .rsp = some (BitVec.ofNat 64 (s.top - 8))
-  /-- `rbp` and all callee-saved registers hold defined values -/
-  kept : ∀ r ∈ Reg.rbp :: calleeSaved, (s8.regs r).isSome
-  /-- memory regions match `s.start` -/
-  regions : s8.mem.regions = s.start.mem.regions
-  /-- every byte in `s8` is defined -/
-  defined : ∀ a, s8.undef a = false
-  /-- world state matches `s.start` -/
-  world : s8.world = s.start.world
-  /-- exit status matches `s.start` -/
-  exitStatus : s8.exitStatus = s.start.exitStatus
+/-- State after pushing the null frame link `rbp`, setting `rbp := rsp`, subtracting `rootReserve`,
+and clearing `rax` from the register-zeroed state `s6`. -/
+private def prologueTailState (s : PrologueSite) (s6 : MachState) : MachState :=
+  let s7 : MachState :=
+    { (s6.setReg .rsp (BitVec.ofNat 64 s.top - 8)).stored 8 (BitVec.ofNat 64 s.top - 8).toNat 0 with
+      rip := s6.rip }
+  let s8 : MachState := { s7.setReg .rbp (BitVec.ofNat 64 (s.top - 8)) with rip := s7.rip }
+  let s9 : MachState :=
+    { s8.setReg .rsp
+        (BitVec.ofNat 64 (s.top - 8) -
+          BitVec.ofInt 64
+            (rootReserve
+              s.rootBytes)) with
+      flags :=
+        (AluOp.sub.eval (BitVec.ofNat 64 (s.top - 8))
+            (BitVec.ofInt 64 (rootReserve s.rootBytes))).flags
+      rip := s8.rip }
+  { s9.setReg .rax 0 with rip := s9.rip }
 
-/-- Pushing `rbp` as the null link and copying `rsp` into `rbp` establishes `PrologueLinkOut`. -/
-private theorem prologue_push_link {s : PrologueSite} (ready : PrologueReady s) {s6 : MachState}
+/-- The four frame-setup instructions run from `s6` to `prologueTailState s s6`. -/
+private theorem prologue_tail_runs {s : PrologueSite} (ready : PrologueReady s) {s6 : MachState}
     (z6 : ZeroRegsOut zeroRegsSpec (Reg.rbp :: calleeSaved) s.start s6) :
-    ∃ s8 : MachState, PrologueLinkOut s s6 s8 := by
+    target.RunsIn (s.top - reactorStack s.rootBytes) s.top
+      [.push .rbp, .movRR .rbp .rsp, .aluRI .sub .rsp (rootReserve s.rootBytes), .movRI .rax 0] s6
+      (prologueTailState s s6) := by
   have reserve : reactorStack s.rootBytes = 8 + rootReserve s.rootBytes := rfl
   have below := ready.below
   have frame := ready.frame
+  let rootAt := s.top - reactorStack s.rootBytes
   have rsp6 : s6.regs .rsp = some (BitVec.ofNat 64 s.top) := by
     have h := z6.regs .rsp
     simp [target, calleeSaved, ready.rsp] at h
@@ -366,101 +370,89 @@ private theorem prologue_push_link {s : PrologueSite} (ready : PrologueReady s) 
         exact Backend.SelTarget.writable_sub ready.stack (by omega) (by omega))
   simp only [MachState.push] at pushed
   have rbp6 : s6.regs .rbp = some 0 := z6.mem_zero List.mem_cons_self
+  let d := BitVec.ofInt 64 (rootReserve s.rootBytes)
   let s7 : MachState :=
     { (s6.setReg .rsp (BitVec.ofNat 64 s.top - 8)).stored 8 (BitVec.ofNat 64 s.top - 8).toNat 0 with
       rip := s6.rip }
   let s8 : MachState := { s7.setReg .rbp (BitVec.ofNat 64 (s.top - 8)) with rip := s7.rip }
+  let s9 : MachState :=
+    { s8.setReg .rsp
+        (BitVec.ofNat 64 (s.top - 8) -
+          d) with
+      flags := (AluOp.sub.eval (BitVec.ofNat 64 (s.top - 8)) d).flags
+      rip := s8.rip }
+  let s10 : MachState := { s9.setReg .rax 0 with rip := s9.rip }
   have rsp7 : s7.regs .rsp = some (BitVec.ofNat 64 (s.top - 8)) := by
     simpa [s7, MachState.stored, MachState.markBytes, MachState.setReg] using congrArg some minus8
   have rsp8 : s8.regs .rsp = some (BitVec.ofNat 64 (s.top - 8)) := by
     simpa [s8, MachState.setReg] using rsp7
-  refine
-    ⟨s8,
-      { ran :=
-          .cons (Instr.push .rbp) _ s6 s7 s8
-            (Sel.spIn_ofNat rsp6 (by omega) (by omega) (Nat.le_refl _)) rfl
-            (by
-              show execPlain s6 s6.rip (.push .rbp) = _
-              rw [execPlain, rbp6, pushed]
-              rfl)
-            (.cons (Instr.movRR .rbp .rsp) ([] : List Instr) s7 s8 s8
-              (Sel.spIn_ofNat rsp7 (by omega) (by omega) (by omega)) rfl
-              (by simp [target, execPlain, rsp7, s8])
-              (.nil _ (Sel.spIn_ofNat rsp8 (by omega) (by omega) (by omega))))
-        rsp := rsp8
-        kept := fun r member => by
-          rcases List.mem_cons.mp member with rfl | member
-          · simp [s8, MachState.setReg]
-          · have hne : r ≠ .rsp ∧ r ≠ .rbp := by
-              revert r
-              decide
-            have hz : s6.regs r = some 0 := z6.mem_zero (List.mem_cons_of_mem _ member)
-            simp [s8, s7, MachState.setReg, hne, hz]
-        regions := by simp [s8, s7, MachState.setReg, show s6.mem = s.start.mem from z6.mem]
-        defined := fun a => by
-          simp only [s8, s7, MachState.stored_undef, MachState.setReg]
-          split <;> simp [show s6.undef = s.start.undef from z6.undef, ready.defined]
-        world := by simp [s8, s7, MachState.setReg, show s6.world = s.start.world from z6.world]
-        exitStatus := by
-          simp [s8, s7, MachState.setReg,
-            show s6.exitStatus = s.start.exitStatus from z6.exitStatus] }⟩
+  have hsub :
+    BitVec.ofNat 64 (s.top - 8) - BitVec.ofNat 64 (rootReserve s.rootBytes) =
+      BitVec.ofNat 64 rootAt := by
+    rw [ofNat_sub_ofNat (by omega) (by omega),
+      show rootAt = s.top - 8 - rootReserve s.rootBytes by omega]
+  have rsp9 : s9.regs .rsp = some (BitVec.ofNat 64 rootAt) := by
+    simp [s9, d, MachState.setReg, hsub]
+  have rsp10 : s10.regs .rsp = some (BitVec.ofNat 64 rootAt) := by
+    simpa [s10, MachState.setReg] using rsp9
+  exact
+    .cons (Instr.push .rbp) _ s6 s7 s10 (Sel.spIn_ofNat rsp6 (by omega) (by omega) (Nat.le_refl _))
+      rfl
+      (by
+        show execPlain s6 s6.rip (.push .rbp) = _
+        rw [execPlain, rbp6, pushed]
+        rfl)
+      (.cons (Instr.movRR .rbp .rsp) _ s7 s8 s10
+        (Sel.spIn_ofNat rsp7 (by omega) (by omega) (by omega)) rfl
+        (by simp [target, execPlain, rsp7, s8])
+        (.cons (Instr.aluRI .sub .rsp (rootReserve s.rootBytes)) _ s8 s9 s10
+          (Sel.spIn_ofNat rsp8 (by omega) (by omega) (by omega)) rfl
+          (by simp [target, execPlain, rsp8, s9, d, AluOp.eval])
+          (.cons (Instr.movRI .rax 0) ([] : List Instr) s9 s10 s10
+            (Sel.spIn_ofNat rsp9 (by omega) (Nat.le_refl _) (by omega)) rfl rfl
+            (.nil _ (Sel.spIn_ofNat rsp10 (by omega) (Nat.le_refl _) (by omega))))))
 
-/-- Subtracting `rootReserve` from `rsp` and clearing `rax` finishes the prologue prefix. -/
-private theorem prologue_reserve_clear {s : PrologueSite} (ready : PrologueReady s)
-    {s6 s8 : MachState} (z6 : ZeroRegsOut zeroRegsSpec (Reg.rbp :: calleeSaved) s.start s6)
-    (link : PrologueLinkOut s s6 s8) : ∃ s10 : MachState, ProloguePrefixOut s s10 := by
+/-- Pushing `rbp` as the null link, linking `rbp := rsp`, reserving `rootReserve`, and clearing
+`rax` establish `ProloguePrefixOut`. -/
+private theorem prologue_prefix {s : PrologueSite} (ready : PrologueReady s) :
+    ∃ s10 : MachState, ProloguePrefixOut s s10 := by
+  have z6 := zeroRegsSpec.run (Reg.rbp :: calleeSaved) s.start (by decide)
+  let s6 := (Reg.rbp :: calleeSaved).foldl zeroRegsSpec.setZero s.start
   have reserve : reactorStack s.rootBytes = 8 + rootReserve s.rootBytes := rfl
   have below := ready.below
   have frame := ready.frame
-  let rootAt := s.top - reactorStack s.rootBytes
-  let s9 : MachState :=
-    { s8.setReg .rsp
-        (BitVec.ofNat 64 (s.top - 8) -
-          BitVec.ofInt 64
-            (rootReserve
-              s.rootBytes)) with
-      flags :=
-        (AluOp.sub.eval (BitVec.ofNat 64 (s.top - 8))
-            (BitVec.ofInt 64 (rootReserve s.rootBytes))).flags
-      rip := s8.rip }
-  let s10 : MachState := { s9.setReg .rax 0 with rip := s9.rip }
-  have rsp9 : s9.regs .rsp = some (BitVec.ofNat 64 rootAt) := by
-    have hsub :
-      BitVec.ofNat 64 (s.top - 8) - BitVec.ofNat 64 (rootReserve s.rootBytes) =
-        BitVec.ofNat 64 rootAt := by
-      dsimp only [rootAt]
-      rw [ofNat_sub_ofNat (by omega) (by omega), reserve]
-      congr 1
-      omega
-    simp [s9, MachState.setReg, hsub]
-  have rsp10 : s10.regs .rsp = some (BitVec.ofNat 64 rootAt) := by
-    simpa [s10, MachState.setReg] using rsp9
-  have tailRan :
-    target.RunsIn rootAt s.top [.aluRI .sub .rsp (rootReserve s.rootBytes), .movRI .rax 0] s8 s10 :=
-    .cons (Instr.aluRI .sub .rsp (rootReserve s.rootBytes)) _ s8 s9 s10
-      (Sel.spIn_ofNat link.rsp (by omega) (by omega) (by omega)) rfl
-      (by simp [target, execPlain, link.rsp, s9, AluOp.eval])
-      (.cons (Instr.movRI .rax 0) ([] : List Instr) s9 s10 s10
-        (Sel.spIn_ofNat rsp9 (by omega) (Nat.le_refl _) (by omega)) rfl rfl
-        (.nil _ (Sel.spIn_ofNat rsp10 (by omega) (Nat.le_refl _) (by omega))))
+  have hsub :
+    BitVec.ofNat 64 (s.top - 8) - BitVec.ofNat 64 (rootReserve s.rootBytes) =
+      BitVec.ofNat 64 (s.top - reactorStack s.rootBytes) := by
+    rw [ofNat_sub_ofNat (by omega) (by omega), reserve]
+    congr 1
+    omega
   refine
-    ⟨s10,
+    ⟨prologueTailState s s6,
       { ran :=
-          ((z6.straight.runsIn
-                    (Sel.spIn_ofNat ready.rsp (by omega) (by omega) (Nat.le_refl _))).append
-                link.ran).append
-            tailRan
-        rsp := rsp10
-        rax := by simp [s10, MachState.setReg]
+          (z6.straight.runsIn
+                (Sel.spIn_ofNat ready.rsp (by omega) (by omega) (Nat.le_refl _))).append
+            (prologue_tail_runs ready z6)
+        rsp := by simp [prologueTailState, MachState.setReg, hsub]
+        rax := by simp [prologueTailState, MachState.setReg]
         kept := fun r member => by
-          have hne : r ≠ .rax ∧ r ≠ .rsp := by
-            revert r
-            decide
-          simpa [s10, s9, MachState.setReg, hne] using link.kept r member
-        regions := link.regions
-        defined := link.defined
-        world := link.world
-        exitStatus := link.exitStatus }⟩
+          rcases List.mem_cons.mp member with rfl | member
+          · simp [prologueTailState, MachState.setReg]
+          · have hne : r ≠ .rax ∧ r ≠ .rsp ∧ r ≠ .rbp := by
+              revert r
+              decide
+            have hz : s6.regs r = some 0 := z6.mem_zero (List.mem_cons_of_mem _ member)
+            simp [prologueTailState, MachState.setReg, hne, hz]
+        regions := by
+          simp [prologueTailState, MachState.setReg, show s6.mem = s.start.mem from z6.mem]
+        defined := fun a => by
+          simp only [prologueTailState, MachState.stored_undef, MachState.setReg]
+          split <;> simp [show s6.undef = s.start.undef from z6.undef, ready.defined]
+        world := by
+          simp [prologueTailState, MachState.setReg, show s6.world = s.start.world from z6.world]
+        exitStatus := by
+          simp [prologueTailState, MachState.setReg,
+            show s6.exitStatus = s.start.exitStatus from z6.exitStatus] }⟩
 
 /-- Zeroing the word-aligned prefix and trailing bytes of the root runs `zeroRoot s.rootBytes`
 and clears all `s.rootBytes` bytes starting at `s.top - reactorStack s.rootBytes`. -/
@@ -529,9 +521,7 @@ the root, `rbp` and the callee-saved registers defined, the root's bytes zero, n
 and the regions, the events and the exit status kept. -/
 public theorem prologue_state {s : PrologueSite} (ready : PrologueReady s) :
     ∃ final, PrologueOut s final := by
-  have z6 := zeroRegsSpec.run (Reg.rbp :: calleeSaved) s.start (by decide)
-  obtain ⟨s8, link⟩ := prologue_push_link ready z6
-  obtain ⟨s10, p10⟩ := prologue_reserve_clear ready z6 link
+  obtain ⟨s10, p10⟩ := prologue_prefix ready
   obtain ⟨final, runZero, z⟩ := prologue_zero_root ready p10
   refine
     ⟨final, p10.ran.append runZero, by rw [z.regs, p10.rsp], fun r member => by
@@ -596,47 +586,6 @@ public theorem loadedStackInfo_of {residue : Nat} {run : HeadlineRun}
   let info := StackInfo.ofPlaced h
   ⟨info.topAligned, info.sized, info.low, info.below, info.pointer, info.writable⟩
 
-/-- Shared `StubCore` instance for Linux x86-64. -/
-private abbrev stubCore : StubCore link where
-  laws := Sel.laws
-  patterns := Sel.patterns
-  oneStep := Sel.oneStep
-  facts := link_facts
-  isElfLinux := ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
-  frameHoldsRoot := frameHoldsRoot
-  stubStack_mod16 rootBytes := by
-    show (8 + rootReserve rootBytes) % 16 = 0
-    simp only [rootReserve, roundUp16]
-    omega
-  retBytes_le := by decide
-  argReg := .rdi
-  argReg_at0 := rfl
-  startMem _ := rfl
-
-/-- Executing `mov rdi, rsp` satisfies `MoveStep` for Linux x86-64. -/
-private def x64_moveStep {run : HeadlineRun} {s : MoveCallSite link run}
-    (frame : s.code.InFrame s.state)
-    (getMove : (reactorInstrs run.stub)[s.pc]? = some (.movRR .rdi .rsp)) : MoveStep stubCore s :=
-  let sp : s.state.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr link)) := frame.sp
-  let mid : MachState :=
-    { s.state.setReg .rdi (BitVec.ofNat 64 (run.rootAddr link)) with rip := s.state.rip }
-  { instr := .movRR .rdi .rsp
-    mid := mid
-    getMove := getMove
-    plain := rfl
-    exec := by simp [target, mid, execPlain, sp]
-    frame :=
-      ⟨frame.running, by simp [target, mid, MachState.setReg, sp], fun (r : Reg) m => by
-        have hne : r ≠ .rdi := by
-          rintro rfl
-          change Reg.rdi ∈ [Reg.rbp, .rbx, .r12, .r13, .r14, .r15] at m
-          exact absurd m (by decide)
-        simpa [target, mid, MachState.setReg, hne] using frame.kept r m, frame.stack, frame.defined,
-        frame.code⟩
-    arg := by simp [target, mid, MachState.setReg]
-    world := rfl
-    mem := rfl }
-
 /-- The reactor's loop label sits at the same address as the move instruction after it. -/
 private theorem reactor_addr_loop {run : HeadlineRun} (code : ReactorCode link run) :
     codeAddr code.placement code.asm (loopIndex run.rootBytes) =
@@ -697,113 +646,136 @@ public structure ReactorEnterOut {L : LinkTarget} {run : HeadlineRun} {code : Re
   /-- `rsp` stays within `[rootAddr - 8, rootAddr]` throughout -/
   within : L.SpWithin (run.env L) s.state steps (run.rootAddr L - 8) (run.rootAddr L)
 
+/-- Executing `mov rdi, rsp` in a reactor frame loads `rootAddr` into `rdi`. -/
+private theorem x64_argMoveStep {run : HeadlineRun} {code : ReactorCode link run}
+    {state : MachState} (frame : code.InFrame state) :
+    ∃ mid, ArgMoveOut code .rdi (.movRR .rdi .rsp) state mid := by
+  have sp : state.regs .rsp = some (BitVec.ofNat 64 (run.rootAddr link)) := frame.sp
+  let mid : MachState :=
+    { state.setReg .rdi (BitVec.ofNat 64 (run.rootAddr link)) with rip := state.rip }
+  refine
+    ⟨mid, by simp [target, mid, execPlain, sp], ?_, by simp [target, mid, MachState.setReg], rfl,
+      rfl⟩
+  refine
+    ⟨frame.running, by simp [target, mid, MachState.setReg, sp], fun (r : Reg) m => ?_, frame.stack,
+      frame.defined, frame.code⟩
+  have hne : r ≠ .rdi := by
+    rintro rfl
+    change Reg.rdi ∈ [Reg.rbp, .rbx, .r12, .r13, .r14, .r15] at m
+    exact absurd m (by decide)
+  simpa [target, mid, MachState.setReg, hne] using frame.kept r m
+
+/-- Running the x86-64 reactor prologue from `startState run.loaded` satisfies `PrologueRunSpec`. -/
+private theorem x64_prologueRuns {run : HeadlineRun} (code : ReactorCode link run)
+    (hLoaded : Loader.StackPlaced 0 run.config run.loaded link.stackMaxTop) :
+    ∃ final,
+      PrologueRunSpec (L := link) run (prologue (run.rootBytes link.width)) .rdi false final := by
+  have info := StackInfo.ofPlaced hLoaded
+  have below : run.config.stackTop ≤ 2 ^ 47 := info.below
+  have hstack := startStack_writable info.sized info.writable
+  have stubFits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
+    code.initCode.fits
+  have sized := info.sized
+  obtain ⟨final, pro⟩ :=
+    prologue_state (s := ⟨startState run.loaded, run.config.stackTop, run.stackLow, run.rootBytes⟩)
+      { rsp := by simp [startState, info.pointer]
+        below := by
+          dsimp only
+          omega
+        frame := by
+          dsimp only [HeadlineRun.stackLow]
+          omega
+        stack := hstack
+        defined := fun _ => rfl }
+  exact
+    ⟨final, pro.ran, pro.exitStatus, pro.rsp, pro.kept, pro.regions, pro.defined, pro.world,
+      pro.rootZero, fun h => by cases h⟩
+
+/-- One step from the x86-64 loop back-jump returns to the loop label address. -/
+private theorem x64_loopBack {run : HeadlineRun} (code : ReactorCode link run) (state : MachState)
+    (frame : code.InFrame state)
+    (atRet :
+      link.pc state =
+        codeAddr code.placement code.asm ((prologue (run.rootBytes link.width)).length + 1 + 4)
+          link.wordBits) :
+    link.RunsToIn (run.env link) state
+      (link.withPc state
+        (codeAddr code.placement code.asm ((prologue (run.rootBytes link.width)).length + 1 + 1)
+          link.wordBits))
+      1 :=
+  Sel.codeStep
+    { env := run.env X64.link, placement := code.placement, instrs := reactorInstrs run.stub,
+      asm := code.asm, state, pc := loopIndex run.rootBytes + 3,
+      next := { pc := loopIndex run.rootBytes, state } }
+    { placed := reactor_placed code frame.code
+      running := frame.running
+      rip := atRet
+      stepped := by
+        have jumpAt :
+          (reactorInstrs run.stub : List target.Instr)[loopIndex run.rootBytes + 3]? =
+            some (.jmp 0) :=
+          reactorInstrs_tail run.stub 5
+        unfold Backend.SelTarget.stepCode
+        erw [jumpAt]
+        dsimp only [target, ctlOf]
+        erw [reactorInstrs_labelIndex]
+        rfl }
+
+/-- Shared `ReactorRunSpec` for Linux x86-64. -/
+private def reactorRunSpec : ReactorRunSpec link where
+  laws := Sel.laws
+  patterns := Sel.patterns
+  oneStep := Sel.oneStep
+  facts := link_facts
+  isElfLinux := ⟨rfl, rfl, fun _ _ _ => rfl, fun _ _ => rfl⟩
+  frameHoldsRoot := frameHoldsRoot
+  stubStack_mod16 rootBytes := by
+    show (8 + rootReserve rootBytes) % 16 = 0
+    simp only [rootReserve, roundUp16]
+    omega
+  retBytes_le := by decide
+  argReg := .rdi
+  argReg_at0 := rfl
+  startRunning _ := rfl
+  startWorld _ := rfl
+  startSp loaded := by
+    show (startState loaded).regs .rsp = _
+    simp [startState]
+    rfl
+  startPc _ := rfl
+  startMem _ := rfl
+  initPreloaded := false
+  prefixInstrs := prologue
+  argMoveInstr := .movRR .rdi .rsp
+  labelInstr := .label 0
+  jumpInstr := .jmp 0
+  argMovePlain := rfl
+  reactorInstrsEq stub := by
+    show
+      reactorInstrs stub =
+        prologue stub.rootBytes ++ [.movRR .rdi .rsp] ++
+          [.call stub.init, .label 0, .movRR .rdi .rsp, .call stub.step, .jmp 0]
+    simp [reactorInstrs_eq]
+  argMoveStep := x64_argMoveStep
+  prologueRuns _ code _ hLoaded := x64_prologueRuns code hLoaded
+  initStepsLe rootBytes := by
+    show (prologue rootBytes).length + 2 ≤ (reactorSteps rootBytes).1
+    rw [prologue_length]
+    simp only [reactorSteps]
+    omega
+  stepStepsLe _ := Nat.le_refl 3
+  labelAddrEq {run} code := reactor_addr_loop code
+  loopBack := x64_loopBack
+
 end Millipede.X64
 
 namespace Millipede.Link
 
 open X64
-open Millipede.Backend (roundUp16)
-open Millipede.Backend.ReactorMem
 
-/-- x86-64 runs its own reactor via `StubCore`: the prologue is `prologue_state` lifted by
-`prologueMachine`, the move of the root's address and call of `init` or `step` use `initEnters_move`
-and `stepEnters_move`, and the jump back to the loop's label is `Sel.codeStep` through
-`stepReturns_of`. -/
-public def X64.reactorRun : ReactorRun X64.link where
-  loopAddr {run} code :=
-    Backend.SelTarget.codeAddr code.placement code.asm (loopIndex run.rootBytes)
-  stepRet {run} code :=
-    Backend.SelTarget.codeAddr code.placement code.asm (loopIndex run.rootBytes + 3)
-  tailSteps _ := 1
-  frameHoldsRoot := X64.frameHoldsRoot
-  start {run} assumptions := by
-    have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads stubCore.isElfLinux)
-    exact
-      ⟨rfl, rfl, by
-        show (startState run.loaded).regs .rsp = _
-        simp [startState, info.pointer]
-        rfl⟩
-  initEnters {run} assumptions code reaches := by
-    have info := StackInfo.ofPlaced (load_stack (L := link) assumptions.loads stubCore.isElfLinux)
-    have below : run.config.stackTop ≤ 2 ^ 47 := info.below
-    have hstack := startStack_writable info.sized info.writable
-    have stubFits : reactorStack run.rootBytes + code.init.need ≤ run.config.stackSize :=
-      code.initCode.fits
-    have sized := info.sized
-    obtain ⟨final, pro⟩ :=
-      prologue_state (s :=
-        ⟨startState run.loaded, run.config.stackTop, run.stackLow, run.rootBytes⟩)
-        { rsp := by simp [startState, info.pointer]
-          below := by
-            dsimp only
-            omega
-          frame := by
-            dsimp only [HeadlineRun.stackLow]
-            omega
-          stack := hstack
-          defined := fun _ => rfl }
-    obtain ⟨steps1, proM⟩ :=
-      stubCore.prologueMachine (code := code) (pref := prologue run.rootBytes) (final := final)
-        { runsIn := pro.ran
-          pieceAt := reactorInstrs_pieceAt run.stub
-          startRunning := rfl
-          startPc := code.start.symm
-          finalRunning := pro.exitStatus
-          finalSp := pro.rsp
-          finalKept := pro.kept
-          finalStack := writable_of_regions pro.regions hstack (Nat.le_refl _) (Nat.le_refl _)
-          finalDefined := pro.defined
-          finalWorld := pro.world
-          finalRootZero := pro.rootZero }
-    exact
-      stubCore.initEnters_move assumptions proM
-        { assumptions := assumptions
-          reaches := reaches
-          frame := proM.frame
-          atMove := proM.pcAt
-          moveStep := x64_moveStep proM.frame (reactorInstrs_tail run.stub 0)
-          getCall := by
-            rw [code.initSym]
-            exact reactorInstrs_tail run.stub 1 }
-        (by
-          have hwidth : link.width = .w64 := rfl
-          rw [hwidth, initIndex, prologue_length]
-          simp only [reactorSteps]
-          omega)
-  stepEnters {run} assumptions code reaches :=
-    stubCore.stepEnters_move (pc := loopIndex run.rootBytes + 1) (Nat.le_refl 3)
-      fun state frame atLoop =>
-      { assumptions := assumptions
-        reaches := reaches
-        frame := frame
-        atMove := atLoop.trans (reactor_addr_loop code)
-        moveStep := x64_moveStep frame (reactorInstrs_tail run.stub 3)
-        getCall := by
-          rw [code.stepSym]
-          exact reactorInstrs_tail run.stub 4 }
-  stepReturns {run} assumptions code :=
-    stubCore.stepReturns_of assumptions fun state frame atRet =>
-      Sel.codeStep
-        { env := run.env X64.link
-          placement := code.placement
-          instrs := reactorInstrs run.stub
-          asm := code.asm
-          state
-          pc := loopIndex run.rootBytes + 3
-          next := { pc := loopIndex run.rootBytes, state } }
-        { placed := reactor_placed code frame.code
-          running := frame.running
-          rip := atRet
-          stepped := by
-            have jumpAt :
-              (reactorInstrs run.stub : List target.Instr)[loopIndex run.rootBytes + 3]? =
-                some (.jmp 0) :=
-              reactorInstrs_tail run.stub 5
-            unfold Backend.SelTarget.stepCode
-            erw [jumpAt]
-            dsimp only [target, ctlOf]
-            erw [reactorInstrs_labelIndex]
-            rfl }
+/-- x86-64 runs its own reactor via `ReactorRunSpec.toReactorRun`. -/
+public def X64.reactorRun : ReactorRun X64.link :=
+  X64.reactorRunSpec.toReactorRun
 
 /-- The machine's call of C on x86-64 is Core's extern call. The entry the table marks at an
 address for a symbol and signature is `CEntry.ofSig` of them, and the target's call of it means

@@ -7,9 +7,8 @@ public import Millipede.Backend.SelSyscall
 # x86-64's calls and returns for generic selection
 
 `ret_step`, `call_step`, and `ccall_step` prove the call and return fields of `SelTarget.Patterns`
-using the shared `StepAt`/`StepAtReady` site from `SelOkPieces`, each taking one machine step at an
-assembled instruction. `ccall_step` factors the post-call register and memory projections of
-`ccallNextState` once in `ccallNextState_proj`.
+using the shared `StepAt`/`StepAtReady` site from `SelOkPieces` and `mapM_regs_take` from
+`SelOkRun`. `setCCallResults` factors the post-call register projections of `ccallNextState`.
 -/
 
 namespace Millipede.X64.Sel
@@ -51,11 +50,12 @@ public theorem ret_step {site : StepAt} {retAddr sp : BitVec 64} (ready : StepAt
   simp [MachState.load, MachState.addr, Sel.slotMem, hsp] at hret
   cases hload : site.state.loadAt 8 sp.toNat <;>
     simp only [hload, Option.bind_none, Option.bind_some, reduceCtorEq] at hret
-  refine
-    ⟨{ site.state.setReg .rsp (sp + 8) with rip := retAddr }, ?_, rfl, by simp [MachState.setReg],
-      fun r hne => by simp [MachState.setReg, hne], rfl, rfl, rfl, ready.running⟩
-  rw [hstep]
-  simp [exec, execPlain, MachState.pop, hsp, hload, hret, MachState.setReg, ready.running]
+  exact
+    ⟨{ site.state.setReg .rsp (sp + 8) with rip := retAddr }, by
+      simp [hstep, exec, execPlain, MachState.pop, hsp, hload, hret, MachState.setReg,
+        ready.running],
+      rfl, by simp [MachState.setReg], fun r hne => by simp [MachState.setReg, hne], rfl, rfl, rfl,
+      ready.running⟩
 
 /-- The machine runs a patched `call` as a call of its symbol's address. -/
 private theorem callAt_step {site : StepAt} {sym : String} {addr : Nat}
@@ -125,8 +125,8 @@ public theorem call_step {site : StepAt} {sym : String} {addr : Nat} {sp : BitVe
     ∃ next, CallOut site addr sp next := by
   have stepped := callAt_step ready callReady.symbol
   have hwr := callReady.writable
-  have room := callReady.room
-  rw [← toNat_sub_eight room] at hwr
+  have hsub := toNat_sub_eight callReady.room
+  rw [← hsub] at hwr
   rw [show cEntryAt site.env addr = none by simpa [target] using callReady.notC,
     push_eq _ callReady.spHeld hwr] at stepped
   have held :
@@ -148,18 +148,8 @@ public theorem call_step {site : StepAt} {sym : String} {addr : Nat} {sp : BitVe
         (List.mem_append.mpr (by cases b <;> exact hr))
     simp [calleeEntry, stored, MachState.markBytes, MachState.setReg, hne]
   · intro a ha
-    have hsub := toNat_sub_eight room
-    have hne : ¬((sp - 8).toNat ≤ a ∧ a < (sp - 8).toNat + 8) := by
-      simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
-      rw [hsub]
-      omega
-    show
-      (site.state.mem.writeNat (sp - 8).toNat 8
-              (codeAddr site.placement site.asm (site.pc + 1)).toNat).bytes
-          a =
-        site.state.mem.bytes a
-    rw [SelTarget.writeNat_bytes]
-    simp only [hne, ite_false]
+    simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at ha
+    exact SelTarget.writeNat_bytes_apart _ _ (by omega)
 
 /-! ## A call of C -/
 
@@ -171,21 +161,19 @@ private theorem writeBuffers_eq (args : List Nat) :
             { state with
               mem := state.mem.writeBuffers args bufs out, undef } ∧
           ((∀ a, state.undef a = false) → ∀ a, undef a = false)
-  | [], state, _ => ⟨state.undef, rfl, fun h => h⟩
+  | [], state, _ => ⟨state.undef, rfl, id⟩
   | buf :: bufs, state, out => by
     obtain ⟨undef, eq, defined⟩ :=
       writeBuffers_eq args bufs
         { state.markBytes (buf.addr args) buf.len false with
           mem := state.mem.writeBytes (buf.addr args) (out.take buf.len) }
         (out.drop buf.len)
-    exact
-      ⟨undef, by
-        simp only [MachState.writeBuffers]
-        rw [eq]
-        rfl, fun h =>
-        defined fun a => by
-          simp only [MachState.markBytes]
-          split <;> simp [h]⟩
+    refine ⟨undef, ?_, fun h => defined fun a => ?_⟩
+    · simp only [MachState.writeBuffers]
+      rw [eq]
+      rfl
+    · simp only [MachState.markBytes]
+      split <;> simp [h]
 
 /-- The machine's `callC` reads the argument words that `ArgsAt` places. -/
 private theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (BitVec 64)}
@@ -196,41 +184,84 @@ private theorem callC_args {state : MachState} {sp : BitVec 64} {args : List (Bi
         some (args.drop argRegs.length) := by
   have hcLen : cArgRegs.length = 6 := rfl
   have haLen : argRegs.length = 6 := rfl
-  refine
-    ⟨mapM_some_iff.mpr
-        ⟨by simp [hcLen, haLen, Nat.min_comm], fun i h h' => by
-          simp only [List.getElem_take]
-          exact
-            argsAt.regArgs i
-              (by
-                show i < argRegs.length
-                simp only [List.length_take, hcLen] at h
-                omega)
-              (by
-                show i < args.length
-                simp only [List.length_take, haLen] at h'
-                omega)⟩,
-      mapM_some_iff.mpr
-        ⟨by simp [hcLen, haLen], fun i h h' => by
-          simp only [List.getElem_range, List.getElem_drop]
-          have hhi : i < args.length - 6 := by simpa [hcLen] using h
-          have load :=
-            argsAt.stackArgs (argRegs.length + i)
-              (by
-                show argRegs.length + i < args.length
-                omega)
-              (by
-                show argRegs.length ≤ argRegs.length + i
-                omega)
-          have hconv : (target.kit.conv.argRegs false).length = argRegs.length := rfl
-          rw [hconv, show argRegs.length + i - argRegs.length = i by omega] at load
-          have hload :
-            ((state.loadAt 8 (sp + BitVec.ofNat 64 (8 * i)).toNat).bind fun word => word) =
-              target.wordAt state sp (target.wordBytes * i) := by
+  constructor
+  · rw [show cArgRegs.take args.length = cArgRegs.take (args.take argRegs.length).length by
+        simp [hcLen, haLen, Nat.min_comm]]
+    refine mapM_regs_take (by simp [hcLen, haLen, Nat.min_comm]) fun i h h' => ?_
+    have hlt : i < args.length := by
+      simp [haLen] at h'
+      omega
+    have h6 : i < (target.kit.conv.argRegs false).length := by
+      show i < 6
+      simpa [hcLen] using h
+    have hr := argsAt.regArgs i h6 hlt
+    change state.regs cArgRegs[i] = some args[i] at hr
+    rw [List.getElem_take]
+    exact hr
+  · refine mapM_some_iff.mpr ⟨by simp [hcLen, haLen], fun i h _ => ?_⟩
+    simp only [List.getElem_range, List.getElem_drop]
+    have hhi : i < args.length - 6 := by simpa [hcLen] using h
+    have load :=
+      argsAt.stackArgs (argRegs.length + i)
+        (by
+          show argRegs.length + i < args.length
+          omega)
+        (by
+          show argRegs.length ≤ argRegs.length + i
+          omega)
+    have hconv : (target.kit.conv.argRegs false).length = argRegs.length := rfl
+    rw [hconv, show argRegs.length + i - argRegs.length = i by omega] at load
+    exact
+      (by
             simp only [MachState.loadAt, target, Option.bind_eq_bind, Option.pure_def,
               Option.bind_assoc, Option.bind_some]
-            rfl
-          exact hload.trans load⟩⟩
+            rfl :
+            ((state.loadAt 8 (sp + BitVec.ofNat 64 (8 * i)).toNat).bind fun word => word) =
+              target.wordAt state sp (target.wordBytes * i)).trans
+        load
+
+/-- Writes the C call result words into `rax`, and into `rdx` for two-word results. -/
+private def setCCallResults (entry : CEntry) (words : List Nat) (result : Nat) (s : MachState) :
+    MachState :=
+  if entry.hiddenResult then s.setReg .rax (BitVec.ofNat 64 (words.headD 0))
+  else
+    if entry.resultWords = 2 then
+      (s.setReg .rax (BitVec.ofNat 64 result)).setReg .rdx (BitVec.ofNat 64 (result / 2 ^ 64))
+    else s.setReg .rax (BitVec.ofNat 64 result)
+
+/-- Fields preserved by `setCCallResults`. This is proof-only evidence. -/
+private structure SetCCallResultsProj (entry : CEntry) (words : List Nat) (result : Nat)
+    (s : MachState) : Prop where
+  /-- memory is unchanged -/
+  mem : (setCCallResults entry words result s).mem = s.mem
+  /-- byte undefinedness is unchanged -/
+  undef : (setCCallResults entry words result s).undef = s.undef
+  /-- exit status is unchanged -/
+  exitStatus : (setCCallResults entry words result s).exitStatus = s.exitStatus
+  /-- every register besides `rax` and `rdx` is unchanged -/
+  regs : ∀ r, r ≠ .rax → r ≠ .rdx → (setCCallResults entry words result s).regs r = s.regs r
+
+/-- `setCCallResults` preserves `mem`, `undef`, `exitStatus`, and every register besides `rax` and
+`rdx`. -/
+private theorem setCCallResults_proj (entry : CEntry) (words : List Nat) (result : Nat)
+    (s : MachState) : SetCCallResultsProj entry words result s := by
+  by_cases h1 : entry.hiddenResult = true
+  · exact
+      ⟨by simp [setCCallResults, MachState.setReg, h1], by
+        simp [setCCallResults, MachState.setReg, h1], by
+        simp [setCCallResults, MachState.setReg, h1], fun r hr1 _ => by
+        simp [setCCallResults, MachState.setReg, h1, hr1]⟩
+  · by_cases h2 : entry.resultWords = 2
+    · exact
+        ⟨by simp [setCCallResults, MachState.setReg, h1, h2], by
+          simp [setCCallResults, MachState.setReg, h1, h2], by
+          simp [setCCallResults, MachState.setReg, h1, h2], fun r hr1 hr2 => by
+          simp [setCCallResults, MachState.setReg, h1, h2, hr1, hr2]⟩
+    · exact
+        ⟨by simp [setCCallResults, MachState.setReg, h1, h2], by
+          simp [setCCallResults, MachState.setReg, h1, h2], by
+          simp [setCCallResults, MachState.setReg, h1, h2], fun r hr1 _ => by
+          simp [setCCallResults, MachState.setReg, h1, h2, hr1]⟩
 
 /-- Intermediate data for proving `target.ExitOk` after a C call's buffer writes. This is data. -/
 private structure CCallAnswerData where
@@ -267,38 +298,8 @@ private def ccallNextState (d : CCallAnswerData) : MachState :=
     { pushed with
       mem := d.answeredMem, undef := d.undef }
   let returned : MachState := (answered.forgetRegs callerSavedRegs).setReg .rsp d.sp
-  let result : Nat := d.extern.answer.result
-  let withResult : MachState :=
-    if d.entry.hiddenResult then returned.setReg .rax (BitVec.ofNat 64 (d.words.headD 0))
-    else
-      if d.entry.resultWords = 2 then
-        (returned.setReg .rax (BitVec.ofNat 64 result)).setReg .rdx
-          (BitVec.ofNat 64 (result / 2 ^ 64))
-      else returned.setReg .rax (BitVec.ofNat 64 result)
-  { withResult with
+  { setCCallResults d.entry d.words d.extern.answer.result returned with
     world := d.extern.world, flags := Flags.undefined, rip := d.retAddr }
-
-/-- State projections of `ccallNextState` that do not depend on `hiddenResult` or `resultWords`. -/
-private theorem ccallNextState_proj (d : CCallAnswerData) :
-    (ccallNextState d).mem = d.answeredMem ∧
-      (ccallNextState d).undef = d.undef ∧
-      (ccallNextState d).exitStatus = d.state.exitStatus ∧
-      (ccallNextState d).regs .rsp = some d.sp ∧
-      ∀ reg ∈ Reg.rbp :: calleeSaved, (ccallNextState d).regs reg = d.state.regs reg := by
-  have hkeptReg :
-    ∀ reg ∈ Reg.rbp :: calleeSaved,
-      reg ∉ callerSavedRegs ∧ reg ≠ .rsp ∧ reg ≠ .rax ∧ reg ≠ .rdx := by
-    decide
-  by_cases hres : d.entry.hiddenResult = true <;> by_cases two : d.entry.resultWords = 2 <;>
-    refine
-      ⟨by simp [ccallNextState, hres, two, MachState.setReg, MachState.forgetRegs], by
-        simp [ccallNextState, hres, two, MachState.setReg, MachState.forgetRegs], by
-        simp [ccallNextState, hres, two, stored, MachState.markBytes, MachState.setReg,
-          MachState.forgetRegs],
-        by simp [ccallNextState, hres, two, MachState.setReg], fun reg hr => by
-        have hk := hkeptReg reg hr
-        simp [ccallNextState, stored, MachState.markBytes, MachState.setReg, MachState.forgetRegs,
-          hres, two, hk]⟩
 
 /-- Result registers of `ccallNextState` match `cResults`. -/
 private theorem ccallNextState_results (d : CCallAnswerData) :
@@ -312,23 +313,15 @@ private theorem ccallNextState_results (d : CCallAnswerData) :
     rcases hw : d.entry.resultWords with _ | n
     · simp [cResults, hw] at h
     · by_cases hres : d.entry.hiddenResult = true <;> by_cases two : n + 1 = 2 <;>
-        simp [ccallNextState, cResults, hres, hw, two, MachState.setReg]
+        simp [ccallNextState, setCCallResults, cResults, hres, hw, two, MachState.setReg]
   · show (ccallNextState d).regs .rdx = some (cResults d.entry d.words d.extern.answer.result)[1]
-    by_cases hres : d.entry.hiddenResult = true <;> by_cases two : d.entry.resultWords = 2
-    all_goals simp only [cResults, hres, two, ite_true, ite_false, Bool.false_eq_true] at h ⊢
-    · have hle : (List.take 2 [BitVec.ofNat 64 (d.words.headD 0)]).length ≤ 1 := by simp
-      omega
-    · have hle :
-        (List.take d.entry.resultWords [BitVec.ofNat 64 (d.words.headD 0)]).length ≤ 1 := by
-        rw [List.length_take, List.length_singleton]
-        exact Nat.min_le_right _ _
-      omega
-    · simp [ccallNextState, hres, two, MachState.setReg]
-    · have hle :
-        (List.take d.entry.resultWords [BitVec.ofNat 64 d.extern.answer.result]).length ≤ 1 := by
-        rw [List.length_take, List.length_singleton]
-        exact Nat.min_le_right _ _
-      omega
+    by_cases hres : d.entry.hiddenResult = true <;> by_cases two : d.entry.resultWords = 2 <;>
+      simp only [cResults, hres, two, ite_true, ite_false, Bool.false_eq_true, List.length_take,
+        List.length_singleton] at h ⊢
+    · omega
+    · omega
+    · simp [ccallNextState, setCCallResults, hres, two, MachState.setReg]
+    · omega
   · exact absurd h' (Nat.not_lt.mpr (Nat.le_add_left 2 j))
 
 /-- Preconditions on `CCallAnswerData` for constructing `target.ExitOk`. This is proof-only
@@ -358,18 +351,16 @@ private theorem ccall_exitOk_mem {d : CCallAnswerData} (ready : CCallAnswerReady
           else
             (d.linMem.writeBuffers d.words d.buffers.writes d.extern.answer.bytesOut).bytes a := by
   intro a outside
-  have hmemEq' : target.mem (ccallNextState d) = d.answeredMem := (ccallNextState_proj d).1
+  have hmemEq : target.mem (ccallNextState d) = d.answeredMem := (setCCallResults_proj ..).mem
+  rw [hmemEq]
   have hsub := toNat_sub_eight ready.room
-  let pushed : MachState := stored (d.state.setReg .rsp (d.sp - 8)) 8 (d.sp - 8).toNat d.retAddr
-  rw [hmemEq']
   have hout : inRange ((d.sp - 8).toNat + 8 - 8) 8 a = false := outside
   rw [hsub] at hout
   simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at hout
-  have kept : pushed.mem.bytes a = d.state.mem.bytes a :=
-    SelTarget.writeNat_bytes_apart _ _
-      (by
-        rw [hsub]
-        omega)
+  have kept :
+    (stored (d.state.setReg .rsp (d.sp - 8)) 8 (d.sp - 8).toNat d.retAddr).mem.bytes a =
+      d.state.mem.bytes a :=
+    SelTarget.writeNat_bytes_apart _ _ (by omega)
   cases hh : d.hidden a
   · simp only [Bool.false_eq_true, ite_false]
     exact
@@ -388,95 +379,125 @@ private theorem ccall_exitOk_mem {d : CCallAnswerData} (ready : CCallAnswerReady
             simp [hh] at hv).trans
         kept
 
+/-- Disjointness of a preserved callee-saved register from registers overwritten on C call return.
+This is proof-only evidence. -/
+private structure KeptCalleeReg (r : Reg) : Prop where
+  /-- not among caller-saved registers -/
+  notCaller : r ∉ callerSavedRegs
+  /-- distinct from `rsp` -/
+  neRsp : r ≠ .rsp
+  /-- distinct from `rax` -/
+  neRax : r ≠ .rax
+  /-- distinct from `rdx` -/
+  neRdx : r ≠ .rdx
+
+/-- Every register in `rbp :: calleeSaved` satisfies `KeptCalleeReg`. -/
+private theorem keptCalleeReg_ok : ∀ reg ∈ Reg.rbp :: calleeSaved, KeptCalleeReg reg := by
+  intro reg hr
+  cases reg <;>
+    first
+    | exact absurd hr (by decide)
+    | exact ⟨by decide, by decide, by decide, by decide⟩
+
 /-- Constructing `target.ExitOk` for `ccallNextState d`. -/
 private theorem ccall_exitOk {d : CCallAnswerData} (ready : CCallAnswerReady d) :
-    let outcome : CallOutcome 64 :=
-      { world := d.extern.world
+    target.ExitOk d.state (d.sp - BitVec.ofNat 64 8) d.retAddr 8 d.hidden
+      { results := cResults d.entry d.words d.extern.answer.result
         mem := d.linMem.writeBuffers d.words d.buffers.writes d.extern.answer.bytesOut
-        results := cResults d.entry d.words d.extern.answer.result }
-    target.ExitOk d.state (d.sp - BitVec.ofNat 64 8) d.retAddr 8 d.hidden outcome
-      (ccallNextState d) := by
-  intro outcome
-  obtain ⟨hmemEq, hundefEq, hrest⟩ := ccallNextState_proj d
-  obtain ⟨hexitEq, hrspEq, hkeptEq⟩ := hrest
-  have hmemEq' : target.mem (ccallNextState d) = d.answeredMem := hmemEq
-  have hundefEq' : target.undef (ccallNextState d) = d.undef := hundefEq
-  let pushed : MachState := stored (d.state.setReg .rsp (d.sp - 8)) 8 (d.sp - 8).toNat d.retAddr
+        world := d.extern.world } (ccallNextState d) := by
+  have hproj :=
+    setCCallResults_proj d.entry d.words d.extern.answer.result
+      (({ stored (d.state.setReg .rsp (d.sp - 8)) 8 (d.sp - 8).toNat d.retAddr with
+                mem := d.answeredMem, undef := d.undef }.forgetRegs
+            callerSavedRegs).setReg
+        .rsp d.sp)
+  have hmemEq : target.mem (ccallNextState d) = d.answeredMem := hproj.mem
+  have hundefEq : target.undef (ccallNextState d) = d.undef := hproj.undef
   have linRegions :=
     (writeBuffers_bytes d.words 0 d.buffers.writes d.linMem d.linMem d.extern.answer.bytesOut).1
   have regions : d.answeredMem.regions = d.state.mem.regions :=
-    (writeBuffers_bytes d.words 0 d.buffers.writes pushed.mem d.linMem d.extern.answer.bytesOut).1
+    (writeBuffers_bytes d.words 0 d.buffers.writes _ d.linMem d.extern.answer.bytesOut).1
   have hdef : ∀ a, d.undef a = false :=
     ready.writtenDefined fun a => by
       simp [stored, MachState.markBytes, MachState.setReg, ready.defined]
   refine
-    { pc := rfl
-      running := hexitEq.trans ready.running
-      spKept := by
-        show (ccallNextState d).regs .rsp = some (d.sp - 8#64 + 8#64)
-        rw [BitVec.sub_add_cancel]
-        exact hrspEq
-      kept := hkeptEq
-      results := ccallNextState_results d
-      world := rfl
-      mem := ccall_exitOk_mem ready
-      regions := by
-        rw [hmemEq', regions]
-        rfl
-      defined := fun a => by
-        rw [hundefEq']
-        exact hdef a
-      readable := fun a h => by
-        rw [hmemEq']
-        rw [Memory.readable, linRegions] at h
-        obtain ⟨readable, visible⟩ := ready.view.readable a h
-        simp only [Bool.or_eq_false_iff] at visible
-        exact ⟨by simpa [Memory.readable, regions] using readable, visible.1⟩
-      writable := fun a h => by
-        rw [hmemEq']
-        rw [Memory.writable, linRegions] at h
-        simpa [Memory.writable, regions] using ready.view.writable a h }
+    ⟨rfl, hproj.exitStatus.trans ready.running, ?_, fun reg hr => ?_, ccallNextState_results d, rfl,
+      ccall_exitOk_mem ready, by
+      rw [hmemEq, regions]
+      rfl, fun a => by
+      rw [hundefEq]
+      exact hdef a, fun a h => ?_, fun a h => ?_⟩
+  · show (ccallNextState d).regs .rsp = some (d.sp - 8#64 + 8#64)
+    rw [BitVec.sub_add_cancel]
+    exact (hproj.regs .rsp (by decide) (by decide)).trans (by simp [MachState.setReg])
+  · have hk := keptCalleeReg_ok reg hr
+    change (setCCallResults d.entry d.words d.extern.answer.result _).regs reg = d.state.regs reg
+    exact
+      (hproj.regs reg hk.neRax hk.neRdx).trans
+        (by
+          simp [stored, MachState.markBytes, MachState.setReg, MachState.forgetRegs, hk.notCaller,
+            hk.neRsp])
+  · rw [hmemEq]
+    rw [Memory.readable, linRegions] at h
+    obtain ⟨readable, visible⟩ := ready.view.readable a h
+    exact ⟨by simpa [Memory.readable, regions] using readable, (Bool.or_eq_false_iff.mp visible).1⟩
+  · rw [hmemEq]
+    rw [Memory.writable, linRegions] at h
+    simpa [Memory.writable, regions] using ready.view.writable a h
 
-/-- Preconditions for `ccall_step` calling external C symbol `sym` at `addr`. This is proof-only
-evidence. -/
-public structure CCallReady (site : StepAt) (sym : String) (addr : Nat) (sp : BitVec 64)
-    (meaning : World → List (BitVec 64) → Memory → Option (CallOutcome 64))
-    (args : List (BitVec 64)) (linMem : Memory) (hidden : Nat → Bool) (outcome : CallOutcome 64) :
-    Prop where
-  /-- `sym` resolves to `addr` in `site.placement` -/
-  symbol : site.placement.symbolAddr sym = some addr
-  /-- `addr` is registered as external C entry `meaning` -/
-  cCall : target.cCall site.env addr = some meaning
-  /-- `rsp` holds `sp` -/
-  spHeld : site.state.regs .rsp = some sp
-  /-- `sp` is 16-byte aligned -/
-  aligned : sp.toNat % 16 = 0
-  /-- there is room below `sp` for the return address -/
-  room : 8 ≤ sp.toNat
+/-- Data parameters for an external C call step. This is data. -/
+public structure CCallSpec where
+  /-- called symbol name -/
+  sym : String
+  /-- resolved symbol address -/
+  addr : Nat
+  /-- stack pointer before the call -/
+  sp : BitVec 64
+  /-- external C call meaning -/
+  meaning : World → List (BitVec 64) → Memory → Option (CallOutcome 64)
+  /-- argument words -/
+  args : List (BitVec 64)
+  /-- linear memory view -/
+  linMem : Memory
+  /-- hidden memory mask -/
+  hidden : Nat → Bool
+  /-- expected call outcome -/
+  outcome : CallOutcome 64
+
+/-- Preconditions for `ccall_step` calling external C symbol `c.sym` at `c.addr`. This is
+proof-only evidence. -/
+public structure CCallReady (site : StepAt) (c : CCallSpec) : Prop where
+  /-- `c.sym` resolves to `c.addr` in `site.placement` -/
+  symbol : site.placement.symbolAddr c.sym = some c.addr
+  /-- `c.addr` is registered as external C entry `c.meaning` -/
+  cCall : target.cCall site.env c.addr = some c.meaning
+  /-- `rsp` holds `c.sp` -/
+  spHeld : site.state.regs .rsp = some c.sp
+  /-- `c.sp` is 16-byte aligned -/
+  aligned : c.sp.toNat % 16 = 0
+  /-- there is room below `c.sp` for the return address -/
+  room : 8 ≤ c.sp.toNat
   /-- the pushed return slot is writable -/
-  writable : site.state.mem.writable (sp.toNat - 8) 8 = true
+  writable : site.state.mem.writable (c.sp.toNat - 8) 8 = true
   /-- no byte is undefined -/
   defined : ∀ a, site.state.undef a = false
   /-- arguments are placed according to the SysV ABI -/
-  argsAt : target.ArgsAt false site.state sp args
+  argsAt : target.ArgsAt false site.state c.sp c.args
   /-- linear memory agrees with machine memory outside hidden bytes and the return slot -/
-  view : MemView linMem site.state.mem (fun a => hidden a || inRange (sp.toNat - 8) 8 a)
-  /-- the C call meaning evaluates to `outcome` -/
-  meaningOk : meaning site.state.world args linMem = some outcome
+  view : MemView c.linMem site.state.mem (fun a => c.hidden a || inRange (c.sp.toNat - 8) 8 a)
+  /-- the C call meaning evaluates to `c.outcome` -/
+  meaningOk : c.meaning site.state.world c.args c.linMem = some c.outcome
 
 /-- A call of C makes the call in one step, returning as its meaning says. -/
-public theorem ccall_step {site : StepAt} {sym : String} {addr : Nat} {sp : BitVec 64}
-    (ready : StepAtReady site (.call sym)) :
-    ∀ {meaning : World → List (BitVec 64) → Memory → Option (CallOutcome 64)}
-      {args : List (BitVec 64)} {linMem : Memory} {hidden : Nat → Bool} {outcome : CallOutcome 64},
-      CCallReady site sym addr sp meaning args linMem hidden outcome →
-        ∃ next,
-          step site.env site.state = some next ∧
-            target.ExitOk site.state (sp - BitVec.ofNat 64 8)
-              (codeAddr site.placement site.asm (site.pc + 1)) 8 hidden outcome next := by
-  intro meaning args linMem hidden outcome callReady
+public theorem ccall_step {site : StepAt} {c : CCallSpec} (ready : StepAtReady site (.call c.sym))
+    (callReady : CCallReady site c) :
+    ∃ next,
+      step site.env site.state = some next ∧
+        target.ExitOk site.state (c.sp - BitVec.ofNat 64 8)
+          (codeAddr site.placement site.asm (site.pc + 1)) 8 c.hidden c.outcome next := by
   obtain ⟨entry, hentry, hmeaningEq⟩ :
-    ∃ entry, cEntryAt site.env addr = some entry ∧ cCallMeaning site.env.oracle entry = meaning :=
+    ∃ entry,
+      cEntryAt site.env c.addr = some entry ∧ cCallMeaning site.env.oracle entry = c.meaning :=
     by simpa [target] using callReady.cCall
   have meaningOk := callReady.meaningOk
   rw [← hmeaningEq] at meaningOk
@@ -491,30 +512,30 @@ public theorem ccall_step {site : StepAt} {sym : String} {addr : Nat} {sp : BitV
   simp only [callC, callReady.spHeld, ← count, regs, stack, push_eq _ callReady.spHeld hwr,
     Option.bind_eq_bind, Option.bind_some, List.take_append_drop] at hstep
   obtain ⟨machAccess, inputs⟩ := SelTarget.view_buffers callReady.view access
-  simp only [show (sp.toNat % 16 != 0) = false by simp [callReady.aligned], machAccess, inputs,
+  simp only [show (c.sp.toNat % 16 != 0) = false by simp [callReady.aligned], machAccess, inputs,
     show ∀ words, (entry.buffers words).definedIn words site.state = true by
         simp [SyscallBuffers.definedIn, MachState.anyUndef, callReady.defined],
     Bool.not_true, Bool.or_false, Bool.false_eq_true, ite_false] at hstep
   let retAddr := codeAddr site.placement site.asm (site.pc + 1)
-  let words := args.map (·.toNat)
+  let words := c.args.map (·.toNat)
   let buffers := entry.buffers words
   let extern :=
     World.callExtern site.env.oracle site.state.world
       { name := .cfn entry.symbol
         args := keepWords buffers.addrArgs 0 (maskWords entry.argBytes words)
-        bytesIn := buffers.inputs.flatMap fun buf => linMem.readBytes (buf.addr words) buf.len }
-  let pushed : MachState := stored (site.state.setReg .rsp (sp - 8)) 8 (sp - 8).toNat retAddr
+        bytesIn := buffers.inputs.flatMap fun buf => c.linMem.readBytes (buf.addr words) buf.len }
+  let pushed : MachState := stored (site.state.setReg .rsp (c.sp - 8)) 8 (c.sp - 8).toNat retAddr
   obtain ⟨undef, written, writtenDefined⟩ :=
     writeBuffers_eq words buffers.writes pushed extern.answer.bytesOut
   rw [← meaningOk]
   let d : CCallAnswerData :=
-    ⟨entry, site.state, sp, retAddr, linMem, hidden, words, buffers, extern, undef⟩
+    ⟨entry, site.state, c.sp, retAddr, c.linMem, c.hidden, words, buffers, extern, undef⟩
   refine
     ⟨ccallNextState d, ?_,
       ccall_exitOk (d := d)
         ⟨ready.running, callReady.room, callReady.defined, callReady.view, access, writtenDefined⟩⟩
   rw [hstep]
-  dsimp only [ccallNextState, CCallAnswerData.answeredMem, d]
+  dsimp only [ccallNextState, setCCallResults, CCallAnswerData.answeredMem, d]
   rw [written]
   by_cases hres : entry.hiddenResult = true <;> by_cases two : entry.resultWords = 2 <;>
     simp [pushed, retAddr, words, buffers, extern, MachState.stored, MachState.markBytes, hres, two]

@@ -410,31 +410,6 @@ private abbrev pfx (spec : TargetSpec) : Nat → List (Instr spec.W) :=
 private abbrev rinstrs (spec : TargetSpec) : ReactorStub → List (Instr spec.W) :=
   reactorInstrsWith spec.xlen spec.nDigits spec.wBytes spec.wordWidth spec.byteWidth spec.wordBytes
 
-/-- Instruction index of the move-and-call sequence entering `init`. -/
-private abbrev initIndex (spec : TargetSpec) (rootBytes : Nat) : Nat :=
-  (pfx spec rootBytes).length
-
-/-- Instruction index of the loop label `.label 0` following the `init` call. -/
-private abbrev loopIndex (spec : TargetSpec) (rootBytes : Nat) : Nat :=
-  initIndex spec rootBytes + 2
-
-/-- Indexing past the reactor prefix reaches the six-instruction call loop tail. -/
-private theorem reactorInstrs_tail (spec : TargetSpec) (stub : ReactorStub) (k : Nat) :
-    (rinstrs spec stub)[initIndex spec stub.rootBytes + k]? =
-      ([.imm .addi .a0 .sp 0, .call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step,
-            .j 0] :
-          List (Instr spec.W))[k]? := by
-  simp only [rinstrs, reactorInstrsWith, initIndex, pfx]
-  rw [List.getElem?_append_right (Nat.le_add_right _ _)]
-  simp
-
-/-- The reactor prefix occupies the front of `reactorInstrsWith`. -/
-private theorem reactorInstrs_pieceAt (spec : TargetSpec) (stub : ReactorStub) :
-    PieceAt (rinstrs spec stub) (pfx spec stub.rootBytes) 0 := fun i lt => by
-  simp only [rinstrs, reactorInstrsWith, pfx, Nat.zero_add]
-  rw [List.getElem?_append_left lt]
-  simp
-
 /-- The reactor prefix contains no labels. -/
 private theorem reactorPrefix_noLabel (spec : TargetSpec) (rootBytes : Nat) :
     NoLabel (pfx spec rootBytes) := by
@@ -445,9 +420,9 @@ private theorem reactorPrefix_noLabel (spec : TargetSpec) (rootBytes : Nat) :
   unfold pfx reactorPrefixWith zeroRootWith zeroStoresWith pushRecordWith
   simp [zero]
 
-/-- Label `0` in `reactorInstrsWith` lies at `loopIndex`. -/
+/-- Label `0` in `reactorInstrsWith` lies at `(pfx spec stub.rootBytes).length + 2`. -/
 private theorem reactorInstrs_labelIndex (spec : TargetSpec) (stub : ReactorStub) :
-    spec.target.labelIndex (rinstrs spec stub) 0 = some (loopIndex spec stub.rootBytes) := by
+    spec.target.labelIndex (rinstrs spec stub) 0 = some ((pfx spec stub.rootBytes).length + 2) := by
   have noLbl : ∀ instr ∈ pfx spec stub.rootBytes, spec.target.ctl instr ≠ .label 0 :=
     fun instr hi hctl => by
     have h := reactorPrefix_noLabel spec stub.rootBytes instr hi 0
@@ -463,7 +438,7 @@ private theorem reactorInstrs_labelIndex (spec : TargetSpec) (stub : ReactorStub
     rw [labelIndex_cons_ne (by simp [TargetSpec.target]),
       labelIndex_cons_ne (by simp [TargetSpec.target]), labelIndex_cons_eq rfl]
     rfl
-  simpa only [rinstrs, reactorInstrsWith, pfx, loopIndex, initIndex, List.append_nil] using
+  simpa only [rinstrs, reactorInstrsWith, pfx, List.append_nil] using
     Backend.SelTarget.labelIndex_append (t := spec.target) (after := []) noLbl htail
 
 /-! ## The reactor's code placed -/
@@ -493,9 +468,134 @@ public structure ReactorLinkReady {spec : TargetSpec} (cfg : LinkTargetSpec spec
   /-- composition facts for `cfg.linkTarget` -/
   facts : LinkTarget.Facts cfg.linkTarget
 
-/-- Shared `StubCore` instance for a RISC-V `LinkTargetSpec`. -/
-private abbrev stubCore {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.target.Patterns)
-    {cfg : LinkTargetSpec spec} (ready : ReactorLinkReady cfg) : StubCore cfg.linkTarget
+section
+
+variable {spec : TargetSpec} {cfg : LinkTargetSpec spec} {run : HeadlineRun}
+
+/-- Executing `addi a0, sp, 0` in a RISC-V reactor frame loads `rootAddr` into `a0`. -/
+private theorem rv_argMoveStep {code : ReactorCode cfg.linkTarget run} {state : MachState spec.xlen}
+    (frame : code.InFrame state) : ∃ mid, ArgMoveOut code .a0 (.imm .addi .a0 .sp 0) state mid := by
+  have hsp : state.get .sp = some (BitVec.ofNat spec.xlen (run.rootAddr cfg.linkTarget)) := by
+    simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using frame.sp
+  let mid : MachState spec.xlen :=
+    state.setReg .a0 (BitVec.ofNat spec.xlen (run.rootAddr cfg.linkTarget))
+  refine
+    ⟨mid, by simp [LinkTargetSpec.linkTarget, execBasic, hsp, mid, ImmOp.eval, MachState.setReg],
+      ?_, ?_, rfl, rfl⟩
+  · refine ⟨frame.running, ?_, fun (r : Reg) member => ?_, frame.stack, fun _ => rfl, frame.code⟩
+    · have hmidSp : mid.get .sp = some (BitVec.ofNat spec.xlen (run.rootAddr cfg.linkTarget)) := by
+        simpa [mid, MachState.get, MachState.setReg] using hsp
+      simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using hmidSp
+    · have hne : r ≠ .a0 := (by decide : ∀ r ∈ (Reg.s0 :: regConv.calleeSaved), r ≠ .a0) r member
+      have hk : (state.get r).isSome = true := frame.kept r member
+      show (mid.get r).isSome = true
+      simpa [mid, MachState.get, MachState.setReg, hne] using hk
+  · show mid.get .a0 = _
+    simp [mid, MachState.get, MachState.setReg, LinkTargetSpec.linkTarget,
+      TargetSpec.target_wordBits]
+
+/-- Running the RISC-V reactor prologue from `cfg.start run.loaded` satisfies `PrologueRunSpec`. -/
+private theorem rv_prologueRuns (ready : ReactorLinkReady cfg)
+    (code : ReactorCode cfg.linkTarget run) (fits : StackFits cfg.linkTarget run)
+    (hLoaded : Loader.StackPlaced 0 run.config run.loaded cfg.linkTarget.stackMaxTop) :
+    ∃ final,
+      PrologueRunSpec (L := cfg.linkTarget) run (pfx spec (run.rootBytes cfg.linkTarget.width)) .a0
+        false final := by
+  have info := StackInfo.ofPlaced hLoaded
+  have hbelow : run.config.stackTop < 2 ^ spec.xlen := by
+    simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using fits.belowBits
+  have hinitFits :
+    reactorStack (run.rootBytes cfg.linkTarget.width) + code.init.need ≤ run.config.stackSize :=
+    code.initCode.fits
+  have hlow := info.low
+  have hstart := congrFun ready.startEq run.loaded
+  have hstack := startStack_writable info.sized info.writable
+  obtain ⟨final, proOut⟩ :=
+    prologue_state_of spec (start := startState spec.xlen run.loaded) (top := run.config.stackTop)
+      (stackLow := run.config.stackTop - run.config.stackSize) (rb :=
+      run.rootBytes cfg.linkTarget.width)
+      ⟨by simp [MachState.get, startState, info.pointer], by omega, hbelow, hstack⟩
+  obtain ⟨_, _, writes⟩ := proOut.writes
+  exact
+    ⟨final,
+      { runsIn := by
+          show spec.target.RunsIn _ _ _ (cfg.start run.loaded) final
+          rw [hstart]
+          exact proOut.runsIn
+        running := writes.exitStatus
+        sp := proOut.sp
+        kept := proOut.kept
+        regions := by
+          show final.mem.regions = (cfg.start run.loaded).mem.regions
+          rw [hstart]
+          exact writes.regions
+        defined := fun _ => rfl
+        world := by
+          show final.world = (cfg.start run.loaded).world
+          rw [hstart]
+          exact writes.world
+        rootZero := proOut.rootZero
+        argReady := fun h => by cases h }⟩
+
+/-- The loop label takes zero bytes in RISC-V fixed-width assembly. -/
+private theorem rv_labelAddrEq (ls : LawsSpec spec) (ready : ReactorLinkReady cfg)
+    (code : ReactorCode cfg.linkTarget run) :
+    codeAddr code.placement code.asm
+        ((pfx spec (run.rootBytes cfg.linkTarget.width)).length + 1 + 1) cfg.linkTarget.wordBits =
+      codeAddr code.placement code.asm
+        ((pfx spec (run.rootBytes cfg.linkTarget.width)).length + 1 + 2)
+        cfg.linkTarget.wordBits := by
+  have hcodeAsm : spec.assemble (rinstrs spec (run.stub cfg.linkTarget.width)) = .ok code.asm := by
+    simpa [LinkTargetSpec.linkTarget, linkTargetOf, ready.instrsEq] using code.assembled
+  have hasm :
+    (ls.fixedAsm (asmLong ls (rinstrs spec (run.stub cfg.linkTarget.width)))).assemble
+        (rinstrs spec (run.stub cfg.linkTarget.width)) =
+      .ok code.asm := by
+    simpa [ls.asm_eq, assembleWith, LawsSpec.fixedAsm, asmLong] using hcodeAsm
+  have labelAt :
+    (rinstrs spec
+          (run.stub
+            cfg.linkTarget.width))[(pfx spec (run.rootBytes cfg.linkTarget.width)).length + 2]? =
+      some (.label 0) := by
+    simp [rinstrs, reactorInstrsWith, pfx]
+  change
+    codeAddr code.placement code.asm ((pfx spec (run.rootBytes cfg.linkTarget.width)).length + 2)
+        spec.xlen =
+      codeAddr code.placement code.asm ((pfx spec (run.rootBytes cfg.linkTarget.width)).length + 3)
+        spec.xlen
+  simp only [Backend.SelTarget.codeAddr, Backend.FixedAsm.offset_succ ⟨_, _, hasm⟩ ⟨_, _, labelAt⟩,
+    LawsSpec.fixedAsm, fixedAsmWith]
+  rfl
+
+/-- One step from the RISC-V loop back-jump returns to the loop label address. -/
+private theorem rv_loopBack (ls : LawsSpec spec) (ready : ReactorLinkReady cfg)
+    {code : ReactorCode cfg.linkTarget run} {state : MachState spec.xlen}
+    (frame : code.InFrame state)
+    (atRet :
+      cfg.linkTarget.pc state =
+        codeAddr code.placement code.asm
+          ((pfx spec (run.rootBytes cfg.linkTarget.width)).length + 1 + 4)
+          cfg.linkTarget.wordBits) :
+    cfg.linkTarget.RunsToIn (run.env cfg.linkTarget) state
+      (cfg.linkTarget.withPc state
+        (codeAddr code.placement code.asm
+          ((pfx spec (run.rootBytes cfg.linkTarget.width)).length + 1 + 1) cfg.linkTarget.wordBits))
+      1 :=
+  Backend.SelTarget.runs_one_le
+    (j_step ls (site :=
+      ⟨⟨run.env cfg.linkTarget, code.placement, rinstrs spec (run.stub cfg.linkTarget.width),
+          code.asm⟩,
+        state, (pfx spec (run.rootBytes cfg.linkTarget.width)).length + 5, 0, .j 0⟩)
+      ⟨⟨by simpa [LinkTargetSpec.linkTarget, linkTargetOf, ready.instrsEq] using code.assembled,
+          code.aligned, ⟨code.bytes, code.patched, code.piece⟩, frame.code⟩,
+        frame.running, atRet, by simp [rinstrs, reactorInstrsWith, pfx],
+        reactorInstrs_labelIndex spec (run.stub cfg.linkTarget.width)⟩)
+
+end
+
+/-- Shared `ReactorRunSpec` for any RISC-V `LinkTargetSpec`. -/
+private def reactorRunSpec {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.target.Patterns)
+    {cfg : LinkTargetSpec spec} (ready : ReactorLinkReady cfg) : ReactorRunSpec cfg.linkTarget
     where
   laws := laws ls
   patterns := pat
@@ -513,199 +613,37 @@ private abbrev stubCore {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.tar
   retBytes_le := by simp [LinkTargetSpec.linkTarget]
   argReg := .a0
   argReg_at0 := rfl
-  startMem loaded := by
-    show (cfg.start loaded).mem = loaded.memory
-    rw [congrFun ready.startEq loaded]
-    rfl
-
-/-- Executing `addi a0, sp, 0` satisfies `MoveStep` for a RISC-V `StubCore`. -/
-private def rv_moveStep {spec : TargetSpec} {ls : LawsSpec spec} {pat : spec.target.Patterns}
-    {cfg : LinkTargetSpec spec} (ready : ReactorLinkReady cfg) {run : HeadlineRun}
-    {s : MoveCallSite cfg.linkTarget run} (frame : s.code.InFrame s.state)
-    (getA : (rinstrs spec (run.stub cfg.linkTarget.width))[s.pc]? = some (.imm .addi .a0 .sp 0)) :
-    MoveStep (stubCore ls pat ready) s :=
-  let hsp : s.state.get .sp = some (BitVec.ofNat spec.xlen (run.rootAddr cfg.linkTarget)) := by
-    simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using frame.sp
-  let mid : MachState spec.xlen :=
-    s.state.setReg .a0 (BitVec.ofNat spec.xlen (run.rootAddr cfg.linkTarget))
-  { instr := .imm .addi .a0 .sp 0
-    mid := mid
-    getMove := by
-      show (cfg.reactorInstrs (run.stub cfg.linkTarget.width))[s.pc]? = _
-      rw [ready.instrsEq]
-      exact getA
-    plain := rfl
-    exec := by simp [LinkTargetSpec.linkTarget, execBasic, hsp, mid, ImmOp.eval]
-    frame :=
-      ⟨frame.running, by
-        have hmidSp :
-          mid.get .sp = some (BitVec.ofNat spec.xlen (run.rootAddr cfg.linkTarget)) := by
-          simpa [mid, MachState.get, MachState.setReg] using hsp
-        simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using hmidSp,
-        fun (r : Reg) member => by
-        have hne : r ≠ .a0 := (by decide : ∀ r ∈ (Reg.s0 :: regConv.calleeSaved), r ≠ .a0) r member
-        have hk : (s.state.get r).isSome = true := frame.kept r member
-        show (mid.get r).isSome = true
-        simpa [mid, MachState.get, MachState.setReg, hne] using hk, frame.stack, fun _ => rfl,
-        frame.code⟩
-    arg := by
-      show mid.get .a0 = _
-      simp [mid, MachState.get, MachState.setReg, LinkTargetSpec.linkTarget,
-        TargetSpec.target_wordBits]
-    world := rfl
-    mem := rfl }
+  startRunning loaded := congrArg MachState.exitStatus (congrFun ready.startEq loaded)
+  startWorld loaded := congrArg MachState.world (congrFun ready.startEq loaded)
+  startSp loaded := by
+    simpa [LinkTargetSpec.linkTarget, linkTargetOf, MachState.get, startState] using
+      congrArg (fun s => s.get .sp) (congrFun ready.startEq loaded)
+  startPc loaded := congrArg MachState.pc (congrFun ready.startEq loaded)
+  startMem loaded := congrArg MachState.mem (congrFun ready.startEq loaded)
+  initPreloaded := false
+  prefixInstrs := pfx spec
+  argMoveInstr := .imm .addi .a0 .sp 0
+  labelInstr := .label 0
+  jumpInstr := .j 0
+  argMovePlain := rfl
+  reactorInstrsEq stub := by
+    show
+      cfg.reactorInstrs stub =
+        pfx spec stub.rootBytes ++ [.imm .addi .a0 .sp 0] ++
+          [.call stub.init, .label 0, .imm .addi .a0 .sp 0, .call stub.step, .j 0]
+    rw [ready.instrsEq]
+    simp [reactorInstrsWith, pfx]
+  argMoveStep := rv_argMoveStep
+  prologueRuns _ code fits hLoaded := rv_prologueRuns ready code fits hLoaded
+  initStepsLe rootBytes := by simp [LinkTargetSpec.linkTarget, ready.stepsEq, reactorStepsWith]
+  stepStepsLe rootBytes := by simp [LinkTargetSpec.linkTarget, ready.stepsEq, reactorStepsWith]
+  labelAddrEq code := rv_labelAddrEq ls ready code
+  loopBack _ _ frame atRet := rv_loopBack ls ready frame atRet
 
 /-- RISC-V executes its own reactor loop, entering `init`, looping through `step`, and jumping back
 to the loop label after each return. -/
 public def reactorRun_of {spec : TargetSpec} (ls : LawsSpec spec) (pat : spec.target.Patterns)
     {cfg : LinkTargetSpec spec} (ready : ReactorLinkReady cfg) : ReactorRun cfg.linkTarget :=
-  let core := stubCore ls pat ready
-  { loopAddr := fun {run} code =>
-      codeAddr code.placement code.asm (loopIndex spec (run.rootBytes cfg.linkTarget.width))
-        spec.xlen
-    stepRet := fun {run} code =>
-      codeAddr code.placement code.asm (loopIndex spec (run.rootBytes cfg.linkTarget.width) + 3)
-        spec.xlen
-    tailSteps := fun _ => 1
-    frameHoldsRoot := core.frameHoldsRoot
-    start := fun {run} assumptions => by
-      have info :=
-        StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads core.isElfLinux)
-      have hstart := congrFun ready.startEq run.loaded
-      exact
-        ⟨by
-          show (cfg.start run.loaded).exitStatus = none
-          rw [hstart]
-          rfl, by
-          show (cfg.start run.loaded).world = []
-          rw [hstart]
-          rfl, by
-          show (cfg.start run.loaded).get .sp = _
-          rw [hstart]
-          simp [LinkTargetSpec.linkTarget, linkTargetOf, MachState.get, startState, info.pointer]⟩
-    initEnters := fun {run} assumptions code reaches => by
-      have fits :=
-        code.stackFits_of
-          (ReactorCode.StackBoundsReady.linux ready.facts core.frameHoldsRoot core.isElfLinux)
-          assumptions
-      have info :=
-        StackInfo.ofPlaced (load_stack (L := cfg.linkTarget) assumptions.loads core.isElfLinux)
-      have hbelow : run.config.stackTop < 2 ^ spec.xlen := by
-        simpa [LinkTargetSpec.linkTarget, TargetSpec.target_wordBits] using fits.belowBits
-      have hinitFits :
-        reactorStack (run.rootBytes cfg.linkTarget.width) + code.init.need ≤ run.config.stackSize :=
-        code.initCode.fits
-      have hlow := info.low
-      have hstart := congrFun ready.startEq run.loaded
-      have hstack := startStack_writable info.sized info.writable
-      obtain ⟨final, proOut⟩ :=
-        prologue_state_of spec (start := startState spec.xlen run.loaded) (top :=
-          run.config.stackTop) (stackLow := run.config.stackTop - run.config.stackSize) (rb :=
-          run.rootBytes cfg.linkTarget.width)
-          ⟨by simp [MachState.get, startState, info.pointer], by omega, hbelow, hstack⟩
-      obtain ⟨_, _, writes⟩ := proOut.writes
-      obtain ⟨steps1, proM⟩ :=
-        core.prologueMachine (code := code) (pref := pfx spec (run.rootBytes cfg.linkTarget.width))
-          (final := final)
-          { runsIn := by
-              show spec.target.RunsIn _ _ _ (cfg.start run.loaded) final
-              rw [hstart]
-              exact proOut.runsIn
-            pieceAt := by
-              show
-                ∀ i (h : i < (pfx spec (run.rootBytes cfg.linkTarget.width)).length),
-                  (cfg.reactorInstrs (run.stub cfg.linkTarget.width))[0 + i]? = _
-              rw [ready.instrsEq]
-              exact reactorInstrs_pieceAt spec (run.stub cfg.linkTarget.width)
-            startRunning := by
-              show (cfg.start run.loaded).exitStatus = none
-              rw [hstart]
-              rfl
-            startPc := by
-              show (cfg.start run.loaded).pc = _
-              rw [hstart]
-              exact code.start.symm
-            finalRunning := writes.exitStatus
-            finalSp := by
-              show
-                final.get .sp =
-                  some
-                    (BitVec.ofNat spec.xlen
-                      (run.config.stackTop - reactorStack (run.rootBytes cfg.linkTarget.width)))
-              exact proOut.sp
-            finalKept := proOut.kept
-            finalStack := writable_of_regions writes.regions hstack (Nat.le_refl _) (Nat.le_refl _)
-            finalDefined := fun _ => rfl
-            finalWorld := by
-              show final.world = (cfg.start run.loaded).world
-              rw [hstart]
-              exact writes.world
-            finalRootZero := proOut.rootZero }
-      exact
-        core.initEnters_move assumptions proM
-          { assumptions := assumptions
-            reaches := reaches
-            frame := proM.frame
-            atMove := proM.pcAt
-            moveStep :=
-              rv_moveStep ready proM.frame
-                (reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 0)
-            getCall := by
-              show
-                (cfg.reactorInstrs (run.stub cfg.linkTarget.width))[_]? =
-                  some (Instr.call code.init.sym)
-              rw [ready.instrsEq, code.initSym]
-              exact reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 1 }
-          (by simp [LinkTargetSpec.linkTarget, ready.stepsEq, reactorStepsWith])
-    stepEnters := fun {run} assumptions code reaches => by
-      have hloop :
-        codeAddr code.placement code.asm (loopIndex spec (run.rootBytes cfg.linkTarget.width))
-            spec.xlen =
-          codeAddr code.placement code.asm (loopIndex spec (run.rootBytes cfg.linkTarget.width) + 1)
-            spec.xlen := by
-        have hcodeAsm :
-          spec.assemble (rinstrs spec (run.stub cfg.linkTarget.width)) = .ok code.asm := by
-          simpa [LinkTargetSpec.linkTarget, linkTargetOf, ready.instrsEq] using code.assembled
-        have hasm :
-          (ls.fixedAsm (asmLong ls (rinstrs spec (run.stub cfg.linkTarget.width)))).assemble
-              (rinstrs spec (run.stub cfg.linkTarget.width)) =
-            .ok code.asm := by
-          simpa [ls.asm_eq, assembleWith, LawsSpec.fixedAsm, asmLong] using hcodeAsm
-        simp only [Backend.SelTarget.codeAddr, loopIndex,
-          Backend.FixedAsm.offset_succ ⟨_, _, hasm⟩
-              ⟨_, _, reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 2⟩,
-          LawsSpec.fixedAsm, fixedAsmWith]
-        rfl
-      exact
-        core.stepEnters_move (pc := loopIndex spec (run.rootBytes cfg.linkTarget.width) + 1)
-          (by simp [LinkTargetSpec.linkTarget, ready.stepsEq, reactorStepsWith])
-          fun state frame atLoop =>
-          { assumptions := assumptions
-            reaches := reaches
-            frame := frame
-            atMove := atLoop.trans hloop
-            moveStep :=
-              rv_moveStep ready frame (reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 3)
-            getCall := by
-              show
-                (cfg.reactorInstrs (run.stub cfg.linkTarget.width))[_]? =
-                  some (Instr.call code.step.sym)
-              rw [ready.instrsEq, code.stepSym]
-              exact reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 4 }
-    stepReturns := fun {run} assumptions code =>
-      core.stepReturns_of assumptions fun state frame atRet =>
-        Backend.SelTarget.runs_one_le
-          (j_step ls (site :=
-            ⟨⟨run.env cfg.linkTarget, code.placement, rinstrs spec (run.stub cfg.linkTarget.width),
-                code.asm⟩,
-              state, loopIndex spec (run.rootBytes cfg.linkTarget.width) + 3, 0, .j 0⟩)
-            ⟨⟨by
-                simpa [LinkTargetSpec.linkTarget, linkTargetOf, ready.instrsEq] using
-                  code.assembled,
-                code.aligned, ⟨code.bytes, code.patched, code.piece⟩, frame.code⟩,
-              frame.running, atRet, by
-              simpa [loopIndex, initIndex, Nat.add_assoc] using
-                reactorInstrs_tail spec (run.stub cfg.linkTarget.width) 5,
-              reactorInstrs_labelIndex spec (run.stub cfg.linkTarget.width)⟩) }
+  (reactorRunSpec ls pat ready).toReactorRun
 
 end Millipede.RV

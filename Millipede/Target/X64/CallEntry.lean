@@ -6,8 +6,9 @@ public import Millipede.Target.X64.MachLemmas
 /-!
 # Calls on the x86-64 machine
 
-`call_step` decodes the patched `call` of an assembled function, and `calleeEntry_facts` says what
-the callee's entry keeps of the state before the call. The pattern of a call uses them.
+`call_step` decodes the patched `call` of an assembled function, and `calleeEntry`, `push_eq`,
+`load_at_rsp`, `toNat_sub_eight`, and `callRel_target` characterize the stack entry state of a
+call for selection and Windows runtime proofs.
 -/
 
 namespace Millipede.X64
@@ -60,48 +61,36 @@ private theorem foldlM_patch_field (spec : PatchFieldSpec) {relocs : List AsmRel
     spec.fits ∧ ∀ i, i < 4 → result[spec.reloc.offset + i]? = spec.field[i]? := by
   induction relocs generalizing init with
   | nil => cases ready.mem
-  | cons reloc rest ih =>
-    have hfold := ready.folded
-    simp only [List.foldlM_cons] at hfold
-    cases hstep : spec.step init reloc <;>
-      simp only [hstep, Option.bind_eq_bind, Option.bind_some, Option.bind_none,
-        reduceCtorEq] at hfold
-    rename_i mid
+  | cons reloc rest
+    ih =>
+    obtain ⟨mid, hstep, hfold⟩ := Option.bind_eq_some_iff.mp ready.folded
     obtain ⟨hlen, -⟩ := spec.stepKeeps.keeps init reloc mid hstep (ready.fits reloc (by simp))
-    have restFits : ∀ x ∈ rest, x.offset + 4 ≤ mid.length := by
-      intro x hx
+    have restFits : ∀ x ∈ rest, x.offset + 4 ≤ mid.length := fun x hx => by
       rw [hlen]
       exact ready.fits x (by simp [hx])
     by_cases inRest : spec.reloc ∈ rest
-    · exact
-        ih {
-            folded := hfold
-            fits := restFits
-            mem := inRest
-            apart := fun x hx => ready.apart x (by simp [hx]) }
+    · exact ih ⟨hfold, restFits, inRest, fun x hx => ready.apart x (by simp [hx])⟩
     obtain rfl : reloc = spec.reloc := (List.mem_cons.mp ready.mem).elim Eq.symm (absurd · inRest)
     obtain ⟨ok, hmid⟩ := spec.stepAt init mid hstep
+    have hfit := ready.fits spec.reloc (by simp)
+    have hfield : spec.field.length = 4 := by
+      have := congrArg List.length hmid
+      simp at this hlen
+      omega
     refine ⟨ok, fun i hi => ?_⟩
     have hkeep :=
       foldlM_patch (pos := spec.reloc.offset + i)
-        { stepKeeps := spec.stepKeeps
-          folded := hfold
-          fits := restFits
-          apart := fun x hx =>
-            (ready.apart x (by simp [hx])).elim
-              (fun eq => by
-                rw [eq] at hx
-                exact absurd hx inRest)
-              (fun apart => by omega) }
-    have hfitReloc := ready.fits spec.reloc (by simp)
-    have hfield : spec.field.length = 4 := by
-      have hlenMid := congrArg List.length hmid
-      simp at hlenMid hlen
-      omega
-    have hright : (init.take spec.reloc.offset).length ≤ spec.reloc.offset + i := by
-      simp
-      omega
-    rw [hkeep.2, hmid, List.append_assoc, List.getElem?_append_right hright]
+        ⟨spec.stepKeeps, hfold, restFits, fun x hx =>
+          (ready.apart x (by simp [hx])).elim
+            (fun eq => by
+              rw [eq] at hx
+              exact absurd hx inRest)
+            (fun _ => by omega)⟩
+    rw [hkeep.2, hmid, List.append_assoc,
+      List.getElem?_append_right
+        (by
+          simp
+          omega)]
     simp only [List.length_take, Nat.min_eq_left (by omega : spec.reloc.offset ≤ init.length)]
     rw [List.getElem?_append_left (by omega)]
     congr 1
@@ -168,33 +157,29 @@ private theorem call_relocs_apart {site : CallStepSite}
     (instrAt : site.code.instrs[site.index]? = some (.call site.sym))
     (nextOff :
       site.code.asm.offsets.getD (site.index + 1) 0 = site.code.asm.offsets.getD site.index 0 + 5) :
-    let off := site.code.asm.offsets.getD site.index 0
-    let r : AsmReloc := { offset := off + 1, symbol := site.sym, kind := .pc32, addend := -4 }
     ∀ reloc ∈ site.code.asm.relocs,
-      reloc = r ∨ reloc.offset + 4 ≤ off ∨ off + 5 ≤ reloc.offset := by
-  intro off r reloc hmem
-  have hindex : site.index < site.code.instrs.length := (List.getElem?_eq_some_iff.mp instrAt).1
+      reloc =
+          { offset := site.code.asm.offsets.getD site.index 0 + 1
+            symbol := site.sym
+            kind := .pc32
+            addend := -4 } ∨
+        reloc.offset + 4 ≤ site.code.asm.offsets.getD site.index 0 ∨
+        site.code.asm.offsets.getD site.index 0 + 5 ≤ reloc.offset := by
+  intro reloc hmem
+  have hindex := (List.getElem?_eq_some_iff.mp instrAt).1
   obtain ⟨j, instr, rf⟩ := layout.reloc_field reloc hmem
-  have hjlt : j < site.code.instrs.length := (List.getElem?_eq_some_iff.mp rf.instrAt).1
+  have hjlt := (List.getElem?_eq_some_iff.mp rf.instrAt).1
   have hlow := rf.startLe
   have hhigh := rf.endLe
   rcases Nat.lt_trichotomy j site.index with hlt | rfl | hgt
-  · have hmono := layout.mono (j + 1) site.index (by omega) (by omega)
-    right
-    left
-    omega
-  · have hfi := rf.instrAt
-    rw [instrAt, Option.some.injEq] at hfi
-    have hrel := rf.relocEq
-    rw [← hfi] at hrel
-    left
-    simp [relocAt] at hrel
-    rw [← hrel]
-    simp [r, off, List.getD_eq_getElem?_getD]
-  · have hmono := layout.mono (site.index + 1) j (by omega) (by omega)
-    right
-    right
-    omega
+  · have := layout.mono (j + 1) site.index (by omega) (by omega)
+    exact .inr (.inl (by omega))
+  · have hrel := rf.relocEq
+    rw [Option.some.inj (rf.instrAt.symm.trans instrAt)] at hrel
+    simp [relocAt, List.getD_eq_getElem?_getD] at hrel
+    exact .inl hrel.symm
+  · have := layout.mono (site.index + 1) j (by omega) (by omega)
+    exact .inr (.inr (by omega))
 
 /-- Slicing `site.code.bytes` at `off` recovers `232 :: leSigned 4 field` once the opcode byte and
 the 4 patched displacement bytes match. -/
@@ -209,15 +194,15 @@ private theorem call_slice_eq {site : CallStepSite} {field : Int}
       ∀ i < 4,
         site.code.bytes[site.code.asm.offsets.getD site.index 0 + 1 + i]? =
           (Memory.natBytes (field % 2 ^ 32).toNat 4)[i]?) :
-    let off := site.code.asm.offsets.getD site.index 0
-    (site.code.bytes.drop off).take (232 :: leSigned 4 field).length = 232 :: leSigned 4 field := by
-  intro off
+    (site.code.bytes.drop (site.code.asm.offsets.getD site.index 0)).take
+        (232 :: leSigned 4 field).length =
+      232 :: leSigned 4 field := by
+  let off := site.code.asm.offsets.getD site.index 0
   apply List.ext_getElem?
   rintro (_ | i) <;> simp only [List.getElem?_take, List.getElem?_drop]
   · have h0 := congrArg (·[0]?) hslice
     simp only [List.getElem?_take, List.getElem?_drop, Nat.add_zero, List.getElem?_cons_zero] at h0
-    have h0' : site.code.asm.bytes[off]? = some 232 := by simpa [off] using h0
-    simpa [off] using hop.trans h0'
+    simpa [off] using hop.trans h0
   · by_cases hi : i < 4
     · rw [show off + (i + 1) = off + 1 + i by omega, hfield i hi]
       simp [leSigned, Memory.natBytes, leBytes, List.range_succ, Nat.div_div_eq_div_mul,
@@ -228,67 +213,51 @@ private theorem call_slice_eq {site : CallStepSite} {field : Int}
 /-- The patched bytes at a `call` instruction encode `.callRel (field + 5)` and fit in
 `site.code.bytes`. -/
 private theorem call_patched_slice (site : CallStepSite) (ready : CallStepReady site) :
-    let off := site.code.asm.offsets.getD site.index 0
-    let field : Int := site.addr + (-4 : Int) - (site.code.placement.codeBase + (off + 1))
-    CallPatchedSlice site field := by
-  intro off field
+    CallPatchedSlice site
+      (site.addr + (-4 : Int) -
+        (site.code.placement.codeBase + (site.code.asm.offsets.getD site.index 0 + 1))) := by
+  let off := site.code.asm.offsets.getD site.index 0
+  let field : Int := site.addr + (-4 : Int) - (site.code.placement.codeBase + (off + 1))
   have layout :=
     site.code.asm.layout_of_holds site.code.instrs
       (assemble_holds site.code.instrs site.code.asm ready.assembled)
   have valid : site.code.Valid := ⟨layout, ready.patched⟩
-  have hindex : site.index < site.code.instrs.length :=
-    (List.getElem?_eq_some_iff.mp ready.instrAt).1
+  have hindex := (List.getElem?_eq_some_iff.mp ready.instrAt).1
   have hok := layout.instrOk site.index _ ready.instrAt
-  simp only [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned] at hok
-  simp only [show (-(2 : Int) ^ (32 - 1) ≤ 5 - 5 && 5 - 5 < (2 : Int) ^ (32 - 1)) = true by decide,
-    ite_true, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
+  simp only [AsmOut.instrOk, expectedAt, encode, fitsSigned, leSigned,
+    show (-(2 : Int) ^ (32 - 1) ≤ 5 - 5 && 5 - 5 < (2 : Int) ^ (32 - 1)) = true by decide, ite_true,
+    Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
   have hnext : site.code.asm.offsets.getD (site.index + 1) 0 = off + 5 := by
     simpa [leBytes, off] using hok.1.2
-  have hslice := hok.2
-  simp only [leBytes, List.length_cons, List.length_nil] at hslice
-  have hrmem := layout.call_reloc ready.instrAt
+  have hslice : (site.code.asm.bytes.drop off).take 5 = [232, 0, 0, 0, 0] := by
+    simpa [leBytes, off] using hok.2
   have hend := layout.le_length (site.index + 1) (by omega)
   let r : AsmReloc := { offset := off + 1, symbol := site.sym, kind := .pc32, addend := -4 }
   have hapart := call_relocs_apart layout ready.instrAt hnext
   have hfit := layout.reloc_fit
   let hspec : PatchFieldSpec :=
-    { step := patchStep site.code.placement
-      reloc := r
-      field := Memory.natBytes (field % 2 ^ 32).toNat 4
-      fits := fitsSigned 32 field = true
-      stepAt := fun current out h => by
-        simp only [patchStep, show r.symbol = site.sym from rfl, ready.symAddr, Option.bind_eq_bind,
-          Option.bind_some] at h
-        split at h <;> cases h
-        exact ⟨by assumption, rfl⟩
-      stepKeeps := patchStep_keeps site.code.placement }
+    ⟨patchStep site.code.placement, r, Memory.natBytes (field % 2 ^ 32).toNat 4,
+      fitsSigned 32 field = true, fun current out h => by
+      simp only [patchStep, show r.symbol = site.sym from rfl, ready.symAddr, Option.bind_eq_bind,
+        Option.bind_some] at h
+      split at h <;> cases h
+      exact ⟨by assumption, rfl⟩, patchStep_keeps site.code.placement⟩
   obtain ⟨hfits, hfield⟩ :=
     foldlM_patch_field hspec
-      { folded := ready.patched
-        fits := hfit
-        mem := hrmem
-        apart := fun x hx =>
-          (hapart x hx).imp_right fun e => by
-            dsimp only [hspec, r]
-            omega }
-  have hfits' : fitsSigned 32 field = true := hfits
+      ⟨ready.patched, hfit, layout.call_reloc ready.instrAt, fun x hx =>
+        (hapart x hx).imp_right fun _ => by
+          dsimp only [hspec, r]
+          omega⟩
   have hop : site.code.bytes[off]? = site.code.asm.bytes[off]? :=
     (patched_keeps valid off fun x hx => by
-        rcases hapart x hx with rfl | e | e
-        · left
-          dsimp only [off]
-          omega
-        · omega
-        · omega).2
+        rcases hapart x hx with rfl | _ | _ <;> dsimp only [off] <;> omega).2
   have hbytesLen := (patched_keeps valid site.code.asm.bytes.length fun x hx => .inr (hfit x hx)).1
   exact
-    { nextOff := hnext
-      fitsBytes := by
-        simp only [leSigned, leBytes, List.length_cons, List.length_nil]
-        change off + (0 + 1 + 1 + 1 + 1 + 1) ≤ site.code.bytes.length
-        omega
-      encoded := by simp [encode, hfits']
-      slice := call_slice_eq hop hslice hfield }
+    ⟨hnext, by
+      simp only [leSigned, leBytes, List.length_cons, List.length_nil]
+      omega, by
+      have hfits' : fitsSigned 32 field = true := hfits
+      simpa [encode, field, off] using hfits', call_slice_eq hop hslice hfield⟩
 
 /-- The machine runs a patched `call` as a call of its symbol's address. -/
 public theorem call_step (site : CallStepSite) (ready : CallStepReady site) :
@@ -304,19 +273,10 @@ public theorem call_step (site : CallStepSite) (ready : CallStepReady site) :
   have ps := call_patched_slice site ready
   have hfetch :=
     fetch_at
-      { env := site.env
-        state := site.state
-        placement := site.code.placement
-        offset := off
-        bytes := site.code.bytes
-        enc := 232 :: leSigned 4 field
-        instr := .callRel (field + 5) }
-      { placed := ready.placed
-        rip := ready.rip
-        encoded := ps.encoded
-        lenLe := by simp [leSigned, leBytes, maxInstrLength]
-        fits := ps.fitsBytes
-        slice := ps.slice }
+      ⟨site.env, site.state, site.code.placement, off, site.code.bytes, 232 :: leSigned 4 field,
+        .callRel (field + 5)⟩
+      ⟨ready.placed, ready.rip, ps.encoded, by simp [leSigned, leBytes, maxInstrLength],
+        ps.fitsBytes, ps.slice⟩
   simp only [step, ready.running, Option.isSome_none, Bool.false_eq_true, ↓reduceIte, hfetch,
     Option.bind_eq_bind, Option.bind_some, ready.rip, ps.nextOff]
   congr 1
@@ -363,25 +323,6 @@ public theorem toNat_sub_eight {rsp : BitVec 64} (h : 8 ≤ rsp.toNat) :
   rw [BitVec.toNat_sub]
   simp
   omega
-
-/-- What the callee's entry keeps of the state before the call, and its `rsp`. -/
-public theorem calleeEntry_facts (state : MachState) (rsp next : BitVec 64) (addr : Nat) :
-    (calleeEntry state rsp next addr).world = state.world ∧
-      (calleeEntry state rsp next addr).exitStatus = state.exitStatus ∧
-      (calleeEntry state rsp next addr).mem.regions = state.mem.regions ∧
-      ((∀ a, state.undef a = false) → ∀ a, (calleeEntry state rsp next addr).undef a = false) ∧
-      (∀ r, r ≠ .rsp → (calleeEntry state rsp next addr).regs r = state.regs r) ∧
-      (calleeEntry state rsp next addr).regs .rsp = some (rsp - 8) ∧
-      (∀ a,
-        a < (rsp - 8).toNat ∨ (rsp - 8).toNat + 8 ≤ a →
-          (calleeEntry state rsp next addr).mem.bytes a = state.mem.bytes a) := by
-  refine
-    ⟨rfl, rfl, rfl, fun h a => by
-      simp only [calleeEntry, MachState.stored_undef]
-      split <;> simp [MachState.setReg, h], fun r hr => by simp [calleeEntry, MachState.setReg, hr],
-      by simp [calleeEntry, MachState.setReg], fun a ha => ?_⟩
-  simp only [calleeEntry, MachState.stored_mem]
-  exact Backend.SelTarget.writeNat_bytes_apart _ _ ha
 
 /-- The address a `call` reaches is the symbol's address. -/
 public theorem callRel_target (codeBase off addr : Nat) :

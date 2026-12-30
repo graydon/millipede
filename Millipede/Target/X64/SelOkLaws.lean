@@ -7,10 +7,9 @@ public import Millipede.Backend.SelCount
 /-!
 # The laws of the x86-64 machine for selection
 
-`laws : target.Laws` gives what generic selection asks of the x86-64 model: facts about `withPc`,
-which only sets `rip`, register facts that `decide` checks, `X64.MemKept`'s memory laws, and
-`assembledRuns`, which follows from `codeStep`. `codeStep` reads `X64.assembledRuns` through
-`stepCode_eq` and also gives `oneStep`.
+`laws : target.Laws` gives what generic selection asks of the x86-64 model: `withPc` laws,
+register facts checked by `decide`, `X64.MemKept`'s memory laws, and `assembledRuns` via
+`codeStep`. `codeStep` reads `X64.assembledRuns` through `stepCode_eq` and yields `oneStep`.
 -/
 
 namespace Millipede.X64.Sel
@@ -24,21 +23,17 @@ public theorem exec_eq (state : target.State) (instr : target.Instr) :
     target.exec state instr = execPlain state state.rip instr :=
   rfl
 
-/-! ## The next address -/
-
 /-- A plain instruction runs alike from any next address and keeps it. -/
-public theorem exec_withPc (state : MachState) (addr : BitVec 64) (instr : Instr)
+private theorem exec_withPc (state : MachState) (addr : BitVec 64) (instr : Instr)
     (plain : ctlOf instr = .plain) :
     target.exec { state with rip := addr } instr =
       (target.exec state instr).map ({ · with rip := addr }) := by
-  show execPlain _ addr instr = (execPlain state state.rip instr).map _
   have hnotRet : instr ≠ .ret := by
     rintro rfl
     cases plain
+  show execPlain _ addr instr = (execPlain state state.rip instr).map _
   rw [execPlain_withRip, execPlain_rip state state.rip addr instr hnotRet]
   rfl
-
-/-! ## Assembled bytes run as their instructions -/
 
 /-- x86-64's machine runs are the target's. -/
 public theorem stepN_eq (env : MachEnv) :
@@ -100,24 +95,14 @@ public theorem step_at (site : PlacedStepSite) (ready : PlacedStepReady site) :
     step site.env site.state =
       exec site.env site.state (codeAddr site.placement site.asm (site.pc + 1)) site.expected := by
   obtain ⟨bytes, code⟩ := assembledAt ready.placed
-  have layout :=
-    site.asm.layout_of_holds site.instrs (assemble_holds site.instrs site.asm code.assembled)
   exact
     X64.step_at
-      { env := site.env
-        state := site.state
-        code := ⟨site.placement, site.instrs, site.asm, bytes⟩
-        pc := site.pc
-        instr := site.instr
-        expected := site.expected }
-      { valid := ⟨layout, code.patched⟩
-        placed := code.placed
-        running := ready.running
-        rip := ready.rip
-        instrAt := ready.instrAt
-        notLabel := ready.notLabel
-        noReloc := ready.noReloc
-        expectedAt := ready.expectedAt }
+      ⟨site.env, site.state, ⟨site.placement, site.instrs, site.asm, bytes⟩, site.pc, site.instr,
+        site.expected⟩
+      ⟨⟨site.asm.layout_of_holds site.instrs (assemble_holds site.instrs site.asm code.assembled),
+          code.patched⟩,
+        code.placed, ready.running, ready.rip, ready.instrAt, ready.notLabel, ready.noReloc,
+        ready.expectedAt⟩
 
 /-- The index of a label in a list of instructions is where it first is. -/
 public theorem labelIndex_eq (code : List Instr) (l : Nat) :
@@ -196,17 +181,10 @@ public theorem codeStep (site : CodeStepSite target) (ready : CodeStepReady site
   obtain ⟨bytes, code⟩ := assembledAt ready.placed
   obtain ⟨steps, hle, hsteps⟩ :=
     X64.assembledRuns
-      { env := site.env
-        code := ⟨site.placement, site.instrs, site.asm, bytes⟩
-        state := site.state
-        pc := site.pc
-        next := step }
-      { atMem := code
-        running := ready.running
-        rip := ready.rip
-        stepped := hstep' }
+      ⟨site.env, ⟨site.placement, site.instrs, site.asm, bytes⟩, site.state, site.pc, step⟩
+      ⟨code, ready.running, ready.rip, hstep'⟩
   rw [← hnextEq]
-  refine ⟨steps, hle, (stepN_eq ..).symm.trans hsteps, fun k inner hk h => ?_⟩
+  refine ⟨steps, hle, (stepN_eq ..).symm.trans hsteps, fun k _ hk h => ?_⟩
   obtain rfl : k = 0 := by omega
   cases h
   rfl
@@ -244,14 +222,6 @@ public theorem offset_zero (instrs : List Instr) (asm : AsmOut) (h : assemble in
     rfl
   | cons _ _ => simp [itemOffsets]
 
-/-- A register that is neither reserved nor scratch is caller-saved or callee-saved, not both. -/
-public theorem saved_ok (r : Reg) :
-    r ∉ regConv.reserved →
-      r ∉ regConv.scratch →
-      (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
-        ¬(r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved) := by
-  cases r <;> decide
-
 /-- Evidence that `code` was assembled by `assemble` and patched by `patchedBytes`. This is
 proof-only evidence. -/
 public structure AssembledPatch (code : PatchedCode) : Prop where
@@ -272,6 +242,29 @@ public theorem call_symbol (code : PatchedCode) (ok : AssembledPatch code) {inde
   simp only [patchStep] at h
   cases ha : code.placement.symbolAddr sym <;> simp_all
 
+/-- Branch control flow does not depend on `rip`. -/
+private theorem branch_withPc_law {instr : target.Instr} {holds : target.State → Option Bool}
+    {l : Nat} {state : target.State} {addr : BitVec target.wordBits}
+    (h : target.ctl instr = .branch holds l) : holds (target.withPc state addr) = holds state := by
+  cases instr <;> simp [target, ctlOf] at h
+  obtain ⟨rfl, rfl⟩ := h
+  rfl
+
+/-- Distinct x86-64 registers have distinct numbers. -/
+private theorem regNum_inj_law (r r' : Reg) (h : r.num = r'.num) : r = r' := by
+  cases r <;> cases r' <;>
+    first
+    | rfl
+    | simp [Reg.num] at h
+
+/-- Every non-reserved, non-scratch x86-64 register is either caller-saved or callee-saved. -/
+private theorem saved_ok_law (r : Reg) :
+    r ∉ regConv.reserved →
+      r ∉ regConv.scratch →
+      (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
+        ¬(r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved) := by
+  cases r <;> decide
+
 /-- The laws of x86-64 that the proof of selection uses. -/
 public theorem laws : target.Laws where
   pc_withPc _ _ := rfl
@@ -288,10 +281,7 @@ public theorem laws : target.Laws where
   exec_withPc := exec_withPc
   retAt_withPc _ _ _ := Iff.rfl
   trapReady_withPc _ _ _ := Iff.rfl
-  branch_withPc instr holds l state addr h := by
-    cases instr <;> simp [target, ctlOf] at h
-    obtain ⟨rfl, rfl⟩ := h
-    rfl
+  branch_withPc := @branch_withPc_law
   exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2.1
   exec_kept _ _ _ h := (X64.MemKept.of_execPlain h).1
   step_kept _ _ _ h := X64.MemKept.of_step h
@@ -302,13 +292,9 @@ public theorem laws : target.Laws where
   call_symbol placement instrs asm bytes index sym assembled patched hget :=
     call_symbol ⟨placement, instrs, asm, bytes⟩ ⟨assembled, patched⟩ hget
   resultScratch_kept := .inr rfl
-  regNum_inj := fun (r r' : Reg) (h : r.num = r'.num) => by
-    cases r <;> cases r' <;>
-      first
-      | rfl
-      | simp [Reg.num] at h
-  regNum_lt r := by cases r <;> decide
-  saved_ok := saved_ok
+  regNum_inj := regNum_inj_law
+  regNum_lt (r : Reg) := by cases r <;> decide
+  saved_ok := saved_ok_law
   sp_reserved := by decide
   fp_reserved := by decide
   fp_ne_sp := by decide
