@@ -2,18 +2,22 @@ module
 
 public import Millipede.Backend.LinStep
 public import Millipede.Backend.Pipeline.Opt
+public import Millipede.Compile.LinTicks
 
 /-!
-# Shared code-slice, label-table, tick, and masked-agreement algebra
+# Shared code-slice, label-table, region-relocation, tick, and masked-agreement algebra
 
-This module factors the common list-slice, label-lookup, tick-preservation, and masked state
-agreement lemmas shared by loop-invariant code motion in `LicmSound` and loop unrolling in
-`UnrollStep`.
+This module factors the common list-slice, label-lookup, three-region CFG relocation,
+tick-preservation, successor, and masked state agreement lemmas shared by loop-invariant code
+motion in `LicmSound` and loop unrolling in `Unroll` and `UnrollStep`.
 
 `getElem?_mid` and `isSome_getElem?_iff` index into spliced instruction lists. `labelsOf_*` and
-`findLabel_*` compute label tables across appends and label renamings. `ticksOf_*` shows that
-dropping non-tick instructions leaves nonzero tick traces unchanged. `MaskAgree` captures state
-agreement outside a scratch slot mask, with monotonicity, transitivity, and symmetry.
+`findLabel_*` compute label tables across appends and label renamings. `RegionLayout` packages a
+three-region replacement `pre ++ mid ++ post` → `pre ++ mid' ++ post` with shared slice indexing,
+outer-label relocation (`findLabel_outer`), full three-region label classification
+(`findLabel_cases`), and `nodup_splice`. `ticksOf_*` shows that dropping non-tick instructions
+leaves nonzero tick traces unchanged. `MaskAgree` captures state agreement outside a scratch slot
+mask, with reflexivity, monotonicity, transitivity, and symmetry.
 -/
 
 namespace Millipede.Backend.Opt.CodeSlice
@@ -213,9 +217,218 @@ public theorem MaskAgree.trans {width : Nat} {mask : List Nat} {a b c : State Na
   ⟨fun x hx => (h1.vals x hx).trans (h2.vals x hx), h1.mem.trans h2.mem, h1.world.trans h2.world,
     h1.cost.trans h2.cost, h1.calls.trans h2.calls⟩
 
+/-- `MaskAgree` is reflexive for any mask. -/
+public theorem MaskAgree.refl (width : Nat) (mask : List Nat) (s : State Nat width) :
+    MaskAgree width mask s s :=
+  ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+
 /-- `MaskAgree` is symmetric for a fixed mask. -/
 public theorem MaskAgree.symm {width : Nat} {mask : List Nat} {a b : State Nat width}
     (h : MaskAgree width mask a b) : MaskAgree width mask b a :=
   ⟨fun x hx => (h.vals x hx).symm, h.mem.symm, h.world.symm, h.cost.symm, h.calls.symm⟩
+
+/-! ## Three-region CFG relocation algebra -/
+
+/-- A three-region code replacement splicing `mid'` in place of `mid` between unchanged `pre` and
+`post`. This is data. -/
+public structure RegionLayout where
+  /-- unchanged prefix before the transformed region -/
+  pre : List (Instr Nat)
+  /-- original middle region -/
+  mid : List (Instr Nat)
+  /-- replacement middle region -/
+  mid' : List (Instr Nat)
+  /-- unchanged suffix after the transformed region -/
+  post : List (Instr Nat)
+
+/-- The original code `r.pre ++ r.mid ++ r.post`. -/
+@[expose]
+public def RegionLayout.oldCode (r : RegionLayout) : List (Instr Nat) :=
+  r.pre ++ r.mid ++ r.post
+
+/-- The transformed code `r.pre ++ r.mid' ++ r.post`. -/
+@[expose]
+public def RegionLayout.newCode (r : RegionLayout) : List (Instr Nat) :=
+  r.pre ++ r.mid' ++ r.post
+
+/-- Indexing inside `r.pre` reads from `r.pre` in `r.oldCode`. -/
+public theorem RegionLayout.get_pre_old (r : RegionLayout) {pc : Nat} (h : pc < r.pre.length) :
+    r.oldCode[pc]? = r.pre[pc]? := by
+  rw [RegionLayout.oldCode, List.append_assoc, List.getElem?_append_left h]
+
+/-- Indexing inside `r.pre` reads from `r.pre` in `r.newCode`. -/
+public theorem RegionLayout.get_pre_new (r : RegionLayout) {pc : Nat} (h : pc < r.pre.length) :
+    r.newCode[pc]? = r.pre[pc]? := by
+  rw [RegionLayout.newCode, List.append_assoc, List.getElem?_append_left h]
+
+/-- `r.newCode` and `r.oldCode` agree at every index in `r.pre`. -/
+public theorem RegionLayout.get_pre_eq (r : RegionLayout) {pc : Nat} (h : pc < r.pre.length) :
+    r.newCode[pc]? = r.oldCode[pc]? :=
+  (r.get_pre_new h).trans (r.get_pre_old h).symm
+
+/-- Indexing inside `r.mid` reads directly from `r.mid` in `r.oldCode`. -/
+public theorem RegionLayout.get_mid (r : RegionLayout) {i : Nat} (h : i < r.mid.length) :
+    r.oldCode[r.pre.length + i]? = r.mid[i]? :=
+  getElem?_mid r.pre r.mid r.post h
+
+/-- Indexing inside `r.mid'` reads directly from `r.mid'` in `r.newCode`. -/
+public theorem RegionLayout.get_mid' (r : RegionLayout) {i : Nat} (h : i < r.mid'.length) :
+    r.newCode[r.pre.length + i]? = r.mid'[i]? :=
+  getElem?_mid r.pre r.mid' r.post h
+
+/-- Indexing at offset `d` in `r.post` reads directly from `r.post` in `r.oldCode`. -/
+public theorem RegionLayout.get_post_old (r : RegionLayout) (d : Nat) :
+    r.oldCode[r.pre.length + r.mid.length + d]? = r.post[d]? := by
+  rw [RegionLayout.oldCode, List.getElem?_append_right (by simp [List.length_append])]
+  simp [List.length_append]
+
+/-- Indexing at offset `d` in `r.post` reads directly from `r.post` in `r.newCode`. -/
+public theorem RegionLayout.get_post_new (r : RegionLayout) (d : Nat) :
+    r.newCode[r.pre.length + r.mid'.length + d]? = r.post[d]? := by
+  rw [RegionLayout.newCode, List.getElem?_append_right (by simp [List.length_append])]
+  simp [List.length_append]
+
+/-- When `r.mid'` and `r.mid` have equal length, `r.newCode` and `r.oldCode` agree at every index
+in `r.post`. -/
+public theorem RegionLayout.get_post_sameLen (r : RegionLayout)
+    (hLen : r.mid'.length = r.mid.length) {pc : Nat} (h : r.pre.length + r.mid.length ≤ pc) :
+    r.newCode[pc]? = r.oldCode[pc]? := by
+  obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le h
+  rw [r.get_post_old d, ← hLen, r.get_post_new d]
+
+/-- Any instruction fetched from `r.oldCode` outside `r.mid` belongs to `r.pre ++ r.post`. -/
+public theorem RegionLayout.mem_outer_of_outside (r : RegionLayout) {pc : Nat} {instr : Instr Nat}
+    (h : r.oldCode[pc]? = some instr)
+    (hOut : ¬(r.pre.length ≤ pc ∧ pc < r.pre.length + r.mid.length)) : instr ∈ r.pre ++ r.post := by
+  rcases Nat.lt_or_ge pc r.pre.length with hlt | hge
+  · rw [r.get_pre_old hlt] at h
+    exact List.mem_append_left _ (List.mem_of_getElem? h)
+  · obtain ⟨d, rfl⟩ := Nat.exists_eq_add_of_le (show r.pre.length + r.mid.length ≤ pc by omega)
+    rw [r.get_post_old d] at h
+    exact List.mem_append_right _ (List.mem_of_getElem? h)
+
+/-- Splicing a duplicate-free fresh list `d` in place of `b` preserves `Nodup`. -/
+public theorem nodup_splice {α : Type} {a b c d : List α} (hOld : (a ++ b ++ c).Nodup)
+    (hD : d.Nodup) (hFresh : ∀ x ∈ d, x ∉ a ++ b ++ c) : (a ++ d ++ c).Nodup := by
+  simp only [List.nodup_append] at hOld ⊢
+  refine
+    ⟨⟨hOld.1.1, hD, fun x hxa y hxd heq => hFresh y hxd (by simp [← heq, hxa])⟩, hOld.2.1,
+      fun x hxad y hxc heq => ?_⟩
+  subst heq
+  rcases List.mem_append.mp hxad with hxa | hxd
+  · exact hOld.2.2 x (List.mem_append_left b hxa) x hxc rfl
+  · exact hFresh x hxd (by simp [hxc])
+
+/-- Classification of an outer label occurring outside `r.mid` and `r.mid'`. This is proof-only
+evidence. -/
+public inductive OuterLabelLoc (r : RegionLayout) (l oldPc : Nat) : Prop where
+  /-- `l` occurs in `r.pre` at index `oldPc` in both codes -/
+  | inPre (lt : oldPc < r.pre.length) (newFind : findLabel r.newCode l = some oldPc)
+  /-- `l` occurs in `r.post` at offset `d`, shifted by `r.mid'.length` in `r.newCode` -/
+  |
+  inPost (d : Nat) (oldEq : oldPc = r.pre.length + r.mid.length + d)
+    (newFind : findLabel r.newCode l = some (r.pre.length + r.mid'.length + d))
+
+/-- Any label resolved in `r.oldCode` that occurs in neither `r.mid` nor `r.mid'` lies either in
+`r.pre` at the same index or in `r.post` shifted by `r.mid'.length`. -/
+public theorem RegionLayout.findLabel_outer (r : RegionLayout) {l oldPc : Nat}
+    (hOld : findLabel r.oldCode l = some oldPc) (hNotMid : l ∉ labelsOf r.mid)
+    (hNotMid' : l ∉ labelsOf r.mid') : OuterLabelLoc r l oldPc := by
+  by_cases hpre : l ∈ labelsOf r.pre
+  · rw [RegionLayout.oldCode, List.append_assoc, findLabel_append_mem hpre] at hOld
+    exact
+      .inPre (findLabel_mem_labelsOf hOld).2
+        (by rw [RegionLayout.newCode, List.append_assoc, findLabel_append_mem hpre, hOld])
+  · have hNot1 : l ∉ labelsOf (r.pre ++ r.mid) := by simp [labelsOf_append, hpre, hNotMid]
+    rw [RegionLayout.oldCode, findLabel_append_notin hNot1] at hOld
+    obtain ⟨d, hd, hpcEq⟩ := Option.map_eq_some_iff.mp hOld
+    exact
+      .inPost d (by simpa [List.length_append] using hpcEq.symm)
+        (by
+          rw [RegionLayout.newCode,
+            findLabel_append_notin (by simp [labelsOf_append, hpre, hNotMid']), hd]
+          simp [List.length_append])
+
+/-- Full three-region classification of label `l` when `r.mid'` relocates `r.mid`'s labels by
+`reloc`. This is proof-only evidence. -/
+public inductive RegionLabelLoc (r : RegionLayout) (reloc : Nat → Nat) (l : Nat) : Prop where
+  /-- `l` occurs in `r.pre` at index `p` in both codes -/
+  |
+  inPre (p : Nat) (lt : p < r.pre.length) (old : findLabel r.oldCode l = some p)
+    (new : findLabel r.newCode l = some p)
+  /-- `l` occurs in `r.mid` at offset `j`, mapped to `reloc j` in `r.mid'` -/
+  |
+  inMid (j : Nat) (lt : j < r.mid.length) (old : findLabel r.oldCode l = some (r.pre.length + j))
+    (new : findLabel r.newCode l = some (r.pre.length + reloc j))
+  /-- `l` occurs in `r.post` at offset `d`, shifted by `r.mid'.length` in `r.newCode` -/
+  |
+  inPost (d : Nat) (old : findLabel r.oldCode l = some (r.pre.length + r.mid.length + d))
+    (new : findLabel r.newCode l = some (r.pre.length + r.mid'.length + d))
+  /-- `l` does not occur in either code -/
+  | absent (old : findLabel r.oldCode l = none) (new : findLabel r.newCode l = none)
+
+/-- Classify where label `l` sits in `r.oldCode` and `r.newCode` when `r.mid'` relocates `r.mid`'s
+labels by `reloc`. -/
+public theorem RegionLayout.findLabel_cases (r : RegionLayout) {reloc : Nat → Nat}
+    (hMid : ∀ l, findLabel r.mid' l = (findLabel r.mid l).map reloc) (l : Nat) :
+    RegionLabelLoc r reloc l := by
+  have h1 :
+    findLabel r.oldCode l =
+      match findLabel r.pre l with
+      | some p => some p
+      | none => (findLabel (r.mid ++ r.post) l).map (r.pre.length + ·) := by
+    rw [RegionLayout.oldCode, List.append_assoc, findLabel_append]
+  have h2 :
+    findLabel r.newCode l =
+      match findLabel r.pre l with
+      | some p => some p
+      | none => (findLabel (r.mid' ++ r.post) l).map (r.pre.length + ·) := by
+    rw [RegionLayout.newCode, List.append_assoc, findLabel_append]
+  cases hPre : findLabel r.pre l with
+  | some p =>
+    rw [hPre] at h1 h2
+    exact .inPre p (findLabel_mem_labelsOf hPre).2 h1 h2
+  | none =>
+    rw [hPre, findLabel_append] at h1
+    rw [hPre, findLabel_append, hMid l] at h2
+    cases hM : findLabel r.mid l with
+    | some j =>
+      rw [hM] at h1 h2
+      exact .inMid j (findLabel_mem_labelsOf hM).2 (by simpa using h1) (by simpa using h2)
+    | none =>
+      rw [hM] at h1 h2
+      cases hPost : findLabel r.post l with
+      | none =>
+        simp [hPost] at h1 h2
+        exact .absent h1 h2
+      | some d =>
+        simp only [hPost, Option.map_none, Option.map_some] at h1 h2
+        exact .inPost d (by rw [h1, Nat.add_assoc]) (by rw [h2, Nat.add_assoc])
+
+/-! ## Successor helpers for `Lin.Ranked` -/
+
+/-- A successor edge that is not a non-`jmp` fallthrough must be a jump to a label. -/
+public theorem succ_jump_of_not_fall {code : List (Instr Nat)} {pc : Nat} {instr : Instr Nat}
+    {q : Nat} (hq : q ∈ instr.succs code pc) (hnf : ¬(q = pc + 1 ∧ ∀ l, instr ≠ .jmp l)) :
+    ∃ l, Opt.jumpTarget instr = some l ∧ findLabel code l = some q := by
+  cases instr <;> simp only [Instr.succs, Option.mem_toList, List.mem_cons, List.not_mem_nil] at hq
+  case jmp l => exact ⟨l, rfl, hq⟩
+  case jnz _ l | jcmp _ _ _ l =>
+    exact hq.elim (fun e => absurd ⟨e, by simp⟩ hnf) fun hf => ⟨l, rfl, hf⟩
+  all_goals exact hq.elim (fun e => absurd ⟨e, by simp⟩ hnf) False.elim
+
+/-- Fallthrough succession does not depend on the code list or index when `instr` is not `jmp`. -/
+public theorem succ_fall_through {code code' : List (Instr Nat)} {pc pc' : Nat} {instr : Instr Nat}
+    (h : pc' + 1 ∈ instr.succs code' pc') (hnotJmp : ∀ l, instr ≠ .jmp l) :
+    pc + 1 ∈ instr.succs code pc := by
+  cases instr with
+  | jmp l => exact absurd rfl (hnotJmp l)
+  | ret => simp [Instr.succs] at h
+  | _ => simp [Instr.succs]
+
+/-- A resolved `Opt.jumpTarget` belongs to `instr.succs`. -/
+public theorem succs_of_jumpTarget {code : List (Instr Nat)} {pc : Nat} {instr : Instr Nat}
+    {l q : Nat} (hl : Opt.jumpTarget instr = some l) (hf : findLabel code l = some q) :
+    q ∈ instr.succs code pc := by cases instr <;> cases hl <;> simp [Instr.succs, hf]
 
 end Millipede.Backend.Opt.CodeSlice

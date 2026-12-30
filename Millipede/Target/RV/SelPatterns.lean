@@ -1,29 +1,21 @@
 module
 
 public import Millipede.Target.RV.Target
-public import Millipede.Backend.SelFixed
+public import Millipede.Backend.FixedAsmRuns
 
 /-!
-# Shared RISC-V moves on the machine
+# Shared RISC-V moves and load-store interface on the machine
 
 This module defines `TargetSpec`, which packages the XLEN-dependent parameters distinguishing RV32
-and RV64, together with the single-instruction `Runs` constructors and move-pattern soundness
-lemmas shared by both RISC-V targets.
-
-## Theorem map
-
-- `Runs.setReg`, `Runs.reg`, `Runs.imm`, `Runs.load`, and `Runs.store` lift single plain
-  instructions into `Runs`.
-- `movImm_runs` builds any word constant via `addi`, `lui`, or base-`2^11` digit shifts.
-- `addressFor_runs`, `loadAt_runs`, `storeAt_runs`, `storeSlot_runs`, and `loadSlot_runs` prove
-  frame and base-offset memory accesses through `t4`.
-- `toReg_runs`, `moveTo_runs`, and `moveTo_noLabels` discharge `SelTarget.MoveToRuns` and
-  `SelTarget.Patterns.moveTo_noLabels` for both RV32 and RV64.
+and RV64, the single-instruction `Runs` constructors, constant materialization (`movImm_runs`),
+address and frame-slot accesses (`addressFor_runs`, `loadAt_runs`, `storeAt_runs`,
+`storeSlot_runs`, `loadSlot_runs`), word moves (`toReg_runs`, `moveTo_runs`, `moveTo_noLabels`),
+and `riscSel`, which instantiates `Backend.RiscSel` for both RV32 and RV64.
 -/
 
 namespace Millipede.RV
 
-open Millipede.Backend (SelTarget Spot Src wordOf loadWord_writeNat)
+open Millipede.Backend (SelTarget Spot Src wordOf loadWord_writeNat RiscSel)
 
 /-- The target-specific parameters distinguishing RV32 and RV64 for selection and its proof. This
 is a mix of data fields specifying the ISA variant and proof fields recording its width laws. -/
@@ -87,20 +79,10 @@ public abbrev TargetSpec.target (spec : TargetSpec) : Backend.SelTarget :=
 public theorem TargetSpec.xlen_pos (spec : TargetSpec) : 0 < spec.xlen := by
   rcases spec.xlen_eq with hx | hx <;> omega
 
-/-- The word size in bytes of any RISC-V target specification is positive. -/
-private theorem TargetSpec.wordBytes_pos (spec : TargetSpec) : 0 < spec.wordBytes := by
-  rw [spec.wordBytes_eq]
-  rcases spec.xlen_eq with hx | hx <;> omega
-
 /-- The word size in bytes of any RISC-V target specification is at most 8. -/
 public theorem TargetSpec.wordBytes_le_8 (spec : TargetSpec) : spec.wordBytes ≤ 8 := by
   rw [spec.wordBytes_eq]
   rcases spec.xlen_eq with hx | hx <;> omega
-
-/-- The word size in bytes of any RISC-V target specification fits inside a signed 12-bit offset. -/
-public theorem TargetSpec.wordBytes_lt_2048 (spec : TargetSpec) : spec.wordBytes < 2048 := by
-  have hle := spec.wordBytes_le_8
-  omega
 
 /-- The word bit width of `spec.target` is `spec.xlen`. -/
 @[simp]
@@ -113,48 +95,10 @@ public theorem TargetSpec.target_wordBytes (spec : TargetSpec) :
     spec.target.wordBytes = spec.wordBytes := by
   simp [Backend.SelTarget.wordBytes, spec.wordBytes_eq]
 
-/-- Register reads on `spec.target` use `MachState.get`. -/
-@[simp]
-public theorem TargetSpec.target_regs (spec : TargetSpec) : spec.target.regs = MachState.get :=
-  rfl
-
 /-- Memory projection on `spec.target` returns `state.mem`. -/
 @[simp]
 public theorem TargetSpec.target_mem (spec : TargetSpec) (state : MachState spec.xlen) :
     spec.target.mem state = state.mem :=
-  rfl
-
-/-- No byte is undefined in the RISC-V machine model. -/
-@[simp]
-public theorem TargetSpec.target_undef (spec : TargetSpec) (state : MachState spec.xlen)
-    (addr : Nat) : spec.target.undef state addr = false :=
-  rfl
-
-/-- World projection on `spec.target` returns `state.world`. -/
-@[simp]
-public theorem TargetSpec.target_world (spec : TargetSpec) (state : MachState spec.xlen) :
-    spec.target.world state = state.world :=
-  rfl
-
-/-- Exit status projection on `spec.target` returns `state.exitStatus`. -/
-@[simp]
-public theorem TargetSpec.target_exitStatus (spec : TargetSpec) (state : MachState spec.xlen) :
-    spec.target.exitStatus state = state.exitStatus :=
-  rfl
-
-/-- The stack pointer register of `spec.target` is `Reg.sp`. -/
-@[simp]
-public theorem TargetSpec.target_sp (spec : TargetSpec) : spec.target.sp = .sp :=
-  rfl
-
-/-- The frame pointer register of `spec.target` is `Reg.s0`. -/
-@[simp]
-public theorem TargetSpec.target_fp (spec : TargetSpec) : spec.target.fp = .s0 :=
-  rfl
-
-/-- The selection kit of `spec.target` is `spec.kit`. -/
-@[simp]
-public theorem TargetSpec.target_kit (spec : TargetSpec) : spec.target.kit = spec.kit :=
   rfl
 
 /-- Single-instruction execution on `spec.target` uses `execBasic`. -/
@@ -193,48 +137,12 @@ public structure WritableReg (r : Reg) : Prop where
   /-- the register is not the stack pointer -/
   notSp : r ≠ .sp
 
-/-- Evidence that register `r` is one of the two operand scratch registers `t5` or `t6`. This is
-proof-only evidence. -/
-public structure ScratchReg (r : Reg) : Prop where
-  /-- the register is either `t5` or `t6` -/
-  isScratch : r = .t5 ∨ r = .t6
-
-/-- Every operand scratch register is writable. -/
-private theorem ScratchReg.writable {r : Reg} (h : ScratchReg r) : WritableReg r := by
-  rcases h.isScratch with rfl | rfl <;> exact ⟨by decide, by decide⟩
-
 /-! ## Runs of straight code -/
 
 /-- Straight code on RISC-V with what it writes. -/
 public abbrev Runs (spec : TargetSpec) (code : List (Instr spec.W)) (regs : List Reg)
     (words : List Nat) (state next : MachState spec.xlen) : Prop :=
   spec.target.Runs code regs words state next
-
-/-- Specification of a single register-register instruction step and its operand words. This is
-data. -/
-public structure RegStep (spec : TargetSpec) where
-  /-- register arithmetic or logic operation -/
-  op : RegOp
-  /-- destination register -/
-  dst : Reg
-  /-- left source register -/
-  lhs : Reg
-  /-- right source register -/
-  rhs : Reg
-  /-- word held in `lhs` before the step -/
-  lhsVal : BitVec spec.xlen
-  /-- word held in `rhs` before the step -/
-  rhsVal : BitVec spec.xlen
-
-/-- Preconditions for executing a `RegStep` in `state`. This is proof-only evidence. -/
-public structure RegStep.Ok {spec : TargetSpec} (step : RegStep spec)
-    (state : MachState spec.xlen) : Prop where
-  /-- `lhs` holds `step.lhsVal` -/
-  lhsHeld : state.get step.lhs = some step.lhsVal
-  /-- `rhs` holds `step.rhsVal` -/
-  rhsHeld : state.get step.rhs = some step.rhsVal
-  /-- the destination register is not `sp` -/
-  notSp : step.dst ≠ .sp
 
 /-- Specification of a single immediate instruction step and its source word. This is data. -/
 public structure ImmStep (spec : TargetSpec) where
@@ -256,19 +164,6 @@ public structure ImmStep.Ok {spec : TargetSpec} (step : ImmStep spec)
   srcHeld : state.get step.src = some step.srcVal
   /-- the destination register is not `sp` -/
   notSp : step.dst ≠ .sp
-
-/-- Specification of a single load instruction step. This is data. -/
-private structure LoadStep (spec : TargetSpec) where
-  /-- memory width to load -/
-  width : spec.W
-  /-- destination register -/
-  dst : Reg
-  /-- base address register -/
-  base : Reg
-  /-- signed byte offset from `base` -/
-  offset : Int
-  /-- loaded word -/
-  value : BitVec spec.xlen
 
 /-- Specification of a single store instruction step. This is data. -/
 public structure StoreStep (spec : TargetSpec) where
@@ -298,14 +193,52 @@ public structure StoreStep.Ok {spec : TargetSpec} (step : StoreStep spec)
         (spec.wBytes step.width) =
       true
 
-/-- Specification of a plain instruction that writes `value` into `dst`. This is data. -/
+/-- Specification of a single plain register-writing instruction step. This is data. -/
 public structure SetRegStep (spec : TargetSpec) where
-  /-- instruction to execute -/
+  /-- plain instruction being executed -/
   instr : Instr spec.W
   /-- destination register written by `instr` -/
   dst : Reg
   /-- word written to `dst` -/
   value : BitVec spec.xlen
+
+/-- Preconditions for executing a `SetRegStep` in `state`. This is proof-only evidence. -/
+public structure SetRegStep.Ok {spec : TargetSpec} (step : SetRegStep spec)
+    (state : MachState spec.xlen) : Prop where
+  /-- the instruction is plain -/
+  plain : spec.target.ctl step.instr = .plain
+  /-- executing `step.instr` sets `step.dst` to `step.value` -/
+  exec :
+    execBasic spec.xlen spec.wBytes state state.pc step.instr =
+      some (state.setReg step.dst step.value)
+  /-- the destination register is not `sp` -/
+  notSp : step.dst ≠ .sp
+
+/-- Specification of a single register-register instruction step and its operand words. This is
+data. -/
+public structure RegStep (spec : TargetSpec) where
+  /-- register-register operation -/
+  op : RegOp
+  /-- destination register -/
+  dst : Reg
+  /-- left source register -/
+  lhs : Reg
+  /-- right source register -/
+  rhs : Reg
+  /-- word held in `lhs` -/
+  x : BitVec spec.xlen
+  /-- word held in `rhs` -/
+  y : BitVec spec.xlen
+
+/-- Preconditions for executing a `RegStep` in `state`. This is proof-only evidence. -/
+public structure RegStep.Ok {spec : TargetSpec} (step : RegStep spec)
+    (state : MachState spec.xlen) : Prop where
+  /-- `lhs` holds `step.x` -/
+  lhsHeld : state.get step.lhs = some step.x
+  /-- `rhs` holds `step.y` -/
+  rhsHeld : state.get step.rhs = some step.y
+  /-- the destination register is not `sp` -/
+  notSp : step.dst ≠ .sp
 
 namespace Runs
 
@@ -317,28 +250,20 @@ public theorem nil {spec : TargetSpec} {regs : List Reg} {words : List Nat}
 /-- Writing a register writes only that register and leaves memory and control fields unchanged. -/
 public theorem writes_setReg (spec : TargetSpec) (state : MachState spec.xlen) (dst : Reg)
     (value : BitVec spec.xlen) : spec.target.Writes [dst] [] state (state.setReg dst value) :=
-  ⟨⟨fun (r : Reg) h => by
-      have hne : r ≠ dst := by
-        intro heq
-        subst heq
-        exact h (List.mem_singleton_self _)
-      simp [MachState.get_setReg, hne], fun (r : Reg) h => by
+  ⟨⟨fun (r : Reg) h => by simp [MachState.get_setReg, show r ≠ dst by simpa using h],
+      fun (r : Reg) h => by
       simp only [MachState.get_setReg]
       split <;> simp_all, by simp, by simp⟩,
     fun _ _ => by simp, by simp, fun _ _ => rfl⟩
 
-/-- One plain instruction that writes `step.value` to a register other than `sp` forms a single-step
-`Runs` derivation. -/
+/-- One plain instruction that writes `step.value` to `step.dst ≠ .sp` forms a single-step `Runs`
+derivation. -/
 public theorem setReg {spec : TargetSpec} {state : MachState spec.xlen} {step : SetRegStep spec}
-    (plain : spec.target.ctl step.instr = .plain)
-    (exec :
-      execBasic spec.xlen spec.wBytes state state.pc step.instr =
-        some (state.setReg step.dst step.value))
-    (notSp : step.dst ≠ .sp) :
+    (ok : step.Ok state) :
     Runs spec [step.instr] [step.dst] [] state (state.setReg step.dst step.value) :=
   ⟨SelTarget.Straight.cons (t := spec.target) step.instr [] state (state.setReg step.dst step.value)
-      (state.setReg step.dst step.value) plain exec
-      (show (state.setReg step.dst step.value).get .sp = state.get .sp by simp [Ne.symm notSp])
+      (state.setReg step.dst step.value) ok.plain ok.exec
+      (show (state.setReg step.dst step.value).get .sp = state.get .sp by simp [Ne.symm ok.notSp])
       (.nil _),
     writes_setReg spec state step.dst step.value⟩
 
@@ -346,11 +271,10 @@ public theorem setReg {spec : TargetSpec} {state : MachState spec.xlen} {step : 
 public theorem reg {spec : TargetSpec} {state : MachState spec.xlen} {step : RegStep spec}
     (ok : step.Ok state) :
     Runs spec [.reg step.op step.dst step.lhs step.rhs] [step.dst] [] state
-      (state.setReg step.dst (RegOp.eval spec.xlen step.op step.lhsVal step.rhsVal)) :=
+      (state.setReg step.dst (RegOp.eval spec.xlen step.op step.x step.y)) :=
   setReg (step :=
-    ⟨.reg step.op step.dst step.lhs step.rhs, step.dst,
-      RegOp.eval spec.xlen step.op step.lhsVal step.rhsVal⟩)
-    rfl (by simp [execBasic, ok.lhsHeld, ok.rhsHeld]) ok.notSp
+    ⟨.reg step.op step.dst step.lhs step.rhs, step.dst, RegOp.eval spec.xlen step.op step.x step.y⟩)
+    ⟨rfl, by simp [execBasic, ok.lhsHeld, ok.rhsHeld], ok.notSp⟩
 
 /-- Executing a single immediate instruction writes only `step.dst`. -/
 public theorem imm {spec : TargetSpec} {state : MachState spec.xlen} {step : ImmStep spec}
@@ -360,16 +284,7 @@ public theorem imm {spec : TargetSpec} {state : MachState spec.xlen} {step : Imm
   setReg (step :=
     ⟨.imm step.op step.dst step.src step.imm, step.dst,
       ImmOp.eval spec.xlen step.op step.srcVal step.imm⟩)
-    rfl (by simp [execBasic, ok.srcHeld]) ok.notSp
-
-/-- Executing a single load instruction writes only `step.dst`. -/
-private theorem load {spec : TargetSpec} {state : MachState spec.xlen} {step : LoadStep spec}
-    (hload : state.load spec.wBytes step.width step.base step.offset = some step.value)
-    (notSp : step.dst ≠ .sp) :
-    Runs spec [.load step.width step.dst step.base step.offset] [step.dst] [] state
-      (state.setReg step.dst step.value) :=
-  setReg (step := ⟨.load step.width step.dst step.base step.offset, step.dst, step.value⟩) rfl
-    (by simp [execBasic, hload]) notSp
+    ⟨rfl, by simp [execBasic, ok.srcHeld], ok.notSp⟩
 
 /-- Executing a single store instruction writes no register and only the word at its target
 address. -/
@@ -450,13 +365,13 @@ private theorem digits_runs {spec : TargetSpec} {dst : Reg} (w : WritableReg dst
     have shift :
       Runs spec [.slli dst dst 11] [dst] [] state
         (state.setReg dst (BitVec.ofNat spec.xlen (acc * 2 ^ 11))) :=
-      Runs.setReg (step := ⟨.slli dst dst 11, dst, BitVec.ofNat spec.xlen (acc * 2 ^ 11)⟩) rfl
-        (by
+      Runs.setReg (step := ⟨.slli dst dst 11, dst, BitVec.ofNat spec.xlen (acc * 2 ^ 11)⟩)
+        ⟨rfl, by
           simp [execBasic, holds,
             ←
               show BitVec.ofNat spec.xlen (acc * 2 ^ 11) = BitVec.ofNat spec.xlen acc <<< 11 from
-                BitVec.eq_of_toNat_eq (by simp [Nat.shiftLeft_eq])])
-        w.notSp
+                BitVec.eq_of_toNat_eq (by simp [Nat.shiftLeft_eq])],
+          w.notSp⟩
     obtain ⟨mid, add, val⟩ :
       ∃ mid,
         Runs spec (if digit = 0 then [] else [.imm .addi dst dst (digit : Int)]) [dst] []
@@ -482,23 +397,21 @@ private theorem signedOf_wordOf_eq (spec : TargetSpec) (value : Nat) :
       BitVec.ofNat spec.xlen value := by
   apply BitVec.eq_of_toNat_eq
   unfold signedOf wordOf
-  rcases spec.xlen_eq with hx | hx
-  · rw [hx]
-    split <;> simp <;> omega
-  · rw [hx]
-    split <;> simp <;> omega
+  rcases spec.xlen_eq with hx | hx <;>
+    ( rw [hx]
+      split <;> simp <;> omega)
 
 /-- Reconstructing `digits11` recovers `wordOf value spec.xlen`. -/
 private theorem fromDigits11_digits11 (spec : TargetSpec) (value : Nat) :
     fromDigits11 0 (digits11 spec.nDigits (wordOf value spec.xlen)) = wordOf value spec.xlen := by
   rw [digits11, fromDigits11_dropWhile, fromDigits11_range _ 0 spec.nDigits, Nat.zero_mul,
     Nat.zero_add]
-  have hlt : wordOf value spec.xlen < 2 ^ (11 * spec.nDigits) := by
-    rw [spec.nDigits_eq]
-    rcases spec.xlen_eq with hx | hx <;> rw [hx]
-    · exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)
-    · exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide)
-  exact Nat.mod_eq_of_lt hlt
+  exact
+    Nat.mod_eq_of_lt
+      (by
+        rw [spec.nDigits_eq]
+        rcases spec.xlen_eq with hx | hx <;> rw [hx] <;>
+          exact Nat.lt_trans (Nat.mod_lt _ (by decide)) (by decide))
 
 /-- `movImmWith` builds any constant modulo `2^xlen` in `dst` and writes no other register. -/
 public theorem movImm_runs {spec : TargetSpec} {dst : Reg} (w : WritableReg dst) (value : Nat)
@@ -523,8 +436,8 @@ public theorem movImm_runs {spec : TargetSpec} {dst : Reg} (w : WritableReg dst)
       Runs spec [.lui dst ((s - low12 s) / 4096)] [dst] [] state
         (state.setReg dst (BitVec.ofInt spec.xlen (s - low12 s))) :=
       Runs.setReg (step :=
-        ⟨.lui dst ((s - low12 s) / 4096), dst, BitVec.ofInt spec.xlen (s - low12 s)⟩) rfl
-        (by simp [execBasic, hmul]) w.notSp
+        ⟨.lui dst ((s - low12 s) / 4096), dst, BitVec.ofInt spec.xlen (s - low12 s)⟩)
+        ⟨rfl, by simp [execBasic, hmul], w.notSp⟩
     split
     · exact ⟨_, upper.mono (by simp) (by simp), by simp_all [w.notZero]⟩
     · exact
@@ -567,84 +480,63 @@ public theorem spotValue_slot (spec : TargetSpec) (state : MachState spec.xlen) 
   simp [SelTarget.spotValue, SelTarget.wordAt, SelTarget.load8, SelTarget.anyUndef,
     TargetSpec.target_wordBytes]
 
-/-- Inputs to `addressFor_runs` bundle the base register, its entry word, and the nonnegative byte
-offset. This is data. -/
-public structure AddrReq (spec : TargetSpec) where
-  /-- base address register -/
-  base : Reg
-  /-- address word held in `base` -/
-  baseVal : BitVec spec.xlen
-  /-- nonnegative byte offset added to `base` -/
-  offset : Nat
-
-/-- Outcome of running `addressForWith` for `req` from `state` to `next`. This is proof-only
-evidence. -/
-public structure AddrOut {spec : TargetSpec} (req : AddrReq spec)
-    (state next : MachState spec.xlen) : Prop where
-  /-- the addressing code runs and writes only `t4` -/
-  ran :
-    Runs spec (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).code [.t4]
-      [] state next
-  /-- the effective base register holds a word that sums with the 12-bit offset to `base + offset`
-  -/
-  addrHeld :
-    ∃ value,
-      next.get (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).base =
-          some value ∧
-        value +
-            BitVec.ofInt spec.xlen
-              (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).offset =
-          req.baseVal + BitVec.ofNat spec.xlen req.offset
-
 /-- `addressForWith` produces a base register and a 12-bit offset whose sum equals
-`req.baseVal + req.offset`, writing only `t4`. -/
-public theorem addressFor_runs {spec : TargetSpec} {state : MachState spec.xlen}
-    (req : AddrReq spec) (notT4 : req.base ∉ [Reg.t4])
-    (holds : state.get req.base = some req.baseVal) : ∃ next, AddrOut req state next := by
-  by_cases hfit : req.offset < 2048
+`baseVal + offset`, writing only `t4`. -/
+public theorem addressFor_runs {spec : TargetSpec} {state : MachState spec.xlen} {base : Reg}
+    {baseVal : BitVec spec.xlen} (offset : Nat) :
+    base ∉ [Reg.t4] →
+      state.get base = some baseVal →
+        let at_ := addressForWith (W := spec.W) spec.xlen spec.nDigits base offset
+        ∃ next,
+          Runs spec at_.code [.t4] [] state next ∧
+            ∃ value,
+              next.get at_.base = some value ∧
+                value + BitVec.ofInt spec.xlen at_.offset =
+                  baseVal + BitVec.ofNat spec.xlen offset := by
+  intro notT4 holds
+  by_cases hfit : offset < 2048
   · exact
-      ⟨state,
-        ⟨by simpa [addressForWith, hfit] using Runs.nil state, req.baseVal, by
-          simpa [addressForWith, hfit] using holds, by simp [addressForWith, hfit]⟩⟩
+      ⟨state, by simpa [addressForWith, hfit] using Runs.nil state, baseVal, by
+        simpa [addressForWith, hfit] using holds, by simp [addressForWith, hfit]⟩
   · obtain ⟨mid, run, value⟩ :=
-      movImm_runs (spec := spec) (dst := .t4) ⟨by decide, by decide⟩ req.offset state
+      movImm_runs (spec := spec) (dst := .t4) ⟨by decide, by decide⟩ offset state
     have stepAdd :=
-      Runs.reg (step := ⟨.add, .t4, req.base, .t4, req.baseVal, BitVec.ofNat spec.xlen req.offset⟩)
-        ⟨(run.writes.regs req.base notT4).trans holds, value, show Reg.t4 ≠ .sp by decide⟩
-    refine
-      ⟨mid.setReg .t4 (req.baseVal + BitVec.ofNat spec.xlen req.offset),
-        ⟨?_, req.baseVal + BitVec.ofNat spec.xlen req.offset, ?_, ?_⟩⟩
-    · simpa [addressForWith, hfit, addrScratch, RegOp.eval] using
-        (run.append stepAdd).mono (by simp) (by simp)
-    · simp [addressForWith, hfit, addrScratch]
-    · simp [addressForWith, hfit]
+      Runs.reg (spec := spec) (step :=
+        ⟨.add, .t4, base, .t4, baseVal, BitVec.ofNat spec.xlen offset⟩)
+        ⟨(run.writes.regs base notT4).trans holds, value, by simp⟩
+    exact
+      ⟨mid.setReg .t4 (baseVal + BitVec.ofNat spec.xlen offset), by
+        simpa [addressForWith, hfit, addrScratch, RegOp.eval] using
+          (run.append stepAdd).mono (by simp) (by simp),
+        baseVal + BitVec.ofNat spec.xlen offset, by simp [addressForWith, hfit, addrScratch], by
+        simp [addressForWith, hfit]⟩
 
-/-- Inputs to `loadAt_runs` bundle the width, base and destination registers, base word, byte offset,
+/-- Inputs to `loadAt_runs` bundle the width, base and destination registers, offset, base word,
 and loaded value. This is data. -/
 public structure LoadAtReq (spec : TargetSpec) where
   /-- memory width to load -/
   width : spec.W
   /-- base address register -/
   base : Reg
-  /-- destination register -/
+  /-- destination register receiving the loaded word -/
   dst : Reg
-  /-- address held in `base` -/
-  baseVal : BitVec spec.xlen
   /-- nonnegative byte offset from `base` -/
   offset : Nat
-  /-- word loaded from memory -/
+  /-- address held in `base` -/
+  baseVal : BitVec spec.xlen
+  /-- word read from memory at `baseVal + offset` -/
   value : BitVec spec.xlen
 
 /-- Preconditions for `loadAt_runs` at `state`. This is proof-only evidence. -/
 public structure LoadAtReq.Ready {spec : TargetSpec} (req : LoadAtReq spec)
     (state : MachState spec.xlen) : Prop where
-  /-- `base` is not the address scratch register `t4` -/
+  /-- `base` is not `t4` -/
   baseNotT4 : req.base ∉ [Reg.t4]
   /-- `dst` is writable -/
-  dstWritable : WritableReg req.dst
+  dstW : WritableReg req.dst
   /-- `base` holds `req.baseVal` -/
   baseHeld : state.get req.base = some req.baseVal
-  /-- memory holds `req.value` at `req.baseVal + req.offset` -/
+  /-- loading `req.width` bytes at `req.baseVal + req.offset` yields `req.value` -/
   loaded :
     loadWord spec.xlen state.mem (spec.wBytes req.width)
         (req.baseVal + BitVec.ofNat spec.xlen req.offset).toNat =
@@ -654,30 +546,25 @@ public structure LoadAtReq.Ready {spec : TargetSpec} (req : LoadAtReq spec)
 `req.value` in `req.dst` and writes only `t4` and `req.dst`. -/
 public theorem loadAt_runs {spec : TargetSpec} {state : MachState spec.xlen} (req : LoadAtReq spec)
     (ready : req.Ready state) :
+    let at_ := addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset
     ∃ next,
-      Runs spec
-          ((addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).code ++
-            [Instr.load req.width req.dst
-                (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).base
-                (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).offset])
-          [.t4, req.dst] [] state next ∧
+      Runs spec (at_.code ++ [Instr.load req.width req.dst at_.base at_.offset]) [.t4, req.dst] []
+          state next ∧
         next.get req.dst = some req.value := by
-  obtain ⟨addressed, addrOut⟩ :=
-    addressFor_runs ⟨req.base, req.baseVal, req.offset⟩ ready.baseNotT4 ready.baseHeld
-  obtain ⟨addrVal, holds', sum⟩ := addrOut.addrHeld
-  have mem : addressed.mem = state.mem := addrOut.ran.writes.mem_eq
+  obtain ⟨addressed, addrRun, rest⟩ := addressFor_runs req.offset ready.baseNotT4 ready.baseHeld
+  obtain ⟨addrVal, holds', sum⟩ := rest
+  have mem : addressed.mem = state.mem := addrRun.writes.mem_eq
   have loadStep :=
-    Runs.load (spec := spec) (state := addressed) (step :=
-      ⟨req.width, req.dst,
-        (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).base,
-        (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).offset,
-        req.value⟩)
-      (by
-        simp only [MachState.load, MachState.addr, holds', Option.pure_def, Option.bind_eq_bind,
-          Option.bind_some, sum, mem, ready.loaded])
-      ready.dstWritable.notSp
-  exact
-    ⟨_, (addrOut.ran.append loadStep).mono (by simp) (by simp), by simp [ready.dstWritable.notZero]⟩
+    Runs.setReg (spec := spec) (state := addressed) (step :=
+      ⟨.load req.width req.dst
+          (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).base
+          (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).offset,
+        req.dst, req.value⟩)
+      ⟨rfl, by
+        simp only [execBasic, MachState.load, MachState.addr, holds', Option.pure_def,
+          Option.bind_eq_bind, Option.bind_some, sum, mem, ready.loaded]
+        simp, ready.dstW.notSp⟩
+  exact ⟨_, (addrRun.append loadStep).mono (by simp) (by simp), by simp [ready.dstW.notZero]⟩
 
 /-- Inputs to `storeAt_runs` bundle the width, base and source registers, base and source words, and
 byte offset. This is data. -/
@@ -726,22 +613,21 @@ public theorem storeAt_runs {spec : TargetSpec} {state : MachState spec.xlen}
         next.mem =
           state.mem.writeNat (req.baseVal + BitVec.ofNat spec.xlen req.offset).toNat
             (spec.wBytes req.width) req.srcVal.toNat := by
-  obtain ⟨addressed, addrOut⟩ :=
-    addressFor_runs ⟨req.base, req.baseVal, req.offset⟩ ready.baseNotT4 ready.baseHeld
-  obtain ⟨addrVal, holds', sum⟩ := addrOut.addrHeld
-  have mem : addressed.mem = state.mem := addrOut.ran.writes.mem_eq
+  obtain ⟨addressed, addrRun, rest⟩ := addressFor_runs req.offset ready.baseNotT4 ready.baseHeld
+  obtain ⟨addrVal, holds', sum⟩ := rest
+  have mem : addressed.mem = state.mem := addrRun.writes.mem_eq
   have storeStep :=
     Runs.store (spec := spec) (state := addressed) (step :=
       ⟨req.width, req.src,
         (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).base,
         (addressForWith (W := spec.W) spec.xlen spec.nDigits req.base req.offset).offset,
         req.srcVal, addrVal⟩)
-      ⟨(addrOut.ran.writes.regs req.src ready.srcNotT4).trans ready.srcHeld, holds', by
+      ⟨(addrRun.writes.regs req.src ready.srcNotT4).trans ready.srcHeld, holds', by
         rw [sum, mem]
         exact ready.writable⟩
   dsimp only at storeStep
   rw [sum, mem] at storeStep
-  exact ⟨_, (addrOut.ran.append storeStep).mono (by simp) (by simp), rfl⟩
+  exact ⟨_, (addrRun.append storeStep).mono (by simp) (by simp), rfl⟩
 
 /-- Writing a full word and loading it back returns the same `spec.xlen`-bit word. -/
 private theorem loadWord_writeNat_xlen (spec : TargetSpec) {mem : Memory} {addr : Nat}
@@ -762,54 +648,33 @@ private theorem loadWord_writeNat_xlen (spec : TargetSpec) {mem : Memory} {addr 
         rfl addr spec.wordBytes).1
   simp [loadWord, readable, Memory.readable_of_writable writable, read]
 
-/-- Inputs to `storeSlot_runs` bundle the frame stack base, frame size, slot offset, source register,
-and stored word. This is data. -/
-public structure StoreSlotReq (spec : TargetSpec) where
-  /-- stack pointer at the bottom of the frame body -/
-  base : BitVec spec.xlen
-  /-- byte size of the writable frame body -/
-  size : Nat
-  /-- byte offset of the target slot from `base` -/
-  offset : Nat
-  /-- register holding the word to store -/
-  src : Reg
-  /-- word to store in the slot -/
-  value : BitVec spec.xlen
-
-/-- Preconditions for `storeSlot_runs` at `state`. This is proof-only evidence. -/
-public structure StoreSlotReq.Ready {spec : TargetSpec} (req : StoreSlotReq spec)
-    (state : MachState spec.xlen) : Prop where
-  /-- the state lies in the frame body -/
-  body : spec.target.InBody req.base req.size state
-  /-- `src` is not `t4` -/
-  srcNotT4 : req.src ≠ .t4
-  /-- `src` holds `req.value` -/
-  srcHeld : state.get req.src = some req.value
-  /-- the slot fits inside the frame body -/
-  fits : req.offset + spec.wordBytes ≤ req.size
-
-/-- Storing `req.src` to a frame slot reads back `req.value` and writes only `t4` and that slot
-word. -/
-public theorem storeSlot_runs {spec : TargetSpec} {state : MachState spec.xlen}
-    (req : StoreSlotReq spec) (ready : req.Ready state) :
-    ∃ next,
-      Runs spec (storeSlotWith spec.xlen spec.nDigits spec.wordWidth req.src req.offset) [.t4]
-          [req.base.toNat + req.offset] state next ∧
-        spec.target.spotValue next (.slot req.offset) = some req.value := by
-  have noWrap : req.base.toNat + req.size < 2 ^ spec.xlen := by simpa using ready.body.noWrap
-  have hfits := ready.fits
-  have hwbPos := spec.wordBytes_pos
-  have addr : (req.base + BitVec.ofNat spec.xlen req.offset).toNat = req.base.toNat + req.offset :=
-    SelTarget.wordAt_addr req.base (offset := req.offset)
-      (by simpa [TargetSpec.target] using show req.base.toNat + req.offset < 2 ^ spec.xlen by omega)
-  have writable : state.mem.writable (req.base.toNat + req.offset) spec.wordBytes = true :=
-    SelTarget.writable_sub ready.body.writable (by omega) (by omega)
+/-- Storing `src` to a frame slot reads back `value` and writes only `t4` and that slot word. -/
+public theorem storeSlot_runs {spec : TargetSpec} {base : BitVec spec.xlen} {size : Nat}
+    {state : MachState spec.xlen} (body : spec.target.InBody base size state) :
+    ∀ {src : Reg} {offset : Nat} {value : BitVec spec.xlen},
+      src ≠ .t4 →
+        state.get src = some value →
+        offset + spec.wordBytes ≤ size →
+        ∃ next,
+          Runs spec (storeSlotWith spec.xlen spec.nDigits spec.wordWidth src offset) [.t4]
+              [base.toNat + offset] state next ∧
+            spec.target.spotValue next (.slot offset) = some value := by
+  intro src offset value srcNotT4 srcHeld fits
+  have noWrap : base.toNat + size < 2 ^ spec.xlen := by simpa using body.noWrap
+  have hwbPos : 0 < spec.wordBytes := by
+    rw [spec.wordBytes_eq]
+    rcases spec.xlen_eq with hx | hx <;> omega
+  have addr : (base + BitVec.ofNat spec.xlen offset).toNat = base.toNat + offset :=
+    SelTarget.wordAt_addr base (offset := offset)
+      (by simpa [TargetSpec.target] using show base.toNat + offset < 2 ^ spec.xlen by omega)
+  have writable : state.mem.writable (base.toNat + offset) spec.wordBytes = true :=
+    SelTarget.writable_sub body.writable (by omega) (by omega)
   obtain ⟨next, run, mem⟩ :=
-    storeAt_runs ⟨spec.wordWidth, .sp, req.src, req.base, req.value, req.offset⟩
+    storeAt_runs ⟨spec.wordWidth, .sp, src, base, value, offset⟩
       { baseNotT4 := show Reg.sp ∉ [Reg.t4] by decide
-        srcNotT4 := by simpa using ready.srcNotT4
-        baseHeld := ready.body.sp
-        srcHeld := ready.srcHeld
+        srcNotT4 := by simpa using srcNotT4
+        baseHeld := body.sp
+        srcHeld := srcHeld
         writable := by
           rw [addr, spec.wBytes_word]
           exact writable }
@@ -817,60 +682,39 @@ public theorem storeSlot_runs {spec : TargetSpec} {state : MachState spec.xlen}
   · rw [← addr]
     exact run
   · rw [SelTarget.spotValue_slot_at
-        ⟨run.straight.sp.trans ready.body.sp, fun _ => rfl, by
-          simpa [TargetSpec.target] using
-            show req.base.toNat + req.offset < 2 ^ spec.xlen by omega⟩,
+        ⟨run.straight.sp.trans body.sp, fun _ => rfl, by
+          simpa [TargetSpec.target] using show base.toNat + offset < 2 ^ spec.xlen by omega⟩,
       TargetSpec.target_mem, mem, addr, TargetSpec.target_wordBytes, spec.wBytes_word]
-    exact loadWord_writeNat_xlen spec writable req.value
+    exact loadWord_writeNat_xlen spec writable value
 
-/-- Inputs to `loadSlot_runs` bundle the destination register, slot offset, and word held in the
-slot. This is data. -/
-public structure LoadSlotReq (spec : TargetSpec) where
-  /-- destination register -/
-  dst : Reg
-  /-- byte offset of the frame slot from `sp` -/
-  offset : Nat
-  /-- word held in the frame slot -/
-  value : BitVec spec.xlen
-
-/-- Loading a frame slot into `req.dst` writes only `t4` and `req.dst` and leaves `req.value` in
-`req.dst`. -/
-public theorem loadSlot_runs {spec : TargetSpec} {state : MachState spec.xlen}
-    (req : LoadSlotReq spec) (w : WritableReg req.dst)
-    (holds : spec.target.spotValue state (.slot req.offset) = some req.value) :
-    ∃ next,
-      Runs spec (loadSlotWith spec.xlen spec.nDigits spec.wordWidth req.dst req.offset)
-          [.t4, req.dst] [] state next ∧
-        next.get req.dst = some req.value := by
+/-- Loading a frame slot into `dst` writes only `t4` and `dst` and leaves `value` in `dst`. -/
+public theorem loadSlot_runs {spec : TargetSpec} {state : MachState spec.xlen} {dst : Reg}
+    (offset : Nat) (w : WritableReg dst) :
+    ∀ {value : BitVec spec.xlen},
+      spec.target.spotValue state (.slot offset) = some value →
+        ∃ next,
+          Runs spec (loadSlotWith spec.xlen spec.nDigits spec.wordWidth dst offset) [.t4, dst] []
+              state next ∧
+            next.get dst = some value := by
+  intro value holds
   rw [spotValue_slot] at holds
   obtain ⟨sp, hsp, loaded⟩ := Option.bind_eq_some_iff.mp holds
   exact
-    loadAt_runs ⟨spec.wordWidth, .sp, req.dst, sp, req.offset, req.value⟩
-      { baseNotT4 := show Reg.sp ∉ [Reg.t4] by decide
-        dstWritable := w
-        baseHeld := hsp
-        loaded := by
-          rw [spec.wBytes_word]
-          exact loaded }
+    loadAt_runs ⟨spec.wordWidth, .sp, dst, offset, sp, value⟩
+      ⟨by simp, w, hsp, by rwa [spec.wBytes_word]⟩
 
-/-! ## Moves -/
-
-/-- A source operand paired with the word it holds at entry. This is data. -/
-public structure SrcVal (spec : TargetSpec) where
-  /-- source operand as a register, frame slot, or immediate -/
-  src : Src
-  /-- word denoted by `src` -/
-  value : BitVec spec.xlen
+/-! ## Moves and `RiscSel` -/
 
 /-- Moving a source operand into a writable register writes only `t4` and that register. -/
 private theorem moveToReg_runs {spec : TargetSpec} {state : MachState spec.xlen} {dst : Reg}
-    (w : WritableReg dst) {sv : SrcVal spec}
-    (holds : spec.target.srcValue state sv.src = some sv.value) :
-    ∃ next,
-      Runs spec (moveToWith spec.xlen spec.nDigits spec.wordWidth (.reg dst) sv.src) [.t4, dst] []
-          state next ∧
-        next.get dst = some sv.value := by
-  rcases sv with ⟨src, value⟩
+    (w : WritableReg dst) {src : Src} :
+    ∀ {value : BitVec spec.xlen},
+      spec.target.srcValue state src = some value →
+        ∃ next,
+          Runs spec (moveToWith spec.xlen spec.nDigits spec.wordWidth (.reg dst) src) [.t4, dst] []
+              state next ∧
+            next.get dst = some value := by
+  intro value holds
   rcases src with (s | offset) | imm
   · by_cases same : dst = s
     · subst same
@@ -881,7 +725,7 @@ private theorem moveToReg_runs {spec : TargetSpec} {state : MachState spec.xlen}
             (Runs.imm (step := ⟨.addi, dst, s, 0, value⟩) ⟨holds, w.notSp⟩).mono (by simp)
               (by simp),
           by simp [w.notZero, ImmOp.eval]⟩
-  · exact loadSlot_runs ⟨dst, offset, value⟩ w holds
+  · exact loadSlot_runs offset w holds
   · obtain ⟨next, run, built⟩ := movImm_runs (spec := spec) w imm state
     cases holds
     exact ⟨next, by simpa [moveToWith] using run.mono (by simp) (by simp), built⟩
@@ -889,18 +733,20 @@ private theorem moveToReg_runs {spec : TargetSpec} {state : MachState spec.xlen}
 /-- Bringing an operand into a register leaves its word in the chosen register and writes only
 `scratch` and `t4`. -/
 public theorem toReg_runs {spec : TargetSpec} {state : MachState spec.xlen} {scratch : Reg}
-    (scratchOk : ScratchReg scratch) {sv : SrcVal spec}
-    (holds : spec.target.srcValue state sv.src = some sv.value) :
-    ∃ next,
-      Runs spec (toRegWith spec.xlen spec.nDigits spec.wordWidth scratch sv.src).code [.t4, scratch]
-          [] state next ∧
-        next.get (toRegWith spec.xlen spec.nDigits spec.wordWidth scratch sv.src).reg =
-          some sv.value := by
-  have w := scratchOk.writable
-  rcases sv with ⟨src, value⟩
+    (scratchOk : scratch = .t5 ∨ scratch = .t6) {src : Src} :
+    ∀ {value : BitVec spec.xlen},
+      spec.target.srcValue state src = some value →
+        ∃ next,
+          Runs spec (toRegWith spec.xlen spec.nDigits spec.wordWidth scratch src).code
+              [.t4, scratch] [] state next ∧
+            next.get (toRegWith spec.xlen spec.nDigits spec.wordWidth scratch src).reg =
+              some value := by
+  intro value holds
+  have w : WritableReg scratch := by
+    rcases scratchOk with rfl | rfl <;> exact ⟨by decide, by decide⟩
   rcases src with (r | offset) | imm
   · exact ⟨state, .nil state, holds⟩
-  · exact moveToReg_runs w (sv := ⟨.loc (.slot offset), value⟩) holds
+  · exact moveToReg_runs w holds
   · cases holds
     by_cases zero : wordOf imm spec.xlen = 0
     · exact
@@ -911,124 +757,133 @@ public theorem toReg_runs {spec : TargetSpec} {state : MachState spec.xlen} {scr
           simp only [wordOf] at zero
           simp [toRegWith, wordOf, zero, ← BitVec.toNat_inj]⟩
     · simp only [toRegWith, zero, ite_false]
-      exact moveToReg_runs w (sv := ⟨.imm imm, BitVec.ofNat spec.xlen imm⟩) rfl
+      exact moveToReg_runs w (src := .imm imm) rfl
 
-/-- Outcome of `moveToWith` into `dst`, tracking the modified registers before expanding into
-`MoveToRuns`. This is proof-only evidence. -/
-private structure MoveCoreOut (spec : TargetSpec) (base : BitVec spec.xlen) (dst : Spot) (src : Src)
-    (value : BitVec spec.xlen) (state next : MachState spec.xlen) (regs : List Reg) : Prop where
-  /-- the move code runs straight and writes only `regs` and `dst`'s frame word -/
-  run :
-    Runs spec (moveToWith spec.xlen spec.nDigits spec.wordWidth dst src) regs
-      (spec.target.spotWords base dst) state next
-  /-- the destination spot holds `value` -/
-  valueHeld : spec.target.spotValue next dst = some value
-  /-- every written register is `t4`, `dst` itself, or `t6` for a slot store -/
-  regsOk : ∀ r ∈ regs, r = .t4 ∨ dst = .reg r ∨ (r = .t6 ∧ ∃ offset, dst = .slot offset)
-
-/-- Inputs to `moveTo_core` bundle the frame stack base, frame size, destination spot, source
-operand, and source value. This is data. -/
-private structure MoveCoreReq (spec : TargetSpec) where
-  /-- stack pointer at the bottom of the frame body -/
-  base : BitVec spec.xlen
-  /-- byte size of the writable frame body -/
-  size : Nat
-  /-- destination register or frame slot -/
-  dst : Spot
-  /-- source operand -/
-  src : Src
-  /-- word held by `src` -/
-  value : BitVec spec.xlen
-
-/-- Preconditions for `moveTo_core` at `state`. This is proof-only evidence. -/
-private structure MoveCoreReq.Ready {spec : TargetSpec} (req : MoveCoreReq spec)
-    (state : MachState spec.xlen) : Prop where
-  /-- the state lies in the frame body -/
-  body : spec.target.InBody req.base req.size state
-  /-- the destination spot is legal for a move -/
-  dstOk : spec.target.DstOk req.size req.dst
-  /-- any scratch register used as source is `temp` or `moveScratch` -/
-  srcOk :
-    ∀ r,
-      req.src = .loc (.reg r) →
-        r ∈ spec.target.kit.conv.scratch →
-        r = spec.target.kit.temp ∨ r = spec.target.kit.moveScratch
-  /-- the source operand holds `req.value` -/
-  holds : spec.target.srcValue state req.src = some req.value
-
-/-- Helper proving the `MoveCoreOut` summary for moving `req.src` to `req.dst`. -/
-private theorem moveTo_core {spec : TargetSpec} {state : MachState spec.xlen}
-    (req : MoveCoreReq spec) (ready : req.Ready state) :
-    ∃ next regs, MoveCoreOut spec req.base req.dst req.src req.value state next regs := by
-  have body := ready.body
-  have dstOk := ready.dstOk
-  have srcOk := ready.srcOk
-  have holds := ready.holds
-  by_cases same : req.src = .loc req.dst
-  · rw [same] at holds ⊢
-    exact ⟨state, [], by cases req.dst <;> simpa [moveToWith] using Runs.nil state, holds, by simp⟩
-  cases hdst : req.dst with
-  | reg d =>
-    rw [hdst] at dstOk
-    have w : WritableReg d :=
-      dstOk.elim (fun ok => ⟨(allocatable_ne ok).notZero, (allocatable_ne ok).notSp⟩)
-        (fun h => by
-          rw [h]
-          exact ⟨show Reg.t5 ≠ .zero by decide, show Reg.t5 ≠ .sp by decide⟩)
-    obtain ⟨next, run, held⟩ := moveToReg_runs w (sv := ⟨req.src, req.value⟩) holds
-    exact ⟨next, [.t4, d], by simpa [SelTarget.spotWords] using run, held, by simp⟩
-  | slot o =>
-    rw [hdst] at dstOk same
-    have hsrc :
-      (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 req.src).reg ≠ .t4 ∧
-        moveToWith spec.xlen spec.nDigits spec.wordWidth (.slot o) req.src =
-          (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 req.src).code ++
-            storeSlotWith spec.xlen spec.nDigits spec.wordWidth
-              (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 req.src).reg o := by
-      cases hsrcEq : req.src with
-      | loc sp =>
-        cases sp with
-        | reg s =>
-          refine ⟨fun h => ?_, rfl⟩
-          subst h
-          have hmem := srcOk .t4 hsrcEq (by decide : Reg.t4 ∈ [Reg.t5, .t6, .t4])
-          exact absurd hmem (show ¬(Reg.t4 = .t5 ∨ Reg.t4 = .t6) by decide)
-        | slot
-          f =>
-          have hne : o ≠ f := by
-            intro heq
-            subst heq
-            exact same hsrcEq
-          simp [moveToWith, toRegWith, scratch1, hne]
-      | imm imm =>
-        simp only [moveToWith, toRegWith, scratch1]
-        split <;> simp
-    obtain ⟨loaded, load, value'⟩ :=
-      toReg_runs (spec := spec) ⟨.inr rfl⟩ (sv := ⟨req.src, req.value⟩) holds
-    obtain ⟨next, store, stored⟩ :=
-      storeSlot_runs
-        ⟨req.base, req.size, o, (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 req.src).reg,
-          req.value⟩
-        { body := body.of_writes ⟨_, _, load.writes, load.straight.sp⟩
-          srcNotT4 := hsrc.1
-          srcHeld := value'
-          fits := by simpa [SelTarget.DstOk, TargetSpec.target_wordBytes] using dstOk }
-    refine ⟨next, [.t4, .t6], ?_, stored, by simp⟩
-    rw [hsrc.2]
-    exact (load.append store).mono (by simp) (by simp [SelTarget.spotWords])
+/-- Decomposition of a move to a frame slot when `src ≠ .loc (.slot o)`. -/
+private theorem moveTo_slot_decomp {spec : TargetSpec} {src : Src} {o : Nat}
+    (same : src ≠ .loc (.slot o))
+    (srcOk : ∀ r, src = .loc (.reg r) → r ∈ [Reg.t5, .t6, .t4] → r = .t5 ∨ r = .t6) :
+    (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 src).reg ≠ .t4 ∧
+      moveToWith spec.xlen spec.nDigits spec.wordWidth (.slot o) src =
+        (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 src).code ++
+          storeSlotWith spec.xlen spec.nDigits spec.wordWidth
+            (toRegWith spec.xlen spec.nDigits spec.wordWidth .t6 src).reg o := by
+  cases hsrcEq : src with
+  | loc sp =>
+    cases sp with
+    | reg s =>
+      refine ⟨fun h => ?_, rfl⟩
+      subst h
+      exact absurd (srcOk .t4 hsrcEq (by decide)) (by decide)
+    | slot f =>
+      have hne : o ≠ f := fun heq => same (by rw [heq, hsrcEq])
+      simp [moveToWith, toRegWith, scratch1, hne]
+  | imm _ =>
+    simp only [moveToWith, toRegWith, scratch1]
+    split <;> simp
 
 /-- A move puts its source's word in its destination, writing only the destination, `t4`, and `t6`
 for a move to memory. -/
 public theorem moveTo_runs (spec : TargetSpec) : spec.target.MoveToRuns := by
   intro base size (state : MachState spec.xlen) (dst : Spot) (src : Src) value body dstOk srcOk
     holds
-  obtain ⟨next, regs, out⟩ := moveTo_core ⟨base, size, dst, src, value⟩ ⟨body, dstOk, srcOk, holds⟩
-  refine ⟨next, out.run.straight, out.valueHeld, regs, out.run.writes, fun r hr => ?_⟩
-  rcases out.regsOk r hr with rfl | h | h
-  · exact .inr (.inr (by decide : Reg.t4 ∈ [Reg.t5, .t6, .t4] ∧ Reg.t4 ≠ .t5 ∧ Reg.t4 ≠ .t6))
-  · subst h
-    exact .inl (List.mem_singleton_self _)
-  · exact .inr (.inl h)
+  by_cases same : src = .loc dst
+  · rw [same] at holds ⊢
+    exact
+      ⟨state, by
+        cases dst <;>
+          simpa [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, moveToWith] using
+            SelTarget.Straight.nil (t := spec.target) state,
+        holds, [], (SelTarget.Writes.refl (t := spec.target) state).mono (by simp) (by simp), by
+        simp⟩
+  cases dst with
+  | reg
+    d =>
+    have w : WritableReg d :=
+      dstOk.elim (fun ok => ⟨(allocatable_ne ok).notZero, (allocatable_ne ok).notSp⟩)
+        (fun h => by
+          rw [h]
+          exact
+            ⟨by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0], by
+              simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0]⟩)
+    obtain ⟨next, run, held⟩ := moveToReg_runs w holds
+    refine ⟨next, run.straight, held, [.t4, d], by simpa [SelTarget.spotWords] using run.writes, ?_⟩
+    intro r hr
+    rcases (by simpa using hr : r = .t4 ∨ r = d) with rfl | rfl
+    · exact
+        .inr
+          (.inr
+            (by
+              simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, scratch1,
+                regConv]))
+    · exact .inl (List.mem_singleton_self _)
+  | slot o =>
+    have hsrc := moveTo_slot_decomp (spec := spec) same srcOk
+    obtain ⟨loaded, load, value'⟩ := toReg_runs (spec := spec) (.inr rfl) holds
+    obtain ⟨next, store, stored⟩ :=
+      storeSlot_runs (body.of_writes ⟨_, _, load.writes, load.straight.sp⟩) hsrc.1 value'
+        (by simpa [SelTarget.DstOk, TargetSpec.target_wordBytes] using dstOk)
+    have full :=
+      (load.append store).mono (regs' := [.t4, .t6]) (words' := [base.toNat + o]) (by simp)
+        (by simp)
+    refine
+      ⟨next, by
+        simpa [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, hsrc.2] using full.straight,
+        stored, [.t4, .t6], by simpa [SelTarget.spotWords] using full.writes, ?_⟩
+    intro r hr
+    rcases (by simpa using hr : r = .t4 ∨ r = .t6) with rfl | rfl
+    · exact
+        .inr
+          (.inr
+            (by
+              simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, scratch1,
+                regConv]))
+    · exact .inr (.inl ⟨rfl, o, rfl⟩)
+
+/-- Shared load-store RISC selection interface instantiated for any RISC-V `TargetSpec`. -/
+public abbrev riscSel (spec : TargetSpec) : RiscSel spec.target where
+  toReg := toRegWith spec.xlen spec.nDigits spec.wordWidth
+  toRegExtra := [.t4]
+  clobbers := [.t4, .t5, .t6]
+  moveTo_runs := moveTo_runs spec
+  wordBytes_le := by
+    rw [TargetSpec.target_wordBytes]
+    exact spec.wordBytes_le_8
+  temp_ne_move := by
+    simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0, scratch1]
+  temp_clobber := by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0]
+  move_clobber := by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch1]
+  extra_ok r hr := by
+    rcases List.mem_singleton.mp hr with rfl
+    exact
+      ⟨by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, regConv], by simp, by
+        simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch0], by
+        simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, scratch1]⟩
+  clobber_ok r hr := by
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hr
+    rcases hr with rfl | rfl | rfl <;>
+      exact .inl (by simp [TargetSpec.target, TargetSpec.kit, kitWith, movesWith, regConv])
+  scratch_clobber r hr := by
+    have h : r ∈ [Reg.t5, .t6, .t4] := hr
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at h
+    rcases h with rfl | rfl | rfl <;> simp
+  sp_not_clobber := by simp [TargetSpec.target]
+  alloc_ok r hr := by
+    have ha := allocatable_ne hr
+    refine ⟨ha.notSp, fun hm => ?_, ha.notScratch⟩
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hm
+    rcases hm with rfl | rfl | rfl <;> exact ha.notScratch (by decide)
+  undef_false _ _ := rfl
+  toReg_reg_loc _ _ := rfl
+  toReg_reg_other scratch src hnot := by
+    rcases src with (r | _) | imm
+    · exact absurd rfl (hnot r)
+    · exact .inl rfl
+    · simp only [toRegWith]
+      split
+      · exact .inr ⟨by simp, by simp, by simp [TargetSpec.kit, kitWith, movesWith, regConv]⟩
+      · exact .inl rfl
+  toReg_runs _ hscr held := toReg_runs (spec := spec) hscr held
 
 /-! ## Labels -/
 

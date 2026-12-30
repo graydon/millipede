@@ -8,14 +8,14 @@ public import Millipede.Backend.Pipeline.UnrollStep
 `unrollCode` unrolls small loops with constant bounds in a Lin function after constant folding,
 and `checkUnroll` validates the rewritten code one loop at a time.
 
-This module proves the whole-loop simulation invariant `Rel` and derives `checkUnroll_sound`,
-showing that every accepted rewriting keeps what `fn` returns (`Opt.Keeps`) together with its exact
-charged `tick` cost. `pass` exposes the validated optimiser pass with its growth cap.
+This module instantiates `Opt.CodeSlice.RegionLayout` with `pre`, `lp.toInstrs`, `unrolled`, and
+`post`, delegates single-step lockstep simulation to `Opt.LiveRelCtx.step_id`, proves the
+whole-loop simulation invariant `Rel`, and derives `checkUnroll_sound`.
 -/
 
 namespace Millipede.Backend.Unroll
 
-open Millipede.Lin
+open Millipede.Lin Millipede.Backend.Opt.CodeSlice
 
 /-! ## Loop simulation -/
 
@@ -33,9 +33,13 @@ private structure UnrollPlan (width : Nat) where
   /-- labels defined inside `unrolled` do not collide with any old label or jump target -/
   fresh : ∀ l' ∈ labelsOf unrolled, l' ∉ labelsOf slice.code ∧ l' ∉ jumpTargets slice.code
 
+/-- Three-region code layout for `plan`, replacing `plan.slice.lp.toInstrs` with `plan.unrolled`. -/
+private abbrev UnrollPlan.layout {width : Nat} (plan : UnrollPlan width) : RegionLayout :=
+  ⟨plan.slice.pre, plan.slice.lp.toInstrs, plan.unrolled, plan.slice.post⟩
+
 /-- The rewritten code obtained by replacing `plan.slice.lp` with `plan.unrolled`. -/
-private def UnrollPlan.newCode {width : Nat} (plan : UnrollPlan width) : List (Instr Nat) :=
-  plan.slice.pre ++ plan.unrolled ++ plan.slice.post
+private abbrev UnrollPlan.newCode {width : Nat} (plan : UnrollPlan width) : List (Instr Nat) :=
+  plan.layout.newCode
 
 /-- Runtime simulation environment bundling `plan`, execution `setting`, and expected return `out`.
 All fields are data. -/
@@ -86,10 +90,8 @@ private structure IterState {width : Nat} (plan : UnrollPlan width) where
   newPc : newSt.pc = plan.slice.pre.length + before.length + 1 + innerPc
   /-- `oldSt` and `newSt` agree outside `guardRegs plan.slice.lp` -/
   agree : Agree width (guardRegs plan.slice.lp) oldSt newSt
-  /-- the original loop counter holds `plan.slice.lp.lo + k` -/
-  counter : oldSt.vals plan.slice.lp.counter = BitVec.ofNat width (plan.slice.lp.lo + k)
-  /-- any bound slot holds `plan.slice.lp.hi` -/
-  bound : ∀ b, plan.slice.lp.bound = some b → oldSt.vals b = BitVec.ofNat width plan.slice.lp.hi
+  /-- counter and bound registers hold `lp.lo + k` and `lp.hi` -/
+  regs : LoopRegs plan.slice width (plan.slice.lp.lo + k) oldSt
 
 /-- Whole-loop simulation relation pairing states of `plan.slice.code` and `plan.newCode`. -/
 private inductive Rel {width : Nat} (plan : UnrollPlan width) :
@@ -123,58 +125,31 @@ private abbrev RunIH {width : Nat} (env : SimEnv width) (fuel : Nat) : Prop :=
           runSteps env.setting env.plan.slice.code f' (.running a) = some (.returned env.out) →
           ∃ nf, runSteps env.setting env.plan.newCode nf (.running b) = some (.returned env.out)
 
-/-- Evidence for an external jump targeting label `target` outside the loop. All fields are
-proofs. -/
-private structure OuterJump {width : Nat} (env : SimEnv width) (oldSt' newSt : State Nat width)
-    (target : Nat) : Prop where
-  /-- `target` is neither a guard label nor a loop-body label -/
-  notLoop : target ∉ loopLabels env.plan.slice.lp ∧ target ∉ labelsOf env.plan.slice.lp.body
-  /-- `target` resolves to `oldSt'.pc` in the original code -/
-  oldTarget : findLabel env.plan.slice.code target = some oldSt'.pc
-  /-- `oldSt'` agrees with `newSt` outside `scratch env.plan.slice.lp` -/
-  agree : Agree width (scratch env.plan.slice.lp) oldSt' newSt
-  /-- resolving `target` in `env.plan.newCode` produces the matching jump step -/
-  stepTarget :
-    ∀ npc,
-      findLabel env.plan.newCode target = some npc →
-        step env.setting env.plan.newCode newSt = some (.running { newSt with pc := npc })
+/-- Classify an outer label in `plan.slice.code` and `plan.newCode` via `RegionLayout`. -/
+private theorem UnrollPlan.findLabel_outer {width : Nat} (plan : UnrollPlan width) {l oldPc : Nat}
+    (hOld : findLabel plan.slice.code l = some oldPc)
+    (hNotLoop : l ∉ loopLabels plan.slice.lp ∧ l ∉ labelsOf plan.slice.lp.body) :
+    OuterLabelLoc plan.layout l oldPc := by
+  have hmem := (findLabel_mem_labelsOf hOld).1
+  refine plan.layout.findLabel_outer hOld ?_ fun hm => (plan.fresh l hm).1 hmem
+  change l ∉ labelsOf plan.slice.lp.toInstrs
+  rw [labelsOf_toInstrs, List.mem_append]
+  rintro (h | h)
+  · exact hNotLoop.1 h
+  · exact hNotLoop.2 h
 
-/-- Jumping to an external label outside the loop preserves `Rel`. -/
-private theorem outer_jump_rel {width : Nat} (env : SimEnv width) {target : Nat}
-    {oldSt' newSt : State Nat width} (oj : OuterJump env oldSt' newSt target) :
-    ∃ npc,
-      step env.setting env.plan.newCode newSt = some (.running { newSt with pc := npc }) ∧
-        Rel env.plan oldSt' { newSt with pc := npc } := by
-  have hmem := (findLabel_mem_labelsOf oj.oldTarget).1
-  by_cases hpre : target ∈ labelsOf env.plan.slice.pre
-  · have hfind := oj.oldTarget
-    rw [LoopSlice.code, List.append_assoc, findLabel_append_mem hpre] at hfind
-    have hfn : findLabel env.plan.newCode target = some oldSt'.pc := by
-      rw [UnrollPlan.newCode, List.append_assoc, findLabel_append_mem hpre, hfind]
-    exact
-      ⟨_, oj.stepTarget _ hfn,
-        Rel.pre oldSt' _ (findLabel_mem_labelsOf hfind).2 rfl
-          ⟨oj.agree.vals, oj.agree.mem, oj.agree.world, oj.agree.cost, oj.agree.calls⟩⟩
-  · have hnotin1 : target ∉ labelsOf (env.plan.slice.pre ++ env.plan.slice.lp.toInstrs) := by
-      rw [labelsOf_append, labelsOf_toInstrs]
-      simp [hpre, oj.notLoop.1, oj.notLoop.2]
-    have hfind := oj.oldTarget
-    rw [LoopSlice.code, findLabel_append_notin hnotin1] at hfind
-    obtain ⟨d, hd, hpc1⟩ := Option.map_eq_some_iff.mp hfind
-    have hnotin2 : target ∉ labelsOf (env.plan.slice.pre ++ env.plan.unrolled) := by
-      rw [labelsOf_append, List.mem_append]
-      rintro (h | hm)
-      · exact hpre h
-      · exact (env.plan.fresh target hm).1 hmem
-    have hfn :
-      findLabel env.plan.newCode target =
-        some (env.plan.slice.pre.length + env.plan.unrolled.length + d) := by
-      rw [UnrollPlan.newCode, findLabel_append_notin hnotin2, hd]
-      simp [List.length_append]
-    exact
-      ⟨_, oj.stepTarget _ hfn,
-        Rel.post oldSt' _ d (by simpa [List.length_append] using hpc1.symm) rfl
-          ⟨oj.agree.vals, oj.agree.mem, oj.agree.world, oj.agree.cost, oj.agree.calls⟩⟩
+/-- An outer jump landing at `oldSt'.pc` and `newSt'.pc` re-establishes `Rel`. -/
+private theorem outer_jump_rel {width l : Nat} (plan : UnrollPlan width)
+    {oldSt' newSt' : State Nat width}
+    (hFind :
+      findLabel plan.slice.code l = some oldSt'.pc ∧ findLabel plan.newCode l = some newSt'.pc)
+    (hNotLoop : l ∉ loopLabels plan.slice.lp ∧ l ∉ labelsOf plan.slice.lp.body)
+    (hAgree : Agree width (scratch plan.slice.lp) oldSt' newSt') : Rel plan oldSt' newSt' := by
+  cases plan.findLabel_outer hFind.1 hNotLoop with
+  | inPre hlt hfn =>
+    exact Rel.pre oldSt' newSt' hlt (Option.some.inj (hFind.2.symm.trans hfn)) hAgree
+  | inPost d hOldEq hfn =>
+    exact Rel.post oldSt' newSt' d hOldEq (Option.some.inj (hFind.2.symm.trans hfn)) hAgree
 
 /-- Updating the counter slot in `newSt` to match `st2.vals lp.counter` establishes `guardRegs`
 agreement between `st2` and the updated `newSt`. -/
@@ -191,86 +166,121 @@ private theorem agree_after_mov_counter {width : Nat} {lp : Loop} {st1 st2 newSt
     simp [setVal]
   · simp [setVal, hxc, ← hs2.vals x hx, hs1.vals x (by simp [scratch, hxc, hx])]
 
-/-- Data and hypotheses for simulating one instruction in `pre` or `post` outside the loop. This is
-a mix: `oi`, `oldSt`, and `newSt` are data, while the remaining fields are proofs. -/
-private structure OuterStep {width : Nat} (env : SimEnv width) (fuel : Nat) where
-  /-- instruction executed in both codes -/
-  oi : Instr Nat
-  /-- original state before the step -/
-  oldSt : State Nat width
-  /-- unrolled state before the step -/
-  newSt : State Nat width
-  /-- `oi` belongs to `pre ++ post` -/
-  memOuter : oi ∈ env.plan.slice.pre ++ env.plan.slice.post
-  /-- `oi` sits at `oldSt.pc` in the original code -/
-  atOld : env.plan.slice.code[oldSt.pc]? = some oi
-  /-- `oi` sits at `newSt.pc` in the unrolled code -/
-  atNew : env.plan.newCode[newSt.pc]? = some oi
-  /-- `oldSt` and `newSt` agree outside `scratch` -/
-  agree : Agree width (scratch env.plan.slice.lp) oldSt newSt
-  /-- the original code terminates with `env.out` within `fuel` steps -/
-  ran : runSteps env.setting env.plan.slice.code fuel (.running oldSt) = some (.returned env.out)
-  /-- fallthrough states remain related by `Rel` -/
-  nextRel :
-    ∀ a b,
-      a.pc = oldSt.pc + 1 →
-        b.pc = newSt.pc + 1 → Agree width (scratch env.plan.slice.lp) a b → Rel env.plan a b
-
-/-- Simulating one outer instruction in `pre` or `post` preserves returning `env.out`. -/
-private theorem step_outer {width : Nat} (env : SimEnv width) {fuel : Nat} (s : OuterStep env fuel)
+/-- Execute one instruction via `Opt.LiveRelCtx.step_id` and continue by strong induction. -/
+private theorem step_live_sim {width fuel : Nat} (env : SimEnv width)
+    {lc : Opt.LiveRelCtx Nat width}
+    (hCtx :
+      lc =
+          Opt.LiveRelCtx.ofId lc.flab env.setting env.plan.slice.code env.plan.newCode lc.old lc.new
+            lc.instr lc.outVals ∧
+        Opt.LiveIdPre lc)
+    (hRun :
+      runSteps env.setting env.plan.slice.code fuel (.running lc.old) = some (.returned env.out) ∧
+        ∀ oldSt' newSt',
+          step env.setting env.plan.slice.code lc.old = some (.running oldSt') →
+            Opt.LiveRunOut lc oldSt' newSt' → Rel env.plan oldSt' newSt')
     (ih : RunIH env fuel) :
     ∃ nf,
-      runSteps env.setting env.plan.newCode nf (.running s.newSt) = some (.returned env.out) := by
-  have hrun := s.ran
+      runSteps env.setting env.plan.newCode nf (.running lc.new) = some (.returned env.out) := by
+  obtain ⟨hEq, pre⟩ := hCtx
+  obtain ⟨hrun, hNext⟩ := hRun
+  have hLoc : lc.loc = id := congrArg Opt.LiveRelCtx.loc hEq
+  have hSrc : lc.src = env.setting := congrArg Opt.LiveRelCtx.src hEq
+  have hDst : lc.dst = env.setting := congrArg Opt.LiveRelCtx.dst hEq
+  have hCode : lc.code = env.plan.slice.code := congrArg Opt.LiveRelCtx.code hEq
+  have hCode' : lc.code' = env.plan.newCode := congrArg Opt.LiveRelCtx.code' hEq
   cases fuel with
   | zero => simp [runSteps] at hrun
   | succ f =>
     simp only [runSteps] at hrun
-    cases hstep : step env.setting env.plan.slice.code s.oldSt with
-    | none =>
-      rw [hstep] at hrun
-      cases hrun
+    cases hstep : step env.setting env.plan.slice.code lc.old with
+    | none => simp [hstep] at hrun
     | some cfg =>
       rw [hstep] at hrun
-      have hnew' : env.plan.newCode[s.newSt.pc]? = some (renameInstrLabels id s.oi) := by
-        cases hI : s.oi <;> simpa [hI, renameInstrLabels, Backend.mapInstrLabels] using s.atNew
-      let ctx : LockstepCtx width :=
-        ⟨env.setting, env.plan.slice.code, env.plan.newCode, id, s.oi, s.oldSt, s.newSt,
-          scratch env.plan.slice.lp, cfg⟩
-      have hls :=
-        step_lockstep ctx
-          ⟨s.atOld, hnew', hstep, env.plan.valid.safe.outerUses s.oi s.memOuter, s.agree⟩
-      let goal : RunGoal width := ⟨env.setting, env.plan.newCode, env.out⟩
-      cases hls with
+      have hOut := lc.step_id ⟨hLoc, hDst.trans hSrc.symm⟩ pre (by rwa [hSrc, hCode])
+      cases cfg with
       | returned
-        hret =>
+        out =>
         simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun
         subst hrun
+        refine ⟨1, ?_⟩
+        rw [Opt.runSteps_one, ← hDst, ← hCode']
+        exact hOut
+      | running oldSt' =>
+        obtain ⟨newSt', out⟩ := hOut
+        have hstep' : step env.setting env.plan.newCode lc.new = some (.running newSt') := by
+          rw [← hDst, ← hCode']
+          exact out.stepped
         exact
-          ⟨1, by
-            rw [runSteps, hret]
-            rfl⟩
-      | fall hf =>
-        exact
-          runSteps_cons (goal := goal) hf.stepped
-            (ih f (Nat.lt_succ_self f) _ _ (s.nextRel _ _ hf.oldPc hf.newPc hf.agree) hrun)
-      | jumped
-        hj =>
-        obtain ⟨_, hsn, hrel⟩ :=
-          outer_jump_rel env
-            ⟨env.plan.valid.safe.outerJumps s.oi s.memOuter _ hj.memTarget, hj.oldTarget, hj.agree,
-              hj.stepTarget⟩
-        exact runSteps_cons (goal := goal) hsn (ih f (Nat.lt_succ_self f) _ _ hrel hrun)
+          runSteps_cons hstep' (ih f (Nat.lt_succ_self f) _ _ (hNext oldSt' newSt' hstep out) hrun)
 
-/-- State at the loop header ready to enter iteration `k` or exit the loop. This is a mix: `f1`,
-`k`, `st1`, `newSt`, `before`, and `rest` are data, while the remaining fields are proofs. -/
+/-- Input bundle for simulating one outer instruction in `pre` or `post`. This is a mix:
+`oldSt`, `newSt`, and `oi` are data, while the remaining fields are proofs. -/
+private structure OuterStep {width : Nat} (env : SimEnv width) (fuel : Nat) where
+  /-- state in the original code -/
+  oldSt : State Nat width
+  /-- state in the unrolled code -/
+  newSt : State Nat width
+  /-- outer instruction fetched at both `oldSt.pc` and `newSt.pc` -/
+  oi : Instr Nat
+  /-- `oi` belongs to `pre ++ post` -/
+  mem : oi ∈ env.plan.slice.pre ++ env.plan.slice.post
+  /-- `oi` sits at `oldSt.pc` in `env.plan.slice.code` -/
+  atOld : env.plan.slice.code[oldSt.pc]? = some oi
+  /-- `oi` sits at `newSt.pc` in `env.plan.newCode` -/
+  atNew : env.plan.newCode[newSt.pc]? = some oi
+  /-- states agree outside `scratch` -/
+  agree : Agree width (scratch env.plan.slice.lp) oldSt newSt
+  /-- the original run returns `env.out` within `fuel` steps -/
+  ran : runSteps env.setting env.plan.slice.code fuel (.running oldSt) = some (.returned env.out)
+  /-- fallthrough to `(oldSt.pc + 1, newSt.pc + 1)` preserves `Rel` -/
+  fallRel :
+    ∀ a b,
+      a.pc = oldSt.pc + 1 →
+        b.pc = newSt.pc + 1 → Agree width (scratch env.plan.slice.lp) a b → Rel env.plan a b
+
+/-- Simulating one outer instruction in `pre` or `post` via `step_live_sim`. -/
+private theorem step_outer {width fuel : Nat} (env : SimEnv width) (os : OuterStep env fuel)
+    (ih : RunIH env fuel) :
+    ∃ nf,
+      runSteps env.setting env.plan.newCode nf (.running os.newSt) = some (.returned env.out) := by
+  let lc :=
+    Opt.LiveRelCtx.ofId id env.setting env.plan.slice.code env.plan.newCode os.oldSt os.newSt os.oi
+      (fun x => x ∉ scratch env.plan.slice.lp)
+  refine
+    step_live_sim (lc := lc) env
+      ⟨rfl,
+        { mem := os.agree.mem.symm, world := os.agree.world.symm, cost := os.agree.cost.symm,
+          calls := os.agree.calls.symm, atOld := os.atOld, atNew := by simpa [lc] using os.atNew,
+          reads := fun x hx =>
+            (os.agree.vals x (env.plan.valid.safe.outerUses os.oi os.mem x hx)).symm,
+          labels := fun l _ hl hq => by
+            cases
+              env.plan.findLabel_outer hq
+                (env.plan.valid.safe.outerJumps os.oi os.mem l
+                  (mem_jumpTargetsInstr_of_jumpTarget hl)) with
+            | inPre _ hfn
+            | inPost _ _ hfn => exact ⟨_, hfn⟩,
+          closed := fun x hx => .inr (os.agree.vals x hx).symm }⟩
+      ⟨os.ran, fun oldSt' newSt' _ out => ?_⟩ ih
+  have hAg' : Agree width (scratch env.plan.slice.lp) oldSt' newSt' :=
+    ⟨fun x hx => (out.vals x hx).symm, out.mem.symm, out.world.symm, out.cost.symm, out.calls.symm⟩
+  cases out.pcMode with
+  | fallthrough h1 h2 _ => exact os.fallRel oldSt' newSt' h1 h2 hAg'
+  | jumped l hl hq hq' =>
+    exact
+      outer_jump_rel env.plan ⟨hq, hq'⟩
+        (env.plan.valid.safe.outerJumps os.oi os.mem l (mem_jumpTargetsInstr_of_jumpTarget hl)) hAg'
+
+/-- State at the loop header ready to enter iteration `k` or exit the loop. This is a mix: `k`,
+`tr`, `newSt`, `before`, and `rest` carry data, while the remaining fields are proofs. -/
 private structure HeadState {width : Nat} (env : SimEnv width) (fuel : Nat) where
-  /-- remaining original fuel strictly below `fuel` -/
-  f1 : Nat
   /-- current iteration index -/
   k : Nat
-  /-- original state at the loop header -/
-  st1 : State Nat width
+  /-- returning trace in the original code at the loop header -/
+  tr : TraceAt env.plan.slice width
+  /-- `tr` uses `env.setting` and `env.out` -/
+  trEnv : tr.setting = env.setting ∧ tr.out = env.out
   /-- unrolled state at the start of `rest` -/
   newSt : State Nat width
   /-- unrolled instructions already executed before iteration `k` -/
@@ -281,62 +291,20 @@ private structure HeadState {width : Nat} (env : SimEnv width) (fuel : Nat) wher
   unrolledEq : env.plan.unrolled = before ++ rest
   /-- `rest` is the validated tail starting at iteration `k` -/
   tail : UnrollTail env.plan.slice.lp k (env.plan.slice.lp.hi - env.plan.slice.lp.lo) rest
-  /-- `st1` sits at the loop header -/
-  pc1 : st1.pc = env.plan.slice.pre.length + env.plan.slice.lp.initInstrs.length
+  /-- `tr.st` sits at the loop header with counter `lp.lo + k` and bound `lp.hi` -/
+  atHead : GuardAt env.plan.slice width (env.plan.slice.lp.lo + k) tr.st
   /-- `newSt` sits at the start of `rest` -/
   pc2 : newSt.pc = env.plan.slice.pre.length + before.length
-  /-- `st1` and `newSt` agree outside `scratch` -/
-  agree : Agree width (scratch env.plan.slice.lp) st1 newSt
-  /-- `lp.lo + k` fits in `width` bits -/
-  nLt : env.plan.slice.lp.lo + k < 2 ^ width
-  /-- the loop counter in `st1` holds `lp.lo + k` -/
-  counter : st1.vals env.plan.slice.lp.counter = BitVec.ofNat width (env.plan.slice.lp.lo + k)
-  /-- any bound slot in `st1` holds `lp.hi` -/
-  bound :
-    ∀ b, env.plan.slice.lp.bound = some b → st1.vals b = BitVec.ofNat width env.plan.slice.lp.hi
-  /-- remaining fuel `f1` is strictly below `fuel` -/
-  fuelLt : f1 < fuel
-  /-- the original code returns `env.out` from `st1` in `f1` steps -/
-  ran : runSteps env.setting env.plan.slice.code f1 (.running st1) = some (.returned env.out)
-
-/-- The unrolled copy of iteration `k` starts with `.mov lp.counter (.imm (lp.lo + k))` at
-`newSt.pc`. -/
-private theorem head_mov_at {width : Nat} (plan : UnrollPlan width)
-    {before body' rest' : List (Instr Nat)} {k : Nat}
-    (hunr : plan.unrolled = before ++ (body' ++ rest'))
-    (hBody : ∃ f', UnrollBody plan.slice.lp k f' body') :
-    plan.newCode[plan.slice.pre.length + before.length]? =
-      some (.mov plan.slice.lp.counter (.imm (plan.slice.lp.lo + k))) := by
-  obtain ⟨_, hBody⟩ := hBody
-  have hmid :=
-    getElem?_mid (plan.slice.pre ++ before) (body' ++ rest') plan.slice.post (i := 0)
-      (by
-        rw [hBody.1]
-        simp)
-  rw [UnrollPlan.newCode,
-    show
-      plan.slice.pre ++ plan.unrolled ++ plan.slice.post =
-        (plan.slice.pre ++ before) ++ (body' ++ rest') ++ plan.slice.post
-      by
-      rw [hunr]
-      simp [List.append_assoc],
-    show plan.slice.pre.length + before.length = (plan.slice.pre ++ before).length + 0 by simp,
-    hmid,
-    List.getElem?_append_left
-      (by
-        rw [hBody.1]
-        simp),
-    hBody.1]
-  rfl
+  /-- `tr.st` and `newSt` agree outside `scratch` -/
+  agree : Agree width (scratch env.plan.slice.lp) tr.st newSt
+  /-- remaining fuel `tr.fuel` is strictly below `fuel` -/
+  fuelLt : tr.fuel < fuel
 
 /-- Simulating the loop guard at the header either enters iteration `hs.k` or exits to `post`. -/
 private theorem rel_sim_head {width : Nat} (env : SimEnv width) {fuel : Nat}
     (hs : HeadState env fuel) (ih : RunIH env fuel) :
     ∃ nf,
       runSteps env.setting env.plan.newCode nf (.running hs.newSt) = some (.returned env.out) := by
-  let req : GuardReq env.plan.slice width :=
-    ⟨env.setting, env.plan.slice.lp.lo + hs.k, hs.f1, hs.st1, env.out, hs.pc1, hs.nLt, hs.counter,
-      hs.bound, hs.ran⟩
   have hUnr := hs.unrolledEq
   have hTail := hs.tail
   generalize hs.rest = r at hUnr hTail
@@ -345,57 +313,54 @@ private theorem rel_sim_head {width : Nat} (env : SimEnv width) {fuel : Nat}
     | done _ _ h => exact False.elim (Nat.not_le_of_gt hk h)
     | more _hlt hBody hRest =>
       rename_i f' body' rest'
-      obtain ⟨f2, st2, enterOut⟩ :=
-        runGuard_enter env.plan.slice env.plan.valid req
+      obtain ⟨f2, st2, hEnter⟩ :=
+        runGuard_enter env.plan.valid hs.tr hs.atHead
           (show env.plan.slice.lp.lo + hs.k < env.plan.slice.lp.hi by omega)
       have hmov :
         env.plan.newCode[hs.newSt.pc]? =
           some (.mov env.plan.slice.lp.counter (.imm (env.plan.slice.lp.lo + hs.k))) := by
-        rw [hs.pc2]
-        exact head_mov_at env.plan hUnr ⟨f', hBody⟩
+        have hltU : hs.before.length < env.plan.unrolled.length := by simp [hUnr, hBody.1]
+        rw [hs.pc2, env.plan.layout.get_mid' hltU]
+        dsimp only [UnrollPlan.layout]
+        rw [hUnr, List.getElem?_append_right (Nat.le_refl _), Nat.sub_self,
+          List.getElem?_append_left (by simp [hBody.1]), hBody.1]
+        rfl
       have hsn := Backend.step_mov env.setting hmov
       dsimp only [State.next, Operand.eval] at hsn
-      have hAgree := agree_after_mov_counter hs.agree enterOut.agree
-      rw [enterOut.counter] at hAgree
-      let goal : RunGoal width := ⟨env.setting, env.plan.newCode, env.out⟩
-      have hf2Lt : f2 < fuel := Nat.lt_trans enterOut.fuelLt hs.fuelLt
+      have hAgree := agree_after_mov_counter hs.agree hEnter.1.agree
+      rw [hEnter.2.counter] at hAgree
       exact
-        runSteps_cons (goal := goal) hsn
-          (ih f2 hf2Lt st2 _
+        runSteps_cons hsn
+          (ih f2 (Nat.lt_trans hEnter.1.fuelLt hs.fuelLt) st2 _
             (Rel.iter
               ⟨st2, _, hs.k, hs.before, body', rest', f', 0, hk, by rw [hUnr, List.append_assoc],
-                hBody, hRest, Nat.zero_le _, enterOut.pc, by simp [hs.pc2], hAgree,
-                enterOut.counter, enterOut.bound⟩)
-            enterOut.ran)
+                hBody, hRest, Nat.zero_le _, hEnter.1.pc, by simp [hs.pc2], hAgree, hEnter.2⟩)
+            (by simpa [hs.trEnv.1, hs.trEnv.2] using hEnter.1.ran))
   · cases hTail with
     | done =>
       obtain ⟨f2, st2, exitOut⟩ :=
-        runGuard_exit env.plan.slice env.plan.valid req
+        runGuard_exit env.plan.valid hs.tr hs.atHead
           (show ¬env.plan.slice.lp.lo + hs.k < env.plan.slice.lp.hi by omega)
-      have hf2Lt : f2 < fuel := Nat.lt_trans exitOut.fuelLt hs.fuelLt
       exact
-        ih f2 hf2Lt st2 hs.newSt
-          (Rel.post st2 hs.newSt 0 exitOut.pc
-            (by
-              rw [hUnr]
-              simp [hs.pc2])
-            (agree_trans (agree_symm exitOut.agree) hs.agree))
-          exitOut.ran
+        ih f2 (Nat.lt_trans exitOut.fuelLt hs.fuelLt) st2 hs.newSt
+          (Rel.post st2 hs.newSt 0 exitOut.pc (by simp [hUnr, hs.pc2])
+            (exitOut.agree.symm.trans hs.agree))
+          (by simpa [hs.trEnv.1, hs.trEnv.2] using exitOut.ran)
     | more h => exact False.elim (hk h)
 
-/-- Outcome of resolving an internal loop-body jump target in both `plan.slice.code` and
-`plan.newCode`. All fields are proofs. -/
+/-- Resolution of an internal loop-body jump target `target` in both `plan.slice.code` and
+`plan.newCode` at iteration `st.k`. This is proof-only evidence. -/
 private structure InnerJumpOut {width : Nat} (plan : UnrollPlan width) (st : IterState plan)
     (target oldPc tPc : Nat) : Prop where
-  /-- `tPc` lies strictly inside `plan.slice.lp.body` -/
-  ltBody : tPc < plan.slice.lp.body.length
-  /-- `oldPc` equals the loop-body offset of `tPc` -/
-  oldPcEq :
+  /-- `tPc` is a valid offset inside `plan.slice.lp.body` -/
+  lt : tPc < plan.slice.lp.body.length
+  /-- `oldPc` sits at offset `tPc` in the original loop body -/
+  oldPc :
     oldPc =
       plan.slice.pre.length + plan.slice.lp.initInstrs.length + plan.slice.lp.guardInstrs.length +
         tPc
-  /-- `st.f target` resolves to iteration `st.k`'s copy of `tPc` in `plan.newCode` -/
-  newTarget :
+  /-- `st.f target` resolves to offset `tPc` in iteration `st.k`'s unrolled copy -/
+  newFind :
     findLabel plan.newCode (st.f target) = some (plan.slice.pre.length + st.before.length + 1 + tPc)
 
 /-- Resolving an internal loop-body jump target `target` in both `plan.slice.code` and
@@ -407,306 +372,240 @@ private theorem iter_inner_jump {width : Nat} (plan : UnrollPlan width) (st : It
   have hnotpfx :
     target ∉
       labelsOf (plan.slice.pre ++ plan.slice.lp.initInstrs ++ plan.slice.lp.guardInstrs) := by
-    have hsub :
-      labelsOf plan.slice.code =
-        labelsOf (plan.slice.pre ++ plan.slice.lp.initInstrs ++ plan.slice.lp.guardInstrs) ++
-          labelsOf plan.slice.lp.body ++
-          labelsOf (plan.slice.lp.stepInstrs ++ plan.slice.post) := by
-      simp [LoopSlice.code, Loop.toInstrs, labelsOf_append, List.append_assoc]
     have hnd := plan.valid.nodupOld
-    rw [hsub, List.nodup_append] at hnd
-    intro hm
-    exact (List.nodup_append.mp hnd.1).2.2 _ hm _ htmem rfl
-  have hfold := hfind
+    rw [show
+        labelsOf plan.slice.code =
+          labelsOf (plan.slice.pre ++ plan.slice.lp.initInstrs ++ plan.slice.lp.guardInstrs) ++
+            labelsOf plan.slice.lp.body ++
+            labelsOf (plan.slice.lp.stepInstrs ++ plan.slice.post)
+        by simp [LoopSlice.code, Loop.toInstrs, labelsOf_append, List.append_assoc]] at hnd
+    exact not_mem_prefix_of_nodup hnd htmem
   rw [LoopSlice.code,
     show
       plan.slice.pre ++ plan.slice.lp.toInstrs ++ plan.slice.post =
         (plan.slice.pre ++ plan.slice.lp.initInstrs ++ plan.slice.lp.guardInstrs) ++
           (plan.slice.lp.body ++ (plan.slice.lp.stepInstrs ++ plan.slice.post))
       by simp [Loop.toInstrs, List.append_assoc],
-    findLabel_append_notin hnotpfx, findLabel_append_mem htmem] at hfold
-  obtain ⟨tPc, htPc, hpcOld⟩ := Option.map_eq_some_iff.mp hfold
-  have htlt := (findLabel_mem_labelsOf htPc).2
+    findLabel_append_notin hnotpfx, findLabel_append_mem htmem] at hfind
+  obtain ⟨tPc, htPc, hpcOld⟩ := Option.map_eq_some_iff.mp hfind
   have hftmem : st.f target ∈ labelsOf st.body := by
-    rw [st.bodyOk.1, labelsOf_cons]
-    simp [Backend.labelOf, labelsOf_map_rename]
-    exact ⟨target, htmem, rfl⟩
+    rw [st.bodyOk.1, labelsOf, labelsOf_cons]
+    simpa [Backend.labelOf, labelsOf_map_rename] using ⟨target, htmem, rfl⟩
   have hfnot : st.f target ∉ labelsOf (plan.slice.pre ++ st.before) := by
-    rw [labelsOf_append, List.mem_append]
+    rw [labelsOf, labelsOf_append, List.mem_append]
     rintro (hm | hm)
     · exact
-        (plan.fresh (st.f target)
-              (by
-                rw [st.unrolledEq]
-                simp [labelsOf_append, hftmem])).1
-          (by simp [LoopSlice.code, labelsOf_append, hm])
+        (plan.fresh (st.f target) (by simp [st.unrolledEq, labelsOf, labelsOf_append, hftmem])).1
+          (by simp [LoopSlice.code, labelsOf, labelsOf_append, hm])
     · have hu := plan.nodupU
-      rw [st.unrolledEq, labelsOf_append, labelsOf_append, List.nodup_append] at hu
-      exact (List.nodup_append.mp hu.1).2.2 _ hm _ hftmem rfl
-  have hfnew :
-    findLabel plan.newCode (st.f target) =
-      some (plan.slice.pre.length + st.before.length + 1 + tPc) := by
-    rw [UnrollPlan.newCode,
-      show
-        plan.slice.pre ++ plan.unrolled ++ plan.slice.post =
-          (plan.slice.pre ++ st.before) ++ (st.body ++ (st.rest ++ plan.slice.post))
-        by
-        rw [st.unrolledEq]
-        simp [List.append_assoc],
-      findLabel_append_notin hfnot, findLabel_append_mem (xs := st.body) hftmem, st.bodyOk.1,
-      Backend.findLabel_cons]
-    simp [Backend.labelOf, findLabel_rename_mem st.bodyOk.2.2 htmem, htPc, List.length_append,
-      Nat.add_assoc, Nat.add_comm tPc 1]
-  exact
-    ⟨tPc, htlt, by
+      rw [st.unrolledEq, labelsOf, labelsOf_append, labelsOf_append] at hu
+      exact not_mem_prefix_of_nodup hu hftmem hm
+  refine
+    ⟨tPc, (findLabel_mem_labelsOf htPc).2, by
       rw [← hpcOld]
-      simp [List.length_append, Nat.add_assoc], hfnew⟩
+      simp [List.length_append, Nat.add_assoc], ?_⟩
+  rw [UnrollPlan.newCode, RegionLayout.newCode,
+    show
+      plan.slice.pre ++ plan.unrolled ++ plan.slice.post =
+        (plan.slice.pre ++ st.before) ++ (st.body ++ (st.rest ++ plan.slice.post))
+      by
+      rw [st.unrolledEq]
+      simp [List.append_assoc],
+    findLabel_append_notin hfnot, findLabel_append_mem (xs := st.body) hftmem, st.bodyOk.1,
+    Backend.findLabel_cons]
+  simp [Backend.labelOf, findLabel_rename_mem st.bodyOk.2.2 htmem, htPc, List.length_append,
+    Nat.add_assoc, Nat.add_comm tPc 1]
 
-/-- Active iteration state strictly inside `plan.slice.lp.body` together with its returning trace.
-This is a mix: `st` carries data and proofs, while `innerLt` and `ran` are proofs. -/
-private structure IterStep {width : Nat} (env : SimEnv width) (fuel : Nat) where
-  /-- current iteration state -/
-  st : IterState env.plan
-  /-- `st.innerPc` is strictly before the end of `lp.body` -/
-  innerLt : st.innerPc < env.plan.slice.lp.body.length
-  /-- the original code returns `env.out` from `st.oldSt` in `fuel` steps -/
-  ran : runSteps env.setting env.plan.slice.code fuel (.running st.oldSt) = some (.returned env.out)
-
-/-- Fetch the current loop-body instruction at `s.st.oldSt.pc` and its renamed copy at
-`s.st.newSt.pc`. -/
+/-- Fetch the current loop-body instruction at `st.oldSt.pc` and its renamed copy at
+`st.newSt.pc`. -/
 private theorem iter_fetch {width : Nat} (plan : UnrollPlan width) (st : IterState plan)
     (hlt : st.innerPc < plan.slice.lp.body.length) :
     let oi := plan.slice.lp.body[st.innerPc]
     plan.slice.code[st.oldSt.pc]? = some oi ∧
       plan.newCode[st.newSt.pc]? = some (renameInstrLabels st.f oi) := by
-  dsimp only
-  constructor
-  · have hmid :=
-      getElem?_mid (plan.slice.pre ++ plan.slice.lp.initInstrs ++ plan.slice.lp.guardInstrs)
-        plan.slice.lp.body (plan.slice.lp.stepInstrs ++ plan.slice.post) hlt
-    rw [LoopSlice.code,
+  refine ⟨?_, ?_⟩
+  · rw [show plan.slice.code = plan.layout.oldCode from rfl, st.oldPc, Nat.add_assoc, Nat.add_assoc,
+      ← Nat.add_assoc plan.slice.lp.initInstrs.length,
+      plan.layout.get_mid
+        (by
+          simp [Loop.toInstrs]
+          omega)]
+    rw [UnrollPlan.layout, Loop.toInstrs,
+      List.getElem?_append_left
+        (by
+          simp
+          omega),
+      List.getElem?_append_right (by simp), List.length_append, Nat.add_sub_cancel_left,
+      List.getElem?_eq_getElem hlt]
+  · rw [st.newPc,
       show
-        plan.slice.pre ++ plan.slice.lp.toInstrs ++ plan.slice.post =
-          (plan.slice.pre ++ plan.slice.lp.initInstrs ++ plan.slice.lp.guardInstrs) ++
-            plan.slice.lp.body ++
-            (plan.slice.lp.stepInstrs ++ plan.slice.post)
-        by simp [Loop.toInstrs, List.append_assoc],
-      st.oldPc]
-    simpa [List.length_append, Nat.add_assoc, List.getElem?_eq_getElem hlt] using hmid
-  · have hmid :=
-      getElem?_mid (plan.slice.pre ++ st.before) st.body (st.rest ++ plan.slice.post) (i :=
-        st.innerPc + 1)
+        plan.slice.pre.length + st.before.length + 1 + st.innerPc =
+          plan.slice.pre.length + (st.before.length + (st.innerPc + 1))
+        by omega,
+      plan.layout.get_mid'
+        (by
+          dsimp only [UnrollPlan.layout]
+          rw [st.unrolledEq, st.bodyOk.1]
+          simp
+          omega)]
+    dsimp only [UnrollPlan.layout]
+    rw [st.unrolledEq, List.append_assoc, List.getElem?_append_right (by omega),
+      Nat.add_sub_cancel_left,
+      List.getElem?_append_left
         (by
           rw [st.bodyOk.1]
           simp
-          omega)
-    rw [st.bodyOk.1, List.getElem?_cons_succ, List.getElem?_map,
-      List.getElem?_eq_getElem hlt] at hmid
-    rw [UnrollPlan.newCode,
-      show
-        plan.slice.pre ++ plan.unrolled ++ plan.slice.post =
-          (plan.slice.pre ++ st.before) ++ st.body ++ (st.rest ++ plan.slice.post)
-        by
-        rw [st.unrolledEq]
-        simp [List.append_assoc],
-      st.newPc, st.bodyOk.1,
-      show
-        plan.slice.pre.length + st.before.length + 1 + st.innerPc =
-          (plan.slice.pre ++ st.before).length + (st.innerPc + 1)
-        by
-        simp
-        omega]
-    exact hmid
+          omega),
+      st.bodyOk.1, List.getElem?_cons_succ, List.getElem?_map, List.getElem?_eq_getElem hlt]
+    rfl
 
-/-- Stepping one instruction inside the loop body preserves the loop counter and bound register. -/
-private theorem iter_step_preserves {width : Nat} (env : SimEnv width) {fuel : Nat}
-    (s : IterStep env fuel) {oldSt' : State Nat width}
-    (hstep : step env.setting env.plan.slice.code s.st.oldSt = some (.running oldSt')) :
-    oldSt'.vals env.plan.slice.lp.counter = BitVec.ofNat width (env.plan.slice.lp.lo + s.st.k) ∧
-      ∀ b,
-        env.plan.slice.lp.bound = some b →
-          oldSt'.vals b = BitVec.ofNat width env.plan.slice.lp.hi := by
-  let oi := env.plan.slice.lp.body[s.st.innerPc]'(s.innerLt)
-  have hoimem : oi ∈ env.plan.slice.lp.body := List.getElem_mem s.innerLt
-  have hold := (iter_fetch env.plan s.st s.innerLt).1
-  have hpres : ∀ x, x ∈ scratch env.plan.slice.lp → oldSt'.vals x = s.st.oldSt.vals x := fun x hx =>
-    step_preserves_vals ⟨env.setting, env.plan.slice.code, s.st.oldSt, oldSt', oi, hold, hstep⟩
+/-- Stepping one instruction inside the loop body preserves `LoopRegs`. -/
+private theorem iter_step_preserves {width : Nat} (env : SimEnv width) (st : IterState env.plan)
+    (innerLt : st.innerPc < env.plan.slice.lp.body.length) {oldSt' : State Nat width}
+    (hstep : step env.setting env.plan.slice.code st.oldSt = some (.running oldSt')) :
+    LoopRegs env.plan.slice width (env.plan.slice.lp.lo + st.k) oldSt' := by
+  let oi := env.plan.slice.lp.body[st.innerPc]'(innerLt)
+  have hoimem : oi ∈ env.plan.slice.lp.body := List.getElem_mem innerLt
+  have hold := (iter_fetch env.plan st innerLt).1
+  have hpres : ∀ x, x ∈ scratch env.plan.slice.lp → oldSt'.vals x = st.oldSt.vals x := fun x hx =>
+    step_preserves_vals ⟨env.setting, env.plan.slice.code, st.oldSt, oldSt', oi, hold, hstep⟩
       (env.plan.valid.safe.bodyNoCall oi hoimem) fun r hr eq =>
       env.plan.valid.safe.bodyDefs oi hoimem r hr
         (by
           rw [eq]
           exact hx)
   exact
-    ⟨(hpres env.plan.slice.lp.counter (by simp [scratch])).trans s.st.counter, fun b hbeq =>
-      (hpres b (by simp [scratch, guardRegs, hbeq])).trans (s.st.bound b hbeq)⟩
+    ⟨(hpres env.plan.slice.lp.counter (by simp [scratch])).trans st.regs.counter, fun b hbeq =>
+      (hpres b (by simp [scratch, guardRegs, hbeq])).trans (st.regs.bound b hbeq)⟩
 
-/-- Data and evidence for a taken branch inside an unrolled loop body. This is a mix: `iter`,
-`oldSt'`, and `target` are data, while `jump`, `stepped`, and `ran` are proofs. -/
-private structure IterJump {width : Nat} (env : SimEnv width) (f0 : Nat) where
-  /-- active iteration step before the branch -/
-  iter : IterStep env (f0 + 1)
-  /-- original state after taking the branch -/
-  oldSt' : State Nat width
-  /-- target label jumped to by the body instruction -/
-  target : Nat
-  /-- lockstep jump witness produced by `step_lockstep` -/
-  jump :
-    LockstepJump
-      ⟨env.setting, env.plan.slice.code, env.plan.newCode, iter.st.f,
-        env.plan.slice.lp.body[iter.st.innerPc]'(iter.innerLt), iter.st.oldSt, iter.st.newSt,
-        guardRegs env.plan.slice.lp, .running oldSt'⟩
-      oldSt' target
-  /-- the original code stepped from `iter.st.oldSt` to `oldSt'` -/
-  stepped : step env.setting env.plan.slice.code iter.st.oldSt = some (.running oldSt')
-  /-- the remaining original execution from `oldSt'` returns `env.out` in `f0` steps -/
-  ran : runSteps env.setting env.plan.slice.code f0 (.running oldSt') = some (.returned env.out)
-
-/-- Taken-jump continuation for `rel_sim_iter_step`, handling both internal loop-body targets and
-exits to surrounding code. -/
-private theorem rel_sim_iter_jump {width : Nat} (env : SimEnv width) {f0 : Nat}
-    (ij : IterJump env f0) (ih : RunIH env (f0 + 1)) :
-    ∃ nf,
-      runSteps env.setting env.plan.newCode nf (.running ij.iter.st.newSt) =
-        some (.returned env.out) := by
-  let oi := env.plan.slice.lp.body[ij.iter.st.innerPc]'(ij.iter.innerLt)
-  have hoimem : oi ∈ env.plan.slice.lp.body := List.getElem_mem ij.iter.innerLt
-  let goal : RunGoal width := ⟨env.setting, env.plan.newCode, env.out⟩
-  obtain ⟨hc', hb'⟩ := iter_step_preserves env ij.iter ij.stepped
-  by_cases htmem : ij.target ∈ labelsOf env.plan.slice.lp.body
-  · obtain ⟨tPc, jOut⟩ := iter_inner_jump env.plan ij.iter.st htmem ij.jump.oldTarget
-    let nextNew : State Nat width :=
-      { ij.iter.st.newSt with pc := env.plan.slice.pre.length + ij.iter.st.before.length + 1 + tPc }
+/-- Re-establish `Rel` after a matching step inside an unrolled loop body. -/
+private theorem iter_step_rel {width : Nat} {plan : UnrollPlan width} (st : IterState plan)
+    {oldSt' newSt' : State Nat width} (innerLt : st.innerPc < plan.slice.lp.body.length)
+    (hInv :
+      LoopRegs plan.slice width (plan.slice.lp.lo + st.k) oldSt' ∧
+        Agree width (guardRegs plan.slice.lp) oldSt' newSt') :
+    Opt.PcStepMode st.f plan.slice.code plan.newCode st.oldSt.pc st.newSt.pc
+        (plan.slice.lp.body[st.innerPc]'innerLt) oldSt'.pc newSt'.pc →
+      Rel plan oldSt' newSt' := by
+  intro pcMode
+  let oi := plan.slice.lp.body[st.innerPc]'innerLt
+  have hoimem : oi ∈ plan.slice.lp.body := List.getElem_mem innerLt
+  cases pcMode with
+  | fallthrough h1 h2 _ =>
     exact
-      runSteps_cons (goal := goal) (ij.jump.stepTarget _ jOut.newTarget)
-        (ih f0 (Nat.lt_succ_self f0) ij.oldSt' nextNew
-          (Rel.iter
-            ⟨ij.oldSt', nextNew, ij.iter.st.k, ij.iter.st.before, ij.iter.st.body, ij.iter.st.rest,
-              ij.iter.st.f, tPc, ij.iter.st.kLt, ij.iter.st.unrolledEq, ij.iter.st.bodyOk,
-              ij.iter.st.restTail, Nat.le_of_lt jOut.ltBody, jOut.oldPcEq, rfl,
-              ⟨ij.jump.agree.vals, ij.jump.agree.mem, ij.jump.agree.world, ij.jump.agree.cost,
-                ij.jump.agree.calls⟩,
-              hc', hb'⟩)
-          ij.ran)
-  · have hstepT := ij.jump.stepTarget
-    dsimp only at hstepT
-    rw [ij.iter.st.bodyOk.2.1 ij.target htmem] at hstepT
-    obtain ⟨_, hsn, hrel⟩ :=
-      outer_jump_rel env
-        ⟨⟨env.plan.valid.safe.bodyJumps oi hoimem ij.target ij.jump.memTarget, htmem⟩,
-          ij.jump.oldTarget, agree_mono (fun _ => List.mem_cons_of_mem _) ij.jump.agree, hstepT⟩
-    exact runSteps_cons (goal := goal) hsn (ih f0 (Nat.lt_succ_self f0) ij.oldSt' _ hrel ij.ran)
+      Rel.iter
+        ⟨oldSt', newSt', st.k, st.before, st.body, st.rest, st.f, st.innerPc + 1, st.kLt,
+          st.unrolledEq, st.bodyOk, st.restTail, Nat.succ_le_of_lt innerLt, by
+          rw [h1, st.oldPc]
+          omega, by
+          rw [h2, st.newPc]
+          omega, hInv.2, hInv.1⟩
+  | jumped l hl hq hq' =>
+    by_cases ht : l ∈ labelsOf plan.slice.lp.body
+    · obtain ⟨tPc, jOut⟩ := iter_inner_jump plan st ht hq
+      exact
+        Rel.iter
+          ⟨oldSt', newSt', st.k, st.before, st.body, st.rest, st.f, tPc, st.kLt, st.unrolledEq,
+            st.bodyOk, st.restTail, Nat.le_of_lt jOut.lt, jOut.oldPc,
+            Option.some.inj (hq'.symm.trans jOut.newFind), hInv.2, hInv.1⟩
+    · rw [st.bodyOk.2.1 l ht] at hq'
+      exact
+        outer_jump_rel plan ⟨hq, hq'⟩
+          ⟨plan.valid.safe.bodyJumps oi hoimem l (mem_jumpTargetsInstr_of_jumpTarget hl), ht⟩
+          (hInv.2.mono fun _ => List.mem_cons_of_mem _)
 
-/-- Simulating one instruction inside an unrolled loop body preserves returning `env.out`. -/
-private theorem rel_sim_iter_step {width : Nat} (env : SimEnv width) {fuel : Nat}
-    (s : IterStep env fuel) (ih : RunIH env fuel) :
+/-- Active body-step obligation inside iteration `st.k`. This is proof-only evidence. -/
+private structure IterStep {width : Nat} (env : SimEnv width) (fuel : Nat)
+    (st : IterState env.plan) : Prop where
+  /-- `st.innerPc` points strictly inside `lp.body` -/
+  innerLt : st.innerPc < env.plan.slice.lp.body.length
+  /-- the original run returns `env.out` within `fuel` steps -/
+  ran : runSteps env.setting env.plan.slice.code fuel (.running st.oldSt) = some (.returned env.out)
+
+/-- Simulating one instruction inside an unrolled loop body via `step_live_sim`. -/
+private theorem rel_sim_iter_step {width fuel : Nat} (env : SimEnv width) (st : IterState env.plan)
+    (ist : IterStep env fuel st) (ih : RunIH env fuel) :
     ∃ nf,
-      runSteps env.setting env.plan.newCode nf (.running s.st.newSt) =
-        some (.returned env.out) := by
-  have hrun := s.ran
-  cases fuel with
-  | zero => simp [runSteps] at hrun
-  | succ f0 =>
-    simp only [runSteps] at hrun
-    let oi := env.plan.slice.lp.body[s.st.innerPc]'(s.innerLt)
-    have hoimem : oi ∈ env.plan.slice.lp.body := List.getElem_mem s.innerLt
-    obtain ⟨hold, hnew⟩ := iter_fetch env.plan s.st s.innerLt
-    cases hstep : step env.setting env.plan.slice.code s.st.oldSt with
-    | none =>
-      rw [hstep] at hrun
-      cases hrun
-    | some cfg =>
-      rw [hstep] at hrun
-      let ctx : LockstepCtx width :=
-        ⟨env.setting, env.plan.slice.code, env.plan.newCode, s.st.f, oi, s.st.oldSt, s.st.newSt,
-          guardRegs env.plan.slice.lp, cfg⟩
-      have hls :=
-        step_lockstep ctx ⟨hold, hnew, hstep, env.plan.valid.safe.bodyUses oi hoimem, s.st.agree⟩
-      let goal : RunGoal width := ⟨env.setting, env.plan.newCode, env.out⟩
-      cases hls with
-      | returned
-        hret =>
-        simp only [runSteps_returned, Option.some.injEq, Config.returned.injEq] at hrun
-        subst hrun
-        exact
-          ⟨1, by
-            rw [runSteps, hret]
-            rfl⟩
-      | fall hf =>
-        rename_i oldSt' newSt'
-        obtain ⟨hc', hb'⟩ := iter_step_preserves env s hstep
-        have hpc1' :
-          oldSt'.pc =
-            env.plan.slice.pre.length + env.plan.slice.lp.initInstrs.length +
-              env.plan.slice.lp.guardInstrs.length +
-              (s.st.innerPc + 1) := by
-          rw [hf.oldPc, s.st.oldPc]
-          omega
-        have hpc2' :
-          newSt'.pc = env.plan.slice.pre.length + s.st.before.length + 1 + (s.st.innerPc + 1) := by
-          rw [hf.newPc, s.st.newPc]
-          omega
-        exact
-          runSteps_cons (goal := goal) hf.stepped
-            (ih f0 (Nat.lt_succ_self f0) oldSt' newSt'
-              (Rel.iter
-                ⟨oldSt', newSt', s.st.k, s.st.before, s.st.body, s.st.rest, s.st.f,
-                  s.st.innerPc + 1, s.st.kLt, s.st.unrolledEq, s.st.bodyOk, s.st.restTail,
-                  Nat.succ_le_of_lt s.innerLt, hpc1', hpc2', hf.agree, hc', hb'⟩)
-              hrun)
-      | jumped hj => exact rel_sim_iter_jump env ⟨s, _, _, hj, hstep, hrun⟩ ih
+      runSteps env.setting env.plan.newCode nf (.running st.newSt) = some (.returned env.out) := by
+  let oi := env.plan.slice.lp.body[st.innerPc]'ist.innerLt
+  have hoimem : oi ∈ env.plan.slice.lp.body := List.getElem_mem ist.innerLt
+  obtain ⟨hold, hnew⟩ := iter_fetch env.plan st ist.innerLt
+  let lc :=
+    Opt.LiveRelCtx.ofId st.f env.setting env.plan.slice.code env.plan.newCode st.oldSt st.newSt oi
+      (fun x => x ∉ guardRegs env.plan.slice.lp)
+  exact
+    step_live_sim (lc := lc) env
+      ⟨rfl,
+        { mem := st.agree.mem.symm, world := st.agree.world.symm, cost := st.agree.cost.symm,
+          calls := st.agree.calls.symm, atOld := hold, atNew := hnew,
+          reads := fun x hx => (st.agree.vals x (env.plan.valid.safe.bodyUses oi hoimem x hx)).symm,
+          labels := fun l _ hl hq => by
+            by_cases ht : l ∈ labelsOf env.plan.slice.lp.body
+            · obtain ⟨_, jOut⟩ := iter_inner_jump env.plan st ht hq
+              exact ⟨_, jOut.newFind⟩
+            · dsimp only [lc]
+              rw [st.bodyOk.2.1 l ht]
+              cases
+                env.plan.findLabel_outer hq
+                  ⟨env.plan.valid.safe.bodyJumps oi hoimem l
+                      (mem_jumpTargetsInstr_of_jumpTarget hl),
+                    ht⟩ with
+              | inPre _ hfn
+              | inPost _ _ hfn => exact ⟨_, hfn⟩,
+          closed := fun x hx => .inr (st.agree.vals x hx).symm }⟩
+      ⟨ist.ran, fun oldSt' newSt' hstep out =>
+        iter_step_rel st ist.innerLt
+          ⟨iter_step_preserves env st ist.innerLt hstep,
+            ⟨fun x hx => (out.vals x hx).symm, out.mem.symm, out.world.symm, out.cost.symm,
+              out.calls.symm⟩⟩
+          out.pcMode⟩
+      ih
 
-/-- State pair positioned at offset `d` in `env.plan.slice.post` together with its returning trace.
-This is a mix: `d`, `oldSt`, and `newSt` are data, while the remaining fields are proofs. -/
-private structure PostStep {width : Nat} (env : SimEnv width) (fuel : Nat) where
-  /-- offset inside `env.plan.slice.post` -/
-  d : Nat
-  /-- original state positioned in `post` -/
-  oldSt : State Nat width
-  /-- unrolled state positioned in `post` -/
-  newSt : State Nat width
-  /-- `oldSt.pc` equals the `post` offset in the original code -/
-  pc1 : oldSt.pc = env.plan.slice.pre.length + env.plan.slice.lp.toInstrs.length + d
-  /-- `newSt.pc` equals the `post` offset in the unrolled code -/
-  pc2 : newSt.pc = env.plan.slice.pre.length + env.plan.unrolled.length + d
-  /-- `oldSt` and `newSt` agree outside `scratch` -/
-  agree : Agree width (scratch env.plan.slice.lp) oldSt newSt
-  /-- the original code returns `env.out` from `oldSt` in `fuel` steps -/
-  ran : runSteps env.setting env.plan.slice.code fuel (.running oldSt) = some (.returned env.out)
+/-- State pair positioned at offset `d` in `plan.slice.post`. This is proof-only evidence. -/
+private structure PostAt {width : Nat} (plan : UnrollPlan width) (d : Nat)
+    (oldSt newSt : State Nat width) : Prop where
+  /-- `oldSt.pc` sits at offset `d` past the original loop slice -/
+  oldPc : oldSt.pc = plan.slice.pre.length + plan.slice.lp.toInstrs.length + d
+  /-- `newSt.pc` sits at offset `d` past the unrolled expansion -/
+  newPc : newSt.pc = plan.slice.pre.length + plan.unrolled.length + d
+  /-- states agree outside `scratch` -/
+  agree : Agree width (scratch plan.slice.lp) oldSt newSt
 
 /-- Stepping from a `Rel.post` state either executes a matching suffix instruction or fails cleanly
 past the end of `post`. -/
-private theorem rel_sim_post {width : Nat} (env : SimEnv width) {fuel : Nat}
-    (ps : PostStep env fuel) (ih : RunIH env fuel) :
-    ∃ nf,
-      runSteps env.setting env.plan.newCode nf (.running ps.newSt) = some (.returned env.out) := by
-  by_cases hd : ps.d < env.plan.slice.post.length
-  · obtain ⟨oi, hoi⟩ : ∃ oi, env.plan.slice.post[ps.d]? = some oi :=
-      ⟨env.plan.slice.post[ps.d], List.getElem?_eq_getElem hd⟩
+private theorem rel_sim_post {width fuel d : Nat} {oldSt newSt : State Nat width}
+    (env : SimEnv width) (atPost : PostAt env.plan d oldSt newSt)
+    (hrun :
+      runSteps env.setting env.plan.slice.code fuel (.running oldSt) = some (.returned env.out))
+    (ih : RunIH env fuel) :
+    ∃ nf, runSteps env.setting env.plan.newCode nf (.running newSt) = some (.returned env.out) := by
+  by_cases hd : d < env.plan.slice.post.length
+  · obtain ⟨oi, hoi⟩ : ∃ oi, env.plan.slice.post[d]? = some oi :=
+      ⟨env.plan.slice.post[d], List.getElem?_eq_getElem hd⟩
     exact
       step_outer env
-        ⟨oi, ps.oldSt, ps.newSt,
-          List.mem_append_right env.plan.slice.pre (List.mem_of_getElem? hoi), by
-          rw [LoopSlice.code, ps.pc1, List.getElem?_append_right (by simp [List.length_append])]
-          simpa [List.length_append] using hoi, by
-          rw [UnrollPlan.newCode, ps.pc2, List.getElem?_append_right (by simp [List.length_append])]
-          simpa [List.length_append] using hoi, ps.agree, ps.ran, fun a b haPc hbPc ha' =>
-          Rel.post a b (ps.d + 1)
-            (by
-              have := ps.pc1
-              omega)
-            (by
-              have := ps.pc2
-              omega)
-            ha'⟩
+        { oldSt, newSt, oi,
+          mem := List.mem_append_right env.plan.slice.pre (List.mem_of_getElem? hoi),
+          atOld := by
+            rw [atPost.oldPc]
+            exact (env.plan.layout.get_post_old d).trans hoi,
+          atNew := by
+            rw [atPost.newPc]
+            exact (env.plan.layout.get_post_new d).trans hoi,
+          agree := atPost.agree, ran := hrun,
+          fallRel := fun a b ha hb ha' =>
+            Rel.post a b (d + 1)
+              (by
+                rw [ha, atPost.oldPc]
+                omega)
+              (by
+                rw [hb, atPost.newPc]
+                omega)
+              ha' }
         ih
-  · have hnone : env.plan.slice.code[ps.oldSt.pc]? = none := by
-      rw [LoopSlice.code, ps.pc1, List.getElem?_append_right (by simp [List.length_append])]
-      exact
-        List.getElem?_eq_none
-          (by
-            simp [List.length_append]
-            omega)
-    have hrun := ps.ran
+  · have hnone : env.plan.slice.code[oldSt.pc]? = none := by
+      rw [atPost.oldPc]
+      exact (env.plan.layout.get_post_old d).trans (List.getElem?_eq_none (Nat.le_of_not_lt hd))
     cases fuel with
     | zero => simp [runSteps] at hrun
     | succ f => simp [runSteps, Backend.step_none env.setting hnone] at hrun
@@ -734,48 +633,51 @@ private theorem rel_sim {width : Nat} (env : SimEnv width)
         ⟨env.plan.slice.pre[oldSt.pc], List.getElem?_eq_getElem hlt⟩
       refine
         step_outer env
-          ⟨oi, oldSt, newSt, List.mem_append_left env.plan.slice.post (List.mem_of_getElem? hoi), by
-            rw [LoopSlice.code, List.append_assoc, List.getElem?_append_left hlt, hoi], by
-            rw [UnrollPlan.newCode, hpc, List.append_assoc, List.getElem?_append_left hlt, hoi], ha,
-            hrun, fun a b _ _ ha' => ?_⟩
+          { oldSt, newSt, oi,
+            mem := List.mem_append_left env.plan.slice.post (List.mem_of_getElem? hoi),
+            atOld := (env.plan.layout.get_pre_old hlt).trans hoi,
+            atNew := by
+              rw [hpc]
+              exact (env.plan.layout.get_pre_new hlt).trans hoi,
+            agree := ha, ran := hrun, fallRel := fun a b _ _ ha' => ?_ }
           ih'
       by_cases hlt' : a.pc < env.plan.slice.pre.length
       · exact Rel.pre a b hlt' (by omega) ha'
       · exact Rel.enter a b (by omega) (by omega) ha'
-    | post _ _ d hpc1 hpc2 ha => exact rel_sim_post env ⟨d, oldSt, newSt, hpc1, hpc2, ha, hrun⟩ ih'
+    | post _ _ d hpc1 hpc2 ha => exact rel_sim_post env ⟨hpc1, hpc2, ha⟩ hrun ih'
     | enter _ _ hpc1 hpc2
       ha =>
-      obtain ⟨f1, st1, initOut⟩ :=
-        runInit env.plan.slice env.plan.valid.safe ⟨env.setting, fuel, oldSt, env.out, hpc1, hrun⟩
+      obtain ⟨f1, st1, hInit⟩ :=
+        runInit env.plan.valid.safe ⟨env.setting, fuel, oldSt, env.out, hrun⟩ hpc1
       exact
         rel_sim_head env
-          ⟨f1, 0, st1, newSt, [], env.plan.unrolled, rfl, hTail, initOut.pc, by simpa using hpc2,
-            agree_trans (agree_symm initOut.agree) ha, by simpa using env.plan.valid.safe.loLt,
-            initOut.counter, initOut.bound, initOut.fuelLt, initOut.ran⟩
+          ⟨0, ⟨env.setting, f1, st1, env.out, hInit.1.ran⟩, ⟨rfl, rfl⟩, newSt, [],
+            env.plan.unrolled, rfl, hTail,
+            ⟨hInit.1.pc, by simpa using env.plan.valid.safe.loLt, hInit.2⟩, by simpa using hpc2,
+            hInit.1.agree.symm.trans ha, hInit.1.fuelLt⟩
           ih'
     | iter st =>
       by_cases hlt : st.innerPc < env.plan.slice.lp.body.length
-      · exact rel_sim_iter_step env ⟨st, hlt, hrun⟩ ih'
+      · exact rel_sim_iter_step env st ⟨hlt, hrun⟩ ih'
       · have hlen : st.innerPc = env.plan.slice.lp.body.length := by
           have := st.innerLe
           omega
-        obtain ⟨f1, st1, stepOut⟩ :=
-          runStepToHead env.plan.slice env.plan.valid
-            ⟨env.setting, st.k, fuel, st.oldSt, env.out, by rw [st.oldPc, hlen], st.counter, hrun⟩
+        obtain ⟨f1, st1, hStep⟩ :=
+          runStepToHead env.plan.valid ⟨env.setting, fuel, st.oldSt, env.out, hrun⟩
+            (by rw [st.oldPc, hlen]) st.regs
         exact
           rel_sim_head env
-            ⟨f1, st.k + 1, st1, st.newSt, st.before ++ st.body, st.rest, by
-              rw [st.unrolledEq, List.append_assoc], st.restTail, stepOut.pc, by
+            ⟨st.k + 1, ⟨env.setting, f1, st1, env.out, hStep.1.ran⟩, ⟨rfl, rfl⟩, st.newSt,
+              st.before ++ st.body, st.rest, by rw [st.unrolledEq, List.append_assoc], st.restTail,
+              ⟨hStep.1.pc, by
+                have := env.plan.valid.safe.hiLt
+                have := st.kLt
+                omega, hStep.2⟩,
+              by
               rw [st.newPc, hlen, st.bodyOk.1]
               simp [List.length_append]
-              omega,
-              agree_trans (agree_symm stepOut.agree)
-                (agree_mono (fun _ => List.mem_cons_of_mem _) st.agree),
-              by
-              have := env.plan.valid.safe.hiLt
-              have := st.kLt
-              omega, stepOut.counter, fun b hbeq => (stepOut.bound b hbeq).trans (st.bound b hbeq),
-              stepOut.fuelLt, stepOut.ran⟩
+              omega, hStep.1.agree.symm.trans (st.agree.mono fun _ => List.mem_cons_of_mem _),
+              hStep.1.fuelLt⟩
             ih'
 
 /-- Replacing one safe loop slice by its validated unrolling keeps every return and cost. -/
@@ -783,35 +685,17 @@ private theorem replaceLoop_keeps {width : Nat} (plan : UnrollPlan width) (fn : 
     (hTail : UnrollTail plan.slice.lp 0 (plan.slice.lp.hi - plan.slice.lp.lo) plan.unrolled) :
     Opt.Keeps width (Opt.withCode fn plan.slice.code) (Opt.withCode fn plan.newCode) := by
   refine Opt.keeps_of_runSteps fun setting st0 steps out hpc0 hrun => ?_
-  have hrefl : Agree width (scratch plan.slice.lp) st0 st0 := ⟨fun _ _ => rfl, rfl, rfl, rfl, rfl⟩
+  have hrefl := MaskAgree.refl width (scratch plan.slice.lp) st0
   have hrel0 : Rel plan st0 st0 := by
     cases hpre : plan.slice.pre with
     | nil => exact Rel.enter st0 st0 (by simp [hpre, hpc0]) (by simp [hpre, hpc0]) hrefl
     | cons _ _ => exact Rel.pre st0 st0 (by simp [hpre, hpc0]) rfl hrefl
   exact rel_sim ⟨plan, setting, out⟩ hTail steps st0 st0 hrel0 hrun
 
-/-- Splicing a duplicate-free fresh list `d` in place of `b` preserves `Nodup`. -/
-private theorem nodup_splice {α : Type} {a b c d : List α} (hOld : (a ++ b ++ c).Nodup)
-    (hD : d.Nodup) (hFresh : ∀ x ∈ d, x ∉ a ++ b ++ c) : (a ++ d ++ c).Nodup := by
-  simp only [List.nodup_append] at hOld ⊢
-  refine ⟨⟨hOld.1.1, hD, fun x hxa y hxd heq => hFresh y hxd (by simp [← heq, hxa])⟩, hOld.2.1, ?_⟩
-  intro x hxad y hxc heq
-  subst heq
-  rcases List.mem_append.mp hxad with hxa | hxd
-  · exact hOld.2.2 x (List.mem_append_left b hxa) x hxc rfl
-  · exact hFresh x hxd (by simp [hxc])
-
-/-- Static preconditions on a loop slice `s` before calling `checkLoopStep_sound`. All fields are
-proofs. -/
-private structure SliceCheckOk (s : LoopSlice) : Prop where
-  /-- `s.post` begins with `.label s.lp.lExit` -/
-  hasExit : ∃ tail, s.post = .label s.lp.lExit :: tail
-  /-- labels in `s.code` are unique -/
-  nodupOld : (labelsOf s.code).Nodup
-
 /-- Accepting one loop replacement via `checkLoopStep` preserves returns and label uniqueness. -/
 private theorem checkLoopStep_sound {width : Nat} {fn : Fn Nat} {s : LoopSlice}
-    {unrolled : List (Instr Nat)} (hok : SliceCheckOk s)
+    {unrolled : List (Instr Nat)}
+    (hok : (∃ tail, s.post = .label s.lp.lExit :: tail) ∧ (labelsOf s.code).Nodup)
     (h : checkLoopStep width s.pre s.lp s.post unrolled = .ok ()) :
     Opt.Keeps width (Opt.withCode fn s.code) (Opt.withCode fn (s.pre ++ unrolled ++ s.post)) ∧
       (labelsOf (s.pre ++ unrolled ++ s.post)).Nodup := by
@@ -820,9 +704,9 @@ private theorem checkLoopStep_sound {width : Nat} {fn : Fn Nat} {s : LoopSlice}
   iterate 3 (split at h <;> try contradiction)
   rename_i hsafe hnodupU hfresh
   let plan : UnrollPlan width :=
-    ⟨s, unrolled, ⟨hok.nodupOld, loopSafeOk_sound hsafe, hok.hasExit⟩, hnodupU, hfresh⟩
+    ⟨s, unrolled, ⟨hok.2, loopSafeOk_sound hsafe, hok.1⟩, hnodupU, hfresh⟩
   refine ⟨replaceLoop_keeps plan fn (checkUnrollTail_sound h), ?_⟩
-  have hNodupOld := hok.nodupOld
+  have hNodupOld := hok.2
   simp only [LoopSlice.code, labelsOf_append] at hNodupOld ⊢
   exact
     nodup_splice hNodupOld hnodupU fun x hx hm =>

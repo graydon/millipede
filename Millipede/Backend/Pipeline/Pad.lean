@@ -14,7 +14,7 @@ code, index by index. This module gives the first part, for any pass.
 padded code of a new code: it lines the new code up with the old and puts a `tick 0` where a new
 instruction matches none. `padded_keeps` says that the padded function returns what the function
 returns: a run of the padded code takes the same steps with the inserted `tick 0` among them, which
-charge nothing and only move on. Its step delegates to `Opt.LiveIdCtx.step_kept`.
+charge nothing and only move on. Its step delegates to `Opt.LiveRelCtx.step_id`.
 -/
 
 namespace Millipede.Backend
@@ -61,19 +61,12 @@ public theorem unpad_padded {fits : Instr Nat → Instr Nat → Bool} :
     · exact ⟨.keep instr pad, by simp [len]⟩
     · exact ⟨.pad pad, by simp [len]⟩
 
-/-- Result of inverting `Padded (instr :: rest) padded`. This is proof-only evidence. -/
-private structure ConsInvOut (padded : List (Instr Nat)) (instr : Instr Nat)
-    (rest : List (Instr Nat)) (n : Nat) (rest' : List (Instr Nat)) : Prop where
-  /-- `padded` consists of `n` leading `tick 0` instructions followed by `instr :: rest'` -/
-  paddedEq : padded = List.replicate n (.tick 0) ++ instr :: rest'
-  /-- the tails `rest` and `rest'` remain padded -/
-  restPad : Padded rest rest'
-
 /-- An instruction of the old code is the next one of the padded code after some `tick 0`. -/
 private theorem Padded.cons_inv {code padded : List (Instr Nat)} (pad : Padded code padded) :
     ∀ {instr : Instr Nat} {rest : List (Instr Nat)},
       code = instr :: rest →
-        ∃ (n : Nat) (rest' : List (Instr Nat)), ConsInvOut padded instr rest n rest' := by
+        ∃ (n : Nat) (rest' : List (Instr Nat)),
+          padded = List.replicate n (.tick 0) ++ instr :: rest' ∧ Padded rest rest' := by
   induction pad with
   | nil =>
     intro _ _ h
@@ -81,11 +74,11 @@ private theorem Padded.cons_inv {code padded : List (Instr Nat)} (pad : Padded c
   | keep instr pad _ =>
     intro _ _ h
     cases h
-    exact ⟨0, _, ⟨rfl, pad⟩⟩
+    exact ⟨0, _, rfl, pad⟩
   | pad _ ih =>
     intro _ _ h
-    obtain ⟨n, rest', out⟩ := ih h
-    exact ⟨n + 1, rest', ⟨by simp [List.replicate_succ, out.paddedEq], out.restPad⟩⟩
+    obtain ⟨n, rest', hOut⟩ := ih h
+    exact ⟨n + 1, rest', by simp [List.replicate_succ, hOut.1], hOut.2⟩
 
 /-- A label the old code finds is found in the padded code where the rest of the codes are padded
 alike. -/
@@ -142,25 +135,18 @@ public theorem Padded.at_ {code padded : List (Instr Nat)} {p j : Nat} {instr : 
     ∃ n, PadsBefore padded j n instr ∧ Padded (code.drop (p + 1)) (padded.drop (j + n + 1)) := by
   obtain ⟨lt, eq⟩ := List.getElem?_eq_some_iff.mp h
   have split : code.drop p = instr :: code.drop (p + 1) := by rw [List.drop_eq_getElem_cons lt, eq]
-  obtain ⟨n, rest', out⟩ := pad.cons_inv split
-  have get : ∀ i, padded[j + i]? = (List.replicate n (Instr.tick 0) ++ instr :: rest')[i]? := by
-    intro i
-    rw [← out.paddedEq, List.getElem?_drop]
+  obtain ⟨n, rest', hOut⟩ := pad.cons_inv split
+  have get : ∀ i, padded[j + i]? = (List.replicate n (Instr.tick 0) ++ instr :: rest')[i]? :=
+    fun i => by rw [← hOut.1, List.getElem?_drop]
   refine ⟨n, ⟨fun i lt => ?_, ?_⟩, ?_⟩
-  · have hLt : i < (List.replicate n (Instr.tick 0 : Instr Nat)).length := by
-      rw [List.length_replicate]
-      exact lt
-    rw [get, List.getElem?_append_left hLt, List.getElem?_replicate, ite_eq_left (by omega)]
-  · have hLe : (List.replicate n (Instr.tick 0 : Instr Nat)).length ≤ n := by
-      rw [List.length_replicate]
-      exact Nat.le_refl _
-    rw [get, List.getElem?_append_right hLe, List.length_replicate, Nat.sub_self]
+  · rw [get, List.getElem?_append_left (by simp [lt]), List.getElem?_replicate, ite_eq_left lt]
+  · rw [get, List.getElem?_append_right (by simp), List.length_replicate, Nat.sub_self]
     rfl
   · have dropN : (padded.drop j).drop (n + 1) = rest' := by
-      rw [out.paddedEq, ← List.drop_drop, List.drop_left' (List.length_replicate ..)]
+      rw [hOut.1, ← List.drop_drop, List.drop_left' (List.length_replicate ..)]
       rfl
     rw [Nat.add_assoc j n 1, ← List.drop_drop (l := padded), dropN]
-    exact out.restPad
+    exact hOut.2
 
 /-- CFG simulation bundle linking `code` to its `tick 0`-padded counterpart `padded`. -/
 private def padCfgSim (setting : Setting Nat width) {code padded : List (Instr Nat)}
@@ -177,9 +163,9 @@ private def padCfgSim (setting : Setting Nat width) {code padded : List (Instr N
     | some instr =>
       obtain ⟨n, pads, rest'⟩ := rest.at_ hc
       have ticks := runSteps_ticks setting n s' pads.ticks
-      let lc : Opt.LiveIdCtx width :=
-        { flab := id, setting, code, code' := padded, old := s, new := { s' with pc := s'.pc + n },
-          instr, outVals := fun _ => True }
+      let lc :=
+        Opt.LiveRelCtx.ofId id setting code padded s { s' with pc := s'.pc + n } instr
+          (fun _ => True)
       have pre : Opt.LiveIdPre lc :=
         { mem := (congrArg State.mem hEq : s'.mem = _)
           world := (congrArg State.world hEq : s'.world = _)
@@ -190,10 +176,10 @@ private def padCfgSim (setting : Setting Nat width) {code padded : List (Instr N
           reads := fun x _ => congrFun (congrArg State.vals hEq : s'.vals = _) x
           labels := fun _ _ _ hp => (pad.findLabel hp).imp fun _ found => found.1
           closed := fun x _ => .inr (congrFun (congrArg State.vals hEq : s'.vals = _) x) }
-      have hOut := lc.step_kept pre hstep
+      have hOut := lc.step_id ⟨rfl, rfl⟩ pre hstep
       cases config with
       | returned out =>
-        dsimp only [Opt.LiveKeptOut, Opt.LiveIdCtx.toRel, lc] at hOut
+        dsimp only [Opt.LiveKeptOut, lc] at hOut
         exact
           ⟨n + 1, .returned out, by
             rw [runSteps_add, ticks]
@@ -211,14 +197,12 @@ private def padCfgSim (setting : Setting Nat width) {code padded : List (Instr N
           rw [hvals] at heq
           exact heq
         · cases out.pcMode with
-          | fallthrough fall fall'
-            _ =>
-            dsimp only [lc, Opt.LiveIdCtx.toRel] at fall fall'
+          | fallthrough fall fall' _ =>
+            dsimp only [lc] at fall fall'
             rw [fall, fall']
             exact rest'
-          | jumped l _ found
-            found' =>
-            dsimp only [lc, Opt.LiveIdCtx.toRel, id_eq] at found found'
+          | jumped l _ found found' =>
+            dsimp only [lc, id_eq] at found found'
             obtain ⟨j', hj', padded'⟩ := pad.findLabel found
             rw [found'] at hj'
             cases hj'

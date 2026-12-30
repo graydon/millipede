@@ -58,15 +58,13 @@ public def ptrOffLimit : Nat :=
   32
 
 /-- Look up the value for key `k` in an association list. -/
-@[expose]
-public def lookupSlot {α : Type} (m : List (Nat × α)) (k : Nat) : Option α :=
-  (m.find? (·.1 == k)).map (·.2)
+public abbrev lookupSlot {α : Type} (m : List (Nat × α)) (k : Nat) : Option α :=
+  Opt.FactMap.lookup m k
 
 /-- Look up a cached cell `(off, w)` in `cells`. -/
-@[expose]
-public def lookupCell (m : List ((Nat × Width) × Operand Nat)) (k : Nat × Width) :
+public abbrev lookupCell (m : List ((Nat × Width) × Operand Nat)) (k : Nat × Width) :
     Option (Operand Nat) :=
-  (m.find? (·.1 == k)).map (·.2)
+  Opt.FactMap.lookup m k
 
 /-- Drop every fact mentioning slot `dst` as a holder, base pointer, or stored value. -/
 @[expose]
@@ -310,18 +308,13 @@ public def rewriteCode (width : Nat) (code : List (Instr Nat)) : List (Instr Nat
 /-! ## Structural facts -/
 
 /-- `stepInstr` preserves `labelOf` on every instruction. -/
-public theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) :
+private theorem labelOf_stepInstr (width : Nat) (fs : FrameState) (instr : Instr Nat) :
     labelOf (stepInstr width fs instr).1 = labelOf instr := by
   cases instr <;> simp only [stepInstr] <;>
     repeat
       (first
         | rfl
         | split)
-
-/-- `rewriteCode` preserves `findLabel` for every label. -/
-private theorem findLabel_rewrite (width : Nat) (code : List (Instr Nat)) (l : Nat) :
-    findLabel (rewriteCode width code) l = findLabel code l :=
-  findLabel_congr (Opt.forwardRewrite_labels (stepInstr width) (labelOf_stepInstr width) {} code) l
 
 /-! ## Arithmetic and memory lemmas -/
 
@@ -344,109 +337,18 @@ private theorem disjoint_bytes_ne {width dataAddr off1 off2 i j : Nat} {wA wB : 
   have hbv :
     BitVec.ofNat width (dataAddr + (off1 + i)) = BitVec.ofNat width (dataAddr + (off2 + j)) := by
     apply BitVec.eq_of_toNat_eq
-    simp only [BitVec.toNat_ofNat, ← Nat.add_assoc]
+    simp only [BitVec.toNat_ofNat, ← Nat.add_assoc] at heq ⊢
     rw [Nat.add_mod (dataAddr + off1) i, Nat.add_mod (dataAddr + off2) j,
-      Nat.mod_eq_of_lt (by omega : i < 2 ^ width), Nat.mod_eq_of_lt (by omega : j < 2 ^ width)]
-    simp only [BitVec.toNat_ofNat] at heq
-    rw [heq]
+      Nat.mod_eq_of_lt (by omega : i < 2 ^ width), Nat.mod_eq_of_lt (by omega : j < 2 ^ width), heq]
   rw [@BitVec.ofNat_add width dataAddr (off1 + i),
     @BitVec.ofNat_add width dataAddr (off2 + j)] at hbv
-  have hsub : BitVec.ofNat width (off1 + i) = BitVec.ofNat width (off2 + j) := by
-    simpa [BitVec.add_comm] using congrArg (· - BitVec.ofNat width dataAddr) hbv
-  have ht := congrArg BitVec.toNat hsub
+  have ht :=
+    congrArg BitVec.toNat
+      (by simpa [BitVec.add_comm] using congrArg (· - BitVec.ofNat width dataAddr) hbv :
+        BitVec.ofNat width (off1 + i) = BitVec.ofNat width (off2 + j))
   simp only [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : off1 + i < 2 ^ width),
     Nat.mod_eq_of_lt (by omega : off2 + j < 2 ^ width)] at ht
   omega
-
-/-- A key-value pair returned by an association list lookup belongs to the list. -/
-private theorem lookupAssoc_mem {α β : Type} [BEq α] [LawfulBEq α] {m : List (α × β)} {pair : α × β}
-    (h : (m.find? (·.1 == pair.1)).map (·.2) = some pair.2) : pair ∈ m := by
-  simp only [Option.map_eq_some_iff] at h
-  obtain ⟨entry, hf, hv⟩ := h
-  cases entry with
-  | mk k' v' =>
-    have hk : k' = pair.1 := by simpa using List.find?_some hf
-    have hp : (k', v') = pair := Prod.ext hk hv
-    rw [← hp]
-    exact List.mem_of_find?_eq_some hf
-
-/-- A pair returned by `lookupSlot` belongs to the slot association list. -/
-private theorem lookupSlot_mem {α : Type} {m : List (Nat × α)} {k : Nat} {v : α}
-    (h : lookupSlot m k = some v) : (k, v) ∈ m :=
-  lookupAssoc_mem (pair := (k, v)) h
-
-/-- A pair returned by `lookupCell` belongs to the cell association list. -/
-private theorem lookupCell_mem {m : List ((Nat × Width) × Operand Nat)} {k : Nat × Width}
-    {v : Operand Nat} (h : lookupCell m k = some v) : (k, v) ∈ m :=
-  lookupAssoc_mem (pair := (k, v)) h
-
-/-- Inputs for proving that a storable operand reads back identically after `writeNat`. This is
-data. -/
-private structure StoreReadCtx (width : Nat) where
-  /-- memory before the store -/
-  mem : Memory
-  /-- target byte address of the store -/
-  addr : Nat
-  /-- store access width -/
-  w : Width
-  /-- current frame analysis state -/
-  fs : FrameState
-  /-- slot valuation -/
-  vals : Nat → Word width
-  /-- source operand being stored -/
-  src : Operand Nat
-  /-- cached operand produced by `storableOperand` -/
-  valOp : Operand Nat
-
-/-- `storableOperand` yields a value preserved by `storeWord` and `loadWord`. -/
-private theorem loadWord_storable {width : Nat} (ctx : StoreReadCtx width)
-    (bound : ∀ p ∈ ctx.fs.bound, (ctx.vals p.1).toNat < 2 ^ (8 * p.2))
-    (writable : ctx.mem.writable ctx.addr ctx.w.bytes = true)
-    (hst : storableOperand width ctx.fs ctx.w ctx.src = some ctx.valOp) :
-    loadWord width (ctx.mem.writeNat ctx.addr ctx.w.bytes (Operand.eval ctx.vals ctx.src).toNat)
-        ctx.w.bytes ctx.addr =
-      some (Operand.eval ctx.vals ctx.valOp) := by
-  rw [Memory.loadWord_writeNat writable]
-  congr 1
-  cases hsrc : ctx.src with
-  | imm v =>
-    rw [hsrc] at hst
-    simp only [storableOperand, Operand.eval] at hst ⊢
-    apply BitVec.eq_of_toNat_eq
-    by_cases hle : 8 * ctx.w.bytes ≤ width <;>
-      simp only [hle, ↓reduceIte, Option.some.injEq] at hst <;>
-      rw [← hst] <;>
-      simp only [BitVec.toNat_ofNat]
-    · rw [Nat.mod_mod_of_dvd v (Nat.pow_dvd_pow 2 hle),
-        Nat.mod_eq_of_lt
-          (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos _))
-            (Nat.pow_le_pow_right (by omega) hle))]
-    · have hlt : v % 2 ^ width < 2 ^ (8 * ctx.w.bytes) :=
-        Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos width))
-          (Nat.pow_le_pow_right (by omega) (by omega))
-      rw [Nat.mod_eq_of_lt hlt, Nat.mod_mod]
-  | loc s =>
-    rw [hsrc] at hst
-    simp only [storableOperand] at hst
-    by_cases hfits :
-      (decide (width ≤ 8 * ctx.w.bytes) ||
-          match lookupSlot ctx.fs.bound s with
-          | some b => decide (b ≤ ctx.w.bytes)
-          | none => false) =
-        true
-    · simp only [hfits, ↓reduceIte, Option.some.injEq] at hst
-      rw [← hst]
-      simp only [Bool.or_eq_true, decide_eq_true_eq] at hfits
-      have hlt : (ctx.vals s).toNat < 2 ^ (8 * ctx.w.bytes) := by
-        rcases hfits with hwidth | hb
-        · exact Nat.lt_of_lt_of_le (BitVec.isLt _) (Nat.pow_le_pow_right (by omega) hwidth)
-        · cases hs : lookupSlot ctx.fs.bound s <;>
-            simp only [hs, decide_eq_true_eq, Bool.false_eq_true] at hb
-          exact
-            Nat.lt_of_lt_of_le (bound _ (lookupSlot_mem hs))
-              (Nat.pow_le_pow_right (by omega) (Nat.mul_le_mul_left 8 hb))
-      simp [Operand.eval, Nat.mod_eq_of_lt hlt]
-    · simp [hfits] at hst
 
 /-! ## Simulation invariant and soundness -/
 
@@ -477,8 +379,55 @@ private structure FrameCtx (width : Nat) where
   /-- `fs` accurately describes `state` -/
   hold : FrameHold width setting state fs
 
+/-- `storableOperand` yields a value preserved by `storeWord` and `loadWord`. -/
+private theorem FrameCtx.loadWord_storable {width : Nat} (ctx : FrameCtx width) {addr : Nat}
+    {w : Width} {src valOp : Operand Nat} :
+    ctx.state.mem.writable addr w.bytes = true →
+      storableOperand width ctx.fs w src = some valOp →
+      loadWord width (ctx.state.mem.writeNat addr w.bytes (Operand.eval ctx.state.vals src).toNat)
+          w.bytes addr =
+        some (Operand.eval ctx.state.vals valOp) := by
+  intro writable hst
+  rw [Memory.loadWord_writeNat writable]
+  congr 1
+  cases src with
+  | imm v =>
+    simp only [storableOperand, Operand.eval] at hst ⊢
+    apply BitVec.eq_of_toNat_eq
+    by_cases hle : 8 * w.bytes ≤ width <;> simp only [hle, ↓reduceIte, Option.some.injEq] at hst <;>
+      rw [← hst] <;>
+      simp only [BitVec.toNat_ofNat]
+    · rw [Nat.mod_mod_of_dvd v (Nat.pow_dvd_pow 2 hle),
+        Nat.mod_eq_of_lt
+          (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos _))
+            (Nat.pow_le_pow_right (by omega) hle))]
+    · rw [Nat.mod_eq_of_lt
+          (Nat.lt_of_lt_of_le (Nat.mod_lt _ (Nat.two_pow_pos width))
+            (Nat.pow_le_pow_right (by omega) (by omega))),
+        Nat.mod_mod]
+  | loc s =>
+    simp only [storableOperand] at hst
+    have hlt :
+      ∀ b,
+        b ≤ w.bytes →
+          (ctx.state.vals s).toNat < 2 ^ (8 * b) → (ctx.state.vals s).toNat < 2 ^ (8 * w.bytes) :=
+      fun _ hb hx =>
+      Nat.lt_of_lt_of_le hx (Nat.pow_le_pow_right (by omega) (Nat.mul_le_mul_left 8 hb))
+    cases hs : lookupSlot ctx.fs.bound s <;> simp only [hs] at hst <;> (split at hst <;> cases hst)
+    · rename_i hw
+      simp only [Bool.or_false, decide_eq_true_eq] at hw
+      simp [Operand.eval,
+        Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le (BitVec.isLt _) (Nat.pow_le_pow_right (by omega) hw))]
+    · rename_i b hfits
+      simp only [Bool.or_eq_true, decide_eq_true_eq] at hfits
+      simp [Operand.eval,
+        Nat.mod_eq_of_lt
+            (hfits.elim
+              (fun hw => Nat.lt_of_lt_of_le (BitVec.isLt _) (Nat.pow_le_pow_right (by omega) hw))
+              fun hb => hlt b hb (ctx.hold.bound _ (Opt.FactMap.lookup_mem hs)))]
+
 /-- The empty `FrameState` satisfies `FrameHold` at every machine state. -/
-public theorem FrameHold.empty {width : Nat} (setting : Setting Nat width)
+private theorem FrameHold.empty {width : Nat} (setting : Setting Nat width)
     (state : State Nat width) : FrameHold width setting state {} :=
   ⟨(fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h), (fun _ h => nomatch h)⟩
 
@@ -494,46 +443,24 @@ private theorem FrameCtx.kill {width : Nat} (ctx : FrameCtx width) (dst : Nat) (
       simp [setVal, hp.2, ctx.hold.bound p hp.1]
     cells := fun c hc => by
       simp only [FrameState.kill, List.mem_filter, bne_iff_ne, ne_eq] at hc
-      rw [ctx.hold.cells c hc.1]
-      congr 1
-      cases hc2 : c.2 with
-      | imm _ => rfl
-      | loc s => simp [Operand.eval, setVal, show s ≠ dst from fun h => hc.2 (by simp [hc2, h])]
+      rw [ctx.hold.cells c hc.1, Opt.FactMap.eval_setVal_ne ctx.state.vals val hc.2]
     ptrOffs := fun p hp => by
       simp only [FrameState.kill, List.mem_filter, Bool.and_eq_true, bne_iff_ne] at hp
       simp [setVal, hp.2.1, hp.2.2, ctx.hold.ptrOffs p hp.1] }
-
-/-- Advancing `pc` and `cost` without touching `vals` or `mem` preserves `FrameHold`. -/
-private theorem FrameHold.nextPc {width : Nat} {setting : Setting Nat width}
-    {state : State Nat width} {fs : FrameState} (hold : FrameHold width setting state fs)
-    (pc' cost' : Nat) :
-    FrameHold width setting
-      { state with
-        pc := pc', cost := cost' }
-      fs :=
-  ⟨hold.addrs, hold.bound, hold.cells, hold.ptrOffs⟩
 
 /-- Any byte bound returned by `operandBound` strictly bounds the evaluated operand. -/
 private theorem FrameCtx.operandBound_lt {width : Nat} (ctx : FrameCtx width) {op : Operand Nat}
     {b : Nat} (hb : operandBound width ctx.fs op = some b) :
     (Operand.eval ctx.state.vals op).toNat < 2 ^ (8 * b) := by
   cases op with
-  | loc _ => exact ctx.hold.bound _ (lookupSlot_mem hb)
+  | loc _ => exact ctx.hold.bound _ (Opt.FactMap.lookup_mem hb)
   | imm v =>
-    simp only [operandBound, immBoundBytes] at hb
-    simp only [Operand.eval, BitVec.toNat_ofNat]
-    split at hb
-    · rename_i h1
-      cases hb
-      exact h1.1
-    split at hb
-    · rename_i h2
-      cases hb
-      exact h2.1
-    split at hb
-    · rename_i h3
-      cases hb
-      exact h3.1
+    simp only [operandBound, immBoundBytes, Operand.eval, BitVec.toNat_ofNat] at hb ⊢
+    repeat
+      ( split at hb
+        · rename_i hlt
+          cases hb
+          exact hlt.1)
     cases hb
     exact
       Nat.lt_of_lt_of_le (Nat.mod_lt v (Nat.two_pow_pos width))
@@ -579,7 +506,7 @@ private theorem FrameCtx.simplifyBin_eval {width : Nat} (ctx : FrameCtx width) {
     | some b =>
       simp only [hl] at hm
       split at hm <;> cases hm
-      exact maskCoversBound_eq ‹_› (ctx.hold.bound _ (lookupSlot_mem hl))
+      exact maskCoversBound_eq ‹_› (ctx.hold.bound _ (Opt.FactMap.lookup_mem hl))
   dsimp only [simplifyBin] at hsim
   split at hsim
   all_goals try (cases hsim <;> simp [BinOp.eval, Operand.eval] <;> done)
@@ -588,7 +515,7 @@ private theorem FrameCtx.simplifyBin_eval {width : Nat} (ctx : FrameCtx width) {
     exact hband hsim
 
 /-- Shifting right by at least `width - 32` bits leaves a result that fits in 4 bytes. -/
-private theorem shr_bound_4 {width k : Nat} (x : Word width) (hklt : k < width)
+public theorem shr_bound_4 {width k : Nat} (x : Word width) (hklt : k < width)
     (hkge : width - 32 ≤ k) : (BinOp.shr.eval x (BitVec.ofNat width k)).toNat < 2 ^ (8 * 4) := by
   have hkmod : (k % 2 ^ width) % width = k := by
     rw [Nat.mod_eq_of_lt (Nat.lt_trans hklt Nat.lt_two_pow_self), Nat.mod_eq_of_lt hklt]
@@ -604,21 +531,9 @@ private theorem FrameCtx.binBound_lt {width : Nat} (ctx : FrameCtx width) {op : 
     {lhs rhs : Operand Nat} {b : Nat} (hb : binBound width ctx.fs op lhs rhs = some b) :
     (op.eval (Operand.eval ctx.state.vals lhs) (Operand.eval ctx.state.vals rhs)).toNat <
       2 ^ (8 * b) := by
-  have zero_lt : (0 : Word width).toNat < 2 ^ (8 * 1) := by simp
   have one_lt : (1 : Word width).toNat < 2 ^ (8 * 1) := by
     simp
     exact Nat.lt_of_le_of_lt (Nat.mod_le 1 _) (by omega)
-  have hbw :
-    ∀ ba bb,
-      operandBound width ctx.fs lhs = some ba →
-        operandBound width ctx.fs rhs = some bb →
-        (Operand.eval ctx.state.vals lhs).toNat < 2 ^ (8 * max ba bb) ∧
-          (Operand.eval ctx.state.vals rhs).toNat < 2 ^ (8 * max ba bb) :=
-    fun ba bb ha hbb =>
-    ⟨Nat.lt_of_lt_of_le (ctx.operandBound_lt ha)
-        (Nat.pow_le_pow_right (by omega) (Nat.mul_le_mul_left 8 (Nat.le_max_left ba bb))),
-      Nat.lt_of_lt_of_le (ctx.operandBound_lt hbb)
-        (Nat.pow_le_pow_right (by omega) (Nat.mul_le_mul_left 8 (Nat.le_max_right ba bb)))⟩
   cases op <;> simp only [binBound] at hb <;> try cases hb
   · simp only [BinOp.eval, BitVec.toNat_and]
     cases ha : operandBound width ctx.fs lhs <;> cases hbb : operandBound width ctx.fs rhs <;>
@@ -627,24 +542,27 @@ private theorem FrameCtx.binBound_lt {width : Nat} (ctx : FrameCtx width) {op : 
     · exact Nat.lt_of_le_of_lt Nat.and_le_right (ctx.operandBound_lt hbb)
     · exact Nat.lt_of_le_of_lt Nat.and_le_left (ctx.operandBound_lt ha)
     · rename_i ba bb
-      by_cases hle : ba ≤ bb
+      rcases Nat.le_total ba bb with hle | hle
       · rw [Nat.min_eq_left hle]
         exact Nat.lt_of_le_of_lt Nat.and_le_left (ctx.operandBound_lt ha)
-      · rw [Nat.min_eq_right (by omega)]
+      · rw [Nat.min_eq_right hle]
         exact Nat.lt_of_le_of_lt Nat.and_le_right (ctx.operandBound_lt hbb)
-  · cases ha : operandBound width ctx.fs lhs <;> cases hbb : operandBound width ctx.fs rhs <;>
-      simp only [ha, hbb] at hb <;>
-      try cases hb
-    obtain ⟨h1, h2⟩ := hbw _ _ ha hbb
-    simp only [BinOp.eval, BitVec.toNat_or]
-    exact Nat.or_lt_two_pow h1 h2
-  · cases ha : operandBound width ctx.fs lhs <;> cases hbb : operandBound width ctx.fs rhs <;>
-      simp only [ha, hbb] at hb <;>
-      try cases hb
-    obtain ⟨h1, h2⟩ := hbw _ _ ha hbb
-    simp only [BinOp.eval, BitVec.toNat_xor]
-    exact Nat.xor_lt_two_pow h1 h2
-  · cases rhs with
+  case bor |
+    bxor =>
+    cases ha : operandBound width ctx.fs lhs <;> cases hbb : operandBound width ctx.fs rhs <;>
+      simp only [ha, hbb] at hb <;> try cases hb
+    rename_i ba bb
+    have h1 :=
+      Nat.lt_of_lt_of_le (ctx.operandBound_lt ha)
+        (Nat.pow_le_pow_right (by omega) (Nat.mul_le_mul_left 8 (Nat.le_max_left ba bb)))
+    have h2 :=
+      Nat.lt_of_lt_of_le (ctx.operandBound_lt hbb)
+        (Nat.pow_le_pow_right (by omega) (Nat.mul_le_mul_left 8 (Nat.le_max_right ba bb)))
+    first
+    | exact Nat.or_lt_two_pow h1 h2
+    | exact Nat.xor_lt_two_pow h1 h2
+  case shr =>
+    cases rhs with
     | loc _ => cases hb
     | imm k =>
       dsimp only at hb
@@ -656,7 +574,7 @@ private theorem FrameCtx.binBound_lt {width : Nat} (ctx : FrameCtx width) {op : 
     split <;>
       first
       | exact one_lt
-      | exact zero_lt
+      | simp
 
 /-- When `resolveAddr` resolves `addr + offset` to `totalOff`, `effectiveAddr` equals
 `dataAddr + totalOff` modulo `2 ^ width`. -/
@@ -669,7 +587,7 @@ private theorem FrameCtx.resolveAddr_eq {width : Nat} (ctx : FrameCtx width) {ad
   | loc s =>
     simp only [resolveAddr, Option.map_eq_some_iff] at h
     obtain ⟨baseOff, hlook, rfl⟩ := h
-    have hs := ctx.hold.addrs _ (lookupSlot_mem hlook)
+    have hs := ctx.hold.addrs _ (Opt.FactMap.lookup_mem hlook)
     simp only [Operand.eval, hs]
     exact effectiveAddr_frame ctx.setting.dataAddr baseOff offset
 
@@ -689,66 +607,51 @@ private theorem FrameCtx.rebasePtr_effectiveAddr {width : Nat} (ctx : FrameCtx w
       rcases p with ⟨base, off⟩
       simp only [hl] at h
       split at h <;> cases h
-      have hs := ctx.hold.ptrOffs _ (lookupSlot_mem hl)
+      have hs := ctx.hold.ptrOffs _ (Opt.FactMap.lookup_mem hl)
       simp only [Operand.eval, hs, effectiveAddr, BitVec.add_assoc, ← BitVec.ofNat_add]
 
-/-- Parameters describing a single slot update to `FrameState.setReg`. This is data. -/
-private structure RegUpdate (width : Nat) where
+/-- Verified slot update bundle for `FrameState.setReg`. This is a mix: `dst`, `val`, `addr?`,
+`bound?`, and `ptr?` are data, while `addrOk`, `boundOk`, and `ptrOk` are proofs. -/
+private structure RegUpdate {width : Nat} (ctx : FrameCtx width) where
   /-- destination slot being written -/
   dst : Nat
   /-- new word stored in `dst` -/
   val : Word width
-  /-- next program counter -/
-  pc' : Nat
-  /-- next cost counter -/
-  cost' : Nat
   /-- optional frame offset to record for `dst` -/
-  addr? : Option Nat
+  addr? : Option Nat := none
   /-- optional byte bound to record for `dst` -/
-  bound? : Option Nat
+  bound? : Option Nat := none
   /-- optional base-pointer offset to record for `dst` -/
-  ptr? : Option (Nat × Nat)
-
-/-- Evidence that the facts recorded by `upd` match `upd.val` in `ctx`. This is proof-only
-evidence. -/
-private structure RegUpdateOk {width : Nat} (ctx : FrameCtx width) (upd : RegUpdate width) :
-    Prop where
-  /-- any recorded frame offset matches `upd.val` -/
-  addrOk : ∀ off, upd.addr? = some off → upd.val = BitVec.ofNat width (ctx.setting.dataAddr + off)
-  /-- any recorded byte bound bounds `upd.val` -/
-  boundOk : ∀ b, upd.bound? = some b → upd.val.toNat < 2 ^ (8 * b)
-  /-- any recorded base-pointer offset avoids `upd.dst` and matches `upd.val` -/
+  ptr? : Option (Nat × Nat) := none
+  /-- any recorded frame offset matches `val` -/
+  addrOk : ∀ off, addr? = some off → val = BitVec.ofNat width (ctx.setting.dataAddr + off)
+  /-- any recorded byte bound bounds `val` -/
+  boundOk : ∀ b, bound? = some b → val.toNat < 2 ^ (8 * b)
+  /-- any recorded base-pointer offset avoids `dst` and matches `val` -/
   ptrOk :
     ∀ base off,
-      upd.ptr? = some (base, off) →
-        base ≠ upd.dst ∧ upd.val = ctx.state.vals base + BitVec.ofNat width off
+      ptr? = some (base, off) → base ≠ dst ∧ val = ctx.state.vals base + BitVec.ofNat width off
 
 /-- Updating a slot with verified frame offset, byte bound, and base-pointer facts preserves
 `FrameHold`. -/
-private theorem FrameCtx.setReg {width : Nat} (ctx : FrameCtx width) (upd : RegUpdate width)
-    (ok : RegUpdateOk ctx upd) :
+private theorem FrameCtx.setReg {width : Nat} (ctx : FrameCtx width) (upd : RegUpdate ctx) :
     FrameHold width ctx.setting
       { ctx.state with
-        pc := upd.pc', cost := upd.cost', vals := setVal ctx.state.vals upd.dst upd.val }
+        pc := ctx.state.pc + 1, vals := setVal ctx.state.vals upd.dst upd.val }
       (ctx.fs.setReg upd.dst upd.addr? upd.bound? upd.ptr?) := by
-  have hk := (ctx.kill upd.dst upd.val).nextPc upd.pc' upd.cost'
-  refine ⟨fun p hp => ?_, fun p hp => ?_, hk.cells, fun p hp => ?_⟩
-  · cases ha : upd.addr? <;> simp only [FrameState.setReg, ha] at hp
-    · exact hk.addrs p hp
-    · rcases List.mem_cons.mp hp with rfl | hp'
-      · simp [setVal, ok.addrOk _ ha]
-      · exact hk.addrs p hp'
-  · cases hb : upd.bound? <;> simp only [FrameState.setReg, hb] at hp
-    · exact hk.bound p hp
-    · rcases List.mem_cons.mp hp with rfl | hp'
-      · simp [setVal, ok.boundOk _ hb]
-      · exact hk.bound p hp'
-  · cases hpt : upd.ptr? <;> simp only [FrameState.setReg, hpt] at hp
-    · exact hk.ptrOffs p hp
-    · rcases List.mem_cons.mp (List.mem_of_mem_take hp) with rfl | hp'
-      · obtain ⟨hne, heq⟩ := ok.ptrOk _ _ hpt
-        simp [setVal, hne, heq]
-      · exact hk.ptrOffs p hp'
+  have hk := ctx.kill upd.dst upd.val
+  refine ⟨?_, ?_, hk.cells, ?_⟩
+  · cases ha : upd.addr? <;> simp only [FrameState.setReg]
+    · exact hk.addrs
+    · exact Opt.FactMap.hold_cons (by simp [setVal, upd.addrOk _ ha]) hk.addrs
+  · cases hb : upd.bound? <;> simp only [FrameState.setReg]
+    · exact hk.bound
+    · exact Opt.FactMap.hold_cons (by simp [setVal, upd.boundOk _ hb]) hk.bound
+  · cases hpt : upd.ptr? <;> simp only [FrameState.setReg]
+    · exact hk.ptrOffs
+    · rename_i p
+      obtain ⟨hne, heq⟩ := upd.ptrOk p.1 p.2 hpt
+      exact Opt.FactMap.hold_cons_take (by simp [setVal, hne, heq]) hk.ptrOffs
 
 /-- Shifting a tracked base-pointer offset produces a valid base-pointer offset for `s + k`. -/
 private theorem FrameCtx.shiftPtrOff_hold {width : Nat} (ctx : FrameCtx width)
@@ -762,7 +665,8 @@ private theorem FrameCtx.shiftPtrOff_hold {width : Nat} (ctx : FrameCtx width)
     simp only [hl, bne_iff_ne] at h
     split at h <;> cases h
     exact
-      ⟨‹_›, by rw [ctx.hold.ptrOffs _ (lookupSlot_mem hl), BitVec.add_assoc, ← BitVec.ofNat_add]⟩
+      ⟨‹_›, by
+        rw [ctx.hold.ptrOffs _ (Opt.FactMap.lookup_mem hl), BitVec.add_assoc, ← BitVec.ofNat_add]⟩
   | none =>
     simp only [hl, bne_iff_ne] at h
     split at h <;> cases h
@@ -782,27 +686,31 @@ private theorem FrameCtx.addPtrOff_hold {width : Nat} (ctx : FrameCtx width) {ds
 
 /-- Executing a `mov` preserves `FrameHold` for `stepMov`. -/
 private theorem FrameCtx.stepMov_hold {width : Nat} (ctx : FrameCtx width) (dst : Nat)
-    (src : Operand Nat) (pc' : Nat) :
+    (src : Operand Nat) :
     FrameHold width ctx.setting
       { ctx.state with
-        pc := pc', vals := setVal ctx.state.vals dst (Operand.eval ctx.state.vals src) }
-      (stepMov width ctx.fs dst src) := by
-  refine
-    ctx.setReg
-      ⟨dst, Operand.eval ctx.state.vals src, pc', ctx.state.cost,
-        (match src with
+        pc := ctx.state.pc + 1,
+        vals := setVal ctx.state.vals dst (Operand.eval ctx.state.vals src) }
+      (stepMov width ctx.fs dst src) :=
+  ctx.setReg
+    { dst, val := Operand.eval ctx.state.vals src
+      addr? :=
+        match src with
         | .loc s => lookupSlot ctx.fs.addrs s
-        | .imm _ => none),
-        operandBound width ctx.fs src, movPtrOff ctx.fs dst src⟩
-      ⟨fun off ha => ?_, fun _ hb => ctx.operandBound_lt hb, fun base off hp => ?_⟩
-  · cases src with
-    | imm _ => cases ha
-    | loc s => exact ctx.hold.addrs _ (lookupSlot_mem ha)
-  · cases src with
-    | imm _ => cases hp
-    | loc s =>
-      obtain ⟨hne, heq⟩ := ctx.shiftPtrOff_hold hp
-      exact ⟨hne, by simpa [Operand.eval] using heq⟩
+        | .imm _ => none
+      bound? := operandBound width ctx.fs src
+      ptr? := movPtrOff ctx.fs dst src
+      addrOk := fun _ ha => by
+        cases src with
+        | imm _ => cases ha
+        | loc s => exact ctx.hold.addrs _ (Opt.FactMap.lookup_mem ha)
+      boundOk := fun _ hb => ctx.operandBound_lt hb
+      ptrOk := fun _ _ hp => by
+        cases src with
+        | imm _ => cases hp
+        | loc s =>
+          obtain ⟨hne, heq⟩ := ctx.shiftPtrOff_hold hp
+          exact ⟨hne, by simpa [Operand.eval] using heq⟩ }
 
 /-- A loaded word fits in `w.bytes` bytes. -/
 public theorem loadWord_toNat_lt {width : Nat} {mem : Memory} {w : Width} {addr : Nat}
@@ -818,19 +726,14 @@ private theorem FrameCtx.rebase_effectiveAddr {width : Nat} (ctx : FrameCtx widt
     effectiveAddr (Operand.eval ctx.state.vals (.loc r)) disp =
       effectiveAddr (Operand.eval ctx.state.vals addr) offset := by
   rw [ctx.resolveAddr_eq hres]
-  simp only [rebaseFrame] at hroot
-  cases hf :
-    ctx.fs.addrs.reverse.find?
-      (fun p => p.2 ≤ totalOff && (p.2 == 0 || totalOff - p.2 < rebaseLimit)) with
-  | none => simp [hf] at hroot
-  | some pair =>
-    simp only [hf, Option.some.injEq, Prod.mk.injEq] at hroot
-    obtain ⟨rfl, rfl⟩ := hroot
-    have hmem : pair ∈ ctx.fs.addrs := List.mem_reverse.mp (List.mem_of_find?_eq_some hf)
-    have hcond := List.find?_some hf
-    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-    simp only [Operand.eval, ctx.hold.addrs pair hmem, effectiveAddr, ← BitVec.ofNat_add,
-      Nat.add_assoc, Nat.add_sub_cancel' hcond.1]
+  unfold rebaseFrame at hroot
+  split at hroot <;> cases hroot
+  rename_i baseOff hf
+  have hcond := List.find?_some hf
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+  simp only [Operand.eval,
+    ctx.hold.addrs (r, baseOff) (List.mem_reverse.mp (List.mem_of_find?_eq_some hf)), effectiveAddr,
+    ← BitVec.ofNat_add, Nat.add_assoc, Nat.add_sub_cancel' hcond.1]
 
 /-- Cached frame cells that are disjoint from a store, plus the newly stored cell, remain valid
 after `writeNat`. -/
@@ -854,41 +757,35 @@ private theorem FrameCtx.cells_after_store {width : Nat} (ctx : FrameCtx width) 
           c.1.2.bytes (BitVec.ofNat width (ctx.setting.dataAddr + c.1.1)).toNat =
         some (Operand.eval ctx.state.vals c.2) := by
   intro cells1 cells2 c hc
-  by_cases hnew :
-    ∃ valOp, storableOperand width ctx.fs w src = some valOp ∧ c = ((totalOff, w), valOp)
-  · rcases hnew with ⟨valOp, hst, rfl⟩
-    let sctx : StoreReadCtx width :=
-      { mem := ctx.state.mem, addr := (BitVec.ofNat width (ctx.setting.dataAddr + totalOff)).toNat,
-        w, fs := ctx.fs, vals := ctx.state.vals, src, valOp }
-    simpa [sctx] using loadWord_storable sctx ctx.hold.bound hwrit hst
-  · have hc1 : c ∈ cells1 := by
-      cases hst : storableOperand width ctx.fs w src <;> simp only [cells2, hst] at hc
-      · exact hc
-      · exact (List.mem_cons.mp hc).resolve_left fun eq => hnew ⟨_, hst, eq⟩
+  have hTail :
+    c ∈ cells1 →
+      loadWord width
+          (ctx.state.mem.writeNat (BitVec.ofNat width (ctx.setting.dataAddr + totalOff)).toNat
+            w.bytes (Operand.eval ctx.state.vals src).toNat)
+          c.1.2.bytes (BitVec.ofNat width (ctx.setting.dataAddr + c.1.1)).toNat =
+        some (Operand.eval ctx.state.vals c.2) :=
+    fun hc1 => by
     simp only [cells1] at hc1
-    split at hc1
-    · obtain ⟨hcold, hdisj⟩ := List.mem_filter.mp hc1
-      let a1 := (BitVec.ofNat width (ctx.setting.dataAddr + c.1.1)).toNat
-      let a2 := (BitVec.ofNat width (ctx.setting.dataAddr + totalOff)).toNat
-      have hbytes :
-        ∀ i,
-          i < c.1.2.bytes →
-            (ctx.state.mem.writeNat a2 w.bytes (Operand.eval ctx.state.vals src).toNat).bytes
-                (a1 + i) =
-              ctx.state.mem.bytes (a1 + i) :=
-        fun i hi => by
+    split at hc1 <;> try cases hc1
+    obtain ⟨hcold, hdisj⟩ := List.mem_filter.mp hc1
+    let a1 := (BitVec.ofNat width (ctx.setting.dataAddr + c.1.1)).toNat
+    let a2 := (BitVec.ofNat width (ctx.setting.dataAddr + totalOff)).toNat
+    rw [← ctx.hold.cells c hcold]
+    dsimp only [loadWord]
+    rw [show (ctx.state.mem.writeNat a2 w.bytes _).readable _ _ = ctx.state.mem.readable _ _ from
+        rfl,
+      Memory.readNat_congr fun i hi => by
         apply Memory.writeNat_bytes_apart
-        have hne := fun (j : Nat) (hj : j < w.bytes) =>
-          disjoint_bytes_ne (dataAddr := ctx.setting.dataAddr) hdisj hi hj
-        rcases Nat.lt_or_ge (a1 + i) a2 with h | h
-        · exact .inl h
-        · exact .inr (Nat.le_of_not_lt fun hlt => hne (a1 + i - a2) (by omega) (by omega))
-      rw [← ctx.hold.cells c hcold]
-      dsimp only [loadWord]
-      rw [show (ctx.state.mem.writeNat a2 w.bytes _).readable _ _ = ctx.state.mem.readable _ _ from
-          rfl,
-        Memory.readNat_congr hbytes]
-    · cases hc1
+        exact
+          (Nat.lt_or_ge (a1 + i) a2).imp_right fun h =>
+            Nat.le_of_not_lt fun hlt =>
+              disjoint_bytes_ne (dataAddr := ctx.setting.dataAddr) hdisj hi (j := a1 + i - a2)
+                (by omega) (by omega)]
+  cases hst : storableOperand width ctx.fs w src <;> simp only [cells2, hst] at hc
+  · exact hTail hc
+  · exact
+      (List.mem_cons.mp hc).elim
+        (fun e => by simpa [e] using ctx.loadWord_storable (src := src) hwrit hst) hTail
 
 /-- Updating `dst` with a loaded word bounded by `w.bytes` preserves `FrameHold`. -/
 private theorem FrameCtx.setRegLoad {width : Nat} (ctx : FrameCtx width) (dst : Nat) {w : Width}
@@ -896,272 +793,223 @@ private theorem FrameCtx.setRegLoad {width : Nat} (ctx : FrameCtx width) (dst : 
     FrameHold width ctx.setting
       { ctx.state with
         pc := ctx.state.pc + 1, vals := setVal ctx.state.vals dst value }
-      (ctx.fs.setReg dst none (some w.bytes) none) := by
-  refine
-    ctx.setReg ⟨dst, value, ctx.state.pc + 1, ctx.state.cost, none, some w.bytes, none⟩
-      ⟨(fun _ h => nomatch h), (fun _ hb => ?_), (fun _ _ h => nomatch h)⟩
-  cases hb
-  exact hlt
+      (ctx.fs.setReg dst none (some w.bytes) none) :=
+  ctx.setReg
+    { dst, val := value, bound? := some w.bytes, addrOk := fun _ h => (by cases h),
+      ptrOk := fun _ _ h => (by cases h),
+      boundOk := fun _ hb => by
+        cases hb
+        exact hlt }
 
-/-- Context for proving one rewritten instruction preserves `step` and `FrameHold`. This is a mix:
-`ctx`, `code`, and `instr` are data, while `atOld` and `atNew` are proofs. -/
-private structure FrameStep (width : Nat) where
-  /-- valid frame state before the instruction -/
-  ctx : FrameCtx width
-  /-- original code list -/
-  code : List (Instr Nat)
-  /-- instruction at `ctx.state.pc` -/
-  instr : Instr Nat
-  /-- `instr` sits at `ctx.state.pc` in `code` -/
-  atOld : code[ctx.state.pc]? = some instr
-  /-- the rewritten instruction sits at `ctx.state.pc` in `rewriteCode width code` -/
-  atNew : (rewriteCode width code)[ctx.state.pc]? = some (stepInstr width ctx.fs instr).1
-
-/-- Rewriting a `load` instruction preserves step behavior and `FrameHold`. -/
-private theorem stepLoad_hold {width : Nat} (st : FrameStep width) {dst offset : Nat} {w : Width}
-    {addr : Operand Nat} (hInstr : st.instr = .load dst w addr offset) :
-    Opt.StepPreserves (FrameHold width st.ctx.setting) st.ctx.setting st.code
-      (rewriteCode width st.code) st.ctx.state (stepInstr width st.ctx.fs st.instr).2 := by
-  have hget := st.atOld
-  have hget' := st.atNew
-  rw [hInstr] at hget hget' ⊢
-  simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-  cases hres : resolveAddr st.ctx.fs addr offset <;> simp only [hres] at hget' ⊢
-  · have hstep :
-      step st.ctx.setting (rewriteCode width st.code) st.ctx.state =
-        step st.ctx.setting st.code st.ctx.state := by
-      cases hrb : rebasePtr st.ctx.fs addr offset <;> simp only [hrb] at hget'
-      · rw [step_load st.ctx.setting hget, step_load st.ctx.setting hget']
-      · rw [step_load st.ctx.setting hget, step_load st.ctx.setting hget',
-          st.ctx.rebasePtr_effectiveAddr hrb]
-    refine ⟨hstep, fun next h => ?_⟩
-    rw [step_load st.ctx.setting hget] at h
-    obtain ⟨_, hload, hnext'⟩ := Option.map_eq_some_iff.mp h
-    cases hnext'
-    exact .inr ⟨rfl, st.ctx.setRegLoad dst (loadWord_toNat_lt hload)⟩
-  · rename_i totalOff
-    cases hcell : lookupCell st.ctx.fs.cells (totalOff, w) <;> simp only [hcell] at hget' ⊢
-    · have hstep :
-        step st.ctx.setting (rewriteCode width st.code) st.ctx.state =
-          step st.ctx.setting st.code st.ctx.state := by
-        cases hroot : rebaseFrame st.ctx.fs totalOff <;> simp only [hroot] at hget'
-        · rw [step_load st.ctx.setting hget, step_load st.ctx.setting hget']
-        · rw [step_load st.ctx.setting hget, step_load st.ctx.setting hget',
-            st.ctx.rebase_effectiveAddr hres hroot]
-      refine ⟨hstep, fun next hnext => ?_⟩
-      rw [step_load st.ctx.setting hget] at hnext
-      obtain ⟨_, hload, hnext'⟩ := Option.map_eq_some_iff.mp hnext
-      cases hnext'
-      have hk := st.ctx.setRegLoad dst (loadWord_toNat_lt hload)
-      refine .inr ⟨rfl, hk.addrs, hk.bound, fun c hc => ?_, hk.ptrOffs⟩
-      rcases List.mem_cons.mp hc with rfl | hc'
-      · rw [← st.ctx.resolveAddr_eq hres]
-        simpa [Operand.eval, setVal] using hload
-      · exact hk.cells c hc'
-    · rename_i valOp
-      rw [step_load st.ctx.setting hget, step_mov st.ctx.setting hget', st.ctx.resolveAddr_eq hres,
-        st.ctx.hold.cells _ (lookupCell_mem hcell)]
-      refine ⟨rfl, fun _ h => ?_⟩
-      cases h
-      exact .inr ⟨rfl, st.ctx.stepMov_hold dst valOp (st.ctx.state.pc + 1)⟩
-
-/-- Rewriting a `store` instruction preserves step behavior and `FrameHold`. -/
-private theorem stepStore_hold {width : Nat} (st : FrameStep width) {offset : Nat} {w : Width}
-    {addr src : Operand Nat} (hInstr : st.instr = .store w addr offset src) :
-    Opt.StepPreserves (FrameHold width st.ctx.setting) st.ctx.setting st.code
-      (rewriteCode width st.code) st.ctx.state (stepInstr width st.ctx.fs st.instr).2 := by
-  have hget := st.atOld
-  have hget' := st.atNew
-  rw [hInstr] at hget hget' ⊢
-  simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-  cases hres : resolveAddr st.ctx.fs addr offset <;> simp only [hres] at hget' ⊢
-  · have hstep :
-      step st.ctx.setting (rewriteCode width st.code) st.ctx.state =
-        step st.ctx.setting st.code st.ctx.state := by
-      cases hrb : rebasePtr st.ctx.fs addr offset <;> simp only [hrb] at hget'
-      · rw [step_store st.ctx.setting hget, step_store st.ctx.setting hget']
-      · rw [step_store st.ctx.setting hget, step_store st.ctx.setting hget',
-          st.ctx.rebasePtr_effectiveAddr hrb]
-    refine ⟨hstep, fun next h => ?_⟩
-    rw [step_store st.ctx.setting hget] at h
-    obtain ⟨_, _, hnext'⟩ := Option.map_eq_some_iff.mp h
-    cases hnext'
-    exact
-      .inr
-        ⟨rfl, st.ctx.hold.addrs, st.ctx.hold.bound, (fun _ hm => nomatch hm), st.ctx.hold.ptrOffs⟩
-  · rename_i totalOff
-    have hstep :
-      step st.ctx.setting (rewriteCode width st.code) st.ctx.state =
-        step st.ctx.setting st.code st.ctx.state := by
-      cases hroot : rebaseFrame st.ctx.fs totalOff <;> simp only [hroot] at hget'
-      · rw [step_store st.ctx.setting hget, step_store st.ctx.setting hget']
-      · rw [step_store st.ctx.setting hget, step_store st.ctx.setting hget',
-          st.ctx.rebase_effectiveAddr hres hroot]
-    refine ⟨hstep, fun next hnext => ?_⟩
-    rw [step_store st.ctx.setting hget] at hnext
-    obtain ⟨_, hstore, hnext'⟩ := Option.map_eq_some_iff.mp hnext
-    cases hnext'
-    rw [st.ctx.resolveAddr_eq hres] at hstore
-    simp only [storeWord] at hstore
-    split at hstore <;> cases hstore
-    exact
-      .inr
-        ⟨rfl, st.ctx.hold.addrs, st.ctx.hold.bound, st.ctx.cells_after_store ‹_›,
-          st.ctx.hold.ptrOffs⟩
-
-/-- Rewriting a `bin` instruction preserves step behavior and `FrameHold`. -/
-private theorem stepBin_hold {width : Nat} (st : FrameStep width) {dst : Nat} {op : BinOp}
-    {lhs rhs : Operand Nat} (hInstr : st.instr = .bin dst op lhs rhs) :
-    Opt.StepPreserves (FrameHold width st.ctx.setting) st.ctx.setting st.code
-      (rewriteCode width st.code) st.ctx.state (stepInstr width st.ctx.fs st.instr).2 := by
-  have hget := st.atOld
-  have hget' := st.atNew
-  rw [hInstr] at hget hget' ⊢
-  simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-  cases hsim : simplifyBin width st.ctx.fs op lhs rhs <;> simp only [hsim] at hget' ⊢
-  · rw [step_bin st.ctx.setting hget, step_bin st.ctx.setting hget']
-    refine ⟨rfl, fun _ hnext => ?_⟩
-    cases hnext
-    refine
-      .inr
-        ⟨rfl,
-          st.ctx.setReg
-            ⟨dst, op.eval (Operand.eval st.ctx.state.vals lhs) (Operand.eval st.ctx.state.vals rhs),
-              st.ctx.state.pc + 1, st.ctx.state.cost, addAddr st.ctx.fs op lhs rhs,
-              binBound width st.ctx.fs op lhs rhs, addPtrOff st.ctx.fs dst op lhs rhs⟩
-            ⟨fun off ha => ?_, fun _ hb => st.ctx.binBound_lt hb, fun _ _ hp =>
-              st.ctx.addPtrOff_hold hp⟩⟩
-    cases op <;> try cases ha
-    rcases lhs with ls | _ <;> rcases rhs with rs | _ <;> try cases ha
-    · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
-      simp [BinOp.eval, Operand.eval, st.ctx.hold.addrs _ (lookupSlot_mem hl), ← BitVec.ofNat_add,
-        Nat.add_assoc]
-    · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
-      simp only [BinOp.eval, Operand.eval, st.ctx.hold.addrs _ (lookupSlot_mem hl),
-        ← BitVec.ofNat_add]
-      congr 1
-      omega
-  · rename_i src
-    rw [step_bin st.ctx.setting hget, step_mov st.ctx.setting hget', st.ctx.simplifyBin_eval hsim]
-    refine ⟨rfl, fun _ h => ?_⟩
-    cases h
-    exact .inr ⟨rfl, st.ctx.stepMov_hold dst src (st.ctx.state.pc + 1)⟩
-
-/-- Rewriting a `frameAddr` instruction preserves the step and updates `FrameHold`. -/
-private theorem stepFrameAddr_hold {width : Nat} (st : FrameStep width) {dst off : Nat}
-    (hi : st.instr = .frameAddr dst off) :
-    Opt.StepPreserves (FrameHold width st.ctx.setting) st.ctx.setting st.code
-      (rewriteCode width st.code) st.ctx.state (stepInstr width st.ctx.fs st.instr).2 := by
-  have hget := st.atOld
-  have hget' := st.atNew
-  rw [hi] at hget hget' ⊢
-  have hlabels := findLabel_rewrite width st.code
-  let sp : Opt.StepPair width := ⟨st.ctx.setting, st.code, rewriteCode width st.code, st.ctx.state⟩
-  simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-  cases hfind : st.ctx.fs.addrs.find? (·.2 == off) <;> simp only [hfind] at hget' ⊢
-  · exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-        rw [step_frameAddr st.ctx.setting hget] at h
-        cases h
-        refine
-          st.ctx.setReg
-            ⟨dst, BitVec.ofNat width (st.ctx.setting.dataAddr + off), st.ctx.state.pc + 1,
-              st.ctx.state.cost, some off, none, none⟩
-            ⟨(fun _ ha => ?_), (fun _ h => nomatch h), (fun _ _ h => nomatch h)⟩
-        cases ha
-        rfl
-  · rename_i p
-    have hpoff : p.2 = off := by simpa using List.find?_some hfind
-    have hs : st.ctx.state.vals p.1 = BitVec.ofNat width (st.ctx.setting.dataAddr + off) := by
-      rw [← hpoff]
-      exact st.ctx.hold.addrs p (List.mem_of_find?_eq_some hfind)
-    rw [step_frameAddr st.ctx.setting hget, step_mov st.ctx.setting hget', Operand.eval, hs]
-    refine ⟨rfl, fun _ h => ?_⟩
-    cases h
-    exact
-      .inr
-        ⟨rfl, by
-          simpa [Operand.eval, hs] using st.ctx.stepMov_hold dst (.loc p.1) (st.ctx.state.pc + 1)⟩
-
-/-- One instruction rewritten at `st.ctx.fs` takes the exact same `step` when `FrameHold` holds,
-and either jumps to a label or leaves `FrameHold` for the updated `FrameState`. -/
-private theorem step_stepInstr {width : Nat} (st : FrameStep width) :
-    Opt.StepPreserves (FrameHold width st.ctx.setting) st.ctx.setting st.code
-      (rewriteCode width st.code) st.ctx.state (stepInstr width st.ctx.fs st.instr).2 := by
-  have hlabels : ∀ l, findLabel (rewriteCode width st.code) l = findLabel st.code l :=
-    findLabel_rewrite width st.code
-  have hget := st.atOld
-  have hget' := st.atNew
-  let sp : Opt.StepPair width := ⟨st.ctx.setting, st.code, rewriteCode width st.code, st.ctx.state⟩
-  cases hI : st.instr with
-  | tick n =>
-    rw [hI] at hget hget'
-    exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-        rw [step_tick st.ctx.setting hget] at h
-        cases h
-        exact st.ctx.hold.nextPc (st.ctx.state.pc + 1) (st.ctx.state.cost + n)
-  | mov dst src =>
-    rw [hI] at hget hget'
-    simp only [Opt.StepPreserves, stepInstr] at hget' ⊢
-    rw [step_mov st.ctx.setting hget, step_mov st.ctx.setting hget']
-    refine ⟨rfl, fun _ h => ?_⟩
-    cases h
-    exact .inr ⟨rfl, st.ctx.stepMov_hold dst src (st.ctx.state.pc + 1)⟩
-  | frameAddr dst off =>
-    rw [← hI]
-    exact stepFrameAddr_hold st hI
-  | bin dst op lhs rhs =>
-    rw [← hI]
-    exact stepBin_hold st hI
-  | load dst w addr offset =>
-    rw [← hI]
-    exact stepLoad_hold st hI
-  | store w addr offset src =>
-    rw [← hI]
-    exact stepStore_hold st hI
-  | loadIdx dst w a i sc o =>
-    rw [hI] at hget hget'
-    exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-        rw [step_loadIdx st.ctx.setting hget] at h
-        obtain ⟨value, hload, h⟩ := Option.map_eq_some_iff.mp h
-        cases h
-        exact st.ctx.setRegLoad dst (loadWord_toNat_lt hload)
-  | storeIdx w a i sc o s =>
-    rw [hI] at hget hget'
-    exact
-      Opt.step_unchanged_keep sp (Opt.SameStep.of_gets hlabels hget hget') fun next _ h => by
-        rw [step_storeIdx st.ctx.setting hget] at h
-        obtain ⟨_, _, h⟩ := Option.map_eq_some_iff.mp h
-        cases h
-        exact ⟨st.ctx.hold.addrs, st.ctx.hold.bound, (fun _ hm => nomatch hm), st.ctx.hold.ptrOffs⟩
-  | label _
-  | call d f a r
-  | syscall _ _
-  | jmp _
-  | jnz _ _
-  | jcmp c a b l
-  | ret _ =>
-    rw [hI] at hget hget'
-    exact
-      Opt.step_unchanged_empty sp (Opt.SameStep.of_gets hlabels hget hget') fun _ =>
-        FrameHold.empty st.ctx.setting _
-
-/-- Forward simulation bundle for `FrameMem.stepInstr`. -/
-private def frameSim (width : Nat) : Opt.ForwardSim width FrameState where
-  pass := { empty := {}, stepInstr := stepInstr width }
+/-- Block domain for `FrameMem.stepInstr`. -/
+private def frameDom (width : Nat) : Opt.BlockDomain width FrameState where
+  empty := {}
+  stepInstr := stepInstr width
   Hold := FrameHold width
   holdEmpty := FrameHold.empty
+  labelOf_step := labelOf_stepInstr width
   labelReset := fun _ _ => rfl
+
+/-- Rewriting a `load` instruction preserves step behavior and `FrameHold`. -/
+private theorem stepLoad_hold {width : Nat} (bs : Opt.BlockStep (frameDom width)) {dst offset : Nat}
+    {w : Width} {addr : Operand Nat} (hInstr : bs.instr = .load dst w addr offset) :
+    bs.Preserves := by
+  let ctx : FrameCtx width := ⟨bs.setting, bs.state, bs.abs, bs.hold⟩
+  have hget := bs.oldAt hInstr
+  have hget' := bs.newAt hInstr
+  rw [show (frameDom width).stepInstr = stepInstr width from rfl] at hget'
+  simp only [stepInstr] at hget'
+  cases hres : resolveAddr bs.abs addr offset <;> simp only [hres] at hget'
+  · refine bs.ofStep ?_ fun next h => ?_
+    · cases hrb : rebasePtr bs.abs addr offset <;> simp only [hrb] at hget' <;>
+        rw [step_load bs.setting hget, step_load bs.setting hget']
+      rw [ctx.rebasePtr_effectiveAddr hrb]
+    · rw [step_load bs.setting hget] at h
+      obtain ⟨_, hload, hnext'⟩ := Option.map_eq_some_iff.mp h
+      cases hnext'
+      exact
+        ⟨rfl, by
+          simpa only [frameDom, hInstr, stepInstr, hres] using
+            ctx.setRegLoad dst (loadWord_toNat_lt hload)⟩
+  · rename_i totalOff
+    cases hcell : lookupCell bs.abs.cells (totalOff, w) <;> simp only [hcell] at hget'
+    · refine bs.ofStep ?_ fun next hnext => ?_
+      · cases hroot : rebaseFrame bs.abs totalOff <;> simp only [hroot] at hget' <;>
+          rw [step_load bs.setting hget, step_load bs.setting hget']
+        rw [ctx.rebase_effectiveAddr hres hroot]
+      · rw [step_load bs.setting hget] at hnext
+        obtain ⟨_, hload, hnext'⟩ := Option.map_eq_some_iff.mp hnext
+        cases hnext'
+        have hk := ctx.setRegLoad dst (loadWord_toNat_lt hload)
+        refine ⟨rfl, ?_⟩
+        simp only [frameDom, hInstr, stepInstr, hres, hcell]
+        exact
+          ⟨hk.addrs, hk.bound,
+            Opt.FactMap.hold_cons
+              (by
+                rw [← ctx.resolveAddr_eq hres]
+                simpa [Operand.eval, setVal] using hload)
+              hk.cells,
+            hk.ptrOffs⟩
+    · rename_i valOp
+      refine
+        bs.ofSetVal
+          (by
+            rw [step_load bs.setting hget, ctx.resolveAddr_eq hres,
+              bs.hold.cells _ (Opt.FactMap.lookup_mem hcell)]
+            rfl)
+          (step_mov bs.setting hget') ?_
+      simpa only [frameDom, hInstr, stepInstr, hres, hcell] using ctx.stepMov_hold dst valOp
+
+/-- Rewriting a `store` instruction preserves step behavior and `FrameHold`. -/
+private theorem stepStore_hold {width : Nat} (bs : Opt.BlockStep (frameDom width)) {offset : Nat}
+    {w : Width} {addr src : Operand Nat} (hInstr : bs.instr = .store w addr offset src) :
+    bs.Preserves := by
+  let ctx : FrameCtx width := ⟨bs.setting, bs.state, bs.abs, bs.hold⟩
+  have hget := bs.oldAt hInstr
+  have hget' := bs.newAt hInstr
+  rw [show (frameDom width).stepInstr = stepInstr width from rfl] at hget'
+  simp only [stepInstr] at hget'
+  cases hres : resolveAddr bs.abs addr offset <;> simp only [hres] at hget'
+  · refine bs.ofStep ?_ fun next h => ?_
+    · cases hrb : rebasePtr bs.abs addr offset <;> simp only [hrb] at hget' <;>
+        rw [step_store bs.setting hget, step_store bs.setting hget']
+      rw [ctx.rebasePtr_effectiveAddr hrb]
+    · rw [step_store bs.setting hget] at h
+      obtain ⟨_, _, hnext'⟩ := Option.map_eq_some_iff.mp h
+      cases hnext'
+      exact
+        ⟨rfl, by
+          simp only [frameDom, hInstr, stepInstr, hres]
+          exact ⟨bs.hold.addrs, bs.hold.bound, (fun _ hm => nomatch hm), bs.hold.ptrOffs⟩⟩
+  · rename_i totalOff
+    refine bs.ofStep ?_ fun next hnext => ?_
+    · cases hroot : rebaseFrame bs.abs totalOff <;> simp only [hroot] at hget' <;>
+        rw [step_store bs.setting hget, step_store bs.setting hget']
+      rw [ctx.rebase_effectiveAddr hres hroot]
+    · rw [step_store bs.setting hget] at hnext
+      obtain ⟨_, hstore, hnext'⟩ := Option.map_eq_some_iff.mp hnext
+      cases hnext'
+      rw [ctx.resolveAddr_eq hres] at hstore
+      simp only [storeWord] at hstore
+      split at hstore <;> cases hstore
+      exact
+        ⟨rfl, by
+          simp only [frameDom, hInstr, stepInstr, hres]
+          exact ⟨bs.hold.addrs, bs.hold.bound, ctx.cells_after_store ‹_›, bs.hold.ptrOffs⟩⟩
+
+/-- Rewriting a `bin` instruction preserves step behavior and `FrameHold`. -/
+private theorem stepBin_hold {width : Nat} (bs : Opt.BlockStep (frameDom width)) {dst : Nat}
+    {op : BinOp} {lhs rhs : Operand Nat} (hInstr : bs.instr = .bin dst op lhs rhs) :
+    bs.Preserves := by
+  let ctx : FrameCtx width := ⟨bs.setting, bs.state, bs.abs, bs.hold⟩
+  have hget := bs.oldAt hInstr
+  have hget' := bs.newAt hInstr
+  rw [show (frameDom width).stepInstr = stepInstr width from rfl] at hget'
+  simp only [stepInstr] at hget'
+  cases hsim : simplifyBin width bs.abs op lhs rhs <;> simp only [hsim] at hget'
+  · refine bs.ofSetVal (step_bin bs.setting hget) (step_bin bs.setting hget') ?_
+    simp only [frameDom, hInstr, stepInstr, hsim]
+    refine
+      ctx.setReg
+        { dst, val := op.eval (Operand.eval bs.state.vals lhs) (Operand.eval bs.state.vals rhs)
+          addr? := addAddr bs.abs op lhs rhs
+          bound? := binBound width bs.abs op lhs rhs
+          ptr? := addPtrOff bs.abs dst op lhs rhs
+          addrOk := fun _ ha => by
+            cases op <;> try cases ha
+            rcases lhs with ls | _ <;> rcases rhs with rs | _ <;> try cases ha
+            · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
+              simp [ctx, BinOp.eval, Operand.eval, bs.hold.addrs _ (Opt.FactMap.lookup_mem hl),
+                ← BitVec.ofNat_add, Nat.add_assoc]
+            · obtain ⟨_, hl, rfl⟩ := Option.map_eq_some_iff.mp ha
+              simp only [ctx, BinOp.eval, Operand.eval, bs.hold.addrs _ (Opt.FactMap.lookup_mem hl),
+                ← BitVec.ofNat_add]
+              congr 1
+              omega
+          boundOk := fun _ hb => ctx.binBound_lt hb
+          ptrOk := fun _ _ hp => ctx.addPtrOff_hold hp }
+  · rename_i src
+    refine
+      bs.ofSetVal (step_bin bs.setting hget)
+        (by rw [step_mov bs.setting hget', ← ctx.simplifyBin_eval hsim]) ?_
+    simp only [frameDom, hInstr, stepInstr, hsim]
+    simpa only [ctx, ctx.simplifyBin_eval hsim] using ctx.stepMov_hold dst src
+
+/-- Rewriting a `frameAddr` instruction preserves the step and updates `FrameHold`. -/
+private theorem stepFrameAddr_hold {width : Nat} (bs : Opt.BlockStep (frameDom width))
+    {dst off : Nat} (hi : bs.instr = .frameAddr dst off) : bs.Preserves := by
+  let ctx : FrameCtx width := ⟨bs.setting, bs.state, bs.abs, bs.hold⟩
+  have hget := bs.oldAt hi
+  have hget' := bs.newAt hi
+  rw [show (frameDom width).stepInstr = stepInstr width from rfl] at hget'
+  simp only [stepInstr] at hget'
+  cases hfind : bs.abs.addrs.find? (·.2 == off) <;> simp only [hfind] at hget'
+  · refine bs.ofSetVal (step_frameAddr bs.setting hget) (step_frameAddr bs.setting hget') ?_
+    simp only [frameDom, hi, stepInstr, hfind]
+    exact
+      ctx.setReg
+        { dst, val := BitVec.ofNat width (bs.setting.dataAddr + off), addr? := some off,
+          boundOk := fun _ h => (by cases h), ptrOk := fun _ _ h => (by cases h),
+          addrOk := fun _ ha => by
+            cases ha
+            rfl }
+  · rename_i p
+    have hs : bs.state.vals p.1 = BitVec.ofNat width (bs.setting.dataAddr + off) := by
+      simpa [show p.2 = off by simpa using List.find?_some hfind] using
+        bs.hold.addrs p (List.mem_of_find?_eq_some hfind)
+    refine
+      bs.ofSetVal (step_frameAddr bs.setting hget)
+        (by rw [step_mov bs.setting hget', Operand.eval, hs]) ?_
+    simp only [frameDom, hi, stepInstr, hfind]
+    simpa [ctx, Operand.eval, hs] using ctx.stepMov_hold dst (.loc p.1)
+
+/-- One instruction rewritten at `bs.abs` takes the exact same `step` when `FrameHold` holds, and
+either jumps to a label or leaves `FrameHold` for the updated `FrameState`. -/
+private theorem step_stepInstr {width : Nat} (bs : Opt.BlockStep (frameDom width)) :
+    bs.Preserves := by
+  let ctx : FrameCtx width := ⟨bs.setting, bs.state, bs.abs, bs.hold⟩
+  cases hI : bs.instr
+  case tick n =>
+    refine bs.unchanged (by simp [frameDom, hI, stepInstr]) fun _ _ h => ?_
+    rw [step_tick bs.setting (bs.oldAt hI)] at h
+    cases h
+    simpa only [frameDom, hI, stepInstr] using
+      (⟨bs.hold.addrs, bs.hold.bound, bs.hold.cells, bs.hold.ptrOffs⟩ :
+        FrameHold width bs.setting
+          { bs.state with
+            pc := bs.state.pc + 1, cost := bs.state.cost + n }
+          bs.abs)
+  case mov dst
+    src =>
+    refine bs.ofSetVal (step_mov bs.setting (bs.oldAt hI)) (step_mov bs.setting (bs.newAt hI)) ?_
+    simpa only [frameDom, hI, stepInstr] using ctx.stepMov_hold dst src
+  case frameAddr dst off => exact stepFrameAddr_hold bs hI
+  case bin dst op lhs rhs => exact stepBin_hold bs hI
+  case load dst w addr offset => exact stepLoad_hold bs hI
+  case store w addr offset src => exact stepStore_hold bs hI
+  case loadIdx dst w a i sc
+    o =>
+    refine bs.unchanged (by simp [frameDom, hI, stepInstr]) fun _ _ h => ?_
+    rw [step_loadIdx bs.setting (bs.oldAt hI)] at h
+    obtain ⟨value, hload, hnext'⟩ := Option.map_eq_some_iff.mp h
+    cases hnext'
+    simpa only [frameDom, hI, stepInstr] using ctx.setRegLoad dst (loadWord_toNat_lt hload)
+  case storeIdx w a i sc o
+    s =>
+    refine bs.unchanged (by simp [frameDom, hI, stepInstr]) fun _ _ h => ?_
+    rw [step_storeIdx bs.setting (bs.oldAt hI)] at h
+    obtain ⟨_, _, hnext'⟩ := Option.map_eq_some_iff.mp h
+    cases hnext'
+    simp only [frameDom, hI, stepInstr]
+    exact ⟨bs.hold.addrs, bs.hold.bound, (fun _ hm => nomatch hm), bs.hold.ptrOffs⟩
+  case label | call | syscall | jmp | jnz | jcmp | ret =>
+    exact bs.reset (by simp [frameDom, hI, stepInstr])
 
 /-- Frame memory forwarding and address normalization preserves function behavior. -/
 public theorem rewriteCode_keeps (width : Nat) (fn : Fn Nat) :
     Opt.Keeps width fn (Opt.withCode fn (rewriteCode width fn.code)) :=
-  Opt.forwardRewrite_keeps (frameSim width)
-    (fun setting code st fs instr hold hget hget' =>
-      step_stepInstr ⟨⟨setting, st, fs, hold⟩, code, instr, hget, hget'⟩)
-    fn
+  (frameDom width).keeps step_stepInstr fn
 
 /-- The verified frame memory pass. -/
 @[expose]

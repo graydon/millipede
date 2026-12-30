@@ -148,48 +148,18 @@ public theorem Agree.eq {code : List (Instr L)} {old new : State L width}
     (agree : Agree code old new) (none : ∀ a, ¬Pending code old.pc old.vals a) : new = old := by
   have bytes : new.mem.bytes = old.mem.bytes :=
     funext fun a => Classical.byContradiction fun h => none a (agree.bytes a h)
-  have hmem : new.mem = old.mem := by
-    calc
-      new.mem = ⟨new.mem.bytes, new.mem.regions⟩ := rfl
-      _ = ⟨old.mem.bytes, old.mem.regions⟩ := by rw [bytes, agree.regions]
-      _ = old.mem := rfl
-  calc
-    new = ⟨new.pc, new.vals, new.mem, new.world, new.cost, new.calls⟩ := rfl
-    _ = ⟨old.pc, old.vals, old.mem, old.world, old.cost, old.calls⟩ := by
-      rw [agree.pc, agree.vals, hmem, agree.world, agree.cost, agree.calls]
-    _ = old := rfl
+  cases old
+  cases new
+  simp only [State.mk.injEq]
+  refine ⟨agree.pc, agree.vals, ?_, agree.world, agree.cost, agree.calls⟩
+  cases ‹Memory›
+  cases ‹Memory›
+  simp only [Memory.mk.injEq]
+  exact ⟨bytes, agree.regions⟩
 
 /-- What a step of the new code reaches agrees with what the old code reaches. -/
 private abbrev ConfigAgree (code : List (Instr L)) : Config L width → Config L width → Prop :=
   Opt.ConfigRel (Agree code)
-
-/-- Code position, valuation, and byte address for a pending-store query. This is data. -/
-private structure PendingQuery (L : Type) (width : Nat) where
-  /-- instruction sequence -/
-  code : List (Instr L)
-  /-- current program counter -/
-  pc : Nat
-  /-- current slot valuation -/
-  vals : L → Word width
-  /-- memory byte address being checked -/
-  addr : Nat
-
-/-- A step past a store keeps a pending byte pending, unless the store writes it. -/
-private theorem pending_store (q : PendingQuery L width) {s : PendingStore L} {src : Operand L}
-    (hi : q.code[q.pc]? = some (.store s.w s.addr s.offset src))
-    (pending : Pending q.code q.pc q.vals q.addr)
-    (outside :
-      ¬(effectiveAddr (Operand.eval q.vals s.addr) s.offset ≤ q.addr ∧
-          q.addr < effectiveAddr (Operand.eval q.vals s.addr) s.offset + s.w.bytes)) :
-    Pending q.code (q.pc + 1) q.vals q.addr := by
-  obtain ⟨s', p⟩ := pending
-  have over := p.over
-  rw [drop_of_get hi] at over
-  simp only [overwritten, Bool.or_eq_true, decide_eq_true_eq] at over
-  rcases over with ⟨hw, ha, ho⟩ | over
-  · rw [hw, ha, ho] at outside
-    exact absurd ⟨p.lo, p.hi⟩ outside
-  · exact ⟨s', ⟨over, p.lo, p.hi⟩⟩
 
 /-- A step that sets a location other than an address keeps a pending byte pending. -/
 private theorem pending_next {code : List (Instr L)} {pc a : Nat} {vals vals' : L → Word width}
@@ -201,7 +171,7 @@ private theorem pending_next {code : List (Instr L)} {pc a : Nat} {vals vals' : 
     (pending : Pending code pc vals a) : Pending code (pc + 1) vals' a := by
   obtain ⟨s, p⟩ := pending
   obtain ⟨over', same⟩ := keeps s.w s.addr s.offset p.over
-  refine ⟨s, ⟨over', ?_, ?_⟩⟩
+  refine ⟨s, over', ?_, ?_⟩
   · rw [same]
     exact p.lo
   · rw [same]
@@ -241,39 +211,6 @@ private structure DeadStepCtx (L : Type) [DecidableEq L] (width : Nat) where
   /-- the original code steps to `config` -/
   stepped : step setting code old = some config
 
-/-- A code index together with the instruction located there. This is a mix: `code`, `pc`, and
-`instr` are data, and `atPc` is a proof. -/
-private structure CodePos (L : Type) where
-  /-- instruction sequence -/
-  code : List (Instr L)
-  /-- instruction index -/
-  pc : Nat
-  /-- instruction at `pc` -/
-  instr : Instr L
-  /-- `instr` sits at index `pc` of `code` -/
-  atPc : code[pc]? = some instr
-
-/-- An instruction that sets `dst` keeps the addresses of the stores ahead, which do not read it. -/
-private theorem keeps_setVal (pos : CodePos L) {dst : L} (vals : L → Word width)
-    (value : Word width)
-    (shape :
-      ∀ w addr offset rest,
-        overwritten w addr offset (pos.instr :: rest) =
-          (decide (addr ≠ .loc dst) && overwritten w addr offset rest)) :
-    ∀ w addr offset,
-      overwritten w addr offset (pos.code.drop pos.pc) = true →
-        overwritten w addr offset (pos.code.drop (pos.pc + 1)) = true ∧
-          Operand.eval (setVal vals dst value) addr = Operand.eval vals addr := by
-  intro w addr offset over
-  rw [drop_of_get pos.atPc, shape] at over
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at over
-  refine ⟨over.2, ?_⟩
-  cases addr with
-  | imm => rfl
-  | loc l =>
-    simp only [Operand.eval, setVal, ite_eq_right_iff]
-    exact fun e => absurd (congrArg Operand.loc e) over.1
-
 /-- Helper for `step_agree` at a `store` instruction. -/
 private theorem step_agree_store (ctx : DeadStepCtx L width) {s : PendingStore L} {src : Operand L}
     (hi : ctx.code[ctx.old.pc]? = some (.store s.w s.addr s.offset src))
@@ -290,108 +227,47 @@ private theorem step_agree_store (ctx : DeadStepCtx L width) {s : PendingStore L
   · rename_i writable
     simp only [Option.map_some, Option.some.injEq] at h
     rw [← h]
+    let base := effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset
     have differs :
       ∀ (newMem : Memory) a,
-        (∀ a,
-            ¬(effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset ≤ a ∧
-                  a < effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset + s.w.bytes) →
-              newMem.bytes a = ctx.new.mem.bytes a) →
+        (∀ a, ¬(base ≤ a ∧ a < base + s.w.bytes) → newMem.bytes a = ctx.new.mem.bytes a) →
           (∀ a,
-            (effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset ≤ a ∧
-                a < effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset + s.w.bytes) →
+            (base ≤ a ∧ a < base + s.w.bytes) →
               newMem.bytes a ≠
-                (ctx.old.mem.writeNat (effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset)
-                      s.w.bytes (Operand.eval ctx.old.vals src).toNat).bytes
+                (ctx.old.mem.writeNat base s.w.bytes (Operand.eval ctx.old.vals src).toNat).bytes
                   a →
               Pending ctx.code (ctx.old.pc + 1) ctx.old.vals a) →
           newMem.bytes a ≠
-            (ctx.old.mem.writeNat (effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset)
-                  s.w.bytes (Operand.eval ctx.old.vals src).toNat).bytes
-              a →
+            (ctx.old.mem.writeNat base s.w.bytes (Operand.eval ctx.old.vals src).toNat).bytes a →
           Pending ctx.code (ctx.old.pc + 1) ctx.old.vals a := by
       intro newMem a outside inside ne
-      by_cases range :
-        effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset ≤ a ∧
-          a < effectiveAddr (Operand.eval ctx.old.vals s.addr) s.offset + s.w.bytes
+      by_cases range : base ≤ a ∧ a < base + s.w.bytes
       · exact inside a range ne
       · rw [outside a range, Memory.writeNat_bytes_apart _ _ (by omega)] at ne
-        exact pending_store ⟨ctx.code, ctx.old.pc, ctx.old.vals, a⟩ hi (ctx.agree.bytes a ne) range
+        obtain ⟨s', p⟩ := ctx.agree.bytes a ne
+        have over := p.over
+        rw [drop_of_get hi] at over
+        simp only [overwritten, Bool.or_eq_true, decide_eq_true_eq] at over
+        rcases over with ⟨hw, ha, ho⟩ | over
+        · simp only [base, hw, ha, ho] at range
+          exact absurd ⟨p.lo, p.hi⟩ range
+        · exact ⟨s', over, p.lo, p.hi⟩
     simp only [dropStore] at hj
     split at hj
-    · rename_i dead
-      refine ⟨_, step_tick ctx.setting hj, ?_⟩
-      exact
-        ⟨by simp only [ctx.agree.pc], ctx.agree.vals, ctx.agree.world, by
-          simp only [ctx.agree.cost, Nat.add_zero], ctx.agree.calls, by
+    · exact
+        ⟨_, step_tick ctx.setting hj, by simp only [ctx.agree.pc], ctx.agree.vals, ctx.agree.world,
+          by simp only [ctx.agree.cost, Nat.add_zero], ctx.agree.calls, by
           simp only [ctx.agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
-          differs ctx.new.mem a (fun _ _ => rfl) (fun a range _ => ⟨s, ⟨dead, range.1, range.2⟩⟩)
-            ne⟩
+          differs ctx.new.mem a (fun _ _ => rfl) (fun _ r _ => ⟨s, ‹_›, r.1, r.2⟩) ne⟩
     · rw [step_store ctx.setting hj, storeWord, ctx.agree.vals,
         (Memory.access_of_regions ctx.agree.regions _ _).2]
       simp only [writable, ↓reduceIte, Option.map_some]
-      refine
+      exact
         ⟨_, rfl, by simp only [ctx.agree.pc], rfl, ctx.agree.world, ctx.agree.cost, ctx.agree.calls,
           by simp only [ctx.agree.regions, Memory.writeNat, Memory.writeBytes], fun a ne =>
-          differs _ a (fun a range => Memory.writeNat_bytes_apart _ _ (by omega))
-            (fun a range ne' => absurd (Memory.writeNat_bytes_inside _ _ range) ne') ne⟩
+          differs _ a (fun _ r => Memory.writeNat_bytes_apart _ _ (by omega))
+            (fun _ r ne' => absurd (Memory.writeNat_bytes_inside _ _ r) ne') ne⟩
   · cases h
-
-/-- Helper for `step_agree` at instructions that clear all pending stores and stay unchanged. -/
-private theorem step_agree_quiet (ctx : DeadStepCtx L width) {instr : Instr L}
-    (hi : ctx.code[ctx.old.pc]? = some instr)
-    (quiet : ∀ w addr offset rest, overwritten w addr offset (instr :: rest) = false)
-    (keep : ∀ rest, dropStore rest instr = instr) :
-    ∃ config',
-      step ctx.setting (dropDeadStores ctx.code) ctx.new = some config' ∧
-        ConfigAgree ctx.code ctx.config config' := by
-  have hj :
-    (dropDeadStores ctx.code)[ctx.new.pc]? =
-      some (dropStore (ctx.code.drop (ctx.old.pc + 1)) instr) := by
-    rw [ctx.agree.pc, dropDeadStores_get, hi]
-    rfl
-  have hEq : ctx.new = ctx.old :=
-    ctx.agree.eq fun a ⟨s, p⟩ => by
-      have over := p.over
-      rw [drop_of_get hi, quiet] at over
-      cases over
-  refine ⟨ctx.config, ?_, ?_⟩
-  · rw [← ctx.stepped, hEq]
-    exact step_congr ctx.setting (by rw [← hEq, hj, hEq, hi, keep]) (dropDeadStores_labels ctx.code)
-  · cases ctx.config with
-    | running => exact Agree.refl _ _
-    | returned => rfl
-
-/-- Preconditions for a single-slot value-defining step in `step_agree`. This is proof-only
-evidence. -/
-private structure SetValStepOk (ctx : DeadStepCtx L width) (instr : Instr L) (dst : L)
-    (val : Word width) : Prop where
-  /-- `instr` sits at `ctx.old.pc` in `ctx.code` -/
-  atOld : ctx.code[ctx.old.pc]? = some instr
-  /-- the original code writes `val` to `dst` and advances `pc` -/
-  oldStep : step ctx.setting ctx.code ctx.old = some (ctx.old.next (setVal ctx.old.vals dst val))
-  /-- the rewritten code writes `val` to `dst` and advances `pc` -/
-  newStep :
-    step ctx.setting (dropDeadStores ctx.code) ctx.new =
-      some (ctx.new.next (setVal ctx.new.vals dst val))
-  /-- `overwritten` passes through `instr` whenever `addr ≠ .loc dst` -/
-  shape :
-    ∀ w addr offset rest,
-      overwritten w addr offset (instr :: rest) =
-        (decide (addr ≠ .loc dst) && overwritten w addr offset rest)
-
-/-- Helper for `step_agree` at value-defining instructions that write one slot `dst`. -/
-private theorem step_agree_setVal (ctx : DeadStepCtx L width) {instr : Instr L} {dst : L}
-    {val : Word width} (ok : SetValStepOk ctx instr dst val) :
-    ∃ config',
-      step ctx.setting (dropDeadStores ctx.code) ctx.new = some config' ∧
-        ConfigAgree ctx.code ctx.config config' := by
-  have h := ctx.stepped
-  rw [ok.oldStep] at h
-  rw [← Option.some.inj h]
-  refine ⟨_, ok.newStep, ?_⟩
-  simp only [State.next, ConfigAgree, ctx.agree.vals]
-  exact
-    ctx.agree.next (keeps_setVal ⟨ctx.code, ctx.old.pc, instr, ok.atOld⟩ ctx.old.vals val ok.shape)
 
 /-- One step of the new code follows one step of the old code from agreeing states. -/
 private theorem step_agree (ctx : DeadStepCtx L width) :
@@ -412,23 +288,17 @@ private theorem step_agree (ctx : DeadStepCtx L width) :
       rfl
     cases instr
     case store w addr offset src => exact step_agree_store ctx (s := ⟨w, addr, offset⟩) hi hj
-    case mov dst src =>
-      exact
-        step_agree_setVal ctx
-          ⟨hi, step_mov ctx.setting hi, by
-            rw [← ctx.agree.vals]
-            exact step_mov ctx.setting hj, fun w a o r => rfl⟩
-    case bin dst op lhs rhs =>
-      exact
-        step_agree_setVal ctx
-          ⟨hi, step_bin ctx.setting hi, by
-            rw [← ctx.agree.vals]
-            exact step_bin ctx.setting hj, fun w a o r => rfl⟩
-    case frameAddr dst offset =>
-      exact
-        step_agree_setVal ctx
-          ⟨hi, step_frameAddr ctx.setting hi, step_frameAddr ctx.setting hj, fun w a o r => rfl⟩
-    case tick n | label
+    case mov dst _ | bin dst op lhs rhs | frameAddr dst
+      _ =>
+      rw [Opt.step_pureDef ctx.setting hi rfl] at h
+      rw [← Option.some.inj h]
+      refine ⟨_, Opt.step_pureDef ctx.setting hj rfl, ?_⟩
+      simp only [State.next, ConfigAgree, ctx.agree.vals]
+      refine ctx.agree.next fun w addr offset over => ?_
+      rw [drop_of_get hi] at over
+      simp only [overwritten, Bool.and_eq_true, decide_eq_true_eq] at over
+      exact ⟨over.2, Opt.FactMap.eval_setVal_ne _ _ over.1⟩
+    case tick _ | label
       _ =>
       first
       | ( rw [step_tick ctx.setting hi] at h
@@ -441,11 +311,29 @@ private theorem step_agree (ctx : DeadStepCtx L width) :
         ⟨by simp only [ctx.agree.pc], ctx.agree.vals, ctx.agree.world, by
           simp only [ctx.agree.cost], ctx.agree.calls, ctx.agree.regions, fun a ne =>
           pending_next
-            (fun w addr offset over => by
+            (fun _ _ _ over => by
               rw [drop_of_get hi] at over
               exact ⟨over, rfl⟩)
             (ctx.agree.bytes a ne)⟩
-    all_goals exact step_agree_quiet ctx hi (fun w a o r => rfl) (fun _ => rfl)
+    all_goals
+      have hEq : ctx.new = ctx.old :=
+        ctx.agree.eq fun _ ⟨_, p⟩ => by
+          have over := p.over
+          rw [drop_of_get hi] at over
+          cases over
+      refine
+        ⟨ctx.config, ?_, by
+          cases ctx.config <;>
+            first
+            | exact Agree.refl _ _
+            | rfl⟩
+      rw [← ctx.stepped, hEq]
+      exact
+        step_congr ctx.setting
+          (by
+            rw [← hEq, hj, hEq, hi]
+            rfl)
+          (dropDeadStores_labels ctx.code)
 
 /-- The function `fn'` returns, on words of `width` bits, whatever `fn` returns on the same call
 and setting. -/
@@ -457,14 +345,8 @@ public def Keeps (width : Nat) (fn fn' : Fn L) : Prop :=
 
 /-- What a function returns, it returns with its dead stores dropped. -/
 public theorem dropDeadStoresFn_runs (fn : Fn L) : Keeps width fn (dropDeadStoresFn fn) := by
-  intro setting call out runs
-  obtain ⟨⟨steps, ran⟩, results⟩ := runs
-  simp only [Fn.run, Fn.entry] at ran
-  cases hentry : enterFrame call.mem setting.dataAddr fn.dataBytes <;>
-    simp only [hentry, Option.bind_none, Option.bind_some, reduceCtorEq] at ran
-  cases hvals : setVals (setting.junk 0) fn.params call.args <;>
-    simp only [hvals, Option.map_none, Option.map_some, Option.bind_none, Option.bind_some,
-      reduceCtorEq] at ran
+  intro setting call out ⟨⟨steps, ran⟩, results⟩
+  obtain ⟨state, hentry, ran⟩ := Option.bind_eq_some_iff.mp ran
   obtain ⟨config, ran, left⟩ := Option.map_eq_some_iff.mp ran
   cases config with
   | running _ => cases left
@@ -477,9 +359,13 @@ public theorem dropDeadStoresFn_runs (fn : Fn L) : Keeps width fn (dropDeadStore
           Opt.CfgSim.stepOne (step_agree ⟨setting, fn.code, old, new, cfg, agree, hs⟩) }
     obtain ⟨steps', ran'⟩ := sim.runSteps_returned (Agree.refl _ _) ran
     refine ⟨⟨steps', ?_⟩, results⟩
-    simp only [Fn.run, Fn.entry, dropDeadStoresFn, hentry, hvals, Option.bind_some, Option.map_some]
-    rw [Option.map_eq_some_iff]
-    exact ⟨.returned out', ran', by simpa using left⟩
+    rw [Fn.run,
+      show Fn.entry setting (dropDeadStoresFn fn) call.args call.mem call.world = some state from
+        hentry]
+    simp only [Option.bind_some, dropDeadStoresFn,
+      show runSteps setting (dropDeadStores fn.code) steps' (.running state) = some (.returned out')
+          from ran',
+      Option.map_some, left]
 
 end Simulation
 

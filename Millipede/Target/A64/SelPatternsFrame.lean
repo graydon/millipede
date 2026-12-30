@@ -5,15 +5,10 @@ public import Millipede.Target.A64.SelPatternsOps
 /-!
 # The AArch64 prologue, epilogue and system-call setup
 
-`enter_runs` and `leave_runs` prove the head of the prologue and the epilogue before its return,
-`setup_runs` proves the setup of a system call, and `pieces_noLabels` shows that no piece other
-than a binary operation defines a label.
-
-The prologue and the epilogue are the shared `Backend.SelTarget.FrameCode.Facts.enter_runs` and
-`leave_runs` for `frameCode`: the record of `x29` and `x30` pushed and popped, `sp` moved in steps
-of at most 4080 bytes by `RunsIn.spSteps`, and the registers saved and restored by `str` and `ldr`
-through `sp`. The setup of a system call is the shared `Backend.SelTarget.SetupFacts.runs`: a
-parallel move to `x0` through `x5`, then the number into `x8`.
+`enter_runs` and `leave_runs` prove the head of the prologue and the epilogue before its return via
+`Backend.SelTarget.FrameCode.Facts`. `setup_runs` proves the setup of a system call via
+`Backend.genericSyscallSetup_ok` and `Backend.SelTarget.SetupFacts.runs`, and `pieces_noLabels`
+shows that no piece other than a binary operation defines a label.
 -/
 
 namespace Millipede.A64
@@ -32,72 +27,47 @@ public theorem ofNat_sub_ofNat {v k : Nat} (le : k ≤ v) (_ : v < 2 ^ 64) :
       simp [BitVec.toNat_sub]
       omega)
 
-/-- Direction and address bounds for a sequence of `sp` adjustments. This is data. -/
-private structure SpStepRange where
-  /-- whether `sp` moves downward -/
-  down : Bool
-  /-- lower bound on `sp` -/
-  low : Nat
-  /-- upper bound on `sp` -/
-  high : Nat
-
-/-- Proof-only entry preconditions for `RunsIn.spSteps`. -/
-private structure SpStepsReady (r : SpStepRange) (steps : List Nat) (state : MachState) (v : Nat) :
-    Prop where
-  /-- the upper bound fits in 64 bits -/
-  bound : r.high < 2 ^ 64
-  /-- `sp` initially holds `v` -/
-  spAt : state.regs .sp = some (BitVec.ofNat 64 v)
-  /-- `v` and `v ± steps.sum` lie inside `[r.low, r.high]` -/
-  within : if r.down then r.low + steps.sum ≤ v ∧ v ≤ r.high else r.low ≤ v ∧ v + steps.sum ≤ r.high
-
 /-- Steps that move `sp` down or up keep it between its two ends. -/
-private theorem RunsIn.spSteps {r : SpStepRange} {state : MachState} {v : Nat} (steps : List Nat)
-    (ready : SpStepsReady r steps state v) :
-    target.RunsIn r.low r.high
-      (steps.map fun k => if r.down then .subImm .sp .sp k else .addImm .sp .sp k) state
-      (state.setReg .sp (BitVec.ofNat 64 (if r.down then v - steps.sum else v + steps.sum))) := by
-  induction steps generalizing state v with
-  | nil =>
-    have hwithin := ready.within
-    have hbounds : r.low ≤ v ∧ v ≤ r.high := by
-      cases hdown : r.down <;> simp [hdown] at hwithin <;> omega
-    simpa [MachState.setReg_self ready.spAt] using
+private theorem RunsIn.spSteps (down : Bool) (low high : Nat) (bound : high < 2 ^ 64) :
+    ∀ (steps : List Nat) (state : MachState) (v : Nat),
+      state.regs .sp = some (BitVec.ofNat 64 v) →
+        (if down then low + steps.sum ≤ v ∧ v ≤ high else low ≤ v ∧ v + steps.sum ≤ high) →
+        target.RunsIn low high
+          (steps.map fun k => if down then .subImm .sp .sp k else .addImm .sp .sp k) state
+          (state.setReg .sp (BitVec.ofNat 64 (if down then v - steps.sum else v + steps.sum)))
+  | [], state, v, spAt, hwithin => by
+    have hbounds : low ≤ v ∧ v ≤ high := by cases down <;> simp at hwithin <;> omega
+    simpa [MachState.setReg_self spAt] using
       SelTarget.RunsIn.nil (t := target) state
-        ⟨_, ready.spAt, by
+        ⟨_, spAt, by
           simp
-          have := ready.bound
           omega, by
           simp
-          have := ready.bound
           omega⟩
-  | cons k rest ih =>
-    have hwithin := ready.within
-    have hbound := ready.bound
-    have hbounds : r.low ≤ v ∧ v ≤ r.high := by
-      cases hdown : r.down <;> simp [hdown] at hwithin <;> omega
-    let moved := if r.down then v - k else v + k
+  | k :: rest, state, v, spAt, hwithin => by
+    have hbounds : low ≤ v ∧ v ≤ high := by cases down <;> simp at hwithin <;> omega
+    let moved := if down then v - k else v + k
     have next :=
-      ih (state := state.setReg .sp (BitVec.ofNat 64 moved)) (v := moved)
-        ⟨hbound, by simp, by cases hdown : r.down <;> simp [moved, hdown] at hwithin ⊢ <;> omega⟩
+      RunsIn.spSteps down low high bound rest (state.setReg .sp (BitVec.ofNat 64 moved)) moved
+        (by simp) (by cases down <;> simp [moved] at hwithin ⊢ <;> omega)
     rw [MachState.setReg_setReg,
       show
-        (if r.down then moved - rest.sum else moved + rest.sum) =
-          (if r.down then v - (k :: rest).sum else v + (k :: rest).sum)
-        by cases hdown : r.down <;> simp [moved, hdown] <;> omega] at next
+        (if down then moved - rest.sum else moved + rest.sum) =
+          (if down then v - (k :: rest).sum else v + (k :: rest).sum)
+        by cases down <;> simp [moved] <;> omega] at next
     refine
-      SelTarget.RunsIn.cons (t := target) (if r.down then .subImm .sp .sp k else .addImm .sp .sp k)
-        _ state (state.setReg .sp (BitVec.ofNat 64 moved)) _
-        ⟨_, ready.spAt, by
+      SelTarget.RunsIn.cons (t := target) (if down then .subImm .sp .sp k else .addImm .sp .sp k) _
+        state (state.setReg .sp (BitVec.ofNat 64 moved)) _
+        ⟨_, spAt, by
           simp
           omega, by
           simp
           omega⟩
-        (by cases r.down <;> rfl) ?_ next
-    cases hdown : r.down <;> simp [hdown] at hwithin
-    · simp [execBasic, ready.spAt, moved, hdown, BitVec.ofNat_add]
+        (by cases down <;> rfl) ?_ next
+    cases down <;> simp at hwithin
+    · simp [execBasic, spAt, moved, BitVec.ofNat_add]
       rfl
-    · simp [execBasic, ready.spAt, moved, hdown, ofNat_sub_ofNat (show k ≤ v by omega) (by omega)]
+    · simp [execBasic, spAt, moved, ofNat_sub_ofNat (show k ≤ v by omega) (by omega)]
       rfl
 
 /-- The steps `moveSp` moves `sp` by: steps of 4080 bytes and the rest. -/
@@ -150,18 +120,17 @@ private theorem frameFacts : frameCode.Facts where
   moveSp down low bytes state noWrap held := by
     obtain ⟨code, sum⟩ := moveSp_eq down bytes
     have run :=
-      RunsIn.spSteps (r := ⟨down, low, low + bytes⟩) (spStepsOf bytes)
-        ⟨noWrap, held, by cases down <;> simp [sum]⟩
+      RunsIn.spSteps down low (low + bytes) noWrap (spStepsOf bytes) state _ held
+        (by cases down <;> simp [sum])
     rw [← code, sum] at run
     refine
       ⟨state.setReg .sp (BitVec.ofNat 64 (if down then low else low + bytes)), by
         cases down <;> simpa [frameCode] using run,
         (writes_setReg state .sp _).mono (by simp [frameCode]) (by simp), by simp⟩
-  store base size state reg offset value body fits held _ :=
-    ⟨_, Runs.strSlot (b := ⟨base, size, state⟩) body (st := ⟨reg, offset, value⟩) held fits⟩
+  store base size state reg offset value body fits held _ := ⟨_, Runs.strSlot body held fits⟩
   load base size state reg offset value body held callee :=
     ⟨_,
-      Runs.ldrSlot (b := ⟨base, size, state⟩) body (load := ⟨reg, offset, value⟩)
+      Runs.ldrSlot body
         (by
           rintro rfl
           revert callee
@@ -181,74 +150,25 @@ public theorem leave_runs : target.LeaveRuns :=
 
 /-! ## The setup of a system call -/
 
-/-- Decomposed parts of an accepted `syscallSetupWith` call. This is data. -/
-private structure SyscallSetupParts where
-  /-- canonical x86-64 Linux syscall number -/
-  number : Nat
-  /-- argument sources after the syscall number -/
-  rest : List Src
-  /-- native AArch64 Linux syscall number -/
-  native : Nat
-  /-- instructions performing the parallel move into argument registers -/
-  argCode : List Instr
-
-/-- Evidence that `syscallSetupWith ctx args = .ok code` decomposes into `parts`. This is
-proof-only evidence. -/
-private structure SyscallSetupOut (args : List Src) (code : List Instr)
-    (parts : SyscallSetupParts) : Prop where
-  /-- `args` starts with immediate `parts.number` followed by `parts.rest` -/
-  argsEq : args = .imm parts.number :: parts.rest
-  /-- `parts.number` maps to native syscall number `parts.native` -/
-  nativeEq : genericNumber parts.number = some parts.native
-  /-- the modelled arity matches `parts.rest.length` -/
-  arityEq : linuxSyscallArity parts.number = some parts.rest.length
-  /-- the parallel move into syscall argument registers produces `parts.argCode` -/
-  moveOk : kit.parallelMove kit.temp (regMoves syscallArgRegs parts.rest) = .ok parts.argCode
-  /-- `code` is `parts.argCode` followed by loading `parts.native` into `x8` -/
-  codeEq : code = parts.argCode ++ movImm .x8 parts.native
-
-/-- What the setup of a system call accepts: a constant number the model supports with as many
-arguments as the call passes, and moves of the arguments that the parallel move makes. -/
-private theorem syscallSetupWith_ok (ctx : SelCtx) (args : List Src) (code : List Instr)
-    (selected : syscallSetupWith ctx args = .ok code) :
-    ∃ parts : SyscallSetupParts, SyscallSetupOut args code parts := by
-  rcases args with _ | ⟨(_ | _) | number, rest⟩
-  · simp [syscallSetupWith, SelCtx.refuse, bind, Except.bind] at selected
-  · simp [syscallSetupWith, SelCtx.refuse, bind, Except.bind] at selected
-  · simp [syscallSetupWith, SelCtx.refuse, bind, Except.bind] at selected
-  · simp [syscallSetupWith, SelCtx.refuse, bind, Except.bind] at selected
-    cases hnative : genericNumber number with
-    | none => simp [hnative] at selected
-    | some native =>
-      cases harity : linuxSyscallArity number with
-      | none => simp [hnative, harity] at selected
-      | some arity =>
-        simp only [hnative, harity] at selected
-        by_cases same : arity = rest.length
-        · simp only [same, ↓reduceIte] at selected
-          cases hmove : moves.parallelMove scratch0 (regMoves syscallArgRegs rest) with
-          | error err => simp [hmove, pure, Except.pure] at selected
-          | ok argCode =>
-            simp only [hmove, pure, Except.pure, Except.ok.injEq] at selected
-            rw [same] at harity
-            exact ⟨⟨number, rest, native, argCode⟩, ⟨rfl, hnative, harity, hmove, selected.symm⟩⟩
-        · simp [same] at selected
-
-/-- What a parallel move needs of AArch64. -/
-private theorem moveLaws : target.MoveLaws :=
-  ⟨moveTo_runs, by decide, by decide, by decide, by decide⟩
+/-- `A64.syscallSetupWith` agrees with the shared `genericSyscallSetup`. -/
+private theorem syscallSetup_eq (ctx : SelCtx) (args : List Src) :
+    target.kit.syscallSetup ctx args =
+      genericSyscallSetup (t := target) syscallArgRegs (movImm .x8) ctx args := by
+  unfold target kit syscallSetupWith genericSyscallSetup
+  rcases args with _ | ⟨(_ | _) | _, _⟩ <;> rfl
 
 /-- The setup of a system call puts its number and arguments where `svc` reads them, changing
 only registers of the save order and scratch registers. -/
 public theorem setup_runs : target.SetupRunsFor target.trapReady :=
   SelTarget.SetupFacts.runs (t := target) (argRegs := syscallArgRegs) (numReg := .x8) (numCode :=
     movImm .x8)
-    { moveLaws
+    { moveLaws := ⟨moveTo_runs, by decide, by decide, by decide, by decide⟩
       accepts := fun ctx args code selected => by
-        obtain ⟨parts, out⟩ := syscallSetupWith_ok ctx args code selected
+        rw [syscallSetup_eq] at selected
+        obtain ⟨p, out⟩ := genericSyscallSetup_ok selected
         exact
-          ⟨parts.number, parts.rest, parts.native, parts.argCode, out.argsEq, out.nativeEq,
-            out.arityEq, out.moveOk, out.codeEq⟩
+          ⟨p.number, p.rest, p.native, p.argCode, out.argsEq, out.nativeEq, out.arityEq, out.moveOk,
+            out.codeEq⟩
       regsOk := by decide
       nodup := by decide
       numSaved := by decide
@@ -303,11 +223,8 @@ public theorem pieces_noLabels (ctx : SelCtx) :
         simp [selectStore],
       fun src l => noLabels_of fun l' => by simp [kit], fun cmp lhs rhs l =>
       noLabels_of fun l' => by simp [kit], fun args code s =>
-      noLabels_of fun l => by
-        obtain ⟨parts, out⟩ := syscallSetupWith_ok ctx args code s
-        obtain ⟨_, -, harg⟩ := SelTarget.parallelMove_seq (t := target) out.moveOk
-        rw [out.codeEq, harg]
-        simp [MoveKit.movesCode],
+      genericSyscallSetup_noLabels moveTo_noLabels
+        (fun n => noLabels_of (label_not_mem_movImm .x8 n)) (by rwa [← syscallSetup_eq]),
       noLabels_of fun l => by simp [kit], fun frame =>
       noLabels_of fun l => by simp [kit, A64.enter, pushRecord, notMoveSp], fun frame =>
       noLabels_of fun l => by simp [kit, A64.leave, notMoveSp]⟩

@@ -19,11 +19,13 @@ passes in turn, and `optimise_keeps` says that the result returns what the funct
 `Pass.apply_keeps` for each pass. `optimise_header` says that only the code changes. `report`
 lists what each pass did to a function.
 
-Shared simulation frameworks live in the second half of this module. `ForwardSim` handles
-straight-line passes that reset state at labels. `CfgSim` lifts zero-or-more-step relational
-simulations across `runSteps`, and `DataflowSim` specializes lockstep same-state equality to a
-per-state invariant. `LiveRelCtx` and its identity-renaming wrapper `LiveIdCtx` discharge
-single-step relational simulation over all Lin instructions under slot and label renamings.
+Shared simulation frameworks live in the second half of this module. `FactMap` packages shared
+association-list lookup, slot-update, and fact-insertion lemmas. `BlockDomain` and
+`ValBlockDomain` lift straight-line basic-block passes that reset at labels across `runSteps`,
+discharging unchanged, resetting, and kill-only instructions via `BlockStep`. `CfgSim` lifts
+zero-or-more-step relational simulations across `runSteps`, and `DataflowSim` specializes lockstep
+same-state equality to a per-state invariant. `LiveRelCtx` and its identity-renaming helper `LiveRelCtx.step_id` discharge single-step relational
+simulation over all Lin instructions under slot and label renamings.
 -/
 
 namespace Millipede.Backend.Opt
@@ -157,25 +159,17 @@ public def report {width : Nat} : List (Pass width) → Fn Nat → List String
 refused pass leaves the function as it was. -/
 private theorem Pass.apply_keeps {width : Nat} (pass : Pass width) (fn : Fn Nat) :
     Keeps width fn (pass.apply fn) := by
-  -- the result is the pass's code only when the checker accepted it
   unfold Pass.apply
   cases h : pass.result fn with
   | error => exact Keeps.refl _ _
   | ok code =>
     simp only [Pass.result, bind, Except.bind, pure, Except.pure] at h
-    cases hc : pass.check fn (pass.run fn) with
-    | error =>
-      rw [hc] at h
-      cases h
-    | ok =>
-      simp only [hc] at h
-      split at h <;> simp only [reduceCtorEq, Except.ok.injEq] at h
-      subst h
-      cases ht : pass.trust with
-      | proved sound => exact sound fn
-      | validated _ sound =>
-        simp only [Pass.check, ht] at hc
-        exact sound fn _ hc
+    cases hc : pass.check fn (pass.run fn) <;> simp only [hc, reduceCtorEq] at h
+    split at h <;> simp only [reduceCtorEq, Except.ok.injEq] at h
+    subst h
+    cases ht : pass.trust with
+    | proved sound => exact sound fn
+    | validated _ sound => exact sound fn _ (by simpa [Pass.check, ht] using hc)
 
 /-- The optimiser keeps what a function returns, pass by pass. -/
 public theorem optimise_keeps {width : Nat} (passes : List (Pass width)) (fn : Fn Nat) :
@@ -208,25 +202,27 @@ public theorem keeps_of_runSteps {width : Nat} {fn : Fn Nat} {code' : List (Inst
           ∃ steps', runSteps setting code' steps' (.running state) = some (.returned out)) :
     Keeps width fn (withCode fn code') := by
   intro setting call out ⟨⟨steps, hrun⟩, hres⟩
-  simp only [Fn.run, Fn.entry] at hrun
-  cases hentry : enterFrame call.mem setting.dataAddr fn.dataBytes with
-  | none => simp [hentry] at hrun
-  | some mem0 =>
-    cases hvals : setVals (setting.junk 0) fn.params call.args with
-    | none => simp [hentry, hvals] at hrun
-    | some vals0 =>
-      simp only [hentry, hvals, Option.bind_some] at hrun
-      obtain ⟨cfg, hcfg, hleave⟩ := Option.map_eq_some_iff.mp hrun
-      cases cfg with
-      | running _ => simp [Config.leave] at hleave
-      | returned
-        out' =>
-        obtain ⟨steps', hrun'⟩ := h setting ⟨0, vals0, mem0, call.world, 0, 0⟩ steps out' rfl hcfg
-        exact ⟨⟨steps', by simp [Fn.run, Fn.entry, hentry, hvals, hrun', hleave]⟩, hres⟩
+  obtain ⟨state, hentry, hrun⟩ := Option.bind_eq_some_iff.mp hrun
+  obtain ⟨cfg, hcfg, hleave⟩ := Option.map_eq_some_iff.mp hrun
+  have hpc : state.pc = 0 := by
+    obtain ⟨_, -, hm⟩ := Option.bind_eq_some_iff.mp hentry
+    obtain ⟨_, -, rfl⟩ := Option.map_eq_some_iff.mp hm
+    rfl
+  cases cfg with
+  | running _ => cases hleave
+  | returned out' =>
+    obtain ⟨steps', hrun'⟩ := h setting state steps out' hpc hcfg
+    exact
+      ⟨⟨steps', by
+          simp [Fn.run,
+            show Fn.entry setting (withCode fn code') call.args call.mem call.world = some state
+                from hentry,
+            hrun', hleave]⟩,
+        hres⟩
 
 /-- A specialization of `keeps_of_runSteps` when `code'` preserves `runSteps` in the same number
 of steps. -/
-public theorem keeps_of_runSteps_eq {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
+private theorem keeps_of_runSteps_eq {width : Nat} {fn : Fn Nat} {code' : List (Instr Nat)}
     (h :
       ∀ (setting : Setting Nat width) (state : State Nat width) (steps : Nat)
         (cfg : Config Nat width),
@@ -236,6 +232,69 @@ public theorem keeps_of_runSteps_eq {width : Nat} {fn : Fn Nat} {code' : List (I
     Keeps width fn (withCode fn code') :=
   keeps_of_runSteps fun setting state steps out hpc hrun =>
     ⟨steps, h setting state steps (.returned out) hpc hrun⟩
+
+/-! ## Association-list fact maps and slot-update lemmas -/
+
+namespace FactMap
+
+/-- Look up the first value for key `key` in an association list. -/
+@[expose]
+public def lookup {α β : Type} [BEq α] (entries : List (α × β)) (key : α) : Option β :=
+  (entries.find? (·.1 == key)).map (·.2)
+
+/-- A key-value pair returned by `lookup` belongs to the association list. -/
+public theorem lookup_mem {α β : Type} [BEq α] [LawfulBEq α] {entries : List (α × β)} {key : α} :
+    ∀ {val : β}, lookup entries key = some val → (key, val) ∈ entries := by
+  intro val h
+  obtain ⟨entry, hfind, hv⟩ := Option.map_eq_some_iff.mp h
+  cases entry
+  subst hv
+  simpa [show _ = key by simpa using List.find?_some hfind] using List.mem_of_find?_eq_some hfind
+
+/-- Updating slot `dst` leaves every other slot's value unchanged. -/
+public theorem setVal_ne {L : Type} [DecidableEq L] {width : Nat} (vals : L → Word width)
+    {dst slot : L} (val : Word width) : slot ≠ dst → setVal vals dst val slot = vals slot :=
+  fun hne => ite_eq_right hne
+
+/-- Writing a slot's current word back to itself leaves the valuation unchanged. -/
+public theorem setVal_self {L : Type} [DecidableEq L] {width : Nat} (vals : L → Word width)
+    (dst : L) : setVal vals dst (vals dst) = vals := by
+  funext k
+  simp only [setVal]
+  split <;> simp_all
+
+/-- Updating slot `dst` leaves any operand distinct from `.loc dst` unchanged. -/
+public theorem eval_setVal_ne {L : Type} [DecidableEq L] {width : Nat} (vals : L → Word width)
+    {dst : L} (val : Word width) :
+    ∀ {op : Operand L}, op ≠ .loc dst → Operand.eval (setVal vals dst val) op = Operand.eval vals op
+  | .imm _, _ => rfl
+  | .loc s, hne => setVal_ne vals val fun h => hne (by rw [h])
+
+/-- Prepending a valid fact preserves a per-element invariant. -/
+public theorem hold_cons {α : Type} {P : α → Prop} {head : α} {tail : List α} (hHead : P head) :
+    (∀ x ∈ tail, P x) → ∀ x ∈ head :: tail, P x := by
+  intro hTail x hx
+  rcases List.mem_cons.mp hx with rfl | hx'
+  · exact hHead
+  · exact hTail x hx'
+
+/-- Prepending a valid fact and truncating with `List.take` preserves a per-element invariant. -/
+public theorem hold_cons_take {α : Type} {P : α → Prop} {head : α} {tail : List α} {limit : Nat}
+    (hHead : P head) : (∀ x ∈ tail, P x) → ∀ x ∈ (head :: tail).take limit, P x := fun hTail x hx =>
+  hold_cons hHead hTail x (List.mem_of_mem_take hx)
+
+/-- Conditionally prepending a valid fact preserves a per-element invariant. -/
+public theorem hold_pushIf {α : Type} {P : α → Prop} {cond : Bool} {head : α} {tail : List α}
+    (hHead : cond = true → P head) :
+    (∀ x ∈ tail, P x) → ∀ x ∈ (if cond then head :: tail else tail), P x := by
+  intro hTail x hx
+  cases hc : cond <;> simp only [hc, Bool.false_eq_true, ↓reduceIte] at hx
+  · exact hTail x hx
+  · exact hold_cons (hHead hc) hTail x hx
+
+end FactMap
+
+/-! ## Straight-line block-domain functor -/
 
 /-- Forward straight-line rewrite threading state `s` through `stepInstr`. -/
 @[expose]
@@ -262,63 +321,6 @@ public def forwardActiveState {σ : Type} (empty : σ) (stepInstr : σ → Instr
   | some (.label _) => empty
   | _ => forwardStateAt stepInstr empty code pc
 
-/-- Specification of a straight-line forward rewrite over analysis state `σ`. This is data. -/
-public structure ForwardPass (σ : Type) where
-  /-- initial analysis state at entry and after every label -/
-  empty : σ
-  /-- instruction rewriter and state transfer function -/
-  stepInstr : σ → Instr Nat → Instr Nat × σ
-
-/-- Invariant and label-reset evidence for simulating a `ForwardPass`. This is a mix: `pass` and
-`Hold` describe the rewrite and invariant, while `holdEmpty` and `labelReset` are proofs. -/
-public structure ForwardSim (width : Nat) (σ : Type) where
-  /-- the forward rewrite being proved sound -/
-  pass : ForwardPass σ
-  /-- state invariant tracked across basic blocks -/
-  Hold : Setting Nat width → State Nat width → σ → Prop
-  /-- the empty state satisfies `Hold` at every machine state -/
-  holdEmpty : ∀ setting st, Hold setting st pass.empty
-  /-- labels keep their label and reset the analysis state to `pass.empty` -/
-  labelReset : ∀ s l, pass.stepInstr s (.label l) = (.label l, pass.empty)
-
-/-- Two codes and a shared state and setting for comparing one execution step. This is data. -/
-public structure StepPair (width : Nat) where
-  /-- execution setting shared by both codes -/
-  setting : Setting Nat width
-  /-- original instruction list -/
-  code : List (Instr Nat)
-  /-- rewritten instruction list -/
-  code' : List (Instr Nat)
-  /-- machine state before the step -/
-  state : State Nat width
-
-/-- Evidence that `pair.code` and `pair.code'` agree on labels and on the instruction at
-`pair.state.pc`. This is proof-only evidence. -/
-public structure SameStep {width : Nat} (pair : StepPair width) : Prop where
-  /-- both codes resolve every label to the same index -/
-  labels : ∀ l, findLabel pair.code' l = findLabel pair.code l
-  /-- both codes hold the same instruction at `pair.state.pc` -/
-  atPc : pair.code'[pair.state.pc]? = pair.code[pair.state.pc]?
-
-/-- Equal instruction lookups and matching label maps establish `SameStep`. -/
-public theorem SameStep.of_gets {width : Nat} {pair : StepPair width} {instr : Instr Nat}
-    (labels : ∀ l, findLabel pair.code' l = findLabel pair.code l)
-    (hget : pair.code[pair.state.pc]? = some instr)
-    (hget' : pair.code'[pair.state.pc]? = some instr) : SameStep pair :=
-  { labels, atPc := by rw [hget', hget] }
-
-/-- A code index together with the instruction located at that index. This is a mix: `code`,
-`pc`, and `instr` are data, and `atPc` is a proof. -/
-public structure CodeAt where
-  /-- instruction sequence -/
-  code : List (Instr Nat)
-  /-- instruction index -/
-  pc : Nat
-  /-- instruction at `pc` -/
-  instr : Instr Nat
-  /-- `instr` sits at index `pc` of `code` -/
-  atPc : code[pc]? = some instr
-
 /-- A single non-halting execution step from `state` to `next` on `instr`. This is a mix:
 `setting`, `code`, `state`, `next`, and `instr` are data, while `atPc` and `stepped` are proofs. -/
 public structure StepRun (width : Nat) where
@@ -337,34 +339,17 @@ public structure StepRun (width : Nat) where
   /-- stepping `state` produces `next` -/
   stepped : step setting code state = some (.running next)
 
-/-- `forwardRewrite` preserves code length. -/
-public theorem forwardRewrite_length {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ) (s : σ)
-    (code : List (Instr Nat)) : (forwardRewrite stepInstr s code).length = code.length := by
-  induction code generalizing s <;> simp [forwardRewrite, *]
-
 /-- Indexing into `forwardRewrite` yields the rewritten instruction for the state at `pc`. -/
-public theorem forwardRewrite_get {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ) (s : σ)
-    (pos : CodeAt) :
-    (forwardRewrite stepInstr s pos.code)[pos.pc]? =
-      some (stepInstr (forwardStateAt stepInstr s pos.code pos.pc) pos.instr).1 := by
-  have aux :
-    ∀ (code : List (Instr Nat)) (s : σ) (pc : Nat),
-      code[pc]? = some pos.instr →
+private theorem forwardRewrite_get {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ) :
+    ∀ (s : σ) (code : List (Instr Nat)) (pc : Nat) {instr : Instr Nat},
+      code[pc]? = some instr →
         (forwardRewrite stepInstr s code)[pc]? =
-          some (stepInstr (forwardStateAt stepInstr s code pc) pos.instr).1 := by
-    intro code
-    induction code with
-    | nil =>
-      intro _ _ h
-      simp at h
-    | cons hd rest ih =>
-      intro s pc h
-      cases pc with
-      | zero =>
-        cases h
-        rfl
-      | succ pc => exact ih (stepInstr s hd).2 pc h
-  exact aux pos.code s pos.pc pos.atPc
+          some (stepInstr (forwardStateAt stepInstr s code pc) instr).1
+  | _, [], _, _, h => by simp at h
+  | s, _ :: _, 0, _, h => by
+    cases h
+    rfl
+  | s, hd :: rest, pc + 1, _, h => forwardRewrite_get stepInstr (stepInstr s hd).2 rest pc h
 
 /-- When `stepInstr` preserves `labelOf`, `forwardRewrite` preserves the label sequence. -/
 public theorem forwardRewrite_labels {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ)
@@ -374,116 +359,127 @@ public theorem forwardRewrite_labels {σ : Type} (stepInstr : σ → Instr Nat �
   induction code generalizing s <;> simp_all [forwardRewrite]
 
 /-- Advancing `pc` by one steps `forwardStateAt` by `stepInstr`. -/
-public theorem forwardStateAt_succ {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ) (s : σ)
-    (pos : CodeAt) :
-    forwardStateAt stepInstr s pos.code (pos.pc + 1) =
-      (stepInstr (forwardStateAt stepInstr s pos.code pos.pc) pos.instr).2 := by
-  have aux :
-    ∀ (code : List (Instr Nat)) (s : σ) (pc : Nat),
-      code[pc]? = some pos.instr →
+private theorem forwardStateAt_succ {σ : Type} (stepInstr : σ → Instr Nat → Instr Nat × σ) :
+    ∀ (s : σ) (code : List (Instr Nat)) (pc : Nat) {instr : Instr Nat},
+      code[pc]? = some instr →
         forwardStateAt stepInstr s code (pc + 1) =
-          (stepInstr (forwardStateAt stepInstr s code pc) pos.instr).2 := by
-    intro code
-    induction code with
-    | nil =>
-      intro _ _ h
-      simp at h
-    | cons hd rest ih =>
-      intro s pc h
-      cases pc with
-      | zero =>
-        cases h
-        cases rest <;> rfl
-      | succ pc => exact ih (stepInstr s hd).2 pc h
-  exact aux pos.code s pos.pc pos.atPc
+          (stepInstr (forwardStateAt stepInstr s code pc) instr).2
+  | _, [], _, _, h => by simp at h
+  | s, _ :: rest, 0, _, h => by
+    cases h
+    cases rest <;> rfl
+  | s, hd :: rest, pc + 1, _, h => forwardStateAt_succ stepInstr (stepInstr s hd).2 rest pc h
 
-/-- Applying `stepInstr` to `forwardActiveState` agrees with `forwardStateAt` whenever labels
-reset the state to `empty`. -/
-public theorem forwardActiveState_step {σ : Type} (pass : ForwardPass σ)
-    (hlab : ∀ s l, pass.stepInstr s (.label l) = (.label l, pass.empty)) (pos : CodeAt) :
-    pass.stepInstr (forwardActiveState pass.empty pass.stepInstr pos.code pos.pc) pos.instr =
-      pass.stepInstr (forwardStateAt pass.stepInstr pass.empty pos.code pos.pc) pos.instr := by
-  have h := pos.atPc
-  cases hI : pos.instr <;> simp only [forwardActiveState, h, hI] <;>
+/-- A straight-line basic-block optimization domain over analysis state `σ`. This is a mix:
+`empty`, `stepInstr`, and `Hold` are data, while the remaining fields are proofs. -/
+public structure BlockDomain (width : Nat) (σ : Type) where
+  /-- initial analysis state at block entry and after every label -/
+  empty : σ
+  /-- instruction rewriter and state transfer function -/
+  stepInstr : σ → Instr Nat → Instr Nat × σ
+  /-- state invariant tracked across basic blocks -/
+  Hold : Setting Nat width → State Nat width → σ → Prop
+  /-- the empty state holds at every machine state -/
+  holdEmpty : ∀ setting st, Hold setting st empty
+  /-- `stepInstr` preserves `labelOf` on every instruction -/
+  labelOf_step : ∀ s instr, labelOf (stepInstr s instr).1 = labelOf instr
+  /-- labels keep their label and reset the analysis state to `empty` -/
+  labelReset : ∀ s l, stepInstr s (.label l) = (.label l, empty)
+
+/-- The code produced by running a `BlockDomain` forward from `dom.empty`. -/
+@[expose]
+public def BlockDomain.rewrite {width : Nat} {σ : Type} (dom : BlockDomain width σ)
+    (code : List (Instr Nat)) : List (Instr Nat) :=
+  forwardRewrite dom.stepInstr dom.empty code
+
+/-- `BlockDomain.rewrite` resolves every label to the same index as `code`. -/
+public theorem BlockDomain.findLabel_rewrite {width : Nat} {σ : Type} (dom : BlockDomain width σ)
+    (code : List (Instr Nat)) (l : Nat) : findLabel (dom.rewrite code) l = findLabel code l :=
+  findLabel_congr (forwardRewrite_labels dom.stepInstr dom.labelOf_step dom.empty code) l
+
+/-- Single-step context for proving a `BlockDomain` step sound. This is a mix: `setting`, `code`,
+`state`, `abs`, and `instr` are data, while `hold`, `atOld`, and `atNew` are proofs. -/
+public structure BlockStep {width : Nat} {σ : Type} (dom : BlockDomain width σ) where
+  /-- execution setting -/
+  setting : Setting Nat width
+  /-- original instruction sequence -/
+  code : List (Instr Nat)
+  /-- machine state before the step -/
+  state : State Nat width
+  /-- analysis state before the instruction -/
+  abs : σ
+  /-- instruction at `state.pc` -/
+  instr : Instr Nat
+  /-- `abs` holds at `state` -/
+  hold : dom.Hold setting state abs
+  /-- `instr` sits at `state.pc` in `code` -/
+  atOld : code[state.pc]? = some instr
+  /-- the rewritten instruction sits at `state.pc` in `dom.rewrite code` -/
+  atNew : (dom.rewrite code)[state.pc]? = some (dom.stepInstr abs instr).1
+
+/-- Lockstep step-and-invariant preservation goal for a `BlockStep`. -/
+@[expose]
+public def BlockStep.Preserves {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    (bs : BlockStep dom) : Prop :=
+  step bs.setting (dom.rewrite bs.code) bs.state = step bs.setting bs.code bs.state ∧
+    ∀ next,
+      step bs.setting bs.code bs.state = some (.running next) →
+        (∃ l, bs.code[next.pc]? = some (.label l)) ∨
+          (next.pc = bs.state.pc + 1 ∧ dom.Hold bs.setting next (dom.stepInstr bs.abs bs.instr).2)
+
+/-- Applying `dom.stepInstr` to `forwardActiveState` agrees with `forwardStateAt`. -/
+private theorem forwardActiveState_step {width : Nat} {σ : Type} (dom : BlockDomain width σ)
+    {code : List (Instr Nat)} {pc : Nat} :
+    ∀ {instr : Instr Nat},
+      code[pc]? = some instr →
+        dom.stepInstr (forwardActiveState dom.empty dom.stepInstr code pc) instr =
+          dom.stepInstr (forwardStateAt dom.stepInstr dom.empty code pc) instr := by
+  intro instr h
+  cases instr <;> simp only [forwardActiveState, h] <;>
     first
     | rfl
-    | simp [hlab]
+    | simp [dom.labelReset]
 
-/-- Moving to either a label or the fallthrough instruction preserves `sim.Hold` on
+/-- Moving to either a label or the fallthrough instruction preserves `dom.Hold` on
 `forwardActiveState`. -/
-public theorem forwardHold_active_next {width : Nat} {σ : Type} (sim : ForwardSim width σ)
+private theorem forwardHold_active_next {width : Nat} {σ : Type} (dom : BlockDomain width σ)
     (run : StepRun width)
     (hn :
       (∃ l, run.code[run.next.pc]? = some (.label l)) ∨
         (run.next.pc = run.state.pc + 1 ∧
-          sim.Hold run.setting run.next
-            (sim.pass.stepInstr
-                (forwardStateAt sim.pass.stepInstr sim.pass.empty run.code run.state.pc)
+          dom.Hold run.setting run.next
+            (dom.stepInstr (forwardStateAt dom.stepInstr dom.empty run.code run.state.pc)
                 run.instr).2)) :
-    sim.Hold run.setting run.next
-      (forwardActiveState sim.pass.empty sim.pass.stepInstr run.code run.next.pc) := by
-  simp only [forwardActiveState]
-  let pos : CodeAt := ⟨run.code, run.state.pc, run.instr, run.atPc⟩
-  have fallback :
-    (∀ l, run.code[run.next.pc]? ≠ some (.label l)) →
-      sim.Hold run.setting run.next
-        (forwardStateAt sim.pass.stepInstr sim.pass.empty run.code run.next.pc) :=
-    fun hnl => by
-    rcases hn with ⟨l, hl⟩ | ⟨hpc, hhold⟩
-    · exact absurd hl (hnl l)
-    · rwa [hpc, forwardStateAt_succ sim.pass.stepInstr sim.pass.empty pos]
-  cases hnc : run.code[run.next.pc]? with
-  | none => exact fallback (by simp [hnc])
-  | some ni =>
-    cases ni with
-    | label _ => exact sim.holdEmpty run.setting run.next
-    | _ => exact fallback (by simp [hnc])
+    dom.Hold run.setting run.next
+      (forwardActiveState dom.empty dom.stepInstr run.code run.next.pc) := by
+  unfold forwardActiveState
+  split
+  · exact dom.holdEmpty run.setting run.next
+  · rcases hn with ⟨l, hl⟩ | ⟨hpc, hhold⟩
+    · rename_i h
+      exact absurd hl (h l)
+    · rwa [hpc, forwardStateAt_succ dom.stepInstr dom.empty run.code run.state.pc run.atPc]
 
-/-- The lockstep step-and-invariant goal for a straight-line pass at `(state, s')`. -/
-@[expose]
-public def StepPreserves {width : Nat} {σ : Type} (Hold : State Nat width → σ → Prop)
-    (setting : Setting Nat width) (code code' : List (Instr Nat)) (state : State Nat width)
-    (s' : σ) : Prop :=
-  step setting code' state = step setting code state ∧
-    ∀ next,
-      step setting code state = some (.running next) →
-        (∃ l, code[next.pc]? = some (.label l)) ∨ (next.pc = state.pc + 1 ∧ Hold next s')
-
-/-- Multi-step lockstep simulation for a straight-line forward rewrite described by `sim`. -/
-public theorem runSteps_forwardRewrite {width : Nat} {σ : Type} (sim : ForwardSim width σ)
-    (setting : Setting Nat width) (code : List (Instr Nat))
-    (hStep :
-      ∀ (state : State Nat width) (s : σ) (instr : Instr Nat),
-        sim.Hold setting state s →
-          code[state.pc]? = some instr →
-          (forwardRewrite sim.pass.stepInstr sim.pass.empty code)[state.pc]? =
-            some (sim.pass.stepInstr s instr).1 →
-          StepPreserves (sim.Hold setting) setting code
-            (forwardRewrite sim.pass.stepInstr sim.pass.empty code) state
-            (sim.pass.stepInstr s instr).2) :
-    ∀ (steps : Nat) (state : State Nat width) (cfg : Config Nat width),
-      sim.Hold setting state (forwardActiveState sim.pass.empty sim.pass.stepInstr code state.pc) →
+/-- Multi-step lockstep simulation for a `BlockDomain`. -/
+private theorem runSteps_forwardRewrite {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    {setting : Setting Nat width} {code : List (Instr Nat)}
+    (hStep : ∀ bs : BlockStep dom, bs.Preserves) :
+    ∀ (steps : Nat) {state : State Nat width} {cfg : Config Nat width},
+      dom.Hold setting state (forwardActiveState dom.empty dom.stepInstr code state.pc) →
         runSteps setting code steps (.running state) = some cfg →
-        runSteps setting (forwardRewrite sim.pass.stepInstr sim.pass.empty code) steps
-            (.running state) =
-          some cfg
+        runSteps setting (dom.rewrite code) steps (.running state) = some cfg
   | 0, _, _, _, hrun => hrun
   | steps + 1, state, cfg, hold, hrun => by
     simp only [runSteps] at hrun ⊢
     cases hget : code[state.pc]? with
     | none => simp [step, hget] at hrun
     | some instr =>
-      let pos : CodeAt := ⟨code, state.pc, instr, hget⟩
-      have hact := forwardActiveState_step sim.pass sim.labelReset pos
-      have hget' :
-        (forwardRewrite sim.pass.stepInstr sim.pass.empty code)[state.pc]? =
-          some
-            (sim.pass.stepInstr (forwardActiveState sim.pass.empty sim.pass.stepInstr code state.pc)
-                instr).1 := by
-        rw [forwardRewrite_get sim.pass.stepInstr sim.pass.empty pos, hact]
+      have hact := forwardActiveState_step dom hget
       obtain ⟨hs, hn⟩ :=
-        hStep state (forwardActiveState sim.pass.empty sim.pass.stepInstr code state.pc) instr hold
-          hget hget'
+        hStep
+          ⟨setting, code, state, _, instr, hold, hget, by
+            rw [BlockDomain.rewrite, forwardRewrite_get dom.stepInstr dom.empty code state.pc hget,
+              hact]⟩
       rw [hs]
       cases hst : step setting code state with
       | none => simp [hst] at hrun
@@ -491,151 +487,288 @@ public theorem runSteps_forwardRewrite {width : Nat} {σ : Type} (sim : ForwardS
         cases c with
         | returned _ => simpa [hst] using hrun
         | running next =>
-          rw [hact] at hn
           exact
-            runSteps_forwardRewrite sim setting code hStep steps next cfg
-              (forwardHold_active_next sim ⟨setting, code, state, next, instr, hget, hst⟩
-                (hn next hst))
+            runSteps_forwardRewrite hStep steps
+              (forwardHold_active_next dom ⟨setting, code, state, next, instr, hget, hst⟩
+                (by simpa only [hact] using hn next hst))
               (by simpa [hst] using hrun)
 
-/-- A straight-line forward rewrite satisfying its single-step preservation proof keeps what any
-function returns. -/
-public theorem forwardRewrite_keeps {width : Nat} {σ : Type} (sim : ForwardSim width σ)
-    (hStep :
-      ∀ (setting : Setting Nat width) (code : List (Instr Nat)) (state : State Nat width) (s : σ)
-        (instr : Instr Nat),
-        sim.Hold setting state s →
-          code[state.pc]? = some instr →
-          (forwardRewrite sim.pass.stepInstr sim.pass.empty code)[state.pc]? =
-            some (sim.pass.stepInstr s instr).1 →
-          StepPreserves (sim.Hold setting) setting code
-            (forwardRewrite sim.pass.stepInstr sim.pass.empty code) state
-            (sim.pass.stepInstr s instr).2)
-    (fn : Fn Nat) :
-    Keeps width fn (withCode fn (forwardRewrite sim.pass.stepInstr sim.pass.empty fn.code)) :=
-  keeps_of_runSteps_eq fun setting state steps cfg hpc hrun =>
-    runSteps_forwardRewrite sim setting fn.code (hStep setting fn.code) steps state cfg
+/-- A `BlockDomain` satisfying its single-step preservation proof keeps what any function
+returns. -/
+public theorem BlockDomain.keeps {width : Nat} {σ : Type} (dom : BlockDomain width σ)
+    (hStep : ∀ bs : BlockStep dom, bs.Preserves) (fn : Fn Nat) :
+    Keeps width fn (withCode fn (dom.rewrite fn.code)) :=
+  keeps_of_runSteps_eq fun setting state steps _ hpc hrun =>
+    runSteps_forwardRewrite hStep steps
       (by
-        have h0 :
-          forwardActiveState sim.pass.empty sim.pass.stepInstr fn.code state.pc =
-            sim.pass.empty := by
-          rw [hpc]
-          simp only [forwardActiveState]
-          cases fn.code with
-          | nil => rfl
-          | cons ins _ => cases ins <;> rfl
-        rw [h0]
-        exact sim.holdEmpty setting state)
+        rw [hpc]
+        unfold forwardActiveState
+        split <;>
+          first
+          | exact dom.holdEmpty setting state
+          | cases fn.code <;> exact dom.holdEmpty setting state)
       hrun
 
-/-- An unchanged instruction whose post-state resets to an unconditionally valid invariant satisfies
-`StepPreserves`. -/
-public theorem step_unchanged_empty {width : Nat} {Post : State Nat width → Prop}
-    (pair : StepPair width) (same : SameStep pair) (hPost : ∀ st, Post st) :
-    step pair.setting pair.code' pair.state = step pair.setting pair.code pair.state ∧
-      ∀ next,
-        step pair.setting pair.code pair.state = some (.running next) →
-          (∃ l, pair.code[next.pc]? = some (.label l)) ∨
-            (next.pc = pair.state.pc + 1 ∧ Post next) :=
-  ⟨step_congr pair.setting same.atPc same.labels, fun next h => by
-    rcases step_pc pair.setting h with hpc | ⟨l, hfind⟩
-    · exact .inr ⟨hpc, hPost next⟩
-    · exact .inl ⟨l, findLabel_get hfind⟩⟩
+/-- `bs.atOld` specialized along an equation `bs.instr = i`. -/
+public theorem BlockStep.oldAt {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    (bs : BlockStep dom) {i : Instr Nat} (h : bs.instr = i) : bs.code[bs.state.pc]? = some i := by
+  rw [← h]
+  exact bs.atOld
 
-/-- An unchanged instruction whose fallthrough preserves `Post` satisfies `StepPreserves`. -/
-public theorem step_unchanged_keep {width : Nat} {Post : State Nat width → Prop}
-    (pair : StepPair width) (same : SameStep pair)
-    (hKeep :
-      ∀ next,
-        next.pc = pair.state.pc + 1 →
-          step pair.setting pair.code pair.state = some (.running next) → Post next) :
-    step pair.setting pair.code' pair.state = step pair.setting pair.code pair.state ∧
-      ∀ next,
-        step pair.setting pair.code pair.state = some (.running next) →
-          (∃ l, pair.code[next.pc]? = some (.label l)) ∨
-            (next.pc = pair.state.pc + 1 ∧ Post next) :=
-  ⟨step_congr pair.setting same.atPc same.labels, fun next h => by
-    rcases step_pc pair.setting h with hpc | ⟨l, hfind⟩
-    · exact .inr ⟨hpc, hKeep next hpc h⟩
-    · exact .inl ⟨l, findLabel_get hfind⟩⟩
+/-- `bs.atNew` specialized along an equation `bs.instr = i`. -/
+public theorem BlockStep.newAt {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    (bs : BlockStep dom) {i : Instr Nat} (h : bs.instr = i) :
+    (dom.rewrite bs.code)[bs.state.pc]? = some (dom.stepInstr bs.abs i).1 := by
+  rw [← h]
+  exact bs.atNew
 
-/-- Writing a single destination slot preserves every other slot's value. -/
-private theorem step_noncall_set1 {width : Nat} {state next : State Nat width} {dst x : Nat}
-    {val : Word width} (h : some (state.next (setVal state.vals dst val)) = some (.running next))
-    (hne : x ≠ dst) : next.vals x = state.vals x := by
-  cases h
-  simp [setVal, hne]
+/-- An unchanged instruction that resets the block state to `dom.empty` satisfies
+`BlockStep.Preserves`. -/
+public theorem BlockStep.reset {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    (bs : BlockStep dom) (h : dom.stepInstr bs.abs bs.instr = (bs.instr, dom.empty)) :
+    bs.Preserves := by
+  have hAt : (dom.rewrite bs.code)[bs.state.pc]? = bs.code[bs.state.pc]? := by
+    rw [bs.atNew, bs.atOld, h]
+  refine ⟨step_congr bs.setting hAt (dom.findLabel_rewrite bs.code), fun next hs => ?_⟩
+  rcases step_pc bs.setting hs with hpc | ⟨l, hfind⟩
+  · refine .inr ⟨hpc, ?_⟩
+    rw [h]
+    exact dom.holdEmpty bs.setting next
+  · exact .inl ⟨l, findLabel_get hfind⟩
 
-/-- Jumping to a label leaves the slot valuation unchanged. -/
-private theorem step_noncall_jump {width : Nat} {code : List (Instr Nat)}
-    {state next : State Nat width} {l : Nat} (hj : state.jump code l = some (.running next)) :
-    next.vals = state.vals := by
-  obtain ⟨_, _, hj⟩ := Option.map_eq_some_iff.mp hj
-  simp only [Config.running.injEq] at hj
-  rw [← hj]
+/-- An unchanged instruction whose fallthrough preserves `dom.Hold` satisfies
+`BlockStep.Preserves`. -/
+public theorem BlockStep.unchanged {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    (bs : BlockStep dom) (hEq : (dom.stepInstr bs.abs bs.instr).1 = bs.instr)
+    (hNext :
+      ∀ next,
+        next.pc = bs.state.pc + 1 →
+          step bs.setting bs.code bs.state = some (.running next) →
+          dom.Hold bs.setting next (dom.stepInstr bs.abs bs.instr).2) :
+    bs.Preserves := by
+  have hAt : (dom.rewrite bs.code)[bs.state.pc]? = bs.code[bs.state.pc]? := by
+    rw [bs.atNew, bs.atOld, hEq]
+  refine ⟨step_congr bs.setting hAt (dom.findLabel_rewrite bs.code), fun next hs => ?_⟩
+  rcases step_pc bs.setting hs with hpc | ⟨l, hfind⟩
+  · exact .inr ⟨hpc, hNext next hpc hs⟩
+  · exact .inl ⟨l, findLabel_get hfind⟩
+
+/-- A fallthrough instruction whose rewritten step matches the original step and preserves
+`dom.Hold` satisfies `BlockStep.Preserves`. -/
+public theorem BlockStep.ofStep {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    (bs : BlockStep dom)
+    (hStep : step bs.setting (dom.rewrite bs.code) bs.state = step bs.setting bs.code bs.state)
+    (hNext :
+      ∀ next,
+        step bs.setting bs.code bs.state = some (.running next) →
+          next.pc = bs.state.pc + 1 ∧ dom.Hold bs.setting next (dom.stepInstr bs.abs bs.instr).2) :
+    bs.Preserves :=
+  ⟨hStep, fun next hs => .inr (hNext next hs)⟩
+
+/-- A single-slot write whose rewritten step produces the identical next state and satisfies
+`dom.Hold` satisfies `BlockStep.Preserves`. -/
+public theorem BlockStep.ofSetVal {width : Nat} {σ : Type} {dom : BlockDomain width σ}
+    (bs : BlockStep dom) {dst : Nat} {val : Word width} :
+    step bs.setting bs.code bs.state = some (bs.state.next (setVal bs.state.vals dst val)) →
+      step bs.setting (dom.rewrite bs.code) bs.state =
+        some (bs.state.next (setVal bs.state.vals dst val)) →
+      dom.Hold bs.setting
+        { bs.state with
+          pc := bs.state.pc + 1, vals := setVal bs.state.vals dst val }
+        (dom.stepInstr bs.abs bs.instr).2 →
+      bs.Preserves := by
+  intro hOld hNew hHold
+  refine ⟨hNew.trans hOld.symm, fun next hs => ?_⟩
+  rw [hOld] at hs
+  cases hs
+  exact .inr ⟨rfl, hHold⟩
+
+section PureDefOps
+
+-- location type
+variable {L : Type} [DecidableEq L]
+-- word width in bits
+variable {width : Nat}
+
+/-- The destination slot of a pure single-slot definition, namely `mov`, `bin`, or `frameAddr`. -/
+@[expose]
+public def pureDefOf : Instr L → Option L
+  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ => some dst
+  | _ => none
+
+/-- The word computed by a pure single-slot definition, namely `mov`, `bin`, or `frameAddr`. -/
+@[expose]
+public def pureDefVal (setting : Setting L width) (vals : L → Word width) : Instr L → Word width
+  | .mov _ src => Operand.eval vals src
+  | .bin _ op lhs rhs => op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)
+  | .frameAddr _ offset => BitVec.ofNat width (setting.dataAddr + offset)
+  | _ => 0
+
+/-- Stepping a pure single-slot definition writes `pureDefVal` to its destination and falls
+through. -/
+public theorem step_pureDef {code : List (Instr L)} (setting : Setting L width)
+    {state : State L width} {instr : Instr L} :
+    ∀ {dst : L},
+      code[state.pc]? = some instr →
+        pureDefOf instr = some dst →
+        step setting code state =
+          some (state.next (setVal state.vals dst (pureDefVal setting state.vals instr))) := by
+  intro dst atPc hPure
+  cases instr <;> simp only [pureDefOf, Option.some.injEq, reduceCtorEq] at hPure <;> subst hPure
+  · exact step_mov setting atPc
+  · exact step_bin setting atPc
+  · exact step_frameAddr setting atPc
+
+end PureDefOps
 
 /-- A step of an instruction that is not a `call` preserves every slot not in `defsOf instr`. -/
 public theorem step_noncall_vals {width : Nat} (run : StepRun width)
     (notCall : ∀ sym args dsts cCall, run.instr ≠ .call sym args dsts cCall) {x : Nat}
     (hx : x ∉ defsOf run.instr) : run.next.vals x = run.state.vals x := by
-  have hi := run.atPc
-  have h := run.stepped
-  cases hI : run.instr
-  case call sym args dsts cCall => exact absurd hI (notCall sym args dsts cCall)
-  case mov d _ =>
-    rw [hI] at hi hx
-    exact step_noncall_set1 ((step_mov run.setting hi).symm.trans h) (by simpa [defsOf] using hx)
-  case bin d op lhs rhs =>
-    rw [hI] at hi hx
-    exact step_noncall_set1 ((step_bin run.setting hi).symm.trans h) (by simpa [defsOf] using hx)
-  case frameAddr d _ =>
-    rw [hI] at hi hx
-    exact
-      step_noncall_set1 ((step_frameAddr run.setting hi).symm.trans h) (by simpa [defsOf] using hx)
-  case load d w addr off | loadIdx d w base idx sc
-    off =>
-    rw [hI] at hi hx
+  cases run with
+  | mk setting code state next instr hi
+    h =>
+    dsimp only at notCall hx ⊢
+    have ofMapEq :
+      ∀ {α : Type} {o : Option α} {f : α → State Nat width},
+        o.map (fun a => Config.running (f a)) = some (.running next) →
+          (∀ a, (f a).vals x = state.vals x) → next.vals x = state.vals x :=
+      fun hm hf => by
+      obtain ⟨a, -, heq⟩ := Option.map_eq_some_iff.mp hm
+      cases heq
+      exact hf a
+    cases instr with
+    | call sym args dsts cCall => exact absurd rfl (notCall sym args dsts cCall)
+    | mov
+    | bin
+    | frameAddr =>
+      rw [step_pureDef setting hi rfl] at h
+      cases h
+      exact FactMap.setVal_ne _ _ (by simpa [defsOf] using hx)
+    | load
+    | loadIdx =>
+      first
+      | rw [step_load setting hi] at h
+      | rw [step_loadIdx setting hi] at h
+      exact ofMapEq h fun _ => FactMap.setVal_ne _ _ (by simpa [defsOf] using hx)
+    | store
+    | storeIdx
+    | jmp =>
+      first
+      | rw [step_store setting hi] at h
+      | rw [step_storeIdx setting hi] at h
+      | rw [step_jmp setting hi] at h
+      exact ofMapEq h fun _ => rfl
+    | syscall =>
+      rw [step_syscall setting hi] at h
+      obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
+      obtain ⟨_, hv, h⟩ := Option.map_eq_some_iff.mp h
+      cases h
+      exact setVals_other hv fun mem => hx (by simpa [defsOf] using mem)
+    | label
+    | tick =>
+      first
+      | rw [step_label setting hi] at h
+      | rw [step_tick setting hi] at h
+      cases h
+      rfl
+    | jnz
+    | jcmp =>
+      first
+      | rw [step_jnz setting hi] at h
+      | rw [step_jcmp setting hi] at h
+      split at h
+      · exact ofMapEq h fun _ => rfl
+      · cases h
+        rfl
+    | ret =>
+      rw [step_ret setting hi] at h
+      cases h
+
+/-- A straight-line basic-block domain whose invariant depends only on slot valuations and supports
+killing facts mentioning a written destination slot. This is a mix: `empty`, `stepInstr`, `kill`,
+and `ValHold` are data, while the remaining fields are proofs. -/
+public structure ValBlockDomain (width : Nat) (σ : Type) where
+  /-- empty analysis state at block entry and after labels -/
+  empty : σ
+  /-- instruction rewriter and state transfer function -/
+  stepInstr : σ → Instr Nat → Instr Nat × σ
+  /-- drop facts mentioning a written destination slot -/
+  kill : σ → Nat → σ
+  /-- valuation invariant tracked across basic blocks -/
+  ValHold : (Nat → Word width) → σ → Prop
+  /-- the empty state holds at every valuation -/
+  holdEmpty : ∀ vals, ValHold vals empty
+  /-- killing `dst` preserves `ValHold` after writing `dst` -/
+  holdKill : ∀ vals s dst v, ValHold vals s → ValHold (setVal vals dst v) (kill s dst)
+  /-- `stepInstr` preserves `labelOf` on every instruction -/
+  labelOf_step : ∀ s instr, labelOf (stepInstr s instr).1 = labelOf instr
+  /-- labels keep their label and reset the state to `empty` -/
+  labelReset : ∀ s l, stepInstr s (.label l) = (.label l, empty)
+
+/-- View a `ValBlockDomain` as a general `BlockDomain`. -/
+@[expose]
+public def ValBlockDomain.toBlock {width : Nat} {σ : Type} (vdom : ValBlockDomain width σ) :
+    BlockDomain width σ
+    where
+  empty := vdom.empty
+  stepInstr := vdom.stepInstr
+  Hold := fun _ st s => vdom.ValHold st.vals s
+  holdEmpty := fun _ st => vdom.holdEmpty st.vals
+  labelOf_step := vdom.labelOf_step
+  labelReset := vdom.labelReset
+
+/-- Any unchanged non-call instruction defining no slots preserves a `ValBlockDomain` invariant. -/
+public theorem ValBlockDomain.stepNoDef {width : Nat} {σ : Type} {vdom : ValBlockDomain width σ}
+    (bs : BlockStep vdom.toBlock) :
+    vdom.stepInstr bs.abs bs.instr = (bs.instr, bs.abs) →
+      defsOf bs.instr = [] →
+      (∀ sym args dsts cCall, bs.instr ≠ .call sym args dsts cCall) → bs.Preserves := by
+  intro hSame hNoDef hNotCall
+  refine bs.unchanged (by simp [ValBlockDomain.toBlock, hSame]) fun next _ hs => ?_
+  have hvals : next.vals = bs.state.vals :=
+    funext fun x =>
+      step_noncall_vals ⟨bs.setting, bs.code, bs.state, next, bs.instr, bs.atOld, hs⟩ hNotCall
+        (by simp [hNoDef])
+  simpa [ValBlockDomain.toBlock, hSame, hvals] using bs.hold
+
+/-- Any unchanged `frameAddr`, `load`, or `loadIdx` into `dst` that kills `dst` preserves a
+`ValBlockDomain` invariant. -/
+public theorem ValBlockDomain.stepKill {width : Nat} {σ : Type} {vdom : ValBlockDomain width σ}
+    (bs : BlockStep vdom.toBlock) {dst : Nat} :
+    vdom.stepInstr bs.abs bs.instr = (bs.instr, vdom.kill bs.abs dst) →
+      (match bs.instr with
+      | .frameAddr d _ | .load d .. | .loadIdx d .. => d = dst
+      | _ => False) →
+      bs.Preserves := by
+  intro hSame hDef
+  refine bs.unchanged (by simp [ValBlockDomain.toBlock, hSame]) fun next _ hs => ?_
+  have hi := bs.atOld
+  cases hI : bs.instr with
+  | frameAddr d _
+  | load d w a o
+  | loadIdx d w b idx sc o =>
+    rw [hI] at hi hDef hSame
+    subst hDef
     first
-    | rw [step_load run.setting hi] at h
-    | rw [step_loadIdx run.setting hi] at h
-    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-    exact step_noncall_set1 (congrArg some h) (by simpa [defsOf] using hx)
-  case store w addr off src | storeIdx w base idx sc off
-    src =>
-    rw [hI] at hi
-    first
-    | rw [step_store run.setting hi] at h
-    | rw [step_storeIdx run.setting hi] at h
-    obtain ⟨_, -, h⟩ := Option.map_eq_some_iff.mp h
-    rw [← Config.running.inj h]
-  case syscall _ _ =>
-    rw [hI] at hi hx
-    rw [step_syscall run.setting hi] at h
-    obtain ⟨_, -, h⟩ := Option.bind_eq_some_iff.mp h
-    obtain ⟨_, hv, h⟩ := Option.map_eq_some_iff.mp h
-    rw [← Config.running.inj h]
-    exact setVals_other hv fun mem => hx (by simpa [defsOf] using mem)
-  case label _ | tick _ =>
-    rw [hI] at hi
-    first
-    | rw [step_label run.setting hi] at h
-    | rw [step_tick run.setting hi] at h
-    rw [← Config.running.inj (Option.some.inj h)]
-  case jmp l =>
-    rw [hI] at hi
-    rw [step_noncall_jump ((step_jmp run.setting hi).symm.trans h)]
-  case jnz _ l | jcmp cmp lhs rhs l =>
-    rw [hI] at hi
-    first
-    | rw [step_jnz run.setting hi] at h
-    | rw [step_jcmp run.setting hi] at h
-    split at h
-    · rw [step_noncall_jump h]
-    · rw [← Config.running.inj (Option.some.inj h)]
-  case ret _ =>
-    rw [hI] at hi
-    rw [step_ret run.setting hi] at h
-    cases h
+    | ( rw [step_frameAddr bs.setting hi] at hs
+        cases hs)
+    | ( rw [step_load bs.setting hi] at hs
+        obtain ⟨_, -, hs⟩ := Option.map_eq_some_iff.mp hs
+        cases hs)
+    | ( rw [step_loadIdx bs.setting hi] at hs
+        obtain ⟨_, -, hs⟩ := Option.map_eq_some_iff.mp hs
+        cases hs)
+    simpa [ValBlockDomain.toBlock, hSame] using vdom.holdKill bs.state.vals bs.abs d _ bs.hold
+  | _ =>
+    rw [hI] at hDef
+    exact False.elim hDef
+
+/-- A `ValBlockDomain` whose single-step obligation holds keeps what any function returns. -/
+public theorem ValBlockDomain.keeps {width : Nat} {σ : Type} (vdom : ValBlockDomain width σ)
+    (hStep : ∀ bs : BlockStep vdom.toBlock, bs.Preserves) (fn : Fn Nat) :
+    Keeps width fn (withCode fn (vdom.toBlock.rewrite fn.code)) :=
+  vdom.toBlock.keeps hStep fn
 
 /-! ## Control-flow helpers -/
 
@@ -671,41 +804,33 @@ public inductive StepPcBranch {width : Nat} (run : StepRun width) : Prop where
 /-- Every running step either falls through on a fallthrough instruction or jumps to its resolved
 `jumpTarget` without changing `vals`. -/
 public theorem step_pc_branch {width : Nat} (run : StepRun width) : StepPcBranch run := by
-  have hi := run.atPc
-  have h := run.stepped
-  have ofJump :
-    ∀ {l},
-      jumpTarget run.instr = some l →
-        run.state.jump run.code l = some (.running run.next) → StepPcBranch run :=
-    fun {l} ht hj => by
-    obtain ⟨q, hf, eq⟩ := Option.map_eq_some_iff.mp hj
-    have hne := Config.running.inj eq
-    exact
-      .jump l ht
-        (by
-          rw [← hne]
-          exact hf)
-        (by rw [← hne])
-  cases hI : run.instr
-  case jmp l =>
-    rw [hI] at hi
-    exact ofJump (by simp [hI, jumpTarget]) ((step_jmp run.setting hi).symm.trans h)
-  case jnz _ l | jcmp _ _ _ l =>
-    rw [hI] at hi
-    first
-    | rw [step_jnz run.setting hi] at h
-    | rw [step_jcmp run.setting hi] at h
-    split at h
-    · exact ofJump (by simp [hI, jumpTarget]) h
-    · have hne := Config.running.inj (Option.some.inj h)
-      exact .fall (by rw [← hne]) (by simp [hI, fallsThrough])
-  case ret _ =>
-    rw [hI] at hi
-    rw [step_ret run.setting hi] at h
-    cases h
-  all_goals
-    rw [hI] at hi
-    exact .fall (step_nonJump_pc run.setting hi trivial h) (by simp [hI, fallsThrough])
+  cases run with
+  | mk setting code state next instr hi
+    h =>
+    have ofJump :
+      ∀ {l},
+        jumpTarget instr = some l →
+          state.jump code l = some (.running next) →
+          StepPcBranch ⟨setting, code, state, next, instr, hi, h⟩ :=
+      fun {l} ht hj => by
+      obtain ⟨_, hf, eq⟩ := Option.map_eq_some_iff.mp hj
+      cases eq
+      exact .jump l ht hf rfl
+    cases instr
+    case jmp l => exact ofJump rfl ((step_jmp setting hi).symm.trans h)
+    case jnz _ l | jcmp _ _ _
+      l =>
+      first
+      | rw [step_jnz setting hi] at h
+      | rw [step_jcmp setting hi] at h
+      split at h
+      · exact ofJump rfl h
+      · cases h
+        exact .fall rfl rfl
+    case ret =>
+      rw [step_ret setting hi] at h
+      cases h
+    all_goals exact .fall (step_nonJump_pc setting hi trivial h) rfl
 
 /-- A step that keeps running transitions to a successor of the executed instruction. -/
 public theorem step_successor {width : Nat} (setting : Setting Nat width) {code : List (Instr Nat)}
@@ -754,44 +879,6 @@ public structure CfgSim (L₁ L₂ : Type) [DecidableEq L₁] [DecidableEq L₂]
         ∃ steps' config',
           runSteps dstSetting dstCode steps' (.running state') = some config' ∧
             ConfigRel Inv config config'
-
-section PureDefOps
-
--- location type
-variable {L : Type} [DecidableEq L]
--- word width in bits
-variable {width : Nat}
-
-/-- The destination slot of a pure single-slot definition, namely `mov`, `bin`, or `frameAddr`. -/
-@[expose]
-public def pureDefOf : Instr L → Option L
-  | .mov dst _ | .bin dst _ _ _ | .frameAddr dst _ => some dst
-  | _ => none
-
-/-- The word computed by a pure single-slot definition, namely `mov`, `bin`, or `frameAddr`. -/
-@[expose]
-public def pureDefVal (setting : Setting L width) (vals : L → Word width) : Instr L → Word width
-  | .mov _ src => Operand.eval vals src
-  | .bin _ op lhs rhs => op.eval (Operand.eval vals lhs) (Operand.eval vals rhs)
-  | .frameAddr _ offset => BitVec.ofNat width (setting.dataAddr + offset)
-  | _ => 0
-
-/-- Stepping a pure single-slot definition writes `pureDefVal` to its destination and falls
-through. -/
-public theorem step_pureDef {code : List (Instr L)} (setting : Setting L width)
-    {state : State L width} {instr : Instr L} :
-    ∀ {dst : L},
-      code[state.pc]? = some instr →
-        pureDefOf instr = some dst →
-        step setting code state =
-          some (state.next (setVal state.vals dst (pureDefVal setting state.vals instr))) := by
-  intro dst atPc hPure
-  cases instr <;> simp only [pureDefOf, Option.some.injEq, reduceCtorEq] at hPure <;> subst hPure
-  · exact step_mov setting atPc
-  · exact step_bin setting atPc
-  · exact step_frameAddr setting atPc
-
-end PureDefOps
 
 /-- Outcome of matching a source configuration in `sim.dstCode`. This is proof-only evidence. -/
 public structure CfgStepOut {L₁ L₂ : Type} [DecidableEq L₁] [DecidableEq L₂] {width : Nat}
@@ -940,9 +1027,8 @@ public theorem DataflowSim.keeps {width : Nat} {fn : Fn Nat} {code' : List (Inst
     Keeps width fn (withCode fn code') :=
   keeps_of_runSteps_eq fun setting state steps _ hpc hrun => by
     have ⟨hs, hc, hc'⟩ := hCode setting
-    have eq := (mk setting).runSteps_eq steps state (hEntry setting state hpc)
-    rw [hs, hc, hc'] at eq
-    exact eq.trans hrun
+    simpa only [hs, hc, hc'] using
+      ((mk setting).runSteps_eq steps state (hEntry setting state hpc)).trans (by rwa [hs, hc])
 
 /-! ## Polymorphic live-set relational simulation -/
 
@@ -995,18 +1081,12 @@ public def renameInstr {M : Type} (loc : Nat → M) : Instr Nat → Instr M
 @[simp]
 public theorem renameOperand_id (op : Operand Nat) : renameOperand id op = op := by cases op <;> rfl
 
-/-- Mapping `renameOperand id` over an operand list leaves it unchanged. -/
-@[simp]
-private theorem map_renameOperand_id (ops : List (Operand Nat)) :
-    ops.map (renameOperand id) = ops := by
-  induction ops with
-  | nil => rfl
-  | cons _ _ ih => simp [ih]
-
 /-- Renaming an instruction by `id` leaves it unchanged. -/
 @[simp]
 private theorem renameInstr_id (instr : Instr Nat) : renameInstr id instr = instr := by
-  cases instr <;> simp [renameInstr]
+  have hm : ∀ ops : List (Operand Nat), ops.map (renameOperand id) = ops := fun ops => by
+    simp [show renameOperand id = id from funext renameOperand_id]
+  cases instr <;> simp [renameInstr, hm]
 
 /-- Renaming slots keeps every label unchanged. -/
 @[simp]
@@ -1027,15 +1107,6 @@ public theorem eval_rename {loc : Nat → M} {vals : Nat → Word width} {vals' 
   match op with
   | .imm _ => rfl
   | .loc x => agree x (List.mem_singleton_self _)
-
-/-- An operand list whose slots agree through `loc` evaluates alike after renaming. -/
-private theorem evalList_rename {loc : Nat → M} {vals : Nat → Word width} {vals' : M → Word width}
-    {ops : List (Operand Nat)} (agree : ∀ x ∈ ops.flatMap operandLocs, vals' (loc x) = vals x) :
-    Operand.evalList vals' (ops.map (renameOperand loc)) = Operand.evalList vals ops := by
-  simp only [Operand.evalList, List.map_map]
-  exact
-    List.map_congr_left fun _ ho =>
-      eval_rename fun _ hx => agree _ (List.mem_flatMap.mpr ⟨_, ho, hx⟩)
 
 /-- `pureDefVal` depends only on the slots read by the instruction. -/
 public theorem pureDefVal_congr {width : Nat} {setting : Setting Nat width}
@@ -1085,29 +1156,25 @@ private theorem setVals_single {vals vals' : L → Word width} {d : L} {values :
       exact h.symm⟩
 
 /-- Setting the same words into two valuations preserves agreement and makes destinations agree. -/
-private theorem setVals_agree {vals vals' after after' : L → Word width} {dsts : List L}
-    {values : List (Word width)} (h : setVals vals dsts values = some after)
-    (h' : setVals vals' dsts values = some after') :
-    ∀ x, (vals' x = vals x ∨ x ∈ dsts) → after' x = after x := by
-  induction dsts generalizing vals vals' values with
-  | nil => cases values <;> simp_all [setVals]
-  | cons dst dsts ih =>
-    cases values with
-    | nil => simp [setVals] at h
-    | cons value values =>
-      simp only [setVals] at h h'
-      intro x hx
-      refine ih h h' x ?_
-      by_cases hd : x = dst
-      · subst hd
-        left
-        simp only [setVal, ↓reduceIte]
-      · simp only [List.mem_cons, hd, false_or] at hx
-        rcases hx with same | mem
-        · left
-          simp only [setVal, hd, ↓reduceIte, same]
-        · right
-          exact mem
+private theorem setVals_agree :
+    ∀ {vals vals' after after' : L → Word width} {dsts : List L} {values : List (Word width)},
+      setVals vals dsts values = some after →
+        setVals vals' dsts values = some after' →
+        ∀ x, (vals' x = vals x ∨ x ∈ dsts) → after' x = after x
+  | _, _, _, _, [], [], h, h', _, hx => by
+    simp only [setVals, Option.some.injEq] at h h'
+    subst h h'
+    exact hx.resolve_right (by simp)
+  | _, _, _, _, [], _ :: _, h, _, _, _ | _, _, _, _, _ :: _, [], h, _, _, _ => by cases h
+  | _, _, _, _, dst :: dsts, value :: values, h, h', x, hx => by
+    simp only [setVals] at h h'
+    refine setVals_agree h h' x ?_
+    by_cases hd : x = dst
+    · subst hd
+      exact .inl (by simp [setVal])
+    · exact
+        (hx.imp_right fun hm => (List.mem_cons.mp hm).resolve_left hd).imp_left fun heq => by
+          simp [setVal, hd, heq]
 
 end SetValsHelpers
 
@@ -1129,11 +1196,6 @@ public structure LiveStepSettings {M : Type} {width : Nat} (src : Setting Nat wi
   calls : dst.calls = src.calls
   /-- both settings place the frame data block at the same address -/
   dataAddr : dst.dataAddr = src.dataAddr
-
-/-- Any setting agrees with itself on external environment fields. -/
-private theorem LiveStepSettings.refl {width : Nat} (setting : Setting Nat width) :
-    LiveStepSettings setting setting :=
-  ⟨rfl, rfl, rfl, rfl⟩
 
 /-- How both program counters moved across a matched instruction step. This is proof-only
 evidence. -/
@@ -1270,18 +1332,25 @@ public theorem LiveRunOut.vals_liveAt {old1 : State Nat width} {new1 : State M w
       exact liveAt_succ_sub out.succ x hx)
 
 /-- Full state equality up to `pc` and `vals` derived from a `LiveRunOut`. -/
-public theorem LiveRunOut.eq_with_pc_vals {old1 : State Nat width} {new1 : State Nat width}
-    {c : LiveRelCtx Nat width} (out : LiveRunOut c old1 new1) :
+public theorem LiveRunOut.eq_with_pc_vals {old1 new1 : State Nat width} {c : LiveRelCtx Nat width}
+    (out : LiveRunOut c old1 new1) :
     new1 =
       { old1 with
         pc := new1.pc, vals := new1.vals } := by
   cases new1
-  have hm := out.mem
-  have hw := out.world
-  have hc := out.cost
-  have hca := out.calls
   simp only [State.mk.injEq, true_and]
-  exact ⟨hm, hw, hc, hca⟩
+  exact ⟨out.mem, out.world, out.cost, out.calls⟩
+
+/-- Under identity label renaming with identical label positions and equal starting `pc`, a
+`LiveRunOut` preserves equal `pc`. -/
+public theorem LiveRunOut.samePc {old1 new1 : State Nat width} {c : LiveRelCtx Nat width}
+    (out : LiveRunOut c old1 new1) (hflab : c.flab = id) (hpc : c.new.pc = c.old.pc)
+    (hlabels : ∀ l, findLabel c.code' l = findLabel c.code l) : new1.pc = old1.pc := by
+  cases out.pcMode with
+  | fallthrough h1 h2 _ => rw [h2, hpc, h1]
+  | jumped l _ hq hq' =>
+    rw [hflab, id_eq, hlabels, hq] at hq'
+    exact (Option.some.inj hq').symm
 
 /-- An operand whose slots belong to `usesOf c.instr` evaluates identically on both sides. -/
 private theorem LiveRelPre.evalOp (pre : LiveRelPre c) {op : Operand Nat}
@@ -1292,8 +1361,12 @@ private theorem LiveRelPre.evalOp (pre : LiveRelPre c) {op : Operand Nat}
 /-- An operand list whose slots belong to `usesOf c.instr` evaluates identically on both sides. -/
 private theorem LiveRelPre.evalOps (pre : LiveRelPre c) {ops : List (Operand Nat)}
     (sub : ∀ x ∈ ops.flatMap operandLocs, x ∈ usesOf c.instr) :
-    Operand.evalList c.new.vals (ops.map (renameOperand c.loc)) = Operand.evalList c.old.vals ops :=
-  evalList_rename fun x hx => pre.reads x (sub x hx)
+    Operand.evalList c.new.vals (ops.map (renameOperand c.loc)) =
+      Operand.evalList c.old.vals ops := by
+  simp only [Operand.evalList, List.map_map]
+  exact
+    List.map_congr_left fun _ ho =>
+      eval_rename fun _ hx => pre.reads _ (sub _ (List.mem_flatMap.mpr ⟨_, ho, hx⟩))
 
 /-- Single-slot definition agreement helper for `LiveRelCtx.step_kept`. -/
 private theorem LiveRelPre.valsSet1 (pre : LiveRelPre c) {d : Nat} (hd : defsOf c.instr = [d])
@@ -1319,129 +1392,80 @@ private theorem LiveRelPre.finishSet1 (pre : LiveRelPre c) {d : Nat} {val : Word
   ⟨_, hNew, pre.mem, pre.world, pre.cost, pre.calls, pre.valsSet1 hd.1 val hMov,
     .fallthrough rfl rfl hd.2⟩
 
-/-- Jump preconditions bundled for `LiveRelPre.finishJump`. This is proof-only evidence. -/
-private structure JumpFinishOk (c : LiveRelCtx M width) (l : Nat) (cfg : Config Nat width) :
-    Prop where
-  /-- `c.instr` targets label `l` -/
-  target : jumpTarget c.instr = some l
-  /-- `c.instr` defines no slots -/
-  nodefs : defsOf c.instr = []
-  /-- the source jump succeeds to `cfg` -/
-  oldJump : c.old.jump c.code l = some cfg
-  /-- the target step evaluates the matching jump -/
-  newJump : step c.dst c.code' c.new = c.new.jump c.code' (c.flab l)
-
-/-- Jump helper for `LiveRelCtx.step_kept`. -/
-private theorem LiveRelPre.finishJump (pre : LiveRelPre c) {l : Nat} {cfg : Config Nat width}
-    (ok : JumpFinishOk c l cfg) : LiveKeptOut c cfg := by
-  obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp ok.oldJump
-  obtain ⟨p', hp'⟩ := pre.labels l p ok.target hp
-  refine
-    ⟨{ c.new with pc := p' }, by simp only [ok.newJump, State.jump, hp', Option.map_some], pre.mem,
-      pre.world, pre.cost, pre.calls, pre.noDefOk ok.nodefs, .jumped l ok.target hp hp'⟩
-
-/-- Conditional-branch preconditions bundled for `LiveRelPre.finishBranch`. This is proof-only
-evidence. -/
-private structure BranchFinishOk (c : LiveRelCtx M width) (P : Prop) [Decidable P] (l : Nat)
-    (cfg : Config Nat width) : Prop where
-  /-- `c.instr` targets label `l` -/
-  target : jumpTarget c.instr = some l
-  /-- `c.instr` defines no slots -/
-  nodefs : defsOf c.instr = []
-  /-- `c.instr` can fall through when `P` is false -/
-  falls : fallsThrough c.instr = true
-  /-- source conditional branch expression evaluates to `cfg` -/
-  oldBranch : (if P then c.old.jump c.code l else some (c.old.next c.old.vals)) = some cfg
-  /-- target step evaluates to the matching conditional branch expression -/
-  newBranch :
-    step c.dst c.code' c.new =
-      if P then c.new.jump c.code' (c.flab l) else some (c.new.next c.new.vals)
-
-/-- Conditional branch helper unifying `jnz` and `jcmp` in `LiveRelCtx.step_kept`. -/
-private theorem LiveRelPre.finishBranch (pre : LiveRelPre c) {P : Prop} [Decidable P] {l : Nat}
-    {cfg : Config Nat width} (ok : BranchFinishOk c P l cfg) : LiveKeptOut c cfg := by
-  have hOld := ok.oldBranch
-  have hNew := ok.newBranch
-  by_cases hc : P
-  · rw [ite_eq_left hc] at hOld hNew
-    exact pre.finishJump ⟨ok.target, ok.nodefs, hOld, hNew⟩
-  · rw [ite_eq_right hc] at hOld hNew
-    cases hOld
-    exact
-      ⟨_, hNew, pre.mem, pre.world, pre.cost, pre.calls, pre.noDefOk ok.nodefs,
-        .fallthrough rfl rfl ok.falls⟩
-
-/-- Single-step relational simulation for pure register instructions `mov`, `bin`, and
-`frameAddr`. -/
-private theorem LiveRelCtx.step_kept_arith (c : LiveRelCtx M width) (pre : LiveRelPre c)
+/-- Single-step relational simulation for pure register and load instructions. -/
+private theorem LiveRelCtx.step_kept_data (c : LiveRelCtx M width) (pre : LiveRelPre c)
     {cfg : Config Nat width} (hstep : step c.src c.code c.old = some cfg)
     (hKind :
       match c.instr with
-      | .mov .. | .bin .. | .frameAddr .. => True
+      | .mov .. | .bin .. | .frameAddr .. | .load .. | .loadIdx .. => True
       | _ => False) :
     LiveKeptOut c cfg := by
   have hi := pre.atOld
   have hj := pre.atNew
   cases hI : c.instr with
-  | mov d src =>
+  | mov d src
+  | bin d op lhs rhs
+  | frameAddr d off =>
     rw [hI] at hi hj
-    rw [step_mov c.src hi] at hstep
-    cases hstep
-    exact
-      pre.finishSet1 (by simp [hI, defsOf, fallsThrough])
-        (by rw [step_mov c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx]]) fun y hm => by
-        have := hI.symm.trans hm
-        cases this
-        rfl
-  | bin d op lhs rhs =>
+    have hd : defsOf c.instr = [d] ∧ fallsThrough c.instr = true := by
+      simp [hI, defsOf, fallsThrough]
+    first
+    | ( rw [step_mov c.src hi] at hstep
+        cases hstep
+        exact
+          pre.finishSet1 hd
+            (by rw [step_mov c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx]]) fun _ hm =>
+            by
+            cases hI.symm.trans hm
+            rfl)
+    | ( rw [step_bin c.src hi] at hstep
+        cases hstep
+        exact
+          pre.finishSet1 hd
+            (by
+              rw [step_bin c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
+                pre.evalOp fun _ hx => by simp [hI, usesOf, hx]])
+            (by simp [hI]))
+    | ( rw [step_frameAddr c.src hi] at hstep
+        cases hstep
+        exact
+          pre.finishSet1 hd (by rw [step_frameAddr c.dst hj, pre.settings.dataAddr]) (by simp [hI]))
+  | load d w addr off =>
     rw [hI] at hi hj
-    rw [step_bin c.src hi] at hstep
-    cases hstep
+    rw [step_load c.src hi] at hstep
+    obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp hstep
     exact
       pre.finishSet1 (by simp [hI, defsOf, fallsThrough])
         (by
-          rw [step_bin c.dst hj, pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
-            pre.evalOp fun _ hx => by simp [hI, usesOf, hx]])
+          simpa [pre.evalOp (op := addr) fun _ hx => by simp [hI, usesOf, hx], pre.mem, hv] using
+            step_load c.dst hj)
         (by simp [hI])
-  | frameAddr d off =>
+  | loadIdx d w b idx sc off =>
     rw [hI] at hi hj
-    rw [step_frameAddr c.src hi] at hstep
-    cases hstep
+    rw [step_loadIdx c.src hi] at hstep
+    obtain ⟨_, hv, rfl⟩ := Option.map_eq_some_iff.mp hstep
     exact
       pre.finishSet1 (by simp [hI, defsOf, fallsThrough])
-        (by rw [step_frameAddr c.dst hj, pre.settings.dataAddr]) (by simp [hI])
-  | _ =>
-    rw [hI] at hKind
-    exact False.elim hKind
+        (by
+          simpa [pre.evalOp (op := b) fun _ hx => by simp [hI, usesOf, hx],
+            pre.evalOp (op := idx) fun _ hx => by simp [hI, usesOf, hx], pre.mem, hv] using
+            step_loadIdx c.dst hj)
+        (by simp [hI])
+  | _ => simp [hI] at hKind
 
-/-- Single-step relational simulation for memory instructions `load`, `loadIdx`, `store`, and
-`storeIdx`. -/
-private theorem LiveRelCtx.step_kept_mem (c : LiveRelCtx M width) (pre : LiveRelPre c)
+/-- Single-step relational simulation for stores, calls, and syscalls. -/
+private theorem LiveRelCtx.step_kept_call (c : LiveRelCtx M width) (pre : LiveRelPre c)
     {cfg : Config Nat width} (hstep : step c.src c.code c.old = some cfg)
     (hKind :
       match c.instr with
-      | .load .. | .loadIdx .. | .store .. | .storeIdx .. => True
+      | .store .. | .storeIdx .. | .call .. | .syscall .. => True
       | _ => False) :
     LiveKeptOut c cfg := by
   have hi := pre.atOld
   have hj := pre.atNew
   cases hI : c.instr with
-  | load d w addr off
-  | loadIdx d w base idx sc off =>
-    rw [hI] at hi hj
-    first
-    | ( rw [step_load c.src hi] at hstep
-        have hNew := step_load c.dst hj
-        rw [pre.evalOp fun _ hx => by simp [hI, usesOf, hx], pre.mem] at hNew)
-    | ( rw [step_loadIdx c.src hi] at hstep
-        have hNew := step_loadIdx c.dst hj
-        rw [pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
-          pre.evalOp fun _ hx => by simp [hI, usesOf, hx], pre.mem] at hNew)
-    obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp hstep
-    rw [hv, Option.map_some] at hNew
-    exact pre.finishSet1 (by simp [hI, defsOf, fallsThrough]) hNew (by simp [hI])
   | store w addr off src
-  | storeIdx w base idx sc off src =>
+  | storeIdx w b idx sc off src =>
     rw [hI] at hi hj
     first
     | ( rw [step_store c.src hi] at hstep
@@ -1453,26 +1477,11 @@ private theorem LiveRelCtx.step_kept_mem (c : LiveRelCtx M width) (pre : LiveRel
         rw [pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
           pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
           pre.evalOp fun _ hx => by simp [hI, usesOf, hx], pre.mem] at hNew)
-    obtain ⟨m', hm, rfl⟩ := Option.map_eq_some_iff.mp hstep
+    obtain ⟨_, hm, rfl⟩ := Option.map_eq_some_iff.mp hstep
     rw [hm, Option.map_some] at hNew
     exact
       ⟨_, hNew, rfl, pre.world, pre.cost, pre.calls, pre.noDefOk (by simp [hI, defsOf]),
         .fallthrough rfl rfl (by simp [hI, fallsThrough])⟩
-  | _ =>
-    rw [hI] at hKind
-    exact False.elim hKind
-
-/-- Single-step relational simulation for `call` and `syscall`. -/
-private theorem LiveRelCtx.step_kept_call (c : LiveRelCtx M width) (pre : LiveRelPre c)
-    {cfg : Config Nat width} (hstep : step c.src c.code c.old = some cfg)
-    (hKind :
-      match c.instr with
-      | .call .. | .syscall .. => True
-      | _ => False) :
-    LiveKeptOut c cfg := by
-  have hi := pre.atOld
-  have hj := pre.atNew
-  cases hI : c.instr with
   | call sym args dsts cCall =>
     rw [hI] at hi hj
     rw [step_call c.src hi] at hstep
@@ -1518,6 +1527,18 @@ private theorem LiveRelCtx.step_kept_ctl (c : LiveRelCtx M width) (pre : LiveRel
     LiveKeptOut c cfg := by
   have hi := pre.atOld
   have hj := pre.atNew
+  have finishJump :
+    ∀ {l},
+      jumpTarget c.instr = some l →
+        defsOf c.instr = [] →
+        c.old.jump c.code l = some cfg →
+        step c.dst c.code' c.new = c.new.jump c.code' (c.flab l) → LiveKeptOut c cfg :=
+    fun {l} ht hnd hOld hNew => by
+    obtain ⟨p, hp, rfl⟩ := Option.map_eq_some_iff.mp hOld
+    obtain ⟨p', hp'⟩ := pre.labels l p ht hp
+    exact
+      ⟨{ c.new with pc := p' }, by simp only [hNew, State.jump, hp', Option.map_some], pre.mem,
+        pre.world, pre.cost, pre.calls, pre.noDefOk hnd, .jumped l ht hp hp'⟩
   cases hI : c.instr with
   | label _ =>
     rw [hI] at hi hj
@@ -1536,96 +1557,54 @@ private theorem LiveRelCtx.step_kept_ctl (c : LiveRelCtx M width) (pre : LiveRel
   | jmp l =>
     rw [hI] at hi hj
     rw [step_jmp c.src hi] at hstep
-    exact pre.finishJump ⟨by simp [hI, jumpTarget], by simp [hI, defsOf], hstep, step_jmp c.dst hj⟩
-  | jnz cond l =>
-    rw [hI] at hi hj
-    rw [step_jnz c.src hi] at hstep
-    have hNew := step_jnz c.dst hj
-    rw [pre.evalOp fun _ hx => by simp [hI, usesOf, hx]] at hNew
-    exact
-      pre.finishBranch
-        ⟨by simp [hI, jumpTarget], by simp [hI, defsOf], by simp [hI, fallsThrough], hstep, hNew⟩
+    exact finishJump (by simp [hI, jumpTarget]) (by simp [hI, defsOf]) hstep (step_jmp c.dst hj)
+  | jnz cond l
   | jcmp cmp lhs rhs l =>
     rw [hI] at hi hj
-    rw [step_jcmp c.src hi] at hstep
-    have hNew := step_jcmp c.dst hj
-    rw [pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
-      pre.evalOp fun _ hx => by simp [hI, usesOf, hx]] at hNew
-    exact
-      pre.finishBranch
-        ⟨by simp [hI, jumpTarget], by simp [hI, defsOf], by simp [hI, fallsThrough], hstep, hNew⟩
+    first
+    | ( rw [step_jnz c.src hi] at hstep
+        have hNew := step_jnz c.dst hj
+        rw [pre.evalOp fun _ hx => by simp [hI, usesOf, hx]] at hNew)
+    | ( rw [step_jcmp c.src hi] at hstep
+        have hNew := step_jcmp c.dst hj
+        rw [pre.evalOp fun _ hx => by simp [hI, usesOf, hx],
+          pre.evalOp fun _ hx => by simp [hI, usesOf, hx]] at hNew)
+    split at hstep
+    · rw [ite_eq_left ‹_›] at hNew
+      exact finishJump (by simp [hI, jumpTarget]) (by simp [hI, defsOf]) hstep hNew
+    · rw [ite_eq_right ‹_›] at hNew
+      cases hstep
+      exact
+        ⟨_, hNew, pre.mem, pre.world, pre.cost, pre.calls, pre.noDefOk (by simp [hI, defsOf]),
+          .fallthrough rfl rfl (by simp [hI, fallsThrough])⟩
   | ret vals =>
     rw [hI] at hi hj
     rw [step_ret c.src hi] at hstep
     cases hstep
-    have hNew := step_ret c.dst hj
-    rw [pre.evalOps fun _ hx => by simpa [hI, usesOf] using hx, pre.mem, pre.world,
-      pre.cost] at hNew
-    exact hNew
-  | _ =>
-    rw [hI] at hKind
-    exact False.elim hKind
+    simpa only [LiveKeptOut, pre.evalOps fun _ hx => by simpa [hI, usesOf] using hx, pre.mem,
+      pre.world, pre.cost] using step_ret c.dst hj
+  | _ => simp [hI] at hKind
 
 /-- Unified single-step relational simulation for any kept instruction under slot renaming `c.loc`
 and label renaming `c.flab`. -/
 public theorem LiveRelCtx.step_kept (c : LiveRelCtx M width) (pre : LiveRelPre c)
     {cfg : Config Nat width} (hstep : step c.src c.code c.old = some cfg) : LiveKeptOut c cfg := by
   cases hI : c.instr
-  case mov | bin | frameAddr =>
-    exact
-      c.step_kept_arith pre hstep
-        (by
-          rw [hI]
-          trivial)
-  case load | loadIdx | store | storeIdx =>
-    exact
-      c.step_kept_mem pre hstep
-        (by
-          rw [hI]
-          trivial)
-  case call | syscall =>
-    exact
-      c.step_kept_call pre hstep
-        (by
-          rw [hI]
-          trivial)
-  case label | tick | jmp | jnz | jcmp | ret =>
-    exact
-      c.step_kept_ctl pre hstep
-        (by
-          rw [hI]
-          trivial)
+  case mov | bin | frameAddr | load | loadIdx => exact c.step_kept_data pre hstep (by simp [hI])
+  case store | storeIdx | call | syscall => exact c.step_kept_call pre hstep (by simp [hI])
+  case label | tick | jmp | jnz | jcmp | ret => exact c.step_kept_ctl pre hstep (by simp [hI])
 
 end LiveRelStep
 
-/-- Data bundle for an identity-renaming relational step over `Nat`. This is data. -/
-public structure LiveIdCtx (width : Nat) where
-  /-- label renaming -/
-  flab : Nat → Nat
-  /-- shared execution setting -/
-  setting : Setting Nat width
-  /-- source instruction sequence -/
-  code : List (Instr Nat)
-  /-- target instruction sequence -/
-  code' : List (Instr Nat)
-  /-- source state before the step -/
-  old : State Nat width
-  /-- target state before the step -/
-  new : State Nat width
-  /-- instruction at `old.pc` -/
-  instr : Instr Nat
-  /-- post-step slot predicate -/
-  outVals : Nat → Prop
+/-- Construct a `LiveRelCtx Nat width` with identity slot renaming and a shared setting. -/
+public abbrev LiveRelCtx.ofId {width : Nat} (flab : Nat → Nat) (setting : Setting Nat width)
+    (code code' : List (Instr Nat)) (old new : State Nat width) (instr : Instr Nat)
+    (outVals : Nat → Prop) : LiveRelCtx Nat width :=
+  { loc := id, flab, src := setting, dst := setting, code, code', old, new, instr, outVals }
 
-/-- View of a `LiveIdCtx` as a polymorphic `LiveRelCtx Nat`. -/
-@[expose]
-public def LiveIdCtx.toRel {width : Nat} (c : LiveIdCtx width) : LiveRelCtx Nat width :=
-  { loc := id, flab := c.flab, src := c.setting, dst := c.setting, code := c.code, code' := c.code',
-    old := c.old, new := c.new, instr := c.instr, outVals := c.outVals }
-
-/-- Preconditions for an identity-renaming relational step sharing a single `Setting Nat width`.
+/-- Preconditions for an identity-renaming relational step on a `LiveRelCtx Nat width`.
 This is proof-only evidence. -/
-public structure LiveIdPre {width : Nat} (c : LiveIdCtx width) : Prop where
+public structure LiveIdPre {width : Nat} (c : LiveRelCtx Nat width) : Prop where
   /-- both states have identical memory -/
   mem : c.new.mem = c.old.mem
   /-- both states have identical external world state -/
@@ -1648,47 +1627,27 @@ public structure LiveIdPre {width : Nat} (c : LiveIdCtx width) : Prop where
   /-- every slot in `c.outVals` is either defined by `c.instr` or already equal before the step -/
   closed : ∀ x, c.outVals x → x ∈ defsOf c.instr ∨ c.new.vals x = c.old.vals x
 
-/-- `LiveRelPre` witness derived from `LiveIdPre` for identity slot renaming and a shared
-setting. -/
-private theorem LiveIdPre.toRelPre {width : Nat} {c : LiveIdCtx width} (pre : LiveIdPre c) :
-    LiveRelPre c.toRel :=
-  { settings := .refl c.setting
-    mem := pre.mem
-    world := pre.world
-    cost := pre.cost
-    calls := pre.calls
-    atOld := pre.atOld
-    atNew := by simpa [LiveIdCtx.toRel, renameInstr_id] using pre.atNew
-    reads := pre.reads
-    labels := pre.labels
-    noDefOk := fun hnd x hx =>
-      (pre.closed x hx).resolve_left
-        (by
-          dsimp only [LiveIdCtx.toRel] at hnd
-          simp [hnd])
-    singleDefOk := fun d hd x hx hne =>
-      ⟨(pre.closed x hx).resolve_left
-          (by
-            dsimp only [LiveIdCtx.toRel] at hd
-            simp [hd, hne]),
-        .inl hne⟩
-    callOk := fun sym args dsts cCall hI v1 v2 rs hv1 hv2 x hx => by
-      simp only [LiveIdCtx.toRel, List.map_id] at hv2
-      refine setVals_agree hv1 hv2 x ?_
-      rcases pre.closed x hx with hd | heq
-      · dsimp only [LiveIdCtx.toRel] at hI
-        rw [hI] at hd
-        exact .inr hd
-      · exact
-          .inl
-            (by
-              simp only [LiveIdCtx.toRel, callBase, pre.calls, heq]
-              rfl) }
-
-/-- Single-step relational simulation for identity slot renaming over `Nat`. -/
-public theorem LiveIdCtx.step_kept {width : Nat} (c : LiveIdCtx width) (pre : LiveIdPre c)
-    {cfg : Config Nat width} (hstep : step c.setting c.code c.old = some cfg) :
-    LiveKeptOut c.toRel cfg :=
-  c.toRel.step_kept pre.toRelPre hstep
+/-- Single-step relational simulation for identity slot renaming and a shared setting over `Nat`. -/
+public theorem LiveRelCtx.step_id {width : Nat} (c : LiveRelCtx Nat width)
+    (hId : c.loc = id ∧ c.dst = c.src) (pre : LiveIdPre c) {cfg : Config Nat width}
+    (hstep : step c.src c.code c.old = some cfg) : LiveKeptOut c cfg := by
+  obtain ⟨hloc, hset⟩ := hId
+  refine
+    c.step_kept
+      { settings := ⟨by rw [hset], by rw [hset], by rw [hset], by rw [hset]⟩
+        mem := pre.mem, world := pre.world, cost := pre.cost, calls := pre.calls
+        atOld := pre.atOld, atNew := by simpa [hloc, renameInstr_id] using pre.atNew
+        reads := by simpa [hloc] using pre.reads, labels := pre.labels
+        noDefOk := fun hnd x hx => by
+          simpa [hloc] using (pre.closed x hx).resolve_left (by simp [hnd])
+        singleDefOk := fun d hd x hx hne => by
+          simpa [hloc] using ⟨(pre.closed x hx).resolve_left (by simp [hd, hne]), Or.inl hne⟩
+        callOk := fun sym args dsts cCall hI v1 v2 rs hv1 hv2 x hx => by
+          simp only [hloc, id_eq, List.map_id] at hv2 ⊢
+          exact
+            setVals_agree hv1 hv2 x
+              ((pre.closed x hx).elim (fun hd => .inr (by simpa [defsOf, hI] using hd)) fun heq =>
+                .inl (by simp only [callBase, hset, pre.calls, heq])) }
+      hstep
 
 end Millipede.Backend.Opt

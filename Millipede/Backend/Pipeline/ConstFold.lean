@@ -317,17 +317,11 @@ private theorem foldFrom_get (facts : Facts) (code : List (Instr Nat)) (pc : Nat
 /-- A label is rewritten to itself, and nothing else is rewritten to a label. -/
 private theorem labelOf_rewrite (facts : Facts) (instr : Instr Nat) :
     labelOf (rewrite width facts instr) = labelOf instr := by
-  cases instr with
-  | bin =>
-    simp only [rewrite]
-    split <;> rfl
-  | jnz =>
-    simp only [rewrite]
-    split <;> (try split) <;> rfl
-  | jcmp =>
-    simp only [rewrite]
-    split <;> (try split) <;> rfl
-  | _ => rfl
+  cases instr <;> simp only [rewrite] <;>
+    repeat
+      (first
+        | rfl
+        | split)
 
 /-- Folding keeps every label where it was. -/
 private theorem foldFrom_labels (facts : Facts) (code : List (Instr Nat)) :
@@ -348,42 +342,32 @@ private theorem factsAt_label {facts : Facts} {code : List (Instr Nat)} {pc l : 
       rfl
     | succ pc => exact ih h
 
-/-- What `hintsOkFrom` checks at one index: the facts at a label it jumps to hold where it jumps,
-and those at a label it falls into hold after it. -/
-public structure CheckedAt (width : Nat) (hints : Nat → Facts) (facts : Facts)
-    (code : List (Instr Nat)) (pc : Nat) (instr : Instr Nat) : Prop where
-  /-- the facts at the label it jumps to are among the facts before it -/
-  jumps :
-    ∀ l, jumpTarget instr = some l → (hints l).within (factsAt width hints facts code pc) = true
-  /-- the facts at the label it falls into are among the facts after it -/
-  falls :
-    ∀ l,
-      fallsThrough instr = true →
-        code[pc + 1]? = some (.label l) →
-        (hints l).within (transfer width (factsAt width hints facts code pc) instr) = true
-
-/-- What `hintsOkFrom` checks holds at every index. -/
-private theorem hintsOkFrom_at {facts : Facts} {code : List (Instr Nat)}
-    (ok : hintsOkFrom width hints facts code = true) {pc : Nat} {instr : Instr Nat}
-    (h : code[pc]? = some instr) : CheckedAt width hints facts code pc instr := by
-  induction code generalizing facts pc with
-  | nil => simp at h
-  | cons first rest ih =>
+/-- What `hintsOkFrom` checks holds at every index: jump targets stay within the facts before
+`instr`, and fallthrough labels stay within the facts after `instr`. -/
+private theorem hintsOkFrom_at :
+    ∀ {facts : Facts} {code : List (Instr Nat)} {pc : Nat} {instr : Instr Nat},
+      hintsOkFrom width hints facts code = true →
+        code[pc]? = some instr →
+        (∀ l,
+            jumpTarget instr = some l →
+              (hints l).within (factsAt width hints facts code pc) = true) ∧
+          (∀ l,
+            fallsThrough instr = true →
+              code[pc + 1]? = some (.label l) →
+              (hints l).within (transfer width (factsAt width hints facts code pc) instr) = true)
+  | _, [], _, _, _, h => by simp at h
+  | _, _ :: rest, 0, _, ok, h => by
+    cases h
     simp only [hintsOkFrom, Bool.and_eq_true] at ok
-    obtain ⟨⟨jumped, fell⟩, later⟩ := ok
-    cases pc with
-    | zero =>
-      cases h
-      refine ⟨fun l target => ?_, fun l falls next => ?_⟩
-      · simpa [factsAt, target] using jumped
-      · cases rest with
-        | nil => simp at next
-        | cons next' _ =>
-          cases next
-          simpa [factsAt, falls] using fell
-    | succ pc =>
-      have := ih later h
-      exact ⟨this.jumps, this.falls⟩
+    refine ⟨fun l target => by simpa [factsAt, target] using ok.1.1, fun l falls next => ?_⟩
+    cases rest with
+    | nil => simp at next
+    | cons _ _ =>
+      cases next
+      simpa [factsAt, falls] using ok.1.2
+  | facts, head :: rest, pc + 1, _, ok, h => by
+    simp only [hintsOkFrom, Bool.and_eq_true] at ok
+    exact hintsOkFrom_at (facts := transfer width (entry hints facts head) head) ok.2 h
 
 end Code
 
@@ -407,78 +391,63 @@ private theorem find_mem {facts : Facts} {slot value : Nat} (h : facts.find slot
   induction facts with
   | nil => cases h
   | cons fact rest ih =>
-    obtain ⟨key, value'⟩ := fact
+    rcases fact with ⟨k, v⟩
     simp only [Facts.find] at h
     split at h
-    · rename_i hk
-      cases h
-      rw [hk]
+    · cases h
+      subst ‹k = slot›
       exact .head _
     · exact .tail _ (ih h)
 
 /-- Facts among facts that hold hold. -/
 private theorem holds_within {facts facts' : Facts} (within : facts.within facts' = true)
-    {vals : Nat → Word width} (holds : Holds facts' vals) : Holds facts vals := by
-  intro slot value h
-  have := List.all_eq_true.mp within _ (find_mem h)
-  exact holds slot value (by simpa using this)
+    {vals : Nat → Word width} (holds : Holds facts' vals) : Holds facts vals := fun slot value h =>
+  holds slot value (by simpa using List.all_eq_true.mp within _ (find_mem h))
 
 /-- Truncating a fact list with `List.take` preserves lookup hits. -/
-private theorem find_take {facts : Facts} {slot value n : Nat}
-    (h : Facts.find (facts.take n) slot = some value) : facts.find slot = some value := by
-  induction facts generalizing n with
-  | nil =>
-    simp only [List.take_nil, Facts.find] at h
-    cases h
-  | cons fact rest ih =>
-    cases n with
-    | zero =>
-      simp only [List.take_zero, Facts.find] at h
-      cases h
-    | succ n =>
-      simp only [List.take_succ_cons, Facts.find] at h ⊢
-      by_cases hk : fact.1 = slot <;> simp only [hk, ↓reduceIte] at h ⊢
-      · exact h
-      · exact ih h
+private theorem find_take :
+    ∀ {facts : Facts} {slot value n : Nat},
+      Facts.find (facts.take n) slot = some value → facts.find slot = some value
+  | [], _, _, _, h => by simp [Facts.find] at h
+  | _ :: _, _, _, 0, h => by simp [Facts.find] at h
+  | (k, _) :: rest, slot, _, n + 1, h => by
+    simp only [List.take_succ_cons, Facts.find] at h ⊢
+    by_cases hk : k = slot <;> simp only [hk, ↓reduceIte] at h ⊢
+    · exact h
+    · exact find_take h
 
 /-- Erasing `dst` removes its entry from `Facts.find` and leaves all other slots unchanged. -/
-private theorem find_erase (facts : Facts) (dst slot : Nat) :
-    (facts.erase dst).find slot = if slot = dst then none else facts.find slot := by
-  induction facts with
-  | nil => simp only [Facts.erase, Facts.find, ite_self]
-  | cons fact rest ih =>
-    obtain ⟨key, value⟩ := fact
-    by_cases hk : key = dst <;> by_cases hs : key = slot
-    · subst hk hs
-      simp only [Facts.erase, ↓reduceIte, ih]
-    · subst hk
-      simp only [Facts.erase, ↓reduceIte, Facts.find, hs, ih, Ne.symm hs]
-    · subst hs
-      simp only [Facts.erase, hk, ↓reduceIte, Facts.find]
-    · simp only [Facts.erase, hk, ↓reduceIte, Facts.find, hs, ih]
+private theorem find_erase :
+    ∀ (facts : Facts) (dst slot : Nat),
+      (facts.erase dst).find slot = if slot = dst then none else facts.find slot
+  | [], _, _ => by simp [Facts.erase, Facts.find]
+  | (key, value) :: rest, dst, slot => by
+    have ih := find_erase rest dst slot
+    by_cases hk : key = dst <;> by_cases hs : key = slot <;>
+      simp_all [Facts.erase, Facts.find, Ne.symm]
 
 /-- Facts without `dst` hold after `dst` is set. -/
 private theorem holds_erase {facts : Facts} {vals : Nat → Word width} (holds : Holds facts vals)
-    (dst : Nat) (word : Word width) : Holds (facts.erase dst) (setVal vals dst word) := by
-  intro slot value h
+    (dst : Nat) (word : Word width) : Holds (facts.erase dst) (setVal vals dst word) := fun s v h =>
+  by
   rw [find_erase] at h
   split at h
   · cases h
-  · simp only [setVal, ‹¬slot = dst›, ite_false]
-    exact holds slot value h
+  · simp only [setVal, ‹¬s = dst›, ite_false]
+    exact holds s v h
 
 /-- Facts without `dst`, and `dst` holding a constant, hold after `dst` is set to it. -/
 private theorem holds_set {facts : Facts} {vals : Nat → Word width} (holds : Holds facts vals)
     (dst value : Nat) :
     Holds (((dst, value) :: facts.erase dst).take factLimit)
-      (setVal vals dst (BitVec.ofNat width value)) := by
-  intro slot value' h
+      (setVal vals dst (BitVec.ofNat width value)) :=
+  fun slot value' h => by
   replace h := find_take h
   by_cases hs : slot = dst
   · subst hs
     simp only [Facts.find, ↓reduceIte] at h
     cases h
-    simp only [setVal, ↓reduceIte]
+    simp [setVal]
   · simp only [Facts.find, Ne.symm hs, ite_false] at h
     exact holds_erase holds dst _ slot value' h
 
@@ -506,46 +475,26 @@ private theorem subst_eval {facts : Facts} {vals : Nat → Word width} (holds : 
       · rfl
     · rfl
 
-/-- Replacing known slots across an operand list preserves its evaluated words. -/
-private theorem subst_evalList {facts : Facts} {vals : Nat → Word width} (holds : Holds facts vals)
-    (ops : List (Operand Nat)) :
-    Operand.evalList vals (ops.map (subst facts)) = Operand.evalList vals ops := by
-  simp [Operand.evalList, Function.comp_def, subst_eval holds]
-
 /-- Where the next instruction is not a label, the facts after an instruction are those that flow
 from it. -/
-private theorem factsAt_next {facts : Facts} {code : List (Instr Nat)} {pc : Nat}
-    {instr : Instr Nat} (h : code[pc]? = some instr)
-    (notLabel : ∀ l, code[pc + 1]? ≠ some (.label l)) :
-    factsAt width hints facts code (pc + 1) =
-      transfer width (factsAt width hints facts code pc) instr := by
-  induction code generalizing facts pc with
-  | nil => cases h
-  | cons first rest ih =>
-    cases pc with
-    | zero =>
-      cases h
-      cases rest with
-      | nil => rfl
-      | cons next _ =>
-        cases next with
-        | label l => exact absurd rfl (notLabel l)
-        | _ => rfl
-    | succ pc => exact ih h notLabel
-
-/-- The facts after an instruction that falls through hold at the next index, where they are
-those that flow from it or, at a label, those `hintsOk` checked are among them. -/
-private theorem factsAt_succ {facts : Facts} (pos : Opt.CodeAt)
-    (ok : hintsOkFrom width hints facts pos.code = true) (falls : fallsThrough pos.instr = true)
-    {vals : Nat → Word width}
-    (holds : Holds (transfer width (factsAt width hints facts pos.code pos.pc) pos.instr) vals) :
-    Holds (factsAt width hints facts pos.code (pos.pc + 1)) vals := by
-  by_cases label : ∃ l, pos.code[pos.pc + 1]? = some (.label l)
-  · obtain ⟨l, hl⟩ := label
-    rw [factsAt_label hl]
-    exact holds_within ((hintsOkFrom_at ok pos.atPc).falls l falls hl) holds
-  · rw [factsAt_next pos.atPc fun l hl => label ⟨l, hl⟩]
-    exact holds
+private theorem factsAt_next :
+    ∀ {facts : Facts} {code : List (Instr Nat)} {pc : Nat} {instr : Instr Nat},
+      code[pc]? = some instr →
+        (∀ l, code[pc + 1]? ≠ some (.label l)) →
+        factsAt width hints facts code (pc + 1) =
+          transfer width (factsAt width hints facts code pc) instr
+  | _, [], _, _, h, _ => by cases h
+  | _, _ :: rest, 0, _, h, notLabel => by
+    cases h
+    cases rest with
+    | nil => rfl
+    | cons next _ =>
+      cases next with
+      | label l => exact absurd rfl (notLabel l)
+      | _ => rfl
+  | facts, head :: rest, _ + 1, _, h, notLabel => by
+    simp only [factsAt]
+    exact factsAt_next (facts := transfer width (entry hints facts head) head) h notLabel
 
 /-- Transferring `facts` across `run.instr` preserves `Holds` into `run.next.vals`. -/
 private theorem holds_transfer (run : Opt.StepRun width) {facts : Facts}
@@ -553,20 +502,6 @@ private theorem holds_transfer (run : Opt.StepRun width) {facts : Facts}
     Holds (transfer width facts run.instr) run.next.vals := by
   have hi := run.atPc
   have h := run.stepped
-  have keepNonCall :
-    ∀ {instr : Instr Nat},
-      run.instr = instr →
-        (∀ sym args dsts cCall, instr ≠ .call sym args dsts cCall) →
-        (∀ x, x ∈ defsOf instr → (transfer width facts instr).find x = none) →
-        (∀ x v, (transfer width facts instr).find x = some v → facts.find x = some v) →
-        Holds (transfer width facts instr) run.next.vals :=
-    fun hEq notCall hkill hsub x v hfv => by
-    have hnd : x ∉ defsOf run.instr := fun hd => by
-      rw [hEq] at hd
-      rw [hkill x hd] at hfv
-      cases hfv
-    rw [Opt.step_noncall_vals run (fun s a d c h => notCall s a d c (hEq.symm.trans h)) hnd]
-    exact holds x v (hsub x v hfv)
   cases hI : run.instr with
   | mov dst src =>
     rw [hI] at hi
@@ -574,9 +509,8 @@ private theorem holds_transfer (run : Opt.StepRun width) {facts : Facts}
     rw [← Config.running.inj (Option.some.inj h)]
     simp only [transfer]
     split
-    · rename_i value hknown
-      rw [known_eval holds hknown]
-      exact holds_set holds dst value
+    · rw [known_eval holds ‹_›]
+      exact holds_set holds dst _
     · exact holds_erase holds dst _
   | bin dst op lhs rhs =>
     rw [hI] at hi
@@ -584,39 +518,42 @@ private theorem holds_transfer (run : Opt.StepRun width) {facts : Facts}
     rw [← Config.running.inj (Option.some.inj h)]
     simp only [transfer]
     split
-    · rename_i a b hA hB
-      rw [known_eval holds hA, known_eval holds hB]
+    · rw [known_eval holds ‹_›, known_eval holds ‹_›]
       simpa only [foldBin, BitVec.ofNat_toNat, BitVec.setWidth_eq] using
-        holds_set holds dst (foldBin width op a b)
+        holds_set holds dst (foldBin width op _ _)
     · exact holds_erase holds dst _
   | call sym args dsts cCall
   | syscall args dst => exact holds_nil _
   | frameAddr dst off
   | load dst w addr off
-  | loadIdx dst w base idx sc
-    off =>
-    refine keepNonCall hI (by simp) (fun x hx => ?_) (fun x v hv => ?_)
-    · simp only [defsOf, List.mem_singleton] at hx
-      simp [transfer, find_erase, hx]
-    · simp only [transfer, find_erase] at hv
-      split at hv
-      · cases hv
-      · exact hv
-  | _ => exact keepNonCall hI (by simp) (by simp [defsOf]) fun _ _ hv => hv
+  | loadIdx dst w base idx sc off =>
+    intro x v hv
+    simp only [transfer, find_erase] at hv
+    split at hv <;> try cases hv
+    rw [Opt.step_noncall_vals run (by simp [hI]) (by simp [hI, defsOf, ‹x ≠ dst›])]
+    exact holds x v hv
+  | _ =>
+    intro x v hv
+    rw [Opt.step_noncall_vals run (by simp [hI]) (by simp [hI, defsOf])]
+    exact holds x v hv
 
 /-- A step from a state where the facts hold reaches a state where they hold. -/
 private theorem holds_step (run : Opt.StepRun width)
     (ok : hintsOkFrom width hints [] run.code = true)
     (holds : Holds (factsAt width hints [] run.code run.state.pc) run.state.vals) :
     Holds (factsAt width hints [] run.code run.next.pc) run.next.vals := by
-  let pos : Opt.CodeAt := ⟨run.code, run.state.pc, run.instr, run.atPc⟩
   cases Opt.step_pc_branch run with
   | fall hpc hfalls =>
     rw [hpc]
-    exact factsAt_succ pos ok hfalls (holds_transfer run holds)
+    by_cases label : ∃ l, run.code[run.state.pc + 1]? = some (.label l)
+    · obtain ⟨l, hl⟩ := label
+      rw [factsAt_label hl]
+      exact holds_within ((hintsOkFrom_at ok run.atPc).2 l hfalls hl) (holds_transfer run holds)
+    · rw [factsAt_next run.atPc fun l hl => label ⟨l, hl⟩]
+      exact holds_transfer run holds
   | jump l ht hfound hvals =>
     rw [factsAt_label (findLabel_get hfound), hvals]
-    exact holds_within ((hintsOkFrom_at ok run.atPc).jumps l ht) holds
+    exact holds_within ((hintsOkFrom_at ok run.atPc).1 l ht) holds
 
 end Holds
 
@@ -660,14 +597,9 @@ private theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)
   | some instr =>
     rw [hi, Option.map_some] at get
     generalize factsAt width hints [] code state.pc = facts at holds get
-    have same :
-      rewrite width facts instr = instr →
-        step setting (foldFrom width hints [] code) state = step setting code state :=
-      fun keep => step_congr setting (by rw [get, hi, keep]) labels
     cases instr
-    case mov d s | load d w a o | store w a o s | loadIdx d w b i sc o | storeIdx w b i sc o s |
-      call sym args dsts cCall | syscall args d | ret
-      vals =>
+    case mov d s | load d w a o | store w a o s | loadIdx d w b i sc o | storeIdx w b i sc o
+      s =>
       simp only [rewrite] at get
       first
       | rw [step_mov setting get, step_mov setting hi, subst_eval holds]
@@ -677,9 +609,14 @@ private theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)
       |
         rw [step_storeIdx setting get, step_storeIdx setting hi, subst_eval holds, subst_eval holds,
           subst_eval holds]
-      | rw [step_call setting get, step_call setting hi, subst_evalList holds]
-      | rw [step_syscall setting get, step_syscall setting hi, subst_evalList holds]
-      | rw [step_ret setting get, step_ret setting hi, subst_evalList holds]
+    case call sym args dsts cCall | syscall args d | ret
+      vals =>
+      simp only [rewrite] at get
+      first
+      | rw [step_call setting get, step_call setting hi]
+      | rw [step_syscall setting get, step_syscall setting hi]
+      | rw [step_ret setting get, step_ret setting hi]
+      simp only [Operand.evalList, List.map_map, Function.comp_def, subst_eval holds]
     case bin dst op lhs rhs =>
       simp only [rewrite] at get
       split at get
@@ -688,27 +625,25 @@ private theorem step_fold (setting : Setting Nat width) (code : List (Instr Nat)
           known_eval holds knownB]
         simp only [Operand.eval, foldBin, BitVec.ofNat_toNat, BitVec.setWidth_eq]
       · rw [step_bin setting get, step_bin setting hi, subst_eval holds, subst_eval holds]
-    case jnz cond l =>
+    case jnz cond l | jcmp cmp lhs rhs
+      l =>
       simp only [rewrite] at get
-      rw [step_jnz setting hi]
-      split at get
-      · rename_i value known
-        rw [known_eval holds known]
-        simpa only [decide_eq_true_eq] using
-          step_fold_cond setting (b := decide (BitVec.ofNat width value ≠ 0))
-            (by simpa only [decide_eq_true_eq] using get)
-      · rw [step_jnz setting get, subst_eval holds]
-        simp only [State.jump, labels]
-    case jcmp cmp lhs rhs l =>
-      simp only [rewrite] at get
-      rw [step_jcmp setting hi]
-      split at get
-      · rename_i a b knownA knownB
-        rw [known_eval holds knownA, known_eval holds knownB]
-        exact step_fold_cond setting get
-      · rw [step_jcmp setting get, subst_eval holds, subst_eval holds]
-        simp only [State.jump, labels]
-    all_goals exact same rfl
+      first
+      | ( rw [step_jnz setting hi]
+          split at get
+          · rw [known_eval holds ‹_›]
+            simpa only [decide_eq_true_eq] using
+              step_fold_cond setting (b := decide (BitVec.ofNat width _ ≠ 0))
+                (by simpa only [decide_eq_true_eq] using get)
+          · rw [step_jnz setting get, subst_eval holds]
+            simp only [State.jump, labels])
+      | ( rw [step_jcmp setting hi]
+          split at get
+          · rw [known_eval holds ‹_›, known_eval holds ‹_›]
+            exact step_fold_cond setting get
+          · rw [step_jcmp setting get, subst_eval holds, subst_eval holds]
+            simp only [State.jump, labels])
+    all_goals exact step_congr setting (by simpa [rewrite, hi] using get) labels
 
 /-- No facts hold at the entry, which `hintsOk` checks for a label there. -/
 private theorem holds_zero {code : List (Instr Nat)} (ok : hintsOk width hints code = true)
