@@ -244,16 +244,17 @@ private theorem NonAllocTail.bytes_segment (tail : NonAllocTail) {image : Image}
     ∃ before rest : List UInt8,
       tail.bytes image = before ++ placed.segment.bytes ++ rest ∧
         before.length = placed.offset := by
-  have hEq :
-    tail.bytes image =
-      headerAndPhdrs tail image.machine.width image ++
-        segmentBodies (segmentsStart image.machine.width image)
-          (placedSegments image.machine.width image) ++
-        tail.trailer := by
-    simp [NonAllocTail.bytes, headerAndPhdrs, executableBody, List.append_assoc]
-  rw [hEq]
+  have hLen := headerAndPhdrs_length tail image.machine.width image
+  obtain ⟨before, rest, hSplit⟩ :=
+    segmentBodies_at_offset (page := pageSize) (pfx :=
+      headerAndPhdrs tail image.machine.width image) (trailer := tail.trailer) (by decide)
+      (by rwa [hLen])
+  rw [hLen] at hSplit
   exact
-    segmentBodies_at_offset ⟨by decide, headerAndPhdrs_length tail image.machine.width image⟩ mem
+    ⟨before, rest, by
+      rw [← hSplit.1]
+      simp [NonAllocTail.bytes, headerAndPhdrs, executableBody, placedSegments, List.append_assoc],
+      hSplit.2⟩
 
 private theorem segmentBodies_length_le_sum {page : Nat} (positive : 0 < page) (pos : Nat)
     (segments : List Segment) :
@@ -319,12 +320,17 @@ public theorem ImageFits.file {image : Image} (fits : ImageFits image) :
 
 private theorem programHeaders_withTail {image : Image} (fits : ImageFits image)
     (tail : NonAllocTail) :
-    let w := image.machine.width
+    (List.range (image.segments.length + 1)).map
+        (fun i =>
+          readProgramHeader image.machine.width (tail.bytes image)
+            (fileHeaderSize image.machine.width + i * programHeaderSize image.machine.width)) =
+      (placedSegments image.machine.width image).map placedHeader ++ [stackHeader] := by
+  let w := image.machine.width
+  change
     (List.range (image.segments.length + 1)).map
         (fun i =>
           readProgramHeader w (tail.bytes image) (fileHeaderSize w + i * programHeaderSize w)) =
-      (placedSegments w image).map placedHeader ++ [stackHeader] := by
-  intro w
+      (placedSegments w image).map placedHeader ++ [stackHeader]
   have count : (placedSegments w image).length = image.segments.length := placeSegments_length _ _ _
   apply List.ext_getElem (by simp [count])
   intro i inRange _
@@ -553,10 +559,15 @@ public theorem load_mappings {machine : Machine} {config : LoadConfig} {file : L
           rw [checks.loadedEq]
           rfl
         stack := load_stackPlaced loads
-        segOk := fun mapping mem => by
+        segSize := fun mapping mem => by
           obtain ⟨header, headerMem, rfl⟩ := List.mem_map.mp mem
           have := checks.headersOk header headerMem
           simp only [segmentMapping, List.length_take, List.length_drop]
+          omega
+        segBound := fun mapping mem => by
+          obtain ⟨header, headerMem, rfl⟩ := List.mem_map.mp mem
+          have := checks.headersOk header headerMem
+          simp only [segmentMapping]
           omega }
 
 end Millipede.Elf

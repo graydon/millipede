@@ -620,21 +620,21 @@ public theorem placed_segments_map_eq {page start bias : Nat} {image : Obj.Image
   rw [List.map_map]
   exact List.map_congr_left each
 
-/-- When a file begins with a `start`-byte prefix followed by `segmentBodies start placed` and a
-trailer, each placed segment's bytes appear at `placed.offset`. -/
-public theorem segmentBodies_at_offset {page start : Nat} {segments : List Obj.Segment}
-    {pfx trailer : List UInt8} (hPos : 0 < page ∧ pfx.length = start) {placed : Obj.PlacedSegment}
-    (mem : placed ∈ Obj.placeSegments page start segments) :
+/-- When a file begins with `pfx` followed by `segmentBodies pfx.length placed` and a trailer, each
+placed segment's bytes appear at `placed.offset`. -/
+public theorem segmentBodies_at_offset {page : Nat} {segments : List Obj.Segment}
+    {pfx trailer : List UInt8} {placed : Obj.PlacedSegment} (pos : 0 < page)
+    (mem : placed ∈ Obj.placeSegments page pfx.length segments) :
     ∃ before tail : List UInt8,
-      pfx ++ Obj.segmentBodies start (Obj.placeSegments page start segments) ++ trailer =
+      pfx ++ Obj.segmentBodies pfx.length (Obj.placeSegments page pfx.length segments) ++ trailer =
           before ++ placed.segment.bytes ++ tail ∧
         before.length = placed.offset := by
-  obtain ⟨before, tail, hSplit⟩ := Obj.segmentBodies_split hPos.1 mem
+  obtain ⟨before, tail, hSplit⟩ := Obj.segmentBodies_split pos mem
   exact ⟨pfx ++ before, tail ++ trailer, by simp [hSplit.1, List.append_assoc], by grind⟩
 
-/-- Proof-only evidence that a loaded executable has disjoint mapping regions, mappings equal to
-segment mappings followed by the stack, valid stack placement, and per-segment size and address
-bounds. This is proof-only evidence. -/
+/-- Invariants of a loaded executable: disjoint mapping regions, mappings equal to segment mappings
+followed by the stack, valid stack placement, and per-segment size and address bounds. This is
+proof-only evidence. -/
 public structure LoaderMappingChecks (config : Loader.LoadConfig) (loaded : Loader.Loaded)
     (segs : List Loader.Mapping) (residue maxAddr : Nat) : Prop where
   /-- the mapped regions are pairwise disjoint -/
@@ -643,11 +643,10 @@ public structure LoaderMappingChecks (config : Loader.LoadConfig) (loaded : Load
   mappingsEq : loaded.mappings = segs ++ [Loader.stackMapping config]
   /-- the stack region is placed below `maxAddr` -/
   stack : Loader.StackPlaced residue config loaded maxAddr
-  /-- every segment mapping's file bytes fit its region and end at or below `maxAddr` -/
-  segOk :
-    ∀ mapping ∈ segs,
-      mapping.bytes.length ≤ mapping.region.size ∧
-        mapping.region.base + mapping.region.size ≤ maxAddr
+  /-- every segment mapping's file bytes fit within its mapped region -/
+  segSize : ∀ mapping ∈ segs, mapping.bytes.length ≤ mapping.region.size
+  /-- every segment mapping ends at or below `maxAddr` -/
+  segBound : ∀ mapping ∈ segs, mapping.region.base + mapping.region.size ≤ maxAddr
 
 /-- Combine `LoaderMappingChecks` into the standard loader mapping-bounds postcondition shared by
 ELF, Mach-O, and PE. -/
@@ -661,7 +660,7 @@ public theorem LoaderMappingChecks.mappings_ok {config : Loader.LoadConfig} {loa
   refine ⟨checks.disjoint, fun mapping member => ?_⟩
   rw [checks.mappingsEq, List.mem_append, List.mem_singleton] at member
   rcases member with segMem | rfl
-  · exact checks.segOk mapping segMem
+  · exact ⟨checks.segSize mapping segMem, checks.segBound mapping segMem⟩
   · have := checks.stack.2
     simp only [Loader.stackMapping, List.length_nil]
     omega

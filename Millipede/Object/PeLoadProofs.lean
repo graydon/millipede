@@ -20,7 +20,7 @@ Theorem map:
 - `descriptor_read` and `imports_read` decode the import section via `Wire.PartList`,
   `RecordTableView`, and `countRecords_flatten`.
 - `load_parts` unpacks `Pe.load` once, feeding `load_executableBytes`, `load_stackPlaced`,
-  `load_bias_aligned`, `load_stdHandles`, and `load_mappings` (via `Wire.LoaderMappingChecks`).
+  `load_bias_aligned`, `load_stdHandles`, and `load_mappings` using `Wire.LoaderMappingChecks`.
 -/
 
 namespace Millipede.Pe
@@ -172,12 +172,14 @@ private theorem mappings_image {image : Image} {code data : Segment}
   rw [List.map_map]
   refine placed_segments_map_eq fun placed mem => ?_
   obtain ⟨-, bss, sized⟩ := fits.each _ (placed_segment_mem mem)
+  have hLen := headerPage_length fits.table
   obtain ⟨before, tail, hSplit⟩ :=
-    segmentBodies_at_offset (trailer :=
+    segmentBodies_at_offset (page := pageSize) (pfx := headerPage image) (trailer :=
       zeros
           (importOffset image - (pageSize + (segmentBodies pageSize (placedImage image)).length)) ++
         importFile image)
-      ⟨by decide, headerPage_length fits.table⟩ mem
+      (by decide) (by rwa [hLen])
+  rw [hLen] at hSplit
   have bytes :
     ((executableBytes image).drop (if placed.segment.kind = .bss then 0 else placed.offset)).take
         (min placed.segment.memSize
@@ -218,19 +220,28 @@ private theorem sections_split {image : Image} {code data : Segment}
 
 /-! ## The import section -/
 
-private theorem getElem?_flatMap_three {α β : Type} {f : α → List β} {items : List α} {i k : Nat}
-    (sized : ∀ item, (f item).length = 3) (bounds : i < items.length ∧ k < 3) :
-    (items.flatMap f)[3 * i + k]? = (f (items[i]'(bounds.1)))[k]? := by
+private theorem getElem?_nameList_at {items : List ImageImport} {i k : Nat} (hi : i < items.length)
+    (hk : k < 3) :
+    (items.flatMap fun imp => [imp.symbol, imp.library, ""])[3 * i + k]? =
+      [items[i].symbol, items[i].library, ""][k]? := by
   cases items with
-  | nil => simp at bounds
+  | nil => simp at hi
   | cons item items =>
     cases i with
-    | zero => simp [List.getElem?_append_left (show k < (f item).length by grind)]
+    | zero =>
+      rw [Nat.mul_zero, Nat.zero_add, List.flatMap_cons,
+        List.getElem?_append_left (show k < [item.symbol, item.library, ""].length from hk)]
+      rfl
     | succ
       i =>
-      rw [List.flatMap_cons, List.getElem?_append_right (by grind), sized,
+      rw [List.flatMap_cons,
+        List.getElem?_append_right
+          (by
+            simp
+            omega),
+        show [item.symbol, item.library, ""].length = 3 from rfl,
         show 3 * (i + 1) + k - 3 = 3 * i + k by omega]
-      simpa using getElem?_flatMap_three sized ⟨by simpa using bounds.1, bounds.2⟩
+      simpa using getElem?_nameList_at (items := items) (by simpa using hi) hk
 
 private theorem import_drop {image : Image}
     (table : sectionTable + sectionHeaderSize * (image.segments.length + 1) ≤ pageSize) :
@@ -318,30 +329,49 @@ private theorem name_read (image : Image) {j : Nat} (inRange : j < (nameList ima
   rw [readName, ← List.drop_drop, (importFile_drops image).2, ← readName, ← same]
   exact (StringTable.buildFrom_read_at [0, 0] inRange (by rwa [same]) (importPad image)).2
 
+/-- Positions of import `i`'s symbol and library strings in `nameList image`. This is proof-only
+evidence. -/
+private structure NameListAt (image : Image) (i : Nat) (inRange : i < image.imports.length) :
+    Prop where
+  /-- entry `3 * i` holds the import's symbol name -/
+  symbol : (nameList image)[3 * i]? = some image.imports[i].symbol
+  /-- entry `3 * i + 1` holds the import's library name -/
+  library : (nameList image)[3 * i + 1]? = some image.imports[i].library
+  /-- both entries lie within `nameList image` -/
+  inRange : 3 * i + 1 < (nameList image).length
+
 private theorem nameList_getElem? {image : Image} {i : Nat} (inRange : i < image.imports.length) :
-    (nameList image)[3 * i]? = some image.imports[i].symbol ∧
-      (nameList image)[3 * i + 1]? = some image.imports[i].library ∧
-      3 * i + 1 < (nameList image).length := by
+    NameListAt image i inRange := by
   have sized : ∀ imp : ImageImport, [imp.symbol, imp.library, ""].length = 3 := fun _ => rfl
   have len : (nameList image).length = 3 * image.imports.length := by
     simp [nameList, List.length_flatMap, sized, List.map_const', List.sum_replicate_nat,
       Nat.mul_comm]
   exact
-    ⟨by simpa [nameList] using getElem?_flatMap_three (k := 0) sized ⟨inRange, by decide⟩, by
-      simpa [nameList] using getElem?_flatMap_three (k := 1) sized ⟨inRange, by decide⟩, by omega⟩
+    { symbol := by simpa [nameList] using getElem?_nameList_at (k := 0) inRange (by decide)
+      library := by simpa [nameList] using getElem?_nameList_at (k := 1) inRange (by decide)
+      inRange := by omega }
+
+/-- 32-bit RVA bounds for import `i`'s lookup entry, library name, and hint/name entry. This is
+proof-only evidence. -/
+private structure ImportRvaBounds (image : Image) (i : Nat) : Prop where
+  /-- the lookup-table entry RVA fits in 32 bits -/
+  lookupRva : importRva image + lookupStart image + 16 * i < 2 ^ 32
+  /-- the library-name RVA fits in 32 bits -/
+  nameRva : importRva image + namesStart image + (importNames image).offset (3 * i + 1) < 2 ^ 32
+  /-- the hint/name entry RVA fits in 32 bits -/
+  hintRva : hintName image i < 2 ^ 32
 
 private theorem import_rva_bounds {image : Image} {code data : Segment}
     (fits : ImageFits image code data) {i : Nat} (inRange : i < image.imports.length) :
-    importRva image + lookupStart image + 16 * i < 2 ^ 32 ∧
-      importRva image + namesStart image + (importNames image).offset (3 * i + 1) < 2 ^ 32 ∧
-      hintName image i < 2 ^ 32 := by
+    ImportRvaBounds image i := by
   obtain ⟨length, offsets⟩ := importBytes_length image
   have size := fits.size
-  have nameRange := (nameList_getElem? (image := image) inRange).2.2
+  have nameRange := (nameList_getElem? (image := image) inRange).inRange
   have hSym := offsets (3 * i) (by omega)
   have hLib := offsets (3 * i + 1) nameRange
-  simp only [hintName, namesStart, lookupStart] at length size ⊢
-  omega
+  refine ⟨?_, ?_, ?_⟩ <;>
+    ( simp only [hintName, namesStart, lookupStart] at length size ⊢
+      omega)
 
 private def importView (image : Image) (code data : Segment) : ImportView :=
   { bytes := importFile image, base := importRva image, codeBase := code.vaddr, iat := data.vaddr }
@@ -353,7 +383,7 @@ private theorem descriptor_lookup {image : Image} {code data : Segment}
         1 ∧
       readLe (importFile image) (lookupStart image + 16 * i) 8 = hintName image i := by
   have smallHint : hintName image i < 256 ^ 8 := by
-    have := (import_rva_bounds fits inRange).2.2
+    have := (import_rva_bounds fits inRange).hintRva
     omega
   have lookTable :
     RecordTableView.Valid
@@ -383,7 +413,7 @@ private theorem descriptor_read {image : Image} {code data : Segment}
     (fits : ImageFits image code data) {i : Nat} (inRange : i < image.imports.length) :
     (importView image code data).descriptor (20 * i) = .ok [image.imports[i]] := by
   have impFit := fits.imports i inRange
-  obtain ⟨symbolAt, libraryAt, nameRange⟩ := nameList_getElem? (image := image) inRange
+  have hNameAt := nameList_getElem? (image := image) inRange
   have hBounds := import_rva_bounds fits inRange
   have descTable :
     RecordTableView.Valid
@@ -397,15 +427,23 @@ private theorem descriptor_read {image : Image} {code data : Segment}
   obtain ⟨hCount, hEntry⟩ := descriptor_lookup fits inRange
   have hLookupRva :
     readLe (importFile image) (20 * i) 4 = importRva image + lookupStart image + 16 * i :=
-    (readLe_at_drop record).trans (Record.readLe_at_eq (index := 0) rfl rfl (by omega))
+    (readLe_at_drop record).trans
+      (Record.readLe_at_eq (index := 0) rfl rfl
+        (by
+          have := hBounds.lookupRva
+          omega))
   have hNameRva :
     readLe (importFile image) (20 * i + 12) 4 =
       importRva image + namesStart image + (importNames image).offset (3 * i + 1) := by
     rw [← readLe_drop, record]
-    exact Record.readLe_at_eq (index := 3) rfl rfl (by omega)
+    exact
+      Record.readLe_at_eq (index := 3) rfl rfl
+        (by
+          have := hBounds.nameRva
+          omega)
   have hSlotRva : readLe (importFile image) (20 * i + 16) 4 = image.imports[i].slot := by
     rw [← readLe_drop, record]
-    exact Record.readLe_at_eq (index := 4) rfl rfl (by omega)
+    exact Record.readLe_at_eq (index := 4) rfl rfl (by grind)
   have hHintOff :
     hintName image i + 2 - importRva image =
       namesStart image + (importNames image).offset (3 * i) := by
@@ -414,11 +452,18 @@ private theorem descriptor_read {image : Image} {code data : Segment}
   have hThunk : code.vaddr + (image.imports[i].slot - data.vaddr) = image.imports[i].thunk := by
     simp only [impFit.1, impFit.2.1, thunkSize]
     omega
+  have hHintLt : ¬2 ^ 63 ≤ hintName image i := by
+    have := hBounds.hintRva
+    omega
   simp only [ImportView.descriptor, importView, hLookupRva, hNameRva, hSlotRva, Nat.add_assoc,
-    Nat.add_sub_cancel_left, name_read image nameRange libraryAt (by grind), hCount, List.range_one,
-    List.mapM_cons, List.mapM_nil, Nat.mul_zero, Nat.add_zero, hEntry, hHintOff,
-    name_read image (by omega) symbolAt (by grind), show ¬2 ^ 63 ≤ hintName image i by omega,
-    ↓reduceIte, hThunk, pure, Except.pure, bind, Except.bind]
+    Nat.add_sub_cancel_left, name_read image hNameAt.inRange hNameAt.library (by grind), hCount,
+    List.range_one, List.mapM_cons, List.mapM_nil, Nat.mul_zero, Nat.add_zero, hEntry, hHintOff,
+    name_read image
+        (by
+          have := hNameAt.inRange
+          omega)
+        hNameAt.symbol (by grind),
+    hHintLt, ↓reduceIte, hThunk, pure, Except.pure, bind, Except.bind]
 
 private theorem imports_read {image : Image} {code data : Segment}
     (fits : ImageFits image code data) :
@@ -437,7 +482,7 @@ private theorem imports_read {image : Image} {code data : Segment}
             obtain ⟨entry, entryMem, rfl⟩ := List.mem_map.mp mem
             have hIn : entry.2 < image.imports.length := by
               simpa using (List.mem_zipIdx entryMem).2.1
-            have hBound := (import_rva_bounds fits hIn).2.1
+            have hBound := (import_rva_bounds fits hIn).nameRva
             refine ⟨(descriptor_lengths image).1 entry, fun tail => ?_⟩
             rw [descriptorBytes_eq_wire]
             have hRead :=
@@ -636,7 +681,7 @@ public theorem load_mappings {config : LoadConfig} {file : List UInt8} {loaded :
           rw [parts.loadedEq]
           rfl
         stack := parts.stackPlaced
-        segOk := fun mapping mem => by
+        segSize := fun mapping mem => by
           obtain ⟨header, headerMem, rfl⟩ := List.mem_map.mp mem
           have noProb := parts.sectionsOk header headerMem
           dsimp only [sectionProblem] at noProb
@@ -644,6 +689,15 @@ public theorem load_mappings {config : LoadConfig} {file : List UInt8} {loaded :
             split at noProb
             · cases noProb
           simp only [sectionMapping, List.length_take, List.length_drop]
+          omega
+        segBound := fun mapping mem => by
+          obtain ⟨header, headerMem, rfl⟩ := List.mem_map.mp mem
+          have noProb := parts.sectionsOk header headerMem
+          dsimp only [sectionProblem] at noProb
+          repeat'
+            split at noProb
+            · cases noProb
+          simp only [sectionMapping]
           omega }
 
 end Millipede.Pe

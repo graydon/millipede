@@ -867,27 +867,42 @@ public def lineRowsOfOffsets (baseAddr : Nat) (offsets : List Nat) (file : Nat :
   offsets.zipIdx.map fun (offset, index) =>
     { addr := baseAddr + offset, file, line := startLine + index }
 
+private abbrev dwarfSectionBytes (fields : Record) (rest : List UInt8) : List UInt8 :=
+  le 4 (Record.bytes fields ++ rest).length ++ (Record.bytes fields ++ rest)
+
+/-- Wire decomposition and 32-bit `unit_length` readback for a length-prefixed DWARF section. This
+is proof-only evidence. -/
+private structure DwarfSectionHeader (fields : Record) (rest : List UInt8) : Prop where
+  /-- the section bytes match the `unit_length`-prefixed wire record followed by `rest` -/
+  asRecord :
+    dwarfSectionBytes fields rest =
+      Record.bytes (.le 4 (Record.size fields + rest.length) :: fields) ++ rest
+  /-- the body length fits in 32 bits -/
+  bodyFits : Record.size fields + rest.length < 2 ^ 32
+  /-- reading the leading 4 bytes recovers the body length -/
+  unitLength :
+    readLe (dwarfSectionBytes fields rest) 0 4 = (dwarfSectionBytes fields rest).length - 4
+
 private theorem dwarfSection_header (fields : Record) (rest : List UInt8)
-    (fits :
-      (le 4 (Record.bytes fields ++ rest).length ++ (Record.bytes fields ++ rest)).length - 4 <
-        2 ^ 32) :
-    let bytes := le 4 (Record.bytes fields ++ rest).length ++ (Record.bytes fields ++ rest)
-    bytes = Record.bytes (.le 4 (Record.size fields + rest.length) :: fields) ++ rest ∧
-      Record.size fields + rest.length < 2 ^ 32 ∧ readLe bytes 0 4 = bytes.length - 4 := by
+    (fits : (dwarfSectionBytes fields rest).length - 4 < 2 ^ 32) :
+    DwarfSectionHeader fields rest := by
   have hBytes :
-    le 4 (Record.bytes fields ++ rest).length ++ (Record.bytes fields ++ rest) =
+    dwarfSectionBytes fields rest =
       Record.bytes (.le 4 (Record.size fields + rest.length) :: fields) ++ rest := by
-    simp only [Record.bytes, Field.bytes, List.length_append, Record.bytes_length,
-      List.append_assoc]
+    simp only [dwarfSectionBytes, Record.bytes, Field.bytes, List.length_append,
+      Record.bytes_length, List.append_assoc]
   have hLen :
     (Record.bytes (.le 4 (Record.size fields + rest.length) :: fields) ++ rest).length =
       4 + (Record.size fields + rest.length) := by
     simp only [List.length_append, Record.bytes_length, Record.size, Field.size]
     omega
   rw [hBytes, hLen] at fits
-  refine ⟨hBytes, by omega, ?_⟩
-  rw [hBytes, hLen]
-  exact (Record.readLe_at_eq (index := 0) rfl rfl (by omega)).trans (by omega)
+  exact
+    { asRecord := hBytes
+      bodyFits := by omega
+      unitLength := by
+        rw [hBytes, hLen]
+        exact (Record.readLe_at_eq (index := 0) rfl rfl (by omega)).trans (by omega) }
 
 /-- The `.debug_line` section header reads back its exact `unit_length`, `version = 4`, and
 `header_length` when `unit_length` fits in 32 bits. -/
@@ -903,14 +918,15 @@ public theorem encodeDebugLine_header_reads (prog : LineProgram) (relocate : Boo
     ∀ tail,
       le 4 (le 2 dwarfVersion ++ (le 4 (debugLinePrologue prog).length ++ tail)).length ++
           (le 2 dwarfVersion ++ (le 4 (debugLinePrologue prog).length ++ tail)) =
-        le 4 (Record.bytes fields ++ tail).length ++ (Record.bytes fields ++ tail) :=
-    fun _ => by simp [fields, Record.bytes, Field.bytes, List.append_assoc]
+        dwarfSectionBytes fields tail :=
+    fun _ => by simp [dwarfSectionBytes, fields, Record.bytes, Field.bytes, List.append_assoc]
   simp only [List.append_assoc] at fits ⊢
   rw [hEq] at fits ⊢
-  obtain ⟨hRec, hSize, hUnit⟩ := dwarfSection_header fields _ fits
-  refine ⟨hUnit, ?_, ?_⟩ <;> rw [hRec]
+  have hHdr := dwarfSection_header fields _ fits
+  refine ⟨hHdr.unitLength, ?_, ?_⟩ <;> rw [hHdr.asRecord]
   · exact Record.readLe_at_eq (index := 1) rfl rfl (by decide)
-  · exact
+  · have hSize := hHdr.bodyFits
+    exact
       Record.readLe_at_eq (index := 2) rfl rfl
         (by
           simp [fields] at hSize ⊢
@@ -1059,27 +1075,28 @@ private theorem typeDieOffsetsAux_length (pos : Nat) :
 
 /-- Dropping to the `i`-th offset produced by `typeDieOffsetsAux pfx.length types` exposes the
 `i`-th encoded type DIE followed by a trailing byte list. -/
-private theorem drop_typeDieOffsetsAux (r : Nat → Nat) :
-    ∀ (types : List DebugType) (pfx tail : List UInt8) {pos i : Nat},
-      pfx.length = pos →
-        ∀ (hi : i < types.length),
-          ∃ rest,
-            (pfx ++ (types.map (encodeTypeDie r)).flatten ++ tail).drop
-                ((typeDieOffsetsAux pos types)[i]'(by
-                    rw [typeDieOffsetsAux_length]
-                    exact hi)) =
-              encodeTypeDie r types[i] ++ rest
-  | [], _, _, _, _, _, hi => absurd hi (Nat.not_lt_zero _)
-  | _ :: rest, pfx, tail, _, 0, hLen, _ =>
-    ⟨(rest.map (encodeTypeDie r)).flatten ++ tail, by
-      simp [typeDieOffsetsAux, ← hLen, List.append_assoc]⟩
-  | ty :: rest, pfx, tail, pos, _ + 1, hLen, hi => by
-    have hEq := encodeTypeDie_length_indep (fun _ => 0) r ty
-    have ih :=
-      drop_typeDieOffsetsAux r rest (pfx ++ encodeTypeDie r ty) tail (pos :=
-        pos + (encodeTypeDie (fun _ => 0) ty).length) (by simp [List.length_append, hLen, ← hEq])
-        (Nat.lt_of_succ_lt_succ hi)
-    simpa [typeDieOffsetsAux, List.append_assoc] using ih
+private theorem drop_typeDieOffsetsAux (r : Nat → Nat) {types : List DebugType}
+    {pfx tail : List UInt8} {pos i : Nat} (hLen : pfx.length = pos) (hi : i < types.length) :
+    ∃ rest,
+      (pfx ++ (types.map (encodeTypeDie r)).flatten ++ tail).drop
+          ((typeDieOffsetsAux pos types)[i]'(by
+              rw [typeDieOffsetsAux_length]
+              exact hi)) =
+        encodeTypeDie r types[i] ++ rest := by
+  induction types generalizing pfx pos i with
+  | nil => exact absurd hi (Nat.not_lt_zero _)
+  | cons ty rest ih =>
+    cases i with
+    | zero =>
+      exact
+        ⟨(rest.map (encodeTypeDie r)).flatten ++ tail, by
+          simp [typeDieOffsetsAux, ← hLen, List.append_assoc]⟩
+    | succ j =>
+      have hEq := encodeTypeDie_length_indep (fun _ => 0) r ty
+      have step :=
+        ih (pfx := pfx ++ encodeTypeDie r ty) (pos := pos + (encodeTypeDie (fun _ => 0) ty).length)
+          (i := j) (by simp [List.length_append, hLen, ← hEq]) (Nat.lt_of_succ_lt_succ hi)
+      simpa [typeDieOffsetsAux, List.append_assoc] using step
 
 /-- The CU-relative byte offsets of all type DIEs in `unit`. -/
 @[expose]
@@ -1149,12 +1166,12 @@ public theorem encodeDebugInfo_header_reads (unit : DebugUnit) (relocate : Bool)
     ∀ tail,
       le 4 (le 2 dwarfVersion ++ (le 4 0 ++ (le 1 dwarfAddrSize ++ tail))).length ++
           (le 2 dwarfVersion ++ (le 4 0 ++ (le 1 dwarfAddrSize ++ tail))) =
-        le 4 (Record.bytes fields ++ tail).length ++ (Record.bytes fields ++ tail) :=
-    fun _ => by simp [fields, Record.bytes, Field.bytes, List.append_assoc]
+        dwarfSectionBytes fields tail :=
+    fun _ => by simp [dwarfSectionBytes, fields, Record.bytes, Field.bytes, List.append_assoc]
   simp only [List.append_assoc] at fits ⊢
   rw [hEq] at fits ⊢
-  obtain ⟨hRec, _, hUnit⟩ := dwarfSection_header fields _ fits
-  refine ⟨hUnit, ?_, ?_, ?_⟩ <;> rw [hRec]
+  have hHdr := dwarfSection_header fields _ fits
+  refine ⟨hHdr.unitLength, ?_, ?_, ?_⟩ <;> rw [hHdr.asRecord]
   · exact Record.readLe_at_eq (index := 1) rfl rfl (by decide)
   · exact Record.readLe_at_eq (index := 2) rfl rfl (by decide)
   · exact Record.readLe_at_eq (index := 3) rfl rfl (by decide)
@@ -1181,7 +1198,7 @@ public theorem encodeDebugInfo_drop_typeOffset (unit : DebugUnit) (relocate : Bo
   simp only [List.append_assoc]
   rw [hAssoc]
   exact
-    drop_typeDieOffsetsAux _ unit.types _ _
+    drop_typeDieOffsetsAux _ (types := unit.types)
       (by
         simp [debugInfoHeaderSize, length_le]
         omega)
@@ -1408,8 +1425,8 @@ public def debugRelaSections (obj : Object) (symtabElfIdx infoElfIdx lineElfIdx 
           mkRela ".rela.debug_line" lineElfIdx bundle.lineSlots].filterMap
       id
 
-/-- The trailing non-`SHF_ALLOC` DWARF sections (`.debug_abbrev`, `.debug_info`, `.debug_line`,
-and optional `.rela.debug_*`) appended after `.strtab` in a relocatable ELF64 object. -/
+/-- The trailing non-`SHF_ALLOC` DWARF sections appended after `.strtab` in a relocatable ELF64
+object, comprising `.debug_abbrev`, `.debug_info`, `.debug_line`, and optional `.rela.debug_*`. -/
 @[expose]
 public def relocatableDebugTail (obj : Object) (debug : DebugUnit) : List Elf.SectionEntry :=
   let symtabElfIdx := obj.sections.length + (Elf.withRelocs obj).length + 2

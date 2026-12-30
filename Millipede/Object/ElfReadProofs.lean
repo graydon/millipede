@@ -368,13 +368,22 @@ private theorem relocKindOf_relocType {obj : Object} {reloc : Reloc}
     (try split) <;>
     decide
 
+private abbrev relocInfo (obj : Object) (reloc : Reloc) : Nat :=
+  elfSymbolIndex obj reloc.symbol * relocSymShift obj.machine.width + relocType obj reloc
+
+/-- Decomposition of an ELF relocation's packed `r_info` word into its symbol index and type code.
+This is proof-only evidence. -/
+private structure RelocInfoSplit (obj : Object) (reloc : Reloc) : Prop where
+  /-- `r_info` fits in a machine word -/
+  fits : relocInfo obj reloc < 256 ^ wordBytes obj.machine.width
+  /-- the upper bits recover the 1-based ordered symbol index -/
+  symIdx :
+    relocInfo obj reloc / relocSymShift obj.machine.width = (symbolOrder obj).idxOf reloc.symbol + 1
+  /-- the lower bits recover the relocation type code -/
+  kindCode : relocInfo obj reloc % relocSymShift obj.machine.width = relocType obj reloc
+
 private theorem relocInfo_split {obj : Object} {reloc : Reloc} (wellFormed : WellFormed obj)
-    (hMem : reloc ∈ obj.relocs) :
-    let w := obj.machine.width
-    let info := elfSymbolIndex obj reloc.symbol * relocSymShift w + relocType obj reloc
-    info < 256 ^ wordBytes w ∧
-      info / relocSymShift w = (symbolOrder obj).idxOf reloc.symbol + 1 ∧
-      info % relocSymShift w = relocType obj reloc := by
+    (hMem : reloc ∈ obj.relocs) : RelocInfoSplit obj reloc := by
   have hType := (relocKindOf_relocType (wellFormed.relocKinds reloc hMem)).2
   have symbols := symbols_lt wellFormed
   have pos : (symbolOrder obj).idxOf reloc.symbol < obj.symbols.length := by
@@ -382,14 +391,17 @@ private theorem relocInfo_split {obj : Object} {reloc : Reloc} (wellFormed : Wel
     exact List.idxOf_lt_length_of_mem (mem_symbolOrder (wellFormed.relocs reloc hMem).2.1)
   have hPos : 0 < relocSymShift obj.machine.width := by cases obj.machine.width <;> decide
   refine
-    ⟨by
-      cases hW : obj.machine.width <;>
-        simp only [hW, relocSymShift, wordBytes, elfSymbolIndex] at symbols hType ⊢ <;>
-        omega,
-      by
-      simp only [elfSymbolIndex]
-      rw [Nat.mul_comm _ (relocSymShift _), Nat.mul_add_div hPos, Nat.div_eq_of_lt hType]
-      omega, by rw [Nat.mul_comm _ (relocSymShift _), Nat.mul_add_mod, Nat.mod_eq_of_lt hType]⟩
+    { fits := by
+        cases hW : obj.machine.width <;>
+          simp only [hW, relocInfo, relocSymShift, wordBytes, elfSymbolIndex] at symbols hType ⊢ <;>
+          omega
+      symIdx := by
+        simp only [relocInfo, elfSymbolIndex]
+        rw [Nat.mul_comm _ (relocSymShift _), Nat.mul_add_div hPos, Nat.div_eq_of_lt hType]
+        omega
+      kindCode := by
+        simp only [relocInfo]
+        rw [Nat.mul_comm _ (relocSymShift _), Nat.mul_add_mod, Nat.mod_eq_of_lt hType] }
 
 private theorem readReloc_bytes {obj : Object} {reloc : Reloc} (wellFormed : WellFormed obj)
     (hMem : reloc ∈ obj.relocs) (rest : List UInt8) :
@@ -420,7 +432,7 @@ private theorem readReloc_bytes {obj : Object} {reloc : Reloc} (wellFormed : Wel
         0) (off := 0) rfl rfl hOff
     have h1 :=
       Record.readLe_at_eq (record := relocWire obj.machine.width obj reloc) (rest := rest) (index :=
-        1) (off := wordBytes obj.machine.width) rfl (by simp [relocWire]) hInfo.1
+        1) (off := wordBytes obj.machine.width) rfl (by simp [relocWire]) hInfo.fits
     have h2 :=
       Record.readLe_at_eq (record := relocWire obj.machine.width obj reloc) (rest := rest) (index :=
         2) (off := 2 * wordBytes obj.machine.width) rfl
@@ -428,11 +440,13 @@ private theorem readReloc_bytes {obj : Object} {reloc : Reloc} (wellFormed : Wel
           simp [relocWire]
           omega)
         (by cases hW : obj.machine.width <;> simpa [hW, wordBytes, Nat.reducePow] using hSigned.1)
+    have hSym := hInfo.symIdx
+    have hCode := hInfo.kindCode
     cases hW : obj.machine.width <;>
-      ( simp only [hW, wordBytes, readRawReloc, Nat.zero_add, Nat.reduceMul,
-          Prod.mk.injEq] at h0 h1 h2 hSigned hInfo ⊢
+      ( simp only [hW, wordBytes, readRawReloc, Nat.zero_add, Nat.reduceMul, relocInfo,
+          Prod.mk.injEq] at h0 h1 h2 hSigned hSym hCode ⊢
         rw [h0, h1, h2]
-        exact ⟨rfl, hInfo.2.1, hInfo.2.2, hSigned.2⟩)
+        exact ⟨rfl, hSym, hCode, hSigned.2⟩)
   simp [readReloc, hRaw, hKind.1, idxOf_succ_range pos, pos, pure, Except.pure, bind, Except.bind]
 
 /-! ## Canonical relocatable ELF layout with non-`SHF_ALLOC` trailing sections -/
@@ -476,7 +490,7 @@ public def nonAllocAppendBytes (w : WordWidth) (obj : Object) (extra : List Sect
       zeros (shoff - placedEnd (fileHeaderSize w) placed) ++
       hdrTable)
 
-/-- Proof-only evidence that an extra trailing section entry is non-loaded, is not a `.rela.*`
+/-- Invariants ensuring an extra trailing section entry is non-loaded, is not a `.rela.*`
 targeting an object section, and fits ELF section-header field widths for `w`. This is proof-only
 evidence. -/
 public structure NonAllocSectionOk (w : WordWidth) (obj : Object) (entry : SectionEntry) :
@@ -710,13 +724,12 @@ private theorem NonAllocLayout.drop_at {L : NonAllocLayout} {k : Nat} (hk : k < 
   obtain ⟨_, tail, hSplit⟩ := L.bytes_section (by simp [hk] : L.placed[k]?.getD default ∈ L.placed)
   exact ⟨tail, by rw [hSplit.1, ← hSplit.2, List.append_assoc, List.drop_left]⟩
 
-private theorem NonAllocLayout.contents_at {L : NonAllocLayout} {k : Nat}
-    (h :
-      k < L.placed.length ∧
-        (L.placed[k]?.getD default).entry.size = (L.placed[k]?.getD default).entry.body.length) :
+private theorem NonAllocLayout.contents_at {L : NonAllocLayout} {k : Nat} (hk : k < L.placed.length)
+    (hSized :
+      (L.placed[k]?.getD default).entry.size = (L.placed[k]?.getD default).entry.body.length) :
     contents L.bytes (L.hdrAt k) = (L.placed[k]?.getD default).entry.body := by
-  obtain ⟨_, hDrop⟩ := L.drop_at h.1
-  simp [contents, NonAllocLayout.hdrAt, PlacedSection.header, hDrop, h.2]
+  obtain ⟨_, hDrop⟩ := L.drop_at hk
+  simp [contents, NonAllocLayout.hdrAt, PlacedSection.header, hDrop, hSized]
 
 private theorem NonAllocLayout.drop_headers (L : NonAllocLayout) :
     L.bytes.drop L.shoff = L.headerTable := by
@@ -954,6 +967,11 @@ private theorem NonAllocLayout.loaded_eq {L : NonAllocLayout} (fits : L.Fits) :
   rw [hOwn, hRela, hTail]
   simp
 
+private theorem WellFormed.bss_zeros {obj : Object} (wf : WellFormed obj) {sec : Section}
+    (mem : sec ∈ obj.sections) (bss : sec.kind = .bss) : ∀ b ∈ sec.bytes, b = 0 := by
+  obtain ⟨_, _, hRest⟩ := wf.sections sec mem
+  exact hRest.2 bss
+
 private theorem NonAllocLayout.sec_read {L : NonAllocLayout} (fits : L.Fits) {k : Nat}
     (own : k < L.obj.sections.length) :
     (do
@@ -991,23 +1009,45 @@ private theorem NonAllocLayout.sec_read {L : NonAllocLayout} (fits : L.Fits) {k 
   cases kind : L.obj.sections[k].kind
   case bss =>
     simp [NonAllocLayout.hdrAt, PlacedSection.header, hEnt, objectSection, kind, hName, sectionKind,
-      sectionFlags, shtNobits, zeros_eq_of_all_zero (secWf.2.2.2 kind), pure, Except.pure, bind,
-      Except.bind]
+      sectionFlags, shtNobits,
+      zeros_eq_of_all_zero (fits.wellFormed.bss_zeros (List.getElem_mem own) kind), pure,
+      Except.pure, bind, Except.bind]
   all_goals
-    have hCont := L.contents_at ⟨hk, by simp [hEnt, objectSection, kind]⟩
+    have hCont := L.contents_at hk (by simp [hEnt, objectSection, kind])
     simp only [NonAllocLayout.hdrAt, PlacedSection.header, hEnt, objectSection, kind, hName,
       sectionKind, sectionFlags, shtNobits, shtProgbits, pure, Except.pure, bind,
       Except.bind] at hCont ⊢
     simpa using hCont
 
+private abbrev NonAllocLayout.symtabHdr (L : NonAllocLayout) : SectionHeader :=
+  L.hdrAt (L.coreBase + 1)
+
+private theorem NonAllocLayout.symtab_table (L : NonAllocLayout) :
+    RecordTableView.Valid
+      { file := L.bytes, base := L.symtabHdr.offset + symEntrySize L.w, stride := symEntrySize L.w,
+        enc := fun entry : Nat × Symbol =>
+          symbolBytes L.w L.obj ((symbolNames L.obj).offset entry.1) entry.2,
+        items := (List.range (orderedSymbols L.obj).length).zip (orderedSymbols L.obj) } := by
+  have hTLen := L.tail_len
+  have hSymEnt : (L.placed[L.coreBase + 1]?.getD default).entry = symtabEntry L.w L.obj :=
+    L.entry_tail (j := 1) (by omega)
+  obtain ⟨restSym, tableDrop⟩ := L.drop_at (k := L.coreBase + 1) (by grind [L.placed_len])
+  exact
+    ⟨fun entry => symbolBytes_length _ _ _ entry.2, restSym, by
+      rw [← List.drop_drop,
+        show L.symtabHdr.offset = (L.placed[L.coreBase + 1]?.getD default).offset from rfl,
+        tableDrop, hSymEnt]
+      simp only [symbolTable, List.append_assoc]
+      exact List.drop_left' (by simp [zeros])⟩
+
 private theorem NonAllocLayout.sym_read_at {L : NonAllocLayout} (fits : L.Fits) {j : Nat}
     (hj : j < (orderedSymbols L.obj).length) :
     ∀ {tail},
-      L.bytes.drop ((L.hdrAt (L.coreBase + 1)).offset + (j + 1) * symEntrySize L.w) =
+      L.bytes.drop (L.symtabHdr.offset + (j + 1) * symEntrySize L.w) =
           symbolBytes L.w L.obj ((symbolNames L.obj).offset j) (orderedSymbols L.obj)[j] ++ tail →
         readSymbol L.w L.bytes (symbolNames L.obj).bytes
             ((List.range L.obj.sections.length).map (· + 1))
-            ((L.hdrAt (L.coreBase + 1)).offset + (j + 1) * symEntrySize L.w) =
+            (L.symtabHdr.offset + (j + 1) * symEntrySize L.w) =
           .ok
             (some
               { (orderedSymbols L.obj)[j] with
@@ -1044,55 +1084,42 @@ private theorem NonAllocLayout.sym_read_at {L : NonAllocLayout} (fits : L.Fits) 
       tail
 
 private theorem NonAllocLayout.syms_read {L : NonAllocLayout} (fits : L.Fits) :
-    let symtab := L.hdrAt (L.coreBase + 1)
     List.filterMapM
         (fun i => do
           let sym ←
             readSymbol L.w L.bytes
-                (contents L.bytes ((default :: L.headers).getD symtab.link default))
+                (contents L.bytes ((default :: L.headers).getD L.symtabHdr.link default))
                 ((List.range L.obj.sections.length).map (· + 1))
-                (symtab.offset + i * symEntrySize L.w)
+                (L.symtabHdr.offset + i * symEntrySize L.w)
           pure (sym.map ((i, ·))))
-        ((List.range (symtab.size / symEntrySize L.w)).drop 1) =
+        ((List.range (L.symtabHdr.size / symEntrySize L.w)).drop 1) =
       .ok
         (((List.range L.obj.symbols.length).map (· + 1)).zip
           ((orderedSymbols L.obj).map fun sym => { sym with global := elfGlobal sym })) := by
-  intro symtab
   have hTLen := L.tail_len
   have hSymEnt : (L.placed[L.coreBase + 1]?.getD default).entry = symtabEntry L.w L.obj :=
     L.entry_tail (j := 1) (by omega)
   have hStrEnt : (L.placed[L.coreBase + 2]?.getD default).entry = strtabEntry L.obj :=
     L.entry_tail (j := 2) (by omega)
   have hStrCont :
-    contents L.bytes ((default :: L.headers).getD symtab.link default) =
+    contents L.bytes ((default :: L.headers).getD L.symtabHdr.link default) =
       (symbolNames L.obj).bytes := by
-    have hLink : symtab.link = L.coreBase + 3 := by
-      simp only [symtab, PlacedSection.header, hSymEnt, symtabEntry, NonAllocLayout.coreBase]
+    have hLink : L.symtabHdr.link = L.coreBase + 3 := by
+      simp only [NonAllocLayout.symtabHdr, NonAllocLayout.hdrAt, PlacedSection.header, hSymEnt,
+        symtabEntry, NonAllocLayout.coreBase]
     rw [hLink, List.getD_cons_succ, L.headers_getD (by grind [L.placed_len]),
-      L.contents_at ⟨by grind [L.placed_len], by rw [hStrEnt]⟩, hStrEnt]
-  obtain ⟨restSym, tableDrop⟩ := L.drop_at (k := L.coreBase + 1) (by grind [L.placed_len])
-  have table :
-    RecordTableView.Valid
-      { file := L.bytes, base := symtab.offset + symEntrySize L.w, stride := symEntrySize L.w,
-        enc := fun entry : Nat × Symbol =>
-          symbolBytes L.w L.obj ((symbolNames L.obj).offset entry.1) entry.2,
-        items := (List.range (orderedSymbols L.obj).length).zip (orderedSymbols L.obj) } :=
-    ⟨fun entry => symbolBytes_length _ _ _ entry.2, restSym, by
-      rw [← List.drop_drop,
-        show symtab.offset = (L.placed[L.coreBase + 1]?.getD default).offset from rfl, tableDrop,
-        hSymEnt]
-      simp only [symbolTable, List.append_assoc]
-      exact List.drop_left' (by simp [zeros])⟩
+      L.contents_at (by grind [L.placed_len]) (by rw [hStrEnt]), hStrEnt]
   have hOrdLen : (orderedSymbols L.obj).length = L.obj.symbols.length := by
     simp [orderedSymbols, symbolOrder_length]
   rw [hStrCont,
     show
-      (List.range (symtab.size / symEntrySize L.w)).drop 1 =
+      (List.range (L.symtabHdr.size / symEntrySize L.w)).drop 1 =
         (List.range
               ((List.range (orderedSymbols L.obj).length).zip (orderedSymbols L.obj)).length).map
           (· + 1)
       by
-      simp only [symtab, PlacedSection.header, hSymEnt, symtabEntry, symbolTable_length,
+      simp only [NonAllocLayout.symtabHdr, NonAllocLayout.hdrAt, PlacedSection.header, hSymEnt,
+        symtabEntry, symbolTable_length,
         Nat.mul_div_cancel _ (by cases L.w <;> decide : 0 < symEntrySize L.w), hOrdLen,
         List.length_zip, List.length_range, Nat.min_self, List.range_succ_eq_map]
       rfl,
@@ -1100,19 +1127,19 @@ private theorem NonAllocLayout.syms_read {L : NonAllocLayout} (fits : L.Fits) :
     range_filterMapM_some_ok (g := fun entry : Nat × Symbol =>
       (entry.1 + 1, { entry.2 with global := elfGlobal entry.2 })) fun j hj => by
       have hj' : j < (orderedSymbols L.obj).length := by simpa using hj
-      obtain ⟨tail, hDrop⟩ := table.drop_at (index := j) hj
+      obtain ⟨tail, hDrop⟩ := L.symtab_table.drop_at (index := j) hj
       simp only [List.getElem_zip, List.getElem_range] at hDrop ⊢
       have hRead :=
         L.sym_read_at fits hj' (tail := tail)
           (by
             rw [show
-                symtab.offset + (j + 1) * symEntrySize L.w =
-                  symtab.offset + symEntrySize L.w + symEntrySize L.w * j
+                L.symtabHdr.offset + (j + 1) * symEntrySize L.w =
+                  L.symtabHdr.offset + symEntrySize L.w + symEntrySize L.w * j
                 by
                 rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm]
                 omega]
             exact hDrop)
-      dsimp only [Function.comp_apply, symtab]
+      dsimp only [Function.comp_apply]
       rw [hRead]
       rfl]
   simp [List.zip_map, hOrdLen]
@@ -1217,7 +1244,7 @@ private theorem NonAllocLayout.readRelocatableOf_eq {L : NonAllocLayout} (fits :
     have hEnt := (L.entry_tail hj).trans L.tail_shstr
     rw [show L.headers.length = L.coreBase + (3 + L.extra.length) + 1 by
         grind [L.placed_len, L.tail_len],
-      List.getD_cons_succ, L.headers_getD hLast, L.contents_at ⟨hLast, by rw [hEnt]⟩, hEnt]
+      List.getD_cons_succ, L.headers_getD hLast, L.contents_at hLast (by rw [hEnt]), hEnt]
   have hOrdLen : (orderedSymbols L.obj).length = L.obj.symbols.length := by
     simp [orderedSymbols, symbolOrder_length]
   simp only [readRelocatableOf, hIdent, hdr.fileType, hdr.machine, hOfNum, hdr.shoff, hdr.shnum,
