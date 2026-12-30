@@ -75,18 +75,13 @@ private theorem entry_ok {width : Width} :
       obtain ⟨targets, params'⟩ := entry_ok each.2 restOk laterIs
       refine ⟨⟨⟨noRef, each.1⟩, targets⟩, fun tys bound found le => ?_⟩
       rw [targetTys_ref] at found le
-      have lt0 : next < bound := by
-        simp only [List.length_cons] at le
-        omega
-      have leRest : next + 1 + (targetTys params passed).length ≤ bound := by
-        simp only [List.length_cons] at le
-        omega
+      simp only [List.length_cons] at le
       exact
-        ⟨.of_refOk ⟨noRef, ⟨lt0, target, found 0 target rfl, by simp [Ty.select]⟩⟩,
-          params' tys bound (targetTys_cons_shift found) leRest⟩
+        ⟨.of_refOk
+            ⟨noRef, ⟨show next < bound by omega, target, found 0 target rfl, by simp [Ty.select]⟩⟩,
+          params' tys bound (targetTys_cons_shift found) (by omega)⟩
     | slice exclusive elem =>
-      obtain ⟨elems, hVal, hSlice⟩ := each.1
-      subst hVal
+      obtain ⟨elems, rfl, hSlice⟩ := each.1
       obtain ⟨short, fits⟩ := hSlice
       simp only [entryCells, Option.map_eq_some_iff] at made
       obtain ⟨later, laterIs, rfl⟩ := made
@@ -95,16 +90,12 @@ private theorem entry_ok {width : Width} :
       refine
         ⟨⟨⟨by simpa [Lower.Ty.holdsRef] using noRef, fits⟩, targets⟩, fun tys bound found le => ?_⟩
       rw [targetTys_slice] at found le
-      have lt0 : next < bound := by
-        simp only [List.length_cons] at le
-        omega
-      have leRest : next + 1 + (targetTys params passed).length ≤ bound := by
-        simp only [List.length_cons] at le
-        omega
+      simp only [List.length_cons] at le
       exact
         ⟨.of_refOk
-            ⟨noRef, short, elems.length, by simp, ⟨lt0, _, found 0 _ rfl, by simp [Ty.select]⟩⟩,
-          params' tys bound (targetTys_cons_shift found) leRest⟩
+            ⟨noRef, short, elems.length, by simp,
+              ⟨show next < bound by omega, _, found 0 _ rfl, by simp [Ty.select]⟩⟩,
+          params' tys bound (targetTys_cons_shift found) (by omega)⟩
     | _ =>
       simp only [entryCells, Option.map_eq_some_iff] at made
       obtain ⟨later, laterIs, rfl⟩ := made
@@ -113,76 +104,6 @@ private theorem entry_ok {width : Width} :
         ⟨targets, fun tys bound found le =>
           ⟨.of_fits (by simpa [paramTyOk] using tyOk) each.1, params' tys bound found le⟩⟩
   | [], _ :: _, _, _, each, _, _ | _ :: _, [], _, _, each, _, _ => each.elim
-
-/-- Inputs for one by-reference parameter step of `finals_fit`. This is data. -/
-private structure FinalsByRefSite where
-  /-- the target word width -/
-  width : Width
-  /-- the store at function exit -/
-  st : State
-  /-- the head parameter type -/
-  ty : Ty
-  /-- the head passed argument value -/
-  val : Val
-  /-- the remaining parameter types -/
-  params : List Ty
-  /-- the remaining passed argument values -/
-  passed : List Val
-  /-- the cell level of this target cell -/
-  next : Nat
-  /-- the final values read back -/
-  finals : List Val
-  /-- the target cell type for the head parameter -/
-  targetTy : Ty
-  /-- whether the head parameter is exclusive -/
-  exclusive : Bool
-
-/-- Evidence for one by-reference parameter step of `finals_fit`. This is proof-only evidence. -/
-private structure FinalsByRefPremises (s : FinalsByRefSite) : Prop where
-  /-- `s.ty.isExclusive` equals `s.exclusive` -/
-  eqEx : s.ty.isExclusive = s.exclusive
-  /-- `s.ty` is passed by reference -/
-  eqRef : s.ty.isByRef = true
-  /-- the first target type equals `s.targetTy` -/
-  headTy : (targetTys (s.ty :: s.params) (s.val :: s.passed))[0]? = some s.targetTy
-  /-- every target cell from `s.next` on fits its target type -/
-  fit :
-    ∀ k t w,
-      (targetTys (s.ty :: s.params) (s.val :: s.passed))[k]? = some t →
-        s.st.cellAt (s.next + k) = some w → Fits t w s.width
-  /-- reading finals for the remaining parameters yields `FinalsFit` -/
-  later :
-    ∀ fs, finalValues s.st s.params (s.next + 1) = some fs → FinalsFit s.params s.passed fs s.width
-  /-- `finalValues` succeeds on the head and tail with `s.finals` -/
-  read :
-    (if s.ty.isByRef then
-        if s.ty.isExclusive then
-          match s.st.cellAt s.next, finalValues s.st s.params (s.next + 1) with
-          | some w, some fs => some (w :: fs)
-          | _, _ => none
-        else finalValues s.st s.params (s.next + 1)
-      else finalValues s.st s.params s.next) =
-      some s.finals
-  /-- a fitting target cell value yields `FinalFits` for the head parameter -/
-  mkHead : ∀ w, Fits s.targetTy w s.width → FinalFits s.ty s.val w s.width
-
-/-- `FinalsByRefPremises` implies `FinalsFit` for a by-reference head parameter. -/
-private theorem finals_fit_byRef {s : FinalsByRefSite} (pre : FinalsByRefPremises s) :
-    FinalsFit (s.ty :: s.params) (s.val :: s.passed) s.finals s.width := by
-  have read := pre.read
-  simp only [pre.eqEx, pre.eqRef, ↓reduceIte] at read
-  cases hex : s.exclusive
-  · simp only [hex, Bool.false_eq_true, ↓reduceIte] at read
-    have hlat := pre.later s.finals read
-    simp only [FinalsFit, pre.eqEx, hex, Bool.false_eq_true, ↓reduceIte]
-    exact hlat
-  · simp only [hex, ↓reduceIte] at read
-    split at read
-    · simp only [FinalsFit, pre.eqEx, hex, ↓reduceIte]
-      exact
-        ⟨_, _, Option.some.inj read.symm, pre.mkHead _ (pre.fit 0 s.targetTy _ pre.headTy ‹_›),
-          pre.later _ ‹_›⟩
-    · cases read
 
 /-- The final values of the target cells, read back after the body, fit the exclusive parameters
 when the target cells from level `next` fit their types. -/
@@ -198,58 +119,38 @@ private theorem finals_fit {width : Width} {st : State} :
     rfl
   | ty :: params, v :: passed, next, finals, each, fit, read => by
     simp only [finalValues] at read
-    have later :
-      ∀ shift fs,
-        (∀ k t,
-            (targetTys params passed)[k]? = some t →
-              (targetTys (ty :: params) (v :: passed))[k + shift]? = some t) →
-          finalValues st params (next + shift) = some fs → FinalsFit params passed fs width :=
-      fun shift _ shifted read =>
-      finals_fit each.2
-        (fun k t w got cell =>
-          fit (k + shift) t w (shifted k t got)
-            (by rwa [Nat.add_assoc, Nat.add_comm shift] at cell))
-        read
     cases ty with
     | ref exclusive
       target =>
-      have headRef :
-        (targetTys (.ref exclusive target :: params) (v :: passed))[0]? = some target := by
-        rw [targetTys_ref]
-        rfl
-      have laterRef :
-        ∀ fs, finalValues st params (next + 1) = some fs → FinalsFit params passed fs width :=
-        fun fs =>
-        later 1 fs fun k t got => by
-          rw [targetTys_ref]
-          simpa using got
-      exact
-        finals_fit_byRef (s :=
-          ⟨width, st, .ref exclusive target, v, params, passed, next, finals, target, exclusive⟩)
-          ⟨rfl, rfl, headRef, fit, laterRef, read, fun _ hw => hw⟩
-    | slice exclusive
-      elem =>
-      have hslice : PassedFits (.slice exclusive elem) v width := each.1
-      obtain ⟨elems, rfl, -⟩ := hslice
-      have headSlice :
-        (targetTys (.slice exclusive elem :: params) (.agg elems :: passed))[0]? =
-          some (.arr elem elems.length) := by
-        rw [targetTys_slice]
-        rfl
-      have laterSlice :
-        ∀ fs, finalValues st params (next + 1) = some fs → FinalsFit params passed fs width :=
-        fun fs =>
-        later 1 fs fun k t got => by
-          rw [targetTys_slice]
-          simpa using got
-      exact
-        finals_fit_byRef (s :=
-          ⟨width, st, .slice exclusive elem, .agg elems, params, passed, next, finals,
-            .arr elem elems.length, exclusive⟩)
-          ⟨rfl, rfl, headSlice, fit, laterSlice, read, fun _ hw => ⟨elems, rfl, hw⟩⟩
+      have fitRest :
+        ∀ k t w,
+          (targetTys params passed)[k]? = some t →
+            st.cellAt (next + 1 + k) = some w → Fits t w width :=
+        fun k t w got cell =>
+        fit (k + 1) t w (by simpa [targetTys_ref] using got)
+          (by rwa [Nat.add_assoc, Nat.add_comm 1] at cell)
+      cases exclusive <;>
+        simp only [Ty.isByRef, Ty.isExclusive, Bool.false_eq_true, ↓reduceIte, FinalsFit] at read ⊢
+      · exact finals_fit each.2 fitRest read
+      · split at read <;> cases read
+        exact ⟨_, _, rfl, fit 0 target _ rfl ‹_›, finals_fit each.2 fitRest ‹_›⟩
+    | slice exclusive elem =>
+      obtain ⟨elems, rfl, -⟩ := each.1
+      have fitRest :
+        ∀ k t w,
+          (targetTys params passed)[k]? = some t →
+            st.cellAt (next + 1 + k) = some w → Fits t w width :=
+        fun k t w got cell =>
+        fit (k + 1) t w (by simpa [targetTys_slice] using got)
+          (by rwa [Nat.add_assoc, Nat.add_comm 1] at cell)
+      cases exclusive <;>
+        simp only [Ty.isByRef, Ty.isExclusive, Bool.false_eq_true, ↓reduceIte, FinalsFit] at read ⊢
+      · exact finals_fit each.2 fitRest read
+      · split at read <;> cases read
+        exact ⟨_, _, rfl, ⟨elems, rfl, fit 0 _ _ rfl ‹_›⟩, finals_fit each.2 fitRest ‹_›⟩
     | _ =>
       simp only [Ty.isByRef, Ty.isExclusive, Bool.false_eq_true, ↓reduceIte, FinalsFit] at read ⊢
-      exact later 0 _ (fun _ _ got => got) read
+      exact finals_fit each.2 fit read
   | [], _ :: _, _, _, each, _, _ | _ :: _, [], _, _, each, _, _ => each.elim
 
 /-- What a function's theorem assumes of it and of the functions it calls. This is proof-only

@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Compile.BorrowSoundParts
+import Millipede.Core.PathLens
 
 /-!
 # The types of values and stores
@@ -500,24 +501,14 @@ private theorem RefOk.select_eq {frame : TyFrame} {t ty : Ty} {z : Val} {sel : L
     exact ⟨rfl, found⟩
   · simp [ok.select] at found
 
-/-- Evidence for selecting a non-empty path from a reference-bearing value. This is proof-only
-evidence. -/
-private structure RefSelectStep (frame : TyFrame) (root ty : Ty) (v : Val) (k : Nat)
-    (rest : List Nat) : Prop where
-  /-- the root value is well-typed in `frame` -/
-  ok : ValOk frame root v
-  /-- the root type holds references -/
-  holds : Lower.Ty.holdsRef root = true
-  /-- selecting `k :: rest` from `root` yields `ty` -/
-  found : root.select (k :: rest) = some ty
-
 /-- Selecting a non-empty path from a reference-bearing `ValOk` value yields a `RefOk` component. -/
-private theorem ValOk.select_ref {frame : TyFrame} {root ty : Ty} {v : Val} {k : Nat}
-    {rest : List Nat} (step : RefSelectStep frame root ty v k rest) :
-    ∃ x, v.get (k :: rest) = some x ∧ RefOk frame ty x := by
-  have ok := (valOk_ref step.holds).mp step.ok
-  have found := step.found
-  rcases ok with ref | ⟨pair, pairOk⟩
+private theorem ValOk.select_ref {frame : TyFrame} {root ty : Ty} {v : Val}
+    (ok : ValOk frame root v) :
+    ∀ {k : Nat} {rest : List Nat},
+      Lower.Ty.holdsRef root = true →
+        root.select (k :: rest) = some ty → ∃ x, v.get (k :: rest) = some x ∧ RefOk frame ty x := by
+  intro k rest holds found
+  rcases (valOk_ref holds).mp ok with ref | ⟨pair, pairOk⟩
   · simp [ref.select] at found
   · rw [pairOk.tyEq] at found
     rw [pairOk.valEq]
@@ -538,32 +529,23 @@ public theorem ValOk.get {frame : TyFrame} {root ty : Ty} {v : Val} {sel : List 
   · simp only [Ty.select, Option.some.injEq] at found
     subst found
     exact ⟨v, rfl, ok⟩
-  · obtain ⟨w, got, ref⟩ := ValOk.select_ref ⟨ok, holds, found⟩
+  · obtain ⟨w, got, ref⟩ := ok.select_ref holds found
     exact ⟨w, got, .of_refOk ref⟩
-
-/-- Evidence that `sel` selects a reference-free type `ty` from `root`. This is proof-only
-evidence. -/
-private structure PlainSelect (root ty : Ty) (sel : List Nat) : Prop where
-  /-- selecting `sel` from `root` yields `ty` -/
-  selected : root.select sel = some ty
-  /-- the selected type holds no reference -/
-  noRef : Lower.Ty.holdsRef ty = false
 
 /-- A place without references lies in a cell whose type holds none. -/
 private theorem ValOk.root_noRef {frame : TyFrame} {root ty : Ty} {v : Val} {sel : List Nat}
-    (ok : ValOk frame root v) (plain : PlainSelect root ty sel) :
-    Lower.Ty.holdsRef root = false := by
+    (ok : ValOk frame root v) :
+    root.select sel = some ty → Lower.Ty.holdsRef ty = false → Lower.Ty.holdsRef root = false := by
+  intro selected noRef
   cases holds : Lower.Ty.holdsRef root
   · rfl
   rcases sel with _ | ⟨k, rest⟩
-  · have found := plain.selected
-    simp only [Ty.select, Option.some.injEq] at found
-    subst found
-    have hno := plain.noRef
-    rw [holds] at hno
-    cases hno
-  · obtain ⟨_, -, ref⟩ := ValOk.select_ref ⟨ok, holds, plain.selected⟩
-    exact absurd ref.holdsRef (by simp [plain.noRef])
+  · simp only [Ty.select, Option.some.injEq] at selected
+    subst selected
+    rw [holds] at noRef
+    cases noRef
+  · obtain ⟨_, -, ref⟩ := ok.select_ref holds selected
+    exact absurd ref.holdsRef (by simp [noRef])
 
 /-! ## Stores -/
 
@@ -624,33 +606,22 @@ public theorem StoreOk.set {env : TyEnv} {st st' : State} {w : StoreWrite} (stor
     StoreOk env st' := by
   obtain ⟨root, found, selected⟩ := writeOk.pathTo.selected
   dsimp only [TyEnv.top] at found
-  unfold State.set at written
-  split at written <;> (try split at written) <;> cases written
-  rename_i cell cellIs _ cell' setIs
-  have ok := store.cells _ _ _ found cellIs
-  have rootNoRef := ok.root_noRef ⟨selected, writeOk.noRef⟩
+  obtain ⟨cell, cell', step⟩ := State.set_inv written
+  have ok := store.cells _ _ _ found step.found
+  have rootNoRef := ok.root_noRef selected writeOk.noRef
   obtain ⟨cell'', setIs', fits'⟩ := Fits.set selected (ok.fits rootNoRef) writeOk.fits
-  rw [setIs] at setIs'
+  rw [step.set] at setIs'
   cases setIs'
-  have lt : w.path.root < st.cells.length := by
-    unfold State.cellAt at cellIs
-    split at cellIs <;> simp_all
-  refine ⟨by simp [store.length], fun level t v ty' got => ?_⟩
+  refine ⟨by simp [step.cells, store.length], fun level t v ty' got => ?_⟩
   by_cases same : level = w.path.root
   · subst same
-    simp only [State.cellAt, List.length_set, lt, ↓reduceIte,
-      List.getElem?_set_self (by omega : st.cells.length - 1 - w.path.root < st.cells.length),
-      Option.some.injEq] at got
+    rw [step.got] at got
     rw [found] at ty'
     cases ty'
-    subst got
+    cases got
     exact .of_fits rootNoRef fits'
-  · refine store.cells level t v ty' ?_
-    simp only [State.cellAt, List.length_set] at got ⊢
-    split at got <;> try cases got
-    rename_i hlt
-    rw [ite_eq_left hlt, List.getElem?_set_ne (by omega)] at *
-    exact got
+  · rw [State.cellAt_set_ne written same] at got
+    exact store.cells level t v ty' got
 
 /-- Pushing a well-typed value extends `StoreOk` with its type. -/
 public theorem StoreOk.push {env : TyEnv} {st : State} {ty : Ty} {v : Val} (store : StoreOk env st)

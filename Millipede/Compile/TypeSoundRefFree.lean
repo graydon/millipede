@@ -1,16 +1,19 @@
 module
 
 public import Millipede.Compile.TypeSoundFn
-import Millipede.Compile.InlineProofs
 
 /-!
 # A checked function gives back no reference when passed none
 
-`fn_refFree` proves that a function that passes the checks gives back no reference when it is
-passed none and its callees do the same, `Inline.RefFree`, from the borrow checker's invariant
-along the run: the target cells, which hold the final values, hold no reference, and a value the
-body finishes with has the shape of the result type, which holds none. A returned value is an
-atom of the result type at a visit of `return`, `ret_from`, whose cell has the shape of that type.
+`fn_refFree` proves that a function passing the type and borrow checks gives back no reference
+when passed none and its callees do the same (`Inline.RefFree`).
+
+The proof uses the borrow checker's invariant `Borrow.NoAlias.keeps_all` along the body's run:
+- `ret_from` shows by `Exp.eval_hoare` that any early `return v` comes from a checked visit
+  `cv ∈ cvisits` of `.ret a` whose atom evaluates to `v` under the same result type.
+- `entryCells_targets` and `finalValues_refFree` connect target-cell invariants to the exclusive
+  final values read back by `finalValues`.
+- `fn_refFree` combines normal completion and early return in one pass over the body's outcome.
 -/
 
 namespace Millipede.TypeSound
@@ -19,9 +22,9 @@ open Millipede.Core
 open Millipede.Borrow.NoAlias (refFree cvisits CVisit Ghost visitIterate armAt)
 open Millipede.Lower (callSites)
 
-/-- Evidence that a checked visit `cv` is a `return a` whose atom evaluates to `v` and whose ghost
-checker context shares `g`'s result type. This is proof-only evidence. -/
-public structure RetVisit (ctx : Ctx) (g : Ghost) (v : Val) (cv : CVisit) (a : Atom) : Prop where
+/-- Evidence that a checked visit `cv` is a `return a` evaluating to `v` under `g`'s result type.
+This is proof-only evidence. -/
+private structure RetVisit (ctx : Ctx) (g : Ghost) (v : Val) (cv : CVisit) (a : Atom) : Prop where
   /-- the visited expression is `.ret a` -/
   isRet : cv.visit.exp = .ret a
   /-- evaluating `a` in the visit's store yields `v` -/
@@ -29,71 +32,61 @@ public structure RetVisit (ctx : Ctx) (g : Ghost) (v : Val) (cv : CVisit) (a : A
   /-- the ghost checker context preserves the function's result type -/
   sameResult : cv.ghost.ctx.result = g.ctx.result
 
-/-- A run of a term that returns a value returns it at a visit of `return` an atom of that value,
-whose checker's state has the term's result type. This is a `Prop`. -/
-@[expose]
-public def RetFrom (ctx : Ctx) (e : Exp) : Prop :=
+/-- Every returning run of `e` is witnessed by a `RetVisit` in `cvisits`. -/
+private def RetFrom (ctx : Ctx) (e : Exp) : Prop :=
   ∀ g st v st',
     e.eval ctx st = some ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a
 
-/-- Every arm of a list returns as `RetFrom` says. This is a `Prop`. -/
-public abbrev ArmsRetFrom (ctx : Ctx) : ExpList → Prop :=
-  ExpList.Forall (RetFrom ctx)
-
-/-- Selecting an arm from `ArmsRetFrom` yields `RetFrom` for that arm. -/
-public theorem ArmsRetFrom.at {ctx : Ctx} {arms : ExpList} {k : Nat} {arm : Exp}
-    (ok : ArmsRetFrom ctx arms) (found : armAt arms k = some arm) : RetFrom ctx arm :=
-  ExpList.Forall.at ok found
-
-/-- A term without `return` never returns. -/
-private theorem retFrom_noRet {ctx : Ctx} {e : Exp} (plain : Inline.noRet e = true) :
-    RetFrom ctx e := by
-  intro g st v st' returned
-  have same := Inline.noRet_eval ctx e st plain
-  rw [returned] at same
-  simp [Inline.unretOutcome, Inline.unretSignal] at same
-
-/-- Data describing a sub-expression return embedded into an enclosing visit list. This is data. -/
-public structure RetPartSite where
-  /-- the Core execution context -/
-  ctx : Ctx
-  /-- the sub-expression that returned -/
-  exp : Exp
-  /-- the outer ghost state -/
-  outerGhost : Ghost
-  /-- the store at entry to the sub-expression -/
-  st : State
-  /-- the returned value -/
-  val : Val
-  /-- the store after returning -/
-  outSt : State
-  /-- the enclosing visit list -/
-  cvs : List CVisit
-
-/-- Premises for lifting a `RetFrom` witness from a sub-expression into `s.cvs`. This is
-proof-only evidence. -/
-public structure RetPartPremises (s : RetPartSite) (innerGhost : Ghost) : Prop where
-  /-- the sub-expression satisfies `RetFrom` -/
-  ok : RetFrom s.ctx s.exp
-  /-- evaluating the sub-expression returned `s.val` -/
-  returned : s.exp.eval s.ctx s.st = some ⟨.ret s.val, s.outSt⟩
-  /-- every visit of the sub-expression lies in `s.cvs` -/
-  within : ∀ cv ∈ cvisits s.ctx innerGhost s.exp s.st, cv ∈ s.cvs
-  /-- the inner ghost preserves the outer ghost's result type -/
-  sameResult : innerGhost.ctx.result = s.outerGhost.ctx.result
-
-/-- What a part of a term returns, at a visit of the part with the same result type, the term
-returns. -/
-public theorem RetFrom.part {s : RetPartSite} (innerGhost : Ghost)
-    (pre : RetPartPremises s innerGhost) :
-    ∃ cv ∈ s.cvs, ∃ a, RetVisit s.ctx s.outerGhost s.val cv a := by
-  obtain ⟨cv, member, hWitness⟩ := pre.ok innerGhost s.st s.val s.outSt pre.returned
+/-- Lifts a `RetVisit` witness from a sub-expression's visit function into `cvs`. -/
+private theorem ret_lift {ctx : Ctx} {g : Ghost} {cvs : List CVisit}
+    {subVisits : Ghost → List CVisit} {o : Outcome}
+    (sub : ∀ g' v st', o = ⟨.ret v, st'⟩ → ∃ cv ∈ subVisits g', ∃ a, RetVisit ctx g' v cv a) :
+    (∃ inner : Ghost, (∀ cv ∈ subVisits inner, cv ∈ cvs) ∧ inner.ctx.result = g.ctx.result) →
+      ∀ {v st'},
+        (o = ⟨.ret v, st'⟩ ∨ o.pop = ⟨.ret v, st'⟩) → ∃ cv ∈ cvs, ∃ a, RetVisit ctx g v cv a := by
+  intro embed v st' hEq
+  obtain ⟨inner, within, sameRes⟩ := embed
+  rcases o with ⟨sigB, stB⟩
+  have hRet : sigB = .ret v := by
+    rcases hEq with h | h <;> simp only [Outcome.pop, Outcome.mk.injEq] at h
+    · exact h.1
+    · exact h.1
+  subst hRet
+  obtain ⟨cv, member, hWitness⟩ := sub inner v stB rfl
   obtain ⟨a, rv⟩ := hWitness
-  exact ⟨cv, pre.within cv member, a, ⟨rv.isRet, rv.evals, rv.sameResult.trans pre.sameResult⟩⟩
+  exact ⟨cv, within cv member, a, ⟨rv.isRet, rv.evals, rv.sameResult.trans sameRes⟩⟩
 
-/-- `RetFrom` for a loop iteration, proved with `Exp.iterate_inv`. -/
+/-- Leaf obligation of `Exp.eval_hoare` for `ret_from`. -/
+private theorem leaf_retFrom {ctx : Ctx} {e : Exp} {st : State} {out : Outcome}
+    (isLeaf :
+      match e with
+      | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
+        .loop .. => False
+      | _ => True)
+    (ran : e.eval ctx st = some out) :
+    ∀ g v st', out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a := by
+  intro g v st' eq
+  subst eq
+  cases e with
+  | ret a =>
+    simp only [Exp.eval, Option.map_eq_some_iff] at ran
+    obtain ⟨w, value, same⟩ := ran
+    simp only [Outcome.mk.injEq, Signal.ret.injEq] at same
+    obtain ⟨rfl, -⟩ := same
+    exact ⟨⟨⟨.ret a, st⟩, g⟩, by simp [cvisits], a, ⟨rfl, value, rfl⟩⟩
+  | _ =>
+    first
+    | exact False.elim isLeaf
+    | ( simp only [Exp.eval] at ran
+        (repeat' split at ran) <;> simp_all [Outcome.value])
+
+/-- Loop obligation of `Exp.eval_hoare` for `ret_from`, proved via `Exp.iterate_inv`. -/
 private theorem loop_retFrom {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : Nat} {body : Exp}
-    (okBody : RetFrom ctx body) :
+    (ihBody :
+      ∀ {s o},
+        body.eval ctx s = some o →
+          ∀ g' v st',
+            o = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g' body s, ∃ a, RetVisit ctx g' v cv a) :
     ∀ {g : Ghost} {st : State} {loVal hiVal : Nat} {out : Outcome},
       lo.evalScalar ctx.width st.cells ty = some loVal →
         hi.evalScalar ctx.width st.cells ty = some hiVal →
@@ -133,75 +126,11 @@ private theorem loop_retFrom {ctx : Ctx} {ty : Scalar} {lo hi : Atom} {limit : N
   · intro rem counter s₀ v st'' sub ran v' st' eq
     cases eq
     obtain ⟨outB, evalB, popEq⟩ := Option.map_eq_some_iff.mp ran
-    rcases outB with ⟨sigB, stB⟩
-    simp only [Outcome.pop, Outcome.mk.injEq] at popEq
-    obtain ⟨rfl, -⟩ := popEq
-    refine
-      RetFrom.part (s :=
-        ⟨ctx, body, g, s₀.push (.scalar ty counter), v, stB,
-          cvisits ctx g (.loop ty lo hi limit body) st⟩)
-        bodyGhost ⟨okBody, evalB, fun cv m => sub cv (by simp [visitIterate, visit, m]), rfl⟩
+    exact
+      ret_lift (g := g) (ihBody evalB)
+        ⟨bodyGhost, fun cv m => sub cv (by simp [visitIterate, visit, m]), rfl⟩ (Or.inr popEq)
   · intro cv m
     simp [cvisits, gotL, gotH, small, bodyGhost, visit, step, m]
-
-/-- Leaf obligation of `Exp.eval_hoare` for `ret_from`. -/
-private theorem leaf_retFrom {ctx : Ctx} {e : Exp} {st : State} {out : Outcome}
-    (isLeaf :
-      match e with
-      | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
-        .loop .. => False
-      | _ => True)
-    (ran : e.eval ctx st = some out) :
-    ∀ g v st', out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g e st, ∃ a, RetVisit ctx g v cv a := by
-  intro g v st' eq
-  subst eq
-  cases e with
-  | ret a =>
-    simp only [Exp.eval, Option.map_eq_some_iff] at ran
-    obtain ⟨w, value, same⟩ := ran
-    simp only [Outcome.mk.injEq, Signal.ret.injEq] at same
-    obtain ⟨rfl, -⟩ := same
-    exact ⟨⟨⟨.ret a, st⟩, g⟩, by simp [cvisits], a, ⟨rfl, value, rfl⟩⟩
-  | _ =>
-    first
-    | exact False.elim isLeaf
-    | exact retFrom_noRet (by simp [Inline.noRet]) g st v st' ran
-
-/-- Popped sub-expression return step for `letIn` and `matchEnum` in `ret_from`. -/
-private theorem ret_from_pop (ctx : Ctx) :
-    ∀ {part : Exp} {stPart : State} {o : Outcome} {g : Ghost} {cvs : List CVisit} {inner : Ghost},
-      (∀ {s out},
-          part.eval ctx s = some out →
-            ∀ g' v st',
-              out = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g' part s, ∃ a, RetVisit ctx g' v cv a) →
-        part.eval ctx stPart = some o →
-        (∀ cv ∈ cvisits ctx inner part stPart, cv ∈ cvs) →
-        inner.ctx.result = g.ctx.result →
-        ∀ w st', o.pop = ⟨.ret w, st'⟩ → ∃ cv ∈ cvs, ∃ a, RetVisit ctx g w cv a := by
-  intro part stPart o g cvs inner ih evalPart within sameRes w st' popEq
-  rcases o with ⟨sigB, stB⟩
-  simp only [Outcome.pop, Outcome.mk.injEq] at popEq
-  obtain ⟨rfl, -⟩ := popEq
-  exact
-    RetFrom.part (s := ⟨ctx, part, g, stPart, w, stB, cvs⟩) inner
-      ⟨fun g' s' v' s'' h => ih h g' v' s'' rfl, evalPart, within, sameRes⟩
-
-/-- Direct sub-expression return step for non-popping constructors in `ret_from`. -/
-private theorem ret_from_direct (ctx : Ctx) :
-    ∀ {part : Exp} {stPart : State} {out : Outcome} {g : Ghost} {cvs : List CVisit} {inner : Ghost},
-      (∀ {s o},
-          part.eval ctx s = some o →
-            ∀ g' v st',
-              o = ⟨.ret v, st'⟩ → ∃ cv ∈ cvisits ctx g' part s, ∃ a, RetVisit ctx g' v cv a) →
-        part.eval ctx stPart = some out →
-        (∀ cv ∈ cvisits ctx inner part stPart, cv ∈ cvs) →
-        inner.ctx.result = g.ctx.result →
-        ∀ w st', out = ⟨.ret w, st'⟩ → ∃ cv ∈ cvs, ∃ a, RetVisit ctx g w cv a := by
-  intro part stPart out g cvs inner ih evalPart within sameRes w st' eq
-  subst eq
-  exact
-    RetFrom.part (s := ⟨ctx, part, g, stPart, w, st', cvs⟩) inner
-      ⟨fun g' s' v' s'' h => ih h g' v' s'' rfl, evalPart, within, sameRes⟩
 
 /-- Every term returns as `RetFrom` says, by `Exp.eval_hoare`. -/
 private theorem ret_from (ctx : Ctx) (e : Exp) : RetFrom ctx e := by
@@ -213,56 +142,49 @@ private theorem ret_from (ctx : Ctx) (e : Exp) : RetFrom ctx e := by
         fun ihR evalR resolved written g w st' eq => (by cases eq), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_,
         ?_⟩
       e st ⟨.ret v, st'⟩ returned g v st' rfl
-  · intro ty bound body st v st1 o _ ihBody evalB evalBody g
-    apply ret_from_pop ctx ihBody evalBody
-    · intro _ m
-      simp only [cvisits, evalB]
-      exact List.mem_cons_of_mem _ (List.mem_append_right _ m)
-    · rfl
-  · intro ty bound body st out ihBound evalB _ g
-    apply ret_from_direct ctx ihBound evalB
-    · intro _ m
-      simp only [cvisits]
-      exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
-    · rfl
-  · intro p rhs st out ihRhs evalR _ g
-    apply ret_from_direct ctx ihRhs evalR
-    · intro _ m
-      simp only [cvisits]
-      exact List.mem_cons_of_mem _ m
-    · rfl
-  · intro first second st v st1 out _ ihSecond evalF evalS g
+  · intro ty bound body st v st1 o _ ihBody evalB evalBody g w st' eq
+    refine ret_lift (g := g) (ihBody evalBody) ?_ (Or.inr eq)
+    simp only [cvisits, evalB]
+    exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_right _ m), rfl⟩
+  · intro ty bound body st out ihBound evalB _ g w st' eq
+    refine ret_lift (g := g) (ihBound evalB) ?_ (Or.inl eq)
+    simp only [cvisits]
+    exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_left _ m), rfl⟩
+  · intro p rhs st out ihRhs evalR _ g w st' eq
+    refine ret_lift (g := g) (ihRhs evalR) ?_ (Or.inl eq)
+    simp only [cvisits]
+    exact ⟨_, fun _ m => List.mem_cons_of_mem _ m, rfl⟩
+  · intro first second st v st1 out _ ihSecond evalF evalS g w st' eq
     exact
-      ret_from_direct ctx ihSecond evalS (inner := g) (fun _ m => by simp [cvisits, evalF, m]) rfl
-  · intro first second st out ihFirst evalF _ g
-    apply ret_from_direct ctx ihFirst evalF
-    · intro _ m
-      simp only [cvisits]
-      exact List.mem_cons_of_mem _ (List.mem_append_left _ m)
-    · rfl
-  · intro cond a b st out ihThen isTrue evalA g
+      ret_lift (g := g) (ihSecond evalS) ⟨g, fun _ m => by simp [cvisits, evalF, m], rfl⟩
+        (Or.inl eq)
+  · intro first second st out ihFirst evalF _ g w st' eq
+    refine ret_lift (g := g) (ihFirst evalF) ?_ (Or.inl eq)
+    simp only [cvisits]
+    exact ⟨_, fun _ m => List.mem_cons_of_mem _ (List.mem_append_left _ m), rfl⟩
+  · intro cond a b st out ihThen isTrue evalA g w st' eq
     exact
-      ret_from_direct ctx ihThen evalA (inner := g) (fun _ m => by simp [cvisits, isTrue, m]) rfl
-  · intro cond a b st out ihElse isFalse evalB g
+      ret_lift (g := g) (ihThen evalA) ⟨g, fun _ m => by simp [cvisits, isTrue, m], rfl⟩ (Or.inl eq)
+  · intro cond a b st out ihElse isFalse evalB g w st' eq
     exact
-      ret_from_direct ctx ihElse evalB (inner := g) (fun _ m => by simp [cvisits, isFalse, m]) rfl
-  · intro scrut arms st path tag payload arm o ihArm resolved got found evalA g
-    apply ret_from_pop ctx ihArm evalA
-    · intro _ m
-      simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, armAt, found]
-      exact List.mem_cons_of_mem _ m
-    · rfl
-  · intro scrut cases arms dflt st n k arm out ihArm gotN first found evalA g
+      ret_lift (g := g) (ihElse evalB) ⟨g, fun _ m => by simp [cvisits, isFalse, m], rfl⟩
+        (Or.inl eq)
+  · intro scrut arms st path tag payload arm o ihArm resolved got found evalA g w st' eq
+    refine ret_lift (g := g) (ihArm evalA) ?_ (Or.inr eq)
+    simp only [cvisits, resolved, got, Borrow.NoAlias.cvisitArm_eq, armAt, found]
+    exact ⟨_, fun _ m => List.mem_cons_of_mem _ m, rfl⟩
+  · intro scrut cases arms dflt st n k arm out ihArm gotN first found evalA g w st' eq
     exact
-      ret_from_direct ctx ihArm evalA (inner := g)
-        (fun _ m => by simp [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, armAt, found, m])
-        rfl
-  · intro scrut cases arms dflt st n out ihDflt gotN none' evalD g
+      ret_lift (g := g) (ihArm evalA)
+        ⟨g, fun _ m => by simp [cvisits, gotN, first, Borrow.NoAlias.cvisitArm_eq, armAt, found, m],
+          rfl⟩
+        (Or.inl eq)
+  · intro scrut cases arms dflt st n out ihDflt gotN none' evalD g w st' eq
     exact
-      ret_from_direct ctx ihDflt evalD (inner := g) (fun _ m => by simp [cvisits, gotN, none', m])
-        rfl
+      ret_lift (g := g) (ihDflt evalD) ⟨g, fun _ m => by simp [cvisits, gotN, none', m], rfl⟩
+        (Or.inl eq)
   · intro ty lo hi limit body st loVal hiVal out ihBody gotL gotH small iter g w st' eq
-    exact loop_retFrom (fun g' s' v' s'' h => ihBody h g' v' s'' rfl) gotL gotH small iter w st' eq
+    exact loop_retFrom ihBody gotL gotH small iter w st' eq
 
 /-! ## The function -/
 
@@ -321,97 +243,35 @@ private theorem finalValues_refFree {st : State} :
         exact ⟨by simpa [cell] using free 0 (by simp [byRef]), rest _ laterIs⟩
       · exact rest _ read
 
-/-- Function execution data shared by `fn_refFree_normal` and `fn_refFree_ret`. This is data. -/
-private structure FnRefFreeSite where
-  /-- the evaluation context -/
-  ctx : Ctx
-  /-- the Core function -/
-  fn : Fn
-  /-- the checked body type -/
-  tyB : Option Ty
-  /-- the allocated entry cells -/
-  entry : EntryCells
-  /-- the starting world -/
-  world : World
-  /-- the returned or completed value -/
-  val : Val
-  /-- the store at body completion -/
-  st : State
-
-/-- In the normal-completion case of `fn_refFree`, target cells and the returned value hold no
-reference. -/
-private theorem fn_refFree_normal {s : FnRefFreeSite} (chk : CheckedFn s.ctx.width s.fn s.tyB)
-    (post :
-      (Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length).post s.fn.body
-          ⟨.normal s.val, s.st⟩ =
-        true) :
-    (∀ lvl < s.entry.targets.length, (s.st.cellAt lvl).all refFree = true) ∧
-      refFree s.val = true := by
-  let g := Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length
-  have sameCtx : g.ctx = entryCheck s.fn s.ctx.width := by simp [g, Ghost.entry, entryCheck]
-  obtain ⟨ty, targets, hNormal⟩ := Borrow.NoAlias.post_normal.mp post
+/-- Normal-completion case of `fn_refFree`: target cells and final value are reference-free. -/
+private theorem fn_refFree_normal {ctx : Ctx} {f : Fn} {tyB : Option Ty}
+    (chk : CheckedFn ctx.width f tyB) :
+    ∀ {n : Nat} {v : Val} {st : State},
+      (Ghost.entry ctx.width (callSites f.body) f n).post f.body ⟨.normal v, st⟩ →
+        (∀ lvl < n, (st.cellAt lvl).all refFree = true) ∧ refFree v = true := by
+  intro n v st post
+  let g := Ghost.entry ctx.width (callSites f.body) f n
+  obtain ⟨ty, _, hNormal⟩ := Borrow.NoAlias.post_normal.mp post
   obtain ⟨typedB, -, inv⟩ := hNormal
-  rw [sameCtx, chk.bodyTyped] at typedB
-  have resEq : ty = s.fn.sig.result := chk.resultEq ty (Except.ok.inj typedB)
+  rw [show g.ctx = entryCheck f ctx.width by simp [g, Ghost.entry, entryCheck],
+    chk.bodyTyped] at typedB
   have noRef : Lower.Ty.holdsRef ty = false := by
-    rw [resEq]
+    rw [chk.resultEq ty (Except.ok.inj typedB)]
     exact chk.resultNoRef
   have len := inv.len
   simp [Ghost.value, Ghost.pushed, Ghost.pushVar, State.push, Check.Ctx.push, Ghost.entry] at len
   refine
-    ⟨fun lvl lt => ?_,
-      Borrow.NoAlias.refFree_of_shapeOk noRef
-        (inv.shapes _ _ s.val (Ghost.varTy_pushed_top g _) ?_)⟩
-  · have h := inv.targets lvl lt
-    have ne : lvl ≠ s.st.cells.length := by omega
-    rwa [Borrow.NoAlias.cellAt_push, ite_eq_right ne] at h
-  · simp [Borrow.NoAlias.cellAt_push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, g,
-      Ghost.entry]
-    omega
+    ⟨fun lvl lt => by
+      have h := inv.targets lvl lt
+      rwa [Borrow.NoAlias.cellAt_push, ite_eq_right (by omega : lvl ≠ st.cells.length)] at h,
+      Borrow.NoAlias.refFree_of_shapeOk noRef (inv.shapes _ _ v (Ghost.varTy_pushed_top g _) ?_)⟩
+  simp [Borrow.NoAlias.cellAt_push, Ghost.value, Ghost.pushed, Ghost.pushVar, Check.Ctx.push, g,
+    Ghost.entry]
+  omega
 
-/-- In the early-return case of `fn_refFree`, target cells and the returned value hold no
-reference. -/
-private theorem fn_refFree_ret {s : FnRefFreeSite} (chk : CheckedFn s.ctx.width s.fn s.tyB)
-    (goodAll :
-      ∀
-        cv ∈
-          Borrow.NoAlias.cvisits s.ctx
-            (Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length) s.fn.body
-            ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩,
-        cv.good = true)
-    (postAll :
-      ∀ out,
-        s.fn.body.eval s.ctx ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩ =
-            some out →
-          (Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length).post s.fn.body
-              out =
-            true)
-    (evalBody :
-      s.fn.body.eval s.ctx ⟨s.entry.params.reverse ++ s.entry.targets.reverse, s.world, 0⟩ =
-        some ⟨.ret s.val, s.st⟩) :
-    (∀ lvl < s.entry.targets.length, (s.st.cellAt lvl).all refFree = true) ∧
-      refFree s.val = true := by
-  let g := Ghost.entry s.ctx.width (callSites s.fn.body) s.fn s.entry.targets.length
-  have post := postAll ⟨.ret s.val, s.st⟩ evalBody
-  have inv := Ghost.inv_iff.mp (by rwa [Borrow.NoAlias.post_exit (by simp)] at post)
-  refine ⟨inv.targets, ?_⟩
-  obtain ⟨cv, member, hret⟩ := ret_from s.ctx s.fn.body g _ s.val s.st evalBody
-  obtain ⟨a, rv⟩ := hret
-  have good := Borrow.NoAlias.good_iff.mp (goodAll cv member)
-  obtain ⟨_, typedRet⟩ := good.typed
-  rw [rv.isRet] at typedRet
-  have atomTy := Lower.Sim.typed_ret typedRet
-  rw [rv.sameResult] at atomTy
-  exact
-    Borrow.NoAlias.refFree_of_shapeOk chk.resultNoRef
-      (Borrow.NoAlias.shapeOk_atom
-        ⟨cv.ghost, cv.ghost.liveAfter ++ Borrow.usedLevels cv.ghost.ctx cv.visit.exp,
-          cv.visit.state, s.ctx.width, a, s.fn.sig.result, s.val⟩
-        good.inv atomTy rv.evals)
-
-/-- A checked function gives back no reference when passed none when its callees do the
-same: the borrow checker's invariant holds at its end, where the target cells hold no reference,
-and the value it finishes with or returns has the shape of its result type, which holds none. -/
+/-- A checked function gives back no reference when passed none when its callees do the same:
+the borrow checker's invariant holds at its end, where the target cells hold no reference, and
+the value it finishes with or returns has the shape of its result type, which holds none. -/
 public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
     Inline.RefFree (f.meaning ctx) := by
   intro passed world r free called
@@ -423,12 +283,11 @@ public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
   rename_i out evalBody
   split at called <;> try cases called
   rename_i result finals resultIs finalsIs
-  have prem : Borrow.NoAlias.Premises ctx (callSites f.body) f passed :=
-    ⟨premises.checked, premises.borrowed, free, premises.calleesRefFree⟩
   let g := Ghost.entry ctx.width (callSites f.body) f entry.targets.length
   have keeps :=
-    Borrow.NoAlias.keeps_all ctx f.body g _ prem.calleesRefFree
-      (Borrow.NoAlias.entry_good ⟨ctx, _, f, passed, world⟩ prem entryIs)
+    Borrow.NoAlias.keeps_all ctx f.body g _ premises.calleesRefFree
+      (Borrow.NoAlias.entry_good ⟨ctx, _, f, passed, world⟩
+        ⟨premises.checked, premises.borrowed, free, premises.calleesRefFree⟩ entryIs)
   obtain ⟨targetsFree, resultFree⟩ :
     (∀ lvl < entry.targets.length, (out.state.cellAt lvl).all refFree = true) ∧
       refFree result = true :=
@@ -437,15 +296,31 @@ public theorem fn_refFree {ctx : Ctx} {f : Fn} (premises : FnPremises ctx f) :
     cases signal <;> simp only [Signal.result, reduceCtorEq, Option.some.injEq] at resultIs
     case normal v =>
       subst resultIs
-      exact fn_refFree_normal (s := ⟨ctx, f, tyB, entry, world, v, st⟩) chk (keeps.2 _ evalBody)
+      exact fn_refFree_normal chk (keeps.2 _ evalBody)
     case ret v =>
       subst resultIs
-      exact fn_refFree_ret (s := ⟨ctx, f, tyB, entry, world, v, st⟩) chk keeps.1 keeps.2 evalBody
-  refine ⟨resultFree, finalValues_refFree (fun k lt => ?_) finalsIs⟩
-  rw [Nat.zero_add]
-  have ltTgt : k < entry.targets.length := by
-    rw [entryCells_targets entryIs]
-    exact lt
-  exact targetsFree k ltTgt
+      have post := keeps.2 _ evalBody
+      have inv := Ghost.inv_iff.mp (by rwa [Borrow.NoAlias.post_exit (by simp)] at post)
+      obtain ⟨cv, member, hRet⟩ := ret_from ctx f.body g _ v st evalBody
+      obtain ⟨a, rv⟩ := hRet
+      have good := Borrow.NoAlias.good_iff.mp (keeps.1 cv member)
+      obtain ⟨_, typedRet⟩ := good.typed
+      rw [rv.isRet] at typedRet
+      have atomTy := Lower.Sim.typed_ret typedRet
+      rw [rv.sameResult] at atomTy
+      exact
+        ⟨inv.targets,
+          Borrow.NoAlias.refFree_of_shapeOk chk.resultNoRef
+            (Borrow.NoAlias.shapeOk_atom
+              ⟨cv.ghost, cv.ghost.liveAfter ++ Borrow.usedLevels cv.ghost.ctx cv.visit.exp,
+                cv.visit.state, ctx.width, a, f.sig.result, v⟩
+              good.inv atomTy rv.evals)⟩
+  exact
+    ⟨resultFree,
+      finalValues_refFree
+        (fun k lt => by
+          rw [Nat.zero_add]
+          exact targetsFree k (by rwa [entryCells_targets entryIs]))
+        finalsIs⟩
 
 end Millipede.TypeSound
