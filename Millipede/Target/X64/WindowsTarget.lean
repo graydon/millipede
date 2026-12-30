@@ -6,6 +6,7 @@ public import Millipede.Target.X64.LinkFacts
 public import Millipede.Link.CHeadline
 public import Millipede.Backend.OsProofs
 import Millipede.Target.X64.SelOk
+import Millipede.Backend.SelOverlay
 import Millipede.Link.Realise
 
 /-!
@@ -66,33 +67,6 @@ public def windowsTarget : Backend.SelTarget :=
     cHiddenAt := fun env addr => X64.target.cHiddenAt env.1 addr
     step := fun env state => windowsStep env.1 env.2 state }
 
-/-- Evidence extracted from `windowsTarget.Placed` giving `X64.target.Placed` and an import-free
-patched code slice. This is proof-only evidence. -/
-private structure PlacedX64Out (env : windowsTarget.Env) (placement : Placement)
-    (instrs : List Instr) (asm : AsmOut) (mem : Memory) (bytes : List UInt8) : Prop where
-  /-- the function is placed under `X64.target` -/
-  x64Placed : X64.target.Placed env.1 placement instrs asm mem
-  /-- patching `asm` for `placement` yields `bytes` -/
-  patched : X64.target.patch placement asm = some bytes
-  /-- the patched code piece belongs to `placement.code` -/
-  piece : { base := placement.codeBase, bytes := bytes } ∈ placement.code
-  /-- the patched range is disjoint from all PE import thunks -/
-  importFree : windowsImportFree env.2.imports placement.codeBase bytes.length = true
-
-/-- Any placed code under `windowsTarget` is placed under `X64.target` on an import-free range. -/
-private theorem placed_toX64 {env : windowsTarget.Env} {placement : Placement} {instrs : List Instr}
-    {asm : AsmOut} {mem : Memory} (placed : windowsTarget.Placed env placement instrs asm mem) :
-    ∃ bytes, PlacedX64Out env placement instrs asm mem bytes := by
-  rcases placed.placed with ⟨bytes, hpatch, hmem⟩
-  have hfetch := (placed.codeIn _ hmem).fetchable
-  simp only [windowsTarget, Bool.and_eq_true] at hfetch
-  exact
-    ⟨bytes,
-      ⟨placed.assembled, placed.aligned, ⟨bytes, hpatch, hmem⟩, fun piece hp =>
-        have hcp := placed.codeIn piece hp
-        ⟨hcp.bytesAt, (Bool.and_eq_true _ _ |>.mp hcp.fetchable).1, hcp.readOnly, hcp.noWrap⟩⟩,
-      hpatch, hmem, hfetch.2⟩
-
 /-- Every encoded x86-64 machine instruction has positive byte length. -/
 private theorem enc_pos' {i : MachInstr} {e : List UInt8} (h : encode i = some e) :
     0 < e.length := by
@@ -100,201 +74,6 @@ private theorem enc_pos' {i : MachInstr} {e : List UInt8} (h : encode i = some e
   cases e with
   | nil => simp [decode, decodeParsed, readPrefixes, decodeOpcode] at hd
   | cons _ _ => exact Nat.zero_lt_succ _
-
-/-- Inputs identifying a non-label instruction at `pc` inside a placed Windows function. This is
-data. -/
-private structure PlacedRipSite where
-  /-- Windows selection environment -/
-  env : windowsTarget.Env
-  /-- placement of the function -/
-  placement : Placement
-  /-- instruction list of the function -/
-  instrs : List Instr
-  /-- assembled output of `instrs` -/
-  asm : AsmOut
-  /-- current machine state -/
-  state : MachState
-  /-- instruction index in `instrs` -/
-  pc : Nat
-  /-- instruction at `pc` -/
-  instr : Instr
-
-/-- Preconditions for `placed_rip_eq_step`. This is proof-only evidence. -/
-private structure PlacedRipReady (s : PlacedRipSite) : Prop where
-  /-- the function is placed in `s.state.mem` under `windowsTarget` -/
-  placed : windowsTarget.Placed s.env s.placement s.instrs s.asm s.state.mem
-  /-- `s.instr` sits at `s.pc` -/
-  instrAt : s.instrs[s.pc]? = some s.instr
-  /-- `s.instr` is not a label pseudo-instruction -/
-  notLabel : ∀ l, s.instr ≠ .label l
-  /-- `rip` points at instruction `s.pc` -/
-  rip : s.state.rip = SelTarget.codeAddr s.placement s.asm s.pc
-
-/-- At any non-label instruction of a placed Windows function, `windowsStep` equals `X64.step`. -/
-private theorem placed_rip_eq_step {s : PlacedRipSite} (ready : PlacedRipReady s) :
-    windowsStep s.env.1 s.env.2 s.state = step s.env.1 s.state := by
-  obtain ⟨bytes, out⟩ := placed_toX64 ready.placed
-  have hnoWrap := (ready.placed.codeIn _ out.piece).noWrap
-  dsimp only at hnoWrap
-  have hasm : assemble s.instrs = .ok s.asm := ready.placed.assembled
-  have hlayout := X64.AsmOut.layout_of_holds s.asm s.instrs (X64.assemble_holds s.instrs s.asm hasm)
-  have hok := hlayout.instrOk s.pc s.instr ready.instrAt
-  unfold AsmOut.instrOk at hok
-  have hlt : s.asm.offsets.getD s.pc 0 < bytes.length := by
-    cases h : s.instr with
-    | label l => exact absurd h (ready.notLabel l)
-    | _ =>
-      rw [h] at hok
-      dsimp only at hok
-      split at hok <;> try cases hok
-      split at hok <;> try cases hok
-      rename_i enc henc
-      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
-      have hpos := enc_pos' henc
-      have hidx := (List.getElem?_eq_some_iff.mp ready.instrAt).1
-      have hle := hlayout.le_length (s.pc + 1) (by omega)
-      have hlen :=
-        (patched_keeps (code := ⟨s.placement, s.instrs, s.asm, bytes⟩) ⟨hlayout, out.patched⟩
-            s.asm.bytes.length fun _ hr => .inr (hlayout.reloc_fit _ hr)).1
-      change bytes.length = s.asm.bytes.length at hlen
-      omega
-  have hnw : s.placement.codeBase + bytes.length < 2 ^ 64 := hnoWrap
-  have hripNat : s.state.rip.toNat = s.placement.codeBase + s.asm.offsets.getD s.pc 0 := by
-    rw [ready.rip, SelTarget.codeAddr, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
-  exact
-    windowsStep_eq_step (r := ⟨s.env.2, s.placement.codeBase, bytes.length⟩) out.importFree
-      (by
-        dsimp only
-        rw [hripNat]
-        omega)
-      (by
-        dsimp only
-        rw [hripNat]
-        omega)
-
-/-- `windowsTarget.labelIndex` agrees pointwise with `X64.target.labelIndex`. -/
-public theorem labelIndex_pt (instrs : List Instr) (l : Nat) :
-    windowsTarget.labelIndex instrs l = X64.target.labelIndex instrs l := by
-  simp only [SelTarget.labelIndex]
-  congr 1
-  funext instr
-  cases instr <;> rfl
-
-/-- Mapping `windowsTarget.CodeStep` to `X64.target.CodeStep` turns `windowsTarget.stepCode` into
-`X64.target.stepCode`. -/
-private theorem stepCode_map (instrs : List Instr) (pc : Nat) (state : MachState) :
-    Option.map (fun s => ({ pc := s.pc, state := s.state } : X64.target.CodeStep))
-        (windowsTarget.stepCode instrs pc state) =
-      X64.target.stepCode instrs pc state := by
-  have optJ :
-    ∀ {o₁ o₂ : Option Nat},
-      o₁ = o₂ →
-        Option.map (fun s => ({ pc := s.pc, state := s.state } : X64.target.CodeStep))
-            (o₁.map fun pc => ({ pc := pc, state := state } : windowsTarget.CodeStep)) =
-          o₂.map fun pc => ({ pc := pc, state := state } : X64.target.CodeStep) := by
-    rintro _ _ rfl
-    cases ‹Option Nat› <;> rfl
-  have optS :
-    ∀ {o : Option MachState},
-      Option.map (fun s => ({ pc := s.pc, state := s.state } : X64.target.CodeStep))
-          (o.map fun next => ({ pc := pc + 1, state := next } : windowsTarget.CodeStep)) =
-        o.map fun next => ({ pc := pc + 1, state := next } : X64.target.CodeStep) :=
-    fun {o} => by cases o <;> rfl
-  unfold SelTarget.stepCode
-  cases hget : instrs[pc]? with
-  | none =>
-    erw [hget]
-    rfl
-  | some instr =>
-    erw [hget]
-    cases instr with
-    | jmp l => exact optJ (labelIndex_pt instrs l)
-    | jcc cond l =>
-      simp only [windowsTarget, X64.target, ctlOf]
-      cases cond.eval state.flags with
-      | none => rfl
-      | some b =>
-        cases b with
-        | false => rfl
-        | true => exact optJ (labelIndex_pt instrs l)
-    | _ =>
-      first
-      | rfl
-      | exact optS
-
-/-- A `windowsTarget.stepCode` transition projects to `X64.target.stepCode`. -/
-private theorem stepCode_toX64 {instrs : List Instr} {pc : Nat} {state : MachState}
-    {next : windowsTarget.CodeStep} (h : windowsTarget.stepCode instrs pc state = some next) :
-    X64.target.stepCode instrs pc state = some ⟨next.pc, next.state⟩ := by
-  rw [← stepCode_map, h]
-  rfl
-
-/-- An `X64.target.stepCode` transition lifts to `windowsTarget.stepCode`. -/
-private theorem stepCode_ofX64 {instrs : List Instr} {pc : Nat} {state : MachState}
-    {next : X64.target.CodeStep} (h : X64.target.stepCode instrs pc state = some next) :
-    windowsTarget.stepCode instrs pc state = some ⟨next.pc, next.state⟩ := by
-  rw [← stepCode_map] at h
-  cases hm : windowsTarget.stepCode instrs pc state <;> simp_all [Option.map]
-  cases ‹windowsTarget.CodeStep›
-  cases next
-  cases h
-  rfl
-
-/-- Each assembled instruction of `windowsTarget` runs as `stepCode` in at most one
-`windowsStep`. -/
-public theorem windows_codeStep {s : X64.Sel.CodeStepSite windowsTarget}
-    (ready : X64.Sel.CodeStepReady s) :
-    windowsTarget.RunsToIn s.env s.state
-      (windowsTarget.withPc s.next.state (SelTarget.codeAddr s.placement s.asm s.next.pc)) 1 := by
-  obtain ⟨_, out⟩ := placed_toX64 ready.placed
-  have hcs :=
-    X64.Sel.codeStep
-      { env := s.env.1
-        placement := s.placement
-        instrs := s.instrs
-        asm := s.asm
-        state := s.state
-        pc := s.pc
-        next := ⟨s.next.pc, s.next.state⟩ }
-      { placed := out.x64Placed
-        running := ready.running
-        rip := ready.rip
-        stepped := stepCode_toX64 ready.stepped }
-  obtain ⟨steps, hle, hran⟩ := hcs
-  cases steps with
-  | zero => exact ⟨0, Nat.zero_le _, hran.1, fun _ _ hk => absurd hk (Nat.not_lt_zero _)⟩
-  | succ k =>
-    obtain rfl : k = 0 := by omega
-    have hstep := ready.stepped
-    unfold SelTarget.stepCode at hstep
-    split at hstep
-    · cases hstep
-    rename_i instr hget
-    by_cases hl : ∃ l, instr = .label l
-    · obtain ⟨l, rfl⟩ := hl
-      have hStepEq : s.next = { pc := s.pc + 1, state := s.state } := by
-        simpa [windowsTarget, X64.target] using (Option.some.inj hstep).symm
-      have hasm : assemble s.instrs = .ok s.asm := ready.placed.assembled
-      have hlayout :=
-        X64.AsmOut.layout_of_holds s.asm s.instrs (X64.assemble_holds s.instrs s.asm hasm)
-      have hok := hlayout.instrOk s.pc (.label l) hget
-      simp only [AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at hok
-      have hSucc : SelTarget.codeAddr s.placement s.asm (s.pc + 1) = s.state.rip := by
-        simp only [SelTarget.codeAddr, hok.1] at *
-        exact ready.rip.symm
-      refine ⟨0, Nat.zero_le _, ?_, fun _ _ hk => absurd hk (Nat.not_lt_zero _)⟩
-      rw [hStepEq, hSucc]
-      exact congrArg some (X64.Sel.laws.withPc_pc s.state)
-    · have hnl : ∀ l, instr ≠ .label l := fun l h => hl ⟨l, h⟩
-      refine ⟨1, Nat.le_refl _, ?_, fun m _ hm hreach => ?_⟩
-      · simp only [SelTarget.stepN] at hran ⊢
-        change Option.bind (windowsStep s.env.1 s.env.2 s.state) some = _
-        rw [placed_rip_eq_step (s := ⟨s.env, s.placement, s.instrs, s.asm, s.state, s.pc, instr⟩)
-            ⟨ready.placed, hget, hnl, ready.rip⟩]
-        exact hran.1
-      · obtain rfl : m = 0 := by omega
-        cases hreach
-        rfl
 
 /-- Data witnessing a `ReadFile` or `WriteFile` transition inside `kernel32Call`. This is data. -/
 private structure Kernel32TransferData where
@@ -531,408 +310,90 @@ private theorem memKept_of_kernel32Call {env : MachEnv} {handles : List Nat} {sy
     exact (memKept_of_systemCall ok.sysEq).trans (MemKept.of_storeAt ok.storeEq).1
   | exit _ hsys => exact memKept_of_systemCall hsys
 
-/-- Machine laws for `windowsTarget`, lifted directly from `X64.Sel.laws`. -/
-public theorem windows_laws : windowsTarget.Laws where
-  pc_withPc := X64.Sel.laws.pc_withPc
-  regs_withPc := X64.Sel.laws.regs_withPc
-  mem_withPc := X64.Sel.laws.mem_withPc
-  undef_withPc := X64.Sel.laws.undef_withPc
-  world_withPc := X64.Sel.laws.world_withPc
-  exitStatus_withPc := X64.Sel.laws.exitStatus_withPc
-  withPc_withPc := X64.Sel.laws.withPc_withPc
-  withPc_pc := X64.Sel.laws.withPc_pc
-  wordBits_kit := X64.Sel.laws.wordBits_kit
-  wordBits_eq := X64.Sel.laws.wordBits_eq
-  frameConv_wordBytes := X64.Sel.laws.frameConv_wordBytes
-  exec_withPc := X64.Sel.laws.exec_withPc
-  retAt_withPc := X64.Sel.laws.retAt_withPc
-  trapReady_withPc := X64.Sel.laws.trapReady_withPc
-  branch_withPc := X64.Sel.laws.branch_withPc
-  exec_exitStatus := X64.Sel.laws.exec_exitStatus
-  exec_kept := X64.Sel.laws.exec_kept
-  step_kept env state next stepped := by
-    simp only [windowsTarget, windowsStep] at stepped
-    split at stepped
-    · cases stepped
-    split at stepped
-    · exact X64.Sel.laws.step_kept env.1 state next stepped
-    · exact memKept_of_kernel32Call stepped
-  assembledRuns env placement instrs asm state pc next placed hrun hrip hstep :=
-    have ⟨s, hle, r, sp⟩ :=
-      windows_codeStep (s := ⟨env, placement, instrs, asm, state, pc, next⟩)
-        ⟨placed, hrun, hrip, hstep⟩
-    ⟨s, Nat.le_trans hle (by decide), r, sp⟩
-  offset_zero := X64.Sel.laws.offset_zero
-  call_symbol := X64.Sel.laws.call_symbol
-  regNum_inj := X64.Sel.laws.regNum_inj
-  regNum_lt := X64.Sel.laws.regNum_lt
-  sp_reserved := X64.Sel.laws.sp_reserved
-  fp_reserved := X64.Sel.laws.fp_reserved
-  fp_ne_sp := X64.Sel.laws.fp_ne_sp
-  allocatable_ok := X64.Sel.laws.allocatable_ok
-  saved_ok := X64.Sel.laws.saved_ok
-  argRegs_ok := X64.Sel.laws.argRegs_ok
-  results_ok := X64.Sel.laws.results_ok
-  saveOrder_ok := X64.Sel.laws.saveOrder_ok
-  saveOrder_nodup := X64.Sel.laws.saveOrder_nodup
-  argRegs_nodup := X64.Sel.laws.argRegs_nodup
-  results_nodup := X64.Sel.laws.results_nodup
-  calleeSaved_ok := X64.Sel.laws.calleeSaved_ok
-  temp_scratch := X64.Sel.laws.temp_scratch
-  resultScratch_scratch := X64.Sel.laws.resultScratch_scratch
-  moveScratch_scratch := X64.Sel.laws.moveScratch_scratch
-  temp_ne_moveScratch := X64.Sel.laws.temp_ne_moveScratch
-  resultScratch_kept := X64.Sel.laws.resultScratch_kept
-  frameConv_calleeSaved := X64.Sel.laws.frameConv_calleeSaved
-  frameConv_argRegCount := X64.Sel.laws.frameConv_argRegCount
-  argRegs_long := X64.Sel.laws.argRegs_long
-  frameConv_saves := X64.Sel.laws.frameConv_saves
-  frameConv_syscall := X64.Sel.laws.frameConv_syscall
-  ctl_label := X64.Sel.laws.ctl_label
-  ctl_jmp := X64.Sel.laws.ctl_jmp
-  ctl_call := X64.Sel.laws.ctl_call
-  ctl_trap := X64.Sel.laws.ctl_trap
-  ctl_ret := X64.Sel.laws.ctl_ret
+/-- Every `windowsStep` preserves read-only memory and memory regions. -/
+private theorem windows_step_kept (env : MachEnv) (loaded : Loader.Loaded) (state next : MachState)
+    (stepped : windowsStep env loaded state = some next) :
+    SelTarget.MemKept state.mem next.mem := by
+  simp only [windowsStep] at stepped
+  split at stepped
+  · cases stepped
+  split at stepped
+  · exact X64.Sel.laws.step_kept env state next stepped
+  · exact memKept_of_kernel32Call stepped
 
-/-- `X64.target.RegWrites` lifts to `windowsTarget.RegWrites`. -/
-private theorem lift_regWrites {regs s next} (h : X64.target.RegWrites regs s next) :
-    windowsTarget.RegWrites regs s next :=
-  ⟨h.regs, h.defRegs, h.world, h.exitStatus⟩
+/-- Overlay constructing `windowsTarget` from `X64.target` and `windowsStep`. -/
+private def windowsOverlay : SelTarget.Overlay X64.target where
+  Extra := Loader.Loaded
+  guard loaded addr count := windowsImportFree loaded.imports addr count
+  step := windowsStep
+  step_eq_on_guard env loaded state addr count hfree hlo hhi :=
+    windowsStep_eq_step (r := ⟨loaded, addr, count⟩) hfree hlo hhi
+  step_kept := windows_step_kept
+  nonLabel_offset_lt placement instrs asm bytes pc instr hasm hpatch hget hnl := by
+    have hlayout := X64.AsmOut.layout_of_holds asm instrs (X64.assemble_holds instrs asm hasm)
+    have hok := hlayout.instrOk pc instr hget
+    unfold AsmOut.instrOk at hok
+    cases h : instr with
+    | label l =>
+      rw [h] at hnl
+      exact absurd rfl (hnl l)
+    | _ =>
+      rw [h] at hok
+      dsimp only at hok
+      split at hok <;> try cases hok
+      split at hok <;> try cases hok
+      rename_i enc henc
+      simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at hok
+      have hpos := enc_pos' henc
+      have hidx : pc < (instrs : List Instr).length := (List.getElem?_eq_some_iff.mp hget).1
+      have hle := hlayout.le_length (pc + 1) (Nat.succ_le_of_lt hidx)
+      have hlen :=
+        (patched_keeps (code := ⟨placement, instrs, asm, bytes⟩) ⟨hlayout, hpatch⟩ asm.bytes.length
+            fun _ hr => .inr (hlayout.reloc_fit _ hr)).1
+      change bytes.length = asm.bytes.length at hlen
+      omega
+  label_offset_eq instrs asm pc instr l hasm hget hlabel := by
+    have hlayout := X64.AsmOut.layout_of_holds asm instrs (X64.assemble_holds instrs asm hasm)
+    have hok := hlayout.instrOk pc instr hget
+    cases instr <;> simp [X64.target, ctlOf] at hlabel
+    simp only [AsmOut.instrOk, Bool.and_eq_true, beq_iff_eq] at hok
+    exact hok.1
+  base_codeStep env placement instrs asm state pc next placed running hrip hstep :=
+    X64.Sel.codeStep { env, placement, instrs, asm, state, pc, next }
+      { placed, running, rip := hrip, stepped := hstep }
 
-/-- `X64.target.Writes` lifts to `windowsTarget.Writes`. -/
-private theorem lift_writes {regs words s next} (h : X64.target.Writes regs words s next) :
-    windowsTarget.Writes regs words s next :=
-  ⟨lift_regWrites h.toRegWrites, h.bytes, h.regions, h.defined⟩
+/-- `windowsTarget.labelIndex` agrees pointwise with `X64.target.labelIndex`. -/
+public theorem labelIndex_pt (instrs : List Instr) (l : Nat) :
+    windowsTarget.labelIndex instrs l = X64.target.labelIndex instrs l :=
+  congrFun (congrFun windowsOverlay.labelIndex_eq instrs) l
 
-/-- `X64.target.Straight` lifts to `windowsTarget.Straight`. -/
-private theorem lift_straight :
-    ∀ {code : List Instr} {s next : MachState},
-      X64.target.Straight code s next → windowsTarget.Straight code s next
-  | _, _, _, .nil s => @SelTarget.Straight.nil windowsTarget s
-  | _, _, _, .cons instr rest s mid final hctl hexec hsp hrest =>
-    @SelTarget.Straight.cons windowsTarget instr rest s mid final hctl hexec hsp
-      (lift_straight hrest)
+/-- Each assembled instruction of `windowsTarget` runs as `stepCode` in at most one
+`windowsStep`. -/
+public theorem windows_codeStep {s : X64.Sel.CodeStepSite windowsTarget}
+    (ready : X64.Sel.CodeStepReady s) :
+    windowsTarget.RunsToIn s.env s.state
+      (windowsTarget.withPc s.next.state (SelTarget.codeAddr s.placement s.asm s.next.pc)) 1 :=
+  windowsOverlay.codeStep X64.Sel.laws (site :=
+    ⟨s.env, s.placement, s.instrs, s.asm, s.state, s.pc, s.next⟩)
+    ⟨ready.placed, ready.running, ready.rip, ready.stepped⟩
+
+/-- Machine laws for `windowsTarget`, lifted from `X64.Sel.laws`. -/
+public theorem windows_laws : windowsTarget.Laws :=
+  windowsOverlay.laws X64.Sel.laws
 
 /-- `X64.target.RunsIn` lifts to `windowsTarget.RunsIn`. -/
-public theorem lift_runsIn :
-    ∀ {low high : Nat} {code : List Instr} {s next : MachState},
-      X64.target.RunsIn low high code s next → windowsTarget.RunsIn low high code s next
-  | _, _, _, _, _, .nil s hsp => @SelTarget.RunsIn.nil windowsTarget _ _ s hsp
-  | _, _, _, _, _, .cons instr rest s mid final hsp hctl hexec hrest =>
-    @SelTarget.RunsIn.cons windowsTarget _ _ instr rest s mid final hsp hctl hexec
-      (lift_runsIn hrest)
-
-/-- `windowsTarget.RunsIn` lowers to `X64.target.RunsIn`. -/
-private theorem lower_runsIn :
-    ∀ {low high : Nat} {code : List Instr} {s next : MachState},
-      windowsTarget.RunsIn low high code s next → X64.target.RunsIn low high code s next
-  | _, _, _, _, _, .nil s hsp => @SelTarget.RunsIn.nil X64.target _ _ s hsp
-  | _, _, _, _, _, .cons instr rest s mid final hsp hctl hexec hrest =>
-    @SelTarget.RunsIn.cons X64.target _ _ instr rest s mid final hsp hctl hexec (lower_runsIn hrest)
-
-/-- `X64.target.CodeStepsIn` lifts to `windowsTarget.CodeStepsIn`. -/
-private theorem lift_codeStepsIn :
-    ∀ {code : List Instr} {low high steps pc : Nat} {s : MachState} {pc' : Nat} {s' : MachState},
-      X64.target.CodeStepsIn code low high steps pc s pc' s' →
-        windowsTarget.CodeStepsIn code low high steps pc s pc' s'
-  | _, _, _, _, _, _, _, _, .refl pc s => @SelTarget.CodeStepsIn.refl windowsTarget _ _ _ pc s
-  | _, _, _, _, _, _, _, _, .step steps pc s next pc' s' hsp hstep hrest =>
-    @SelTarget.CodeStepsIn.step windowsTarget _ _ _ steps pc s ⟨next.pc, next.state⟩ pc' s' hsp
-      (stepCode_ofX64 hstep) (lift_codeStepsIn hrest)
-
-/-- `windowsTarget.LocOk` equals `X64.target.LocOk`. -/
-private theorem locOk_eq : windowsTarget.LocOk = X64.target.LocOk := by
-  funext f x
-  cases x <;> rfl
-
-/-- `windowsTarget.OperandOk` equals `X64.target.OperandOk`. -/
-private theorem operandOk_eq : windowsTarget.OperandOk = X64.target.OperandOk := by
-  funext f x
-  cases x <;> simp [SelTarget.OperandOk, locOk_eq]
-
-/-- `windowsTarget.DstOk` equals `X64.target.DstOk`. -/
-private theorem dstOk_eq : windowsTarget.DstOk = X64.target.DstOk := by
-  funext s x
-  cases x <;> rfl
-
-/-- `windowsTarget.spotValue` agrees pointwise with `X64.target.spotValue`. -/
-private theorem spotValue_pt (s : MachState) (x : Spot Reg) :
-    windowsTarget.spotValue s x = X64.target.spotValue s x := by cases x <;> rfl
-
-/-- `windowsTarget.spotValue` equals `X64.target.spotValue`. -/
-private theorem spotValue_eq : windowsTarget.spotValue = X64.target.spotValue :=
-  funext fun s => funext (spotValue_pt s)
-
-/-- `windowsTarget.srcValue` equals `X64.target.srcValue`. -/
-private theorem srcValue_eq : windowsTarget.srcValue = X64.target.srcValue := by
-  funext s x
-  cases x <;> simp [SelTarget.srcValue, spotValue_eq] <;> rfl
-
-/-- `windowsTarget.spotWords` equals `X64.target.spotWords`. -/
-private theorem spotWords_eq : windowsTarget.spotWords = X64.target.spotWords := by
-  funext b x
-  cases x <;> rfl
-
-/-- `windowsTarget.spotRegs` agrees pointwise with `X64.target.spotRegs`. -/
-private theorem spotRegs_pt (x : Spot Reg) : windowsTarget.spotRegs x = X64.target.spotRegs x := by
-  cases x <;> rfl
-
-/-- `windowsTarget.spotRegs` equals `X64.target.spotRegs`. -/
-private theorem spotRegs_eq : windowsTarget.spotRegs = X64.target.spotRegs :=
-  funext spotRegs_pt
-
-/-- `windowsTarget.RegOk` equals `X64.target.RegOk`. -/
-private theorem regOk_eq : windowsTarget.RegOk = X64.target.RegOk := by
-  funext ctx pc dst state next r
-  simp only [SelTarget.RegOk, spotRegs_eq]
-  rfl
-
-/-- `windowsTarget.WordOk` equals `X64.target.WordOk`. -/
-private theorem wordOk_eq : windowsTarget.WordOk = X64.target.WordOk := by
-  funext frame base dst w
-  simp only [SelTarget.WordOk, spotWords_eq]
-  rfl
-
-/-- `X64.target.PatDone` lifts to `windowsTarget.PatDone`. -/
-private theorem lift_patDone {ctx pc base dst s next}
-    (h : X64.target.PatDone ctx pc base dst s next) :
-    windowsTarget.PatDone ctx pc base dst s next :=
-  h.imp fun _ =>
-    Exists.imp fun _ =>
-      And.imp lift_writes <|
-        And.imp_right <|
-        And.imp (fun hr r' hr' => by simpa [regOk_eq] using hr r' hr')
-          (fun hwd w' hw' => by simpa [wordOk_eq] using hwd w' hw')
-
-/-- `X64.target.ExitOk` lifts to `windowsTarget.ExitOk`. -/
-private theorem lift_exitOk {entry next sp retAddr need hidden outcome}
-    (h : X64.target.ExitOk entry sp retAddr need hidden outcome next) :
-    windowsTarget.ExitOk entry sp retAddr need hidden outcome next :=
-  ⟨h.pc, h.running, h.spKept, h.kept, h.results, h.world, h.mem, h.regions, h.defined, h.readable,
-    h.writable⟩
-
-/-- `windowsTarget.InBody` lowers to `X64.target.InBody`. -/
-private theorem lift_inBody {b s n} (h : windowsTarget.InBody b s n) : X64.target.InBody b s n :=
-  ⟨h.sp, h.aligned, h.writable, h.noWrap, h.defined⟩
-
-/-- Placed Windows code at a non-label instruction is placed on `X64.target` and steps identically
-under `windowsStep` and `X64.step`. -/
-private theorem placed_step_eq {s : PlacedRipSite} (ready : PlacedRipReady s) :
-    X64.target.Placed s.env.1 s.placement s.instrs s.asm s.state.mem ∧
-      (windowsStep s.env.1 s.env.2 s.state = step s.env.1 s.state) :=
-  ⟨(placed_toX64 ready.placed).choose_spec.x64Placed, placed_rip_eq_step ready⟩
-
-/-- A `Straight`, `spotValue`, and `PatDone` postcondition lifts from `X64.target` to
-`windowsTarget`. -/
-private theorem lift_straight_pat {ctx pc base dst s next code v}
-    (h :
-      X64.target.Straight code s next ∧
-        X64.target.spotValue next dst = some v ∧ X64.target.PatDone ctx pc base dst s next) :
-    windowsTarget.Straight code s next ∧
-      windowsTarget.spotValue next dst = some v ∧ windowsTarget.PatDone ctx pc base dst s next :=
-  And.imp lift_straight (And.imp (spotValue_pt _ _).trans lift_patDone) h
-
-/-- A `Straight` store postcondition lifts from `X64.target` to `windowsTarget`. -/
-private theorem lift_straight_store {s next code mem}
-    (h :
-      X64.target.Straight code s next ∧
-        X64.target.mem next = mem ∧
-        (∀ a, X64.target.undef next a = false) ∧
-        ∃ regs, X64.target.RegWrites regs s next ∧ ∀ r ∈ regs, r ∈ X64.target.kit.conv.scratch) :
-    windowsTarget.Straight code s next ∧
-      windowsTarget.mem next = mem ∧
-      (∀ a, windowsTarget.undef next a = false) ∧
-      ∃ regs,
-        windowsTarget.RegWrites regs s next ∧ ∀ r ∈ regs, r ∈ windowsTarget.kit.conv.scratch :=
-  And.imp lift_straight
-    (And.imp_right <| And.imp_right <| Exists.imp fun _ => And.imp_left lift_regWrites) h
-
-/-- A `Straight` branch postcondition lifts from `X64.target` to `windowsTarget`. -/
-private theorem lift_straight_branch {s next pre code l cond} {branch : Instr}
-    {holds : MachState → Option Bool}
-    (h :
-      code = pre ++ [branch] ∧
-        X64.target.ctl branch = .branch holds l ∧
-        X64.target.Straight pre s next ∧
-        holds next = some cond ∧
-        ∃ regs, X64.target.Writes regs [] s next ∧ ∀ r ∈ regs, r ∈ X64.target.kit.conv.scratch) :
-    code = pre ++ [branch] ∧
-      windowsTarget.ctl branch = .branch holds l ∧
-      windowsTarget.Straight pre s next ∧
-      holds next = some cond ∧
-      ∃ regs,
-        windowsTarget.Writes regs [] s next ∧ ∀ r ∈ regs, r ∈ windowsTarget.kit.conv.scratch :=
-  And.imp_right
-    (And.imp_right <|
-      And.imp lift_straight <| And.imp_right <| Exists.imp fun _ => And.imp_left lift_writes)
-    h
-
-/-- `enter_runs` lifts from `X64.Sel.patterns` to `windowsTarget`. -/
-private theorem windows_enter_runs : windowsTarget.EnterRuns :=
-  fun frame state top retAddr hwb hsp hret hlt hst hal hw hdef hkept hsav =>
-  (X64.Sel.patterns.enter_runs frame state top retAddr hwb hsp hret hlt hst hal hw hdef hkept
-        hsav).imp
-    fun _ => And.imp_left lift_runsIn
-
-/-- `leave_runs` lifts from `X64.Sel.patterns` to `windowsTarget`. -/
-private theorem windows_leave_runs : windowsTarget.LeaveRuns :=
-  fun frame entry headed state top retAddr hwb hsp hlt hst hal hw hdef hkept hsav hret hruns hsp'
-    hmem hreg hdef' =>
-  (X64.Sel.patterns.leave_runs frame entry headed state top retAddr hwb hsp hlt hst hal hw hdef
-        hkept hsav hret (lower_runsIn hruns) hsp' hmem hreg hdef').imp
-    fun _ => And.imp_left lift_runsIn
-
-/-- `moveTo_runs` lifts from `X64.Sel.patterns` to `windowsTarget`. -/
-private theorem windows_moveTo_runs : windowsTarget.MoveToRuns := by
-  intro base size state dst src v hin hdst hscr hval
-  rw [dstOk_eq] at hdst
-  rw [srcValue_eq] at hval
-  exact
-    (X64.Sel.patterns.moveTo_runs base size state dst src v (lift_inBody hin) hdst hscr hval).imp
-      fun _ =>
-      And.imp lift_straight <|
-        And.imp (spotValue_pt _ _).trans <|
-        Exists.imp fun _ =>
-          And.imp
-            (fun hw => by
-              rw [spotWords_eq]
-              exact lift_writes hw)
-            (fun hr => by
-              rw [spotRegs_eq]
-              exact hr)
-
-/-- `setup_runs` lifts from `X64.Sel.patterns` to `windowsTarget`. -/
-private theorem windows_setup_runs : windowsTarget.SetupRunsFor windowsTarget.trapReady := by
-  intro ctx base state args code vals hwb hc hin hargs hvals
-  rw [srcValue_eq] at hvals
-  simp only [operandOk_eq] at hargs
-  exact
-    (X64.Sel.patterns.setup_runs ctx base state args code vals hwb hc (lift_inBody hin) hargs
-          hvals).imp
-      fun _ =>
-      And.imp lift_straight <| And.imp_right <| Exists.imp fun _ => And.imp_left lift_writes
-
-/-- `windowsTarget.LocOk` lowers to `X64.target.LocOk`. -/
-private theorem locOk_toX64 {f x} (h : windowsTarget.LocOk f x) : X64.target.LocOk f x := by
-  rw [← locOk_eq]
-  exact h
-
-/-- `windowsTarget.OperandOk` lowers to `X64.target.OperandOk`. -/
-private theorem operandOk_toX64 {f x} (h : windowsTarget.OperandOk f x) :
-    X64.target.OperandOk f x := by
-  rw [← operandOk_eq]
-  exact h
-
-/-- `windowsTarget.srcValue` equality lowers to `X64.target.srcValue`. -/
-private theorem srcValue_toX64 {s x v} (h : windowsTarget.srcValue s x = v) :
-    X64.target.srcValue s x = v := by
-  rw [← srcValue_eq]
-  exact h
-
-/-- `windowsTarget.spotValue` equality lowers to `X64.target.spotValue`. -/
-private theorem spotValue_toX64 {s x v} (h : windowsTarget.spotValue s x = v) :
-    X64.target.spotValue s x = v := by
-  rw [← spotValue_eq]
-  exact h
+public theorem lift_runsIn {low high : Nat} {code : List Instr} {state next : MachState}
+    (run : X64.target.RunsIn low high code state next) :
+    windowsTarget.RunsIn low high code state next :=
+  windowsOverlay.runsIn_lift run
 
 /-- Instruction-selection pattern correctness for `windowsTarget`, lifted from `X64.Sel.patterns`. -/
-public theorem windows_patterns : windowsTarget.Patterns where
-  moveTo_runs := windows_moveTo_runs
-  moveTo_noLabels := X64.Sel.patterns.moveTo_noLabels
-  bin_runs ctx pc base state dst op lhs rhs x y hin hdst hlhs hrhs hx hy hkept hneeds hwb :=
-    (X64.Sel.patterns.bin_runs ctx pc base state dst op lhs rhs x y (lift_inBody hin)
-          (locOk_toX64 hdst) (operandOk_toX64 hlhs) (operandOk_toX64 hrhs) (srcValue_toX64 hx)
-          (srcValue_toX64 hy) hkept hneeds hwb).imp
-      fun _ =>
-      Exists.imp fun _ =>
-        And.imp_right <|
-          And.imp lift_codeStepsIn <| And.imp_right <| And.imp (spotValue_pt _ _).trans lift_patDone
-  bin_labels := X64.Sel.patterns.bin_labels
-  frameAddr_runs ctx pc base state dst total code hc hin hdst :=
-    (X64.Sel.patterns.frameAddr_runs ctx pc base state dst total code hc (lift_inBody hin)
-          (locOk_toX64 hdst)).imp
-      fun _ => lift_straight_pat
-  load_runs ctx pc base state dst width addr off code a v hc hin hdst hadr ha hv :=
-    (X64.Sel.patterns.load_runs ctx pc base state dst width addr off code a v hc (lift_inBody hin)
-          (locOk_toX64 hdst) (operandOk_toX64 hadr) (srcValue_toX64 ha) hv).imp
-      fun _ => lift_straight_pat
-  store_runs ctx base state width addr off src code a v mem hc hin hadr hsrc ha hv hst :=
-    (X64.Sel.patterns.store_runs ctx base state width addr off src code a v mem hc (lift_inBody hin)
-          (operandOk_toX64 hadr) (operandOk_toX64 hsrc) (srcValue_toX64 ha) (srcValue_toX64 hv)
-          hst).imp
-      fun _ => lift_straight_store
-  loadIdx_runs ctx pc base state dst width b i sc off code x y v hc hin hdst hb hi hx hy hv :=
-    (X64.Sel.patterns.loadIdx_runs ctx pc base state dst width b i sc off code x y v hc
-          (lift_inBody hin) (locOk_toX64 hdst) (operandOk_toX64 hb) (operandOk_toX64 hi)
-          (srcValue_toX64 hx) (srcValue_toX64 hy) hv).imp
-      fun _ => lift_straight_pat
-  storeIdx_runs ctx base state width b i sc off src code x y v mem hc hin hb hi hsrc hx hy hv hst :=
-    (X64.Sel.patterns.storeIdx_runs ctx base state width b i sc off src code x y v mem hc
-          (lift_inBody hin) (operandOk_toX64 hb) (operandOk_toX64 hi) (operandOk_toX64 hsrc)
-          (srcValue_toX64 hx) (srcValue_toX64 hy) (srcValue_toX64 hv) hst).imp
-      fun _ => lift_straight_store
-  idx_noLabels := X64.Sel.patterns.idx_noLabels
-  jnz_runs ctx base state loc l v hin hloc hv :=
-    (X64.Sel.patterns.jnz_runs ctx base state loc l v (lift_inBody hin) (locOk_toX64 hloc)
-          (spotValue_toX64 hv)).imp
-      fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => lift_straight_branch
-  jcmp_runs ctx base state cmp lhs rhs l x y hin hlhs hrhs hx hy :=
-    (X64.Sel.patterns.jcmp_runs ctx base state cmp lhs rhs l x y (lift_inBody hin)
-          (operandOk_toX64 hlhs) (operandOk_toX64 hrhs) (srcValue_toX64 hx) (srcValue_toX64 hy)).imp
-      fun _ => Exists.imp fun _ => Exists.imp fun _ => Exists.imp fun _ => lift_straight_branch
-  pieces_noLabels := X64.Sel.patterns.pieces_noLabels
-  enter_runs := windows_enter_runs
-  leave_runs := windows_leave_runs
-  ret_step env pl instrs asm state i retAddr sp hpl hi hpc hex hret hsp :=
-    have ⟨x64Pl, hpeq⟩ :=
-      placed_step_eq (s := ⟨env, pl, instrs, asm, state, i, .ret⟩)
-        ⟨hpl, hi, (fun _ h => by cases h), hpc⟩
-    (X64.Sel.patterns.ret_step env.1 pl instrs asm state i retAddr sp x64Pl hi hpc hex hret hsp).imp
-      fun _ => And.imp_left fun hs => hpeq.trans hs
-  call_step env pl instrs asm state i sym tgt sp hpl hi hpc hex hsym hc hsp hal hr hw hdef :=
-    have ⟨x64Pl, hpeq⟩ :=
-      placed_step_eq (s := ⟨env, pl, instrs, asm, state, i, .call sym⟩)
-        ⟨hpl, hi, (fun _ h => by cases h), hpc⟩
-    (X64.Sel.patterns.call_step env.1 pl instrs asm state i sym tgt sp x64Pl hi hpc hex hsym hc hsp
-          hal hr hw hdef).imp
-      fun _ => And.imp_left fun hs => hpeq.trans hs
-  ccall_step env pl instrs asm state i sym tgt sp m args lm hid out hpl hi hpc hex hsym hc hhid hsp
-    hal hr hw hdef hkept hargs hview
-    hm :=
-    have ⟨x64Pl, hpeq⟩ :=
-      placed_step_eq (s := ⟨env, pl, instrs, asm, state, i, .call sym⟩)
-        ⟨hpl, hi, (fun _ h => by cases h), hpc⟩
-    (X64.Sel.patterns.ccall_step env.1 pl instrs asm state i sym tgt sp m args lm hid out x64Pl hi
-          hpc hex hsym hc hhid hsp hal hr hw hdef hkept ⟨hargs.regArgs, hargs.stackArgs⟩ hview
-          hm).imp
-      fun _ => And.imp (fun hs => hpeq.trans hs) lift_exitOk
-  hccall_step env pl instrs asm state i sym tgt sp m args lm hid out hha hpl hi hpc hex hsym hc hhid
-    hsp hal hr hw hdef hkept hargs hview
-    hm :=
-    have ⟨x64Pl, hpeq⟩ :=
-      placed_step_eq (s := ⟨env, pl, instrs, asm, state, i, .call sym⟩)
-        ⟨hpl, hi, (fun _ h => by cases h), hpc⟩
-    (X64.Sel.patterns.hccall_step env.1 pl instrs asm state i sym tgt sp m args lm hid out hha x64Pl
-          hi hpc hex hsym hc hhid hsp hal hr hw hdef hkept ⟨hargs.regArgs, hargs.stackArgs⟩ hview
-          hm).imp
-      fun _ => And.imp (fun hs => hpeq.trans hs) lift_exitOk
-  setup_runs := windows_setup_runs
-  trap_step env pl instrs asm state i vals out hpl hi hpc hex htrap hdef hperf :=
-    have ⟨x64Pl, hpeq⟩ :=
-      placed_step_eq (s := ⟨env, pl, instrs, asm, state, i, .syscall⟩)
-        ⟨hpl, hi, (fun _ h => by cases h), hpc⟩
-    (X64.Sel.patterns.trap_step env.1 pl instrs asm state i vals out x64Pl hi hpc hex htrap hdef
-          hperf).imp
-      fun _ =>
-      And.imp (fun hs => hpeq.trans hs) <|
-        And.imp_right <|
-        And.imp_right <|
-        And.imp_right fun hne hf =>
-          And.imp_right (And.imp_right <| Exists.imp fun _ => And.imp_left lift_straight) (hne hf)
+public theorem windows_patterns : windowsTarget.Patterns :=
+  windowsOverlay.patterns X64.Sel.laws X64.Sel.patterns
 
 /-- Instruction selection correctness within a step bound on `windowsTarget`. -/
 public theorem windows_select_within : windowsTarget.SelectCorrectWithin :=
-  Backend.select_correct_within windowsTarget windows_laws windows_patterns
+  windowsOverlay.selectCorrectWithin X64.Sel.laws X64.Sel.patterns
 
 /-! ## Events and runtime service stub realisation -/
 
