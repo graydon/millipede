@@ -70,8 +70,10 @@ public theorem fmtLE_two_eq (v : Nat) :
   simp only [Lib.Parser.fmtLE, Lib.encodeLE, Lib.encodeBE, List.reverse_cons, List.reverse_nil,
     List.nil_append, List.cons_append, List.cons.injEq, and_true]
   constructor
-  · apply UInt8.toNat_inj.mp; simp
-  · apply UInt8.toNat_inj.mp; simp
+  · apply UInt8.toNat_inj.mp
+    simp
+  · apply UInt8.toNat_inj.mp
+    simp
 
 /-- Replicating `min (a + 1) q` elements when `a < q` appends one element to `min a q`. -/
 public theorem replicate_min_succ {α : Type} {a q : Nat} {x : α} (h : a < q) :
@@ -80,18 +82,16 @@ public theorem replicate_min_succ {α : Type} {a q : Nat} {x : α} (h : a < q) :
 
 /-- Writing one element to a `Vector` at `pos < n` appends that element to `toList.take pos`. -/
 public theorem take_set_succ {α : Type} {n pos : Nat} (v : Vector α n) (x : α) (h : pos < n) :
-    (v.set pos x h).toList.take (pos + 1) = v.toList.take pos ++ [x] := by
-  simp only [Vector.toList_set]
-  rw [List.take_add_one, List.getElem?_set_self (by simpa using h), List.take_set,
-    List.set_eq_of_length_le (by simp; omega)]
-  rfl
+    (v.set pos x h).toList.take (pos + 1) = v.toList.take pos ++ [x] :=
+  Codec.vector_take_set_succ v x h
 
 /-- Simplify the conditional slice equality produced by `&l[a...<a + b]` calls. -/
 public theorem ite_slice_eq {α : Type} (x l : List α) (a b : Nat) :
-    (if a = 0 ∧ b = l.length then x = l else x = (l.drop a).take b) =
-      (x = (l.drop a).take b) := by
+    (if a = 0 ∧ b = l.length then x = l else x = (l.drop a).take b) = (x = (l.drop a).take b) := by
   split
-  · rename_i h; obtain ⟨rfl, rfl⟩ := h; simp
+  · rename_i h
+    obtain ⟨rfl, rfl⟩ := h
+    simp
   · rfl
 
 end Millipede.Lib.Proof
