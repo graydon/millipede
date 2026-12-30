@@ -70,3 +70,17 @@ This plan runs in four stages in parallel with `doc/plans/proof_abstraction_road
   (`serverStep_refines_spec`), reactor-connected `HybridKexHandshake` agreement, and SFTP
   functional laws (`sftp_readdir_complete`, `sftp_open_write_read_roundtrip`,
   `sftp_handle_no_leak`) in `Millipede/Examples/Ssh/Theorems.lean`.
+
+## Stage 5: Stock OpenSSH `sshd` Client Interop (`sshClient.run` → `sshd`)
+
+- Widen client incoming `KEXINIT` buffer/cap in `ClientHandshake.lean` (from 512 B to ≥ 2,048 B)
+  and handle OpenSSH `sshd` server behaviors (`SSH_MSG_EXT_INFO`, `SSH_MSG_GLOBAL_REQUEST`
+  `"hostkeys-00@openssh.com"`, `SSH_MSG_DEBUG`/`IGNORE`, `SSH_MSG_USERAUTH_PK_OK`, large server
+  window/packet sizes, and SFTP `sftp-server` subsystem framing).
+- Add `--user <name>` CLI option to `ClientArgs.lean` (defaulting to current/configured username)
+  so unprivileged `sshd` accepts authentication cleanly.
+- **Gate:** Launch an isolated unprivileged stock `OpenSSH_10.0p2` `/usr/sbin/sshd -D -e -f <tmp>`
+  on `127.0.0.1:<port>` in `scripts/examples/ssh/run.sh` (with `StrictModes no`, temporary host key
+  and `authorized_keys`, `Subsystem sftp internal-sftp`, and `trap` cleanup) and verify
+  `sshClient.run` end-to-end against stock `sshd` for `--exec`, interactive PTY `--shell`, and SFTP
+  roundtrip (`OPEN`/`WRITE`/`READ`/`STAT`/`READDIR`/`CLOSE`), plus host-key mismatch rejection.

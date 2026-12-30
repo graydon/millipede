@@ -61,13 +61,16 @@ proof-only compiler abstraction tracks + `Ssh-Stage4`).
 The following work items are queued in priority order.
 
 1. Land `Ssh-Stage4` and Wave 3A (`R3-2`, `R3-3`, `R3-6`, `R3-7`, `R3-9` — all proof-only).
-2. Execute Wave 3B (`R3-1`, `R3-4`, `R3-10` proof-only + `R3-8` `MillipedeElab`) and Wave 3C
+2. Execute `Ssh-Stage5` (`sshClient.run` live interop against stock `OpenSSH_10.0p2` `sshd` for
+   `--exec`, `--shell` PTY, SFTP `internal-sftp`, and host-key mismatch rejection in
+   `scripts/examples/ssh/run.sh`).
+3. Execute Wave 3B (`R3-1`, `R3-4`, `R3-10` proof-only + `R3-8` `MillipedeElab`) and Wave 3C
    (`R3-5` `LowerCt` `PairedBefore` + `Compile` `readability-allow` sweep).
-3. Harden `scripts/lib/lean-readability.py` against cold-reader-caught bypass patterns
+4. Harden `scripts/lib/lean-readability.py` against cold-reader-caught bypass patterns
    (`stale-escape`/`orphan-escape`, `:= fun ... => by`, `_split_theorem` `let`/`match`,
    `theorem ... where`, pure-conjunction `multi-exists`, `have`/`let`/`fun` destructure,
    `⟨_, _, _, _⟩` wildcards, and phased `--diff` checks) at zero regressions on `main`.
-4. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
+5. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
 ## Standing crons

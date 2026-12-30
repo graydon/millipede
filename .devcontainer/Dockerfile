@@ -37,6 +37,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     liblz4-dev \
     libssl-dev \
     openssh-client \
+    openssh-server \
     cargo \
     rustc \
     wine \
