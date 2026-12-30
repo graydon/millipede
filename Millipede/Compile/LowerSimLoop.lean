@@ -652,7 +652,7 @@ private structure ParamIterPre {width : Width} {ty : Scalar} (p : ParamLoop widt
   entered : p.Entered i st fstS
 
 /-- Post-body evidence for popping the counter back into the outer scope of a `ParamLoop`. This is
-proof-only evidence. -/
+a mix of data and proof obligations. -/
 private structure ParamBodyKeep {width : Width} {ty : Scalar} (p : ParamLoop width ty) (st' : State)
     (fstS fstB : Flat.State width.bits) where
   /-- checked type of the loop body -/
@@ -663,7 +663,7 @@ private structure ParamBodyKeep {width : Width} {ty : Scalar} (p : ParamLoop wid
   inv : Inv p.run p.bodyScope p.rep.inBody st' fstB
 
 /-- Post-body Core and Flat evidence for advancing a `ParamLoop` to iteration `i + 1`. This is
-proof-only evidence. -/
+a mix of data and proof obligations. -/
 private structure ParamAdvStep {width : Width} {ty : Scalar} (p : ParamLoop width ty) (i : Nat)
     (stB : State) (fstS fstB : Flat.State width.bits) where
   /-- remaining iterations after this one -/
@@ -1463,24 +1463,34 @@ private theorem counter_freshHome_frame {b : BorrowedCounterData}
       rw [top]
       exact Nat.le_refl _⟩
 
+/-- Address and writability preconditions for `counter_slot_store_reach`. This is proof-only
+evidence. -/
+private structure CounterStoreAddrOk {width : Width} (fst : Flat.State width.bits) (w : Flat.Width)
+    (baseSlot offset baseAddr n : Nat) : Prop where
+  /-- target address does not wrap past `2 ^ width.bits` -/
+  noWrap : baseAddr + offset < 2 ^ width.bits
+  /-- base slot holds `baseAddr` -/
+  baseEq : (fst.frame.slots baseSlot).toNat = baseAddr
+  /-- store access width matches `n` bytes -/
+  widthEq : w.bytes = n
+  /-- target `n`-byte span is writable in memory -/
+  writable : fst.mem.writable (baseAddr + offset) n = true
+
 /-- Storing a word-sized counter slot into `dataAddr + off + offset` writes `Memory.natBytes val n`. -/
 private theorem counter_slot_store_reach {fst : Flat.State width.bits} {w : Flat.Width}
     {baseSlot srcSlot offset baseAddr val n : Nat}
-    (hAddr :
-      baseAddr + offset < 2 ^ width.bits ∧
-        (fst.frame.slots baseSlot).toNat = baseAddr ∧
-        w.bytes = n ∧ fst.mem.writable (baseAddr + offset) n = true)
+    (hAddr : CounterStoreAddrOk fst w baseSlot offset baseAddr n)
     (hVal : fst.frame.slots srcSlot = BitVec.ofNat width.bits val ∧ val < 2 ^ width.bits) :
     Reaches run.flat (.store w (.slot baseSlot) offset (.slot srcSlot)) fst
       { fst with mem := fst.mem.writeBytes (baseAddr + offset) (Memory.natBytes val n) } := by
-  simpa only [Memory.writeNat, Flat.Operand.eval, hVal.1, BitVec.toNat_ofNat, hAddr.2.2.1,
+  simpa only [Memory.writeNat, Flat.Operand.eval, hVal.1, BitVec.toNat_ofNat, hAddr.widthEq,
     Nat.mod_eq_of_lt hVal.2] using
     Reaches.store (ctx := run.flat) (st := fst) (width := w) (base := .slot baseSlot) (offset :=
       offset) (addr := baseAddr + offset) (src := .slot srcSlot)
-      (effectiveAddr_ofNat (base := baseAddr) hAddr.1 hAddr.2.1)
+      (effectiveAddr_ofNat (base := baseAddr) hAddr.noWrap hAddr.baseEq)
       (by
-        rw [hAddr.2.2.1]
-        exact hAddr.2.2.2)
+        rw [hAddr.widthEq]
+        exact hAddr.writable)
 
 end counterHelpers
 
@@ -1883,6 +1893,19 @@ private abbrev LoopCodeWide.test (c : LoopCodeWide) : Nat :=
 private abbrev LoopCodeWide.carry (c : LoopCodeWide) : Nat :=
   c.afterHi.nextSlot + 8
 
+/-- Frame invariant stating that a wide loop's four header slots hold the 32-bit limbs of the
+counter `i` and upper bound `upper`. This is proof-only evidence. -/
+private structure WideSlots (c : LoopCodeWide) (i upper : Nat) (frame : Flat.Frame Width.w32.bits) :
+    Prop where
+  /-- low 32-bit counter slot holds `i % 2 ^ 32` -/
+  counterLo : frame.slots c.cLo = BitVec.ofNat Width.w32.bits (i % 2 ^ 32)
+  /-- high 32-bit counter slot holds `i / 2 ^ 32` -/
+  counterHi : frame.slots c.cHi = BitVec.ofNat Width.w32.bits (i / 2 ^ 32)
+  /-- low 32-bit bound slot holds `upper % 2 ^ 32` -/
+  boundLo : frame.slots c.bLo = BitVec.ofNat Width.w32.bits (upper % 2 ^ 32)
+  /-- high 32-bit bound slot holds `upper / 2 ^ 32` -/
+  boundHi : frame.slots c.bHi = BitVec.ofNat Width.w32.bits (upper / 2 ^ 32)
+
 /-- Wide 64-bit counter representation built from a `LoopCodeWide`. -/
 private abbrev LoopCodeWide.toRep (c : LoopCodeWide) : CounterRep .w32 .u64 where
   afterHi := c.afterHi
@@ -1898,11 +1921,7 @@ private abbrev LoopCodeWide.toRep (c : LoopCodeWide) : CounterRep .w32 .u64 wher
   home := c.home
   store := c.store
   inBody := c.inBody
-  holdsSlots i upper frame :=
-    frame.slots c.cLo = BitVec.ofNat Width.w32.bits (i % 2 ^ 32) ∧
-      frame.slots c.cHi = BitVec.ofNat Width.w32.bits (i / 2 ^ 32) ∧
-      frame.slots c.bLo = BitVec.ofNat Width.w32.bits (upper % 2 ^ 32) ∧
-      frame.slots c.bHi = BitVec.ofNat Width.w32.bits (upper / 2 ^ 32)
+  holdsSlots := WideSlots c
 
 /-- Expected frame-store sequence for a borrowed wide `u64` loop counter. -/
 private def wideCounterStore (c : LoopCodeWide) (b : BorrowedCounterData) : Flat.Stmt :=
@@ -2035,7 +2054,7 @@ private theorem lowered_loop_wide {term : LoopTerm} {low : Lowered} (hw : low.sc
           LoopCodeWide.carry, LoopCodeWide.toRep, CounterRep.iteration]
         simpa [hw] using codeEq.symm⟩
 
-/-- Result of evaluating the five-instruction 64-bit comparison frame updates. This is data. -/
+/-- Result of evaluating the five-instruction 64-bit comparison frame updates. -/
 private def wideTestFrame (code : LoopCodeWide) (frame : Flat.Frame Width.w32.bits) :
     Flat.Frame Width.w32.bits :=
   let f₁ := frame.set code.ltHi (Flat.BinOp.ult.eval (frame.slots code.cHi) (frame.slots code.bHi))
@@ -2101,16 +2120,19 @@ private theorem wide_test_run {i upper : Nat} {fst : Flat.State Width.w32.bits}
         show (4 : Nat) ≠ 7 by decide, show (4 : Nat) ≠ 6 by decide, show (4 : Nat) ≠ 5 by decide,
         show c.afterHi.nextSlot ≠ c.afterHi.nextSlot + 5 by omega,
         show c.afterHi.nextSlot ≠ c.afterHi.nextSlot + 4 by omega, ↓reduceIte]
-      rw [holds.1, holds.2.1, holds.2.2.1, holds.2.2.2]
+      rw [holds.counterLo, holds.counterHi, holds.boundLo, holds.boundHi]
       rfl
     exact hVal.trans (hCmp.trans hRhs)
   exact
     ⟨{ fst with frame := wideTestFrame c fst.frame }, Reaches.of_execPure (by rfl),
       ⟨fun k hk => hpres k (by omega), rfl, rfl, rfl, rfl⟩, hTest,
-      (hpres _ (show c.afterHi.nextSlot < c.afterHi.nextSlot + 4 by omega)).trans holds.1,
-      (hpres _ (show c.afterHi.nextSlot + 1 < c.afterHi.nextSlot + 4 by omega)).trans holds.2.1,
-      (hpres _ (show c.afterHi.nextSlot + 2 < c.afterHi.nextSlot + 4 by omega)).trans holds.2.2.1,
-      (hpres _ (show c.afterHi.nextSlot + 3 < c.afterHi.nextSlot + 4 by omega)).trans holds.2.2.2⟩
+      ⟨(hpres _ (show c.afterHi.nextSlot < c.afterHi.nextSlot + 4 by omega)).trans holds.counterLo,
+        (hpres _ (show c.afterHi.nextSlot + 1 < c.afterHi.nextSlot + 4 by omega)).trans
+          holds.counterHi,
+        (hpres _ (show c.afterHi.nextSlot + 2 < c.afterHi.nextSlot + 4 by omega)).trans
+          holds.boundLo,
+        (hpres _ (show c.afterHi.nextSlot + 3 < c.afterHi.nextSlot + 4 by omega)).trans
+          holds.boundHi⟩⟩
 
 /-- Adding `1` to a 32-bit word wraps to zero iff `carry32 x 1#32` is `1`. -/
 private theorem carry32_one_eq (x : BitVec 32) :
@@ -2185,7 +2207,7 @@ private theorem wide_inc_run {i upper : Nat} {fstB : Flat.State Width.w32.bits}
     (hb : low.before.nextSlot ≤ c.afterHi.nextSlot) (hIncLt : i + 1 < 2 ^ 64)
     (holds : c.toRep.holdsSlots i upper fstB.frame) :
     ∃ fstNext, IncRunOut c.toRep run.flat low.before i upper fstB fstNext := by
-  have hLimbs := wide_inc_limbs hIncLt holds.1 holds.2.1
+  have hLimbs := wide_inc_limbs hIncLt holds.counterLo holds.counterHi
   refine
     ⟨{ fstB with frame := wideIncFrame c fstB.frame }, Reaches.of_execPure (by rfl),
       ⟨fun k hk => by
@@ -2193,20 +2215,33 @@ private theorem wide_inc_run {i upper : Nat} {fstB : Flat.State Width.w32.bits}
           show k ≠ c.afterHi.nextSlot by omega, show k ≠ c.afterHi.nextSlot + 1 by omega,
           show k ≠ c.afterHi.nextSlot + 8 by omega],
         rfl, rfl, rfl, rfl⟩,
-      by
-      dsimp only [wideIncFrame]
-      simpa [Frame.set_slots, LoopCodeWide.cLo, LoopCodeWide.cHi, LoopCodeWide.carry] using
-        hLimbs.1,
-      by
-      dsimp only [wideIncFrame]
-      simpa [Frame.set_slots, LoopCodeWide.cLo, LoopCodeWide.cHi, LoopCodeWide.carry] using
-        hLimbs.2,
-      by
-      simp [wideIncFrame, LoopCodeWide.bLo, LoopCodeWide.cHi, LoopCodeWide.carry, LoopCodeWide.cLo,
-        holds.2.2.1],
-      by
-      simp [wideIncFrame, LoopCodeWide.bHi, LoopCodeWide.cHi, LoopCodeWide.carry, LoopCodeWide.cLo,
-        holds.2.2.2]⟩
+      ⟨by
+        dsimp only [wideIncFrame]
+        simpa [Frame.set_slots, LoopCodeWide.cLo, LoopCodeWide.cHi, LoopCodeWide.carry] using
+          hLimbs.1,
+        by
+        dsimp only [wideIncFrame]
+        simpa [Frame.set_slots, LoopCodeWide.cLo, LoopCodeWide.cHi, LoopCodeWide.carry] using
+          hLimbs.2,
+        by
+        simp [wideIncFrame, LoopCodeWide.bLo, LoopCodeWide.cHi, LoopCodeWide.carry,
+          LoopCodeWide.cLo, holds.boundLo],
+        by
+        simp [wideIncFrame, LoopCodeWide.bHi, LoopCodeWide.cHi, LoopCodeWide.carry,
+          LoopCodeWide.cLo, holds.boundHi]⟩⟩
+
+/-- Preconditions for storing a borrowed wide `u64` counter into the data block. This is
+proof-only evidence. -/
+private structure WideStoreReady (run : Run .w32) (c : LoopCodeWide) (i : Nat)
+    (fstT : Flat.State Width.w32.bits) : Prop where
+  /-- counter value fits in 64 bits -/
+  small : i < 2 ^ 64
+  /-- frame data pointer matches `run.dataAddr` -/
+  dataAddr : fstT.frame.dataAddr = run.dataAddr
+  /-- low counter slot holds `i % 2 ^ 32` -/
+  counterLo : fstT.frame.slots c.cLo = BitVec.ofNat Width.w32.bits (i % 2 ^ 32)
+  /-- high counter slot holds `i / 2 ^ 32` -/
+  counterHi : fstT.frame.slots c.cHi = BitVec.ofNat Width.w32.bits (i / 2 ^ 32)
 
 /-- Executing the borrowed-counter store code for a wide `u64` loop writes `Memory.natBytes i 8`. -/
 private theorem wide_store_reach {b : BorrowedCounterData} {i : Nat}
@@ -2214,11 +2249,7 @@ private theorem wide_store_reach {b : BorrowedCounterData} {i : Nat}
     (bOk :
       BorrowedHomeOk .w32 .u64 c.toRep.afterSlots c.inBody c.home c.store (wideCounterStore c b) 4
         b)
-    (hReady :
-      i < 2 ^ 64 ∧
-        fstT.frame.dataAddr = run.dataAddr ∧
-        fstT.frame.slots c.cLo = BitVec.ofNat Width.w32.bits (i % 2 ^ 32) ∧
-        fstT.frame.slots c.cHi = BitVec.ofNat Width.w32.bits (i / 2 ^ 32))
+    (hReady : WideStoreReady run c i fstT)
     (span : FreshSpanOut run scope fstT ⟨run.dataAddr + b.off, (Ty.scalar .u64).size .w32, false⟩) :
     Reaches run.flat c.store fstT
       { fstT with
@@ -2238,16 +2269,16 @@ private theorem wide_store_reach {b : BorrowedCounterData} {i : Nat}
   have hWr : fstT.mem.writable (run.dataAddr + b.off) 8 = true := by
     simpa [Ty.size, Ty.shape, Scalar.bytes, Width.bytes] using span.writable
   have hAddrMod : (fstF.frame.slots b.afterAlloc.nextSlot).toNat = run.dataAddr + b.off := by
-    simp [fstF, hReady.2.1, Width.w32,
+    simp [fstF, hReady.dataAddr, Width.w32,
       Nat.mod_eq_of_lt (show run.dataAddr + b.off < 2 ^ 32 by omega)]
-  have hSmall := hReady.1
+  have hSmall := hReady.small
   have rStore1 :=
     counter_slot_store_reach (run := run) (fst := fstF) (w := b.memWidth) (baseSlot :=
       b.afterAlloc.nextSlot) (srcSlot := c.cLo) (offset := 0) (baseAddr := run.dataAddr + b.off)
       (val := i % 2 ^ 32) (n := 4)
       ⟨by simpa [Width.w32] using (show run.dataAddr + b.off + 0 < 2 ^ 32 by omega), hAddrMod,
         bOk.widthEq, by simpa using writable_within hWr (start := 0) (len := 4) (by omega)⟩
-      ⟨by simp [fstF, tEq, hReady.2.2.1, LoopCodeWide.cLo], by
+      ⟨by simp [fstF, tEq, hReady.counterLo, LoopCodeWide.cLo], by
         simpa [Width.w32] using Nat.mod_lt i (by decide : 0 < 2 ^ 32)⟩
   let fstF1 : Flat.State Width.w32.bits :=
     { fstF with mem := fstF.mem.writeBytes (run.dataAddr + b.off) (Memory.natBytes (i % 2 ^ 32) 4) }
@@ -2259,7 +2290,7 @@ private theorem wide_store_reach {b : BorrowedCounterData} {i : Nat}
         bOk.widthEq, by
         simp only [fstF1, writable_writeBytes]
         exact writable_within hWr (start := 4) (len := 4) (by omega)⟩
-      ⟨by simp [fstF1, fstF, tEq, hReady.2.2.2, LoopCodeWide.cHi], by
+      ⟨by simp [fstF1, fstF, tEq, hReady.counterHi, LoopCodeWide.cHi], by
         simp only [Width.w32]
         omega⟩
   rw [writeBytes_split_u64 fstT.mem (run.dataAddr + b.off) i hSmall] at rStore2
@@ -2311,10 +2342,10 @@ private theorem wide_repOk {upper : Nat} (codeOk : c.Ok scope lo hi body low)
       (∀ n, c.afterHi.nextSlot ≤ n → n < c.afterHi.nextSlot + 9 → f₂.slots n = f₁.slots n) →
         c.toRep.holdsSlots i upper f₁ → c.toRep.holdsSlots i upper f₂ :=
     fun hEq h =>
-    ⟨(hEq _ (Nat.le_refl _) (by omega)).trans h.1,
-      (hEq _ (by simp [LoopCodeWide.cHi]) (by simp [LoopCodeWide.cHi])).trans h.2.1,
-      (hEq _ (by simp [LoopCodeWide.bLo]) (by simp [LoopCodeWide.bLo])).trans h.2.2.1,
-      (hEq _ (by simp [LoopCodeWide.bHi]) (by simp [LoopCodeWide.bHi])).trans h.2.2.2⟩
+    ⟨(hEq _ (Nat.le_refl _) (by omega)).trans h.counterLo,
+      (hEq _ (by simp [LoopCodeWide.cHi]) (by simp [LoopCodeWide.cHi])).trans h.counterHi,
+      (hEq _ (by simp [LoopCodeWide.bLo]) (by simp [LoopCodeWide.bLo])).trans h.boundLo,
+      (hEq _ (by simp [LoopCodeWide.bHi]) (by simp [LoopCodeWide.bHi])).trans h.boundHi⟩
   refine
     ⟨upperLt, growsHi, codeOk.home.grows, freshH, hCongr, fun small holds =>
       wide_test_run growsHi.slots ⟨small, upperLt⟩ holds, fun below holds =>
@@ -2327,7 +2358,7 @@ private theorem wide_repOk {upper : Nat} (codeOk : c.Ok scope lo hi body low)
     exact
       enterFrame_shared
         ⟨small, growsHi, freshH, bOk.alloc, bOk.homeEq, hCongr, invT, keepsT, holdsT, fun span =>
-          wide_store_reach bOk ⟨small, invT.dataAddr, holdsT.1, holdsT.2.1⟩ span⟩
+          wide_store_reach bOk ⟨small, invT.dataAddr, holdsT.counterLo, holdsT.counterHi⟩ span⟩
   | slot homeEq storeEq
     _ =>
     have vc :
@@ -2340,8 +2371,8 @@ private theorem wide_repOk {upper : Nat} (codeOk : c.Ok scope lo hi body low)
     refine ⟨fstT, hReach, invT, ?_, keepsT, holdsT⟩
     rw [vc]
     have hSmall64 : i < 18446744073709551616 := by simpa [Scalar.size] using small
-    simp [Holds, Ty.admits, Scalar.size, hSmall64, holdsT.1, holdsT.2.1, Scalar.bytes, Width.bytes,
-      Width.w32]
+    simp [Holds, Ty.admits, Scalar.size, hSmall64, holdsT.counterLo, holdsT.counterHi, Scalar.bytes,
+      Width.bytes, Width.w32]
 
 end wideRep
 
@@ -2360,25 +2391,43 @@ private theorem loop_op_eval_congr {bits : Nat} {op : Flat.Operand} {f₁ f₂ :
   | slot k => exact h k (by simp [operandSlots])
   | imm _ => rfl
 
+/-- Slot-ordering and preservation preconditions for `wideMovesFrame_holds`. This is proof-only
+evidence. -/
+private structure WideMovesSlotsOk (c : LoopCodeWide) (before : Alloc)
+    (f₁ f₂ : Flat.Frame Width.w32.bits) : Prop where
+  /-- allocator slots grew from `before` to `c.afterHi` -/
+  beforeLe : before.nextSlot ≤ c.afterHi.nextSlot
+  /-- allocator slots grew from `c.afterLo` to `c.afterHi` -/
+  afterLoLe : c.afterLo.nextSlot ≤ c.afterHi.nextSlot
+  /-- upper-bound evaluation preserved all slots below `c.afterLo.nextSlot` -/
+  keptLo : ∀ k < c.afterLo.nextSlot, f₂.slots k = f₁.slots k
+  /-- lower-bound operand slots lie below `c.afterLo.nextSlot` -/
+  loBelow : ∀ k ∈ operandSlots c.loLo ++ operandSlots c.loHi, k < c.afterLo.nextSlot
+  /-- upper-bound operand slots lie below `c.afterHi.nextSlot` -/
+  hiBelow : ∀ k ∈ operandSlots c.hiLo ++ operandSlots c.hiHi, k < c.afterHi.nextSlot
+
+/-- Evaluated 32-bit limb values of the lower and upper bounds for `wideMovesFrame_holds`. This is
+proof-only evidence. -/
+private structure WideMovesValsOk (c : LoopCodeWide) (f₁ f₂ : Flat.Frame Width.w32.bits)
+    (loVal hiVal : Nat) : Prop where
+  /-- low operand of the lower bound evaluates to `loVal % 2 ^ 32` -/
+  loLo : c.loLo.eval f₁ = BitVec.ofNat Width.w32.bits (loVal % 2 ^ 32)
+  /-- high operand of the lower bound evaluates to `loVal / 2 ^ 32` -/
+  loHi : c.loHi.eval f₁ = BitVec.ofNat Width.w32.bits (loVal / 2 ^ 32)
+  /-- low operand of the upper bound evaluates to `hiVal % 2 ^ 32` -/
+  hiLo : c.hiLo.eval f₂ = BitVec.ofNat Width.w32.bits (hiVal % 2 ^ 32)
+  /-- high operand of the upper bound evaluates to `hiVal / 2 ^ 32` -/
+  hiHi : c.hiHi.eval f₂ = BitVec.ofNat Width.w32.bits (hiVal / 2 ^ 32)
+
 /-- Moving the four evaluated wide bound operands into `(bLo, bHi, cLo, cHi)` preserves slots
 below `before` and establishes `c.toRep.holdsSlots`. -/
 private theorem wideMovesFrame_holds {c : LoopCodeWide} {before : Alloc}
     {f₁ f₂ : Flat.Frame Width.w32.bits} {loVal hiVal : Nat}
-    (hSlots :
-      before.nextSlot ≤ c.afterHi.nextSlot ∧
-        c.afterLo.nextSlot ≤ c.afterHi.nextSlot ∧
-        (∀ k < c.afterLo.nextSlot, f₂.slots k = f₁.slots k) ∧
-        (∀ k ∈ operandSlots c.loLo ++ operandSlots c.loHi, k < c.afterLo.nextSlot) ∧
-        (∀ k ∈ operandSlots c.hiLo ++ operandSlots c.hiHi, k < c.afterHi.nextSlot))
-    (hVals :
-      c.loLo.eval f₁ = BitVec.ofNat Width.w32.bits (loVal % 2 ^ 32) ∧
-        c.loHi.eval f₁ = BitVec.ofNat Width.w32.bits (loVal / 2 ^ 32) ∧
-        c.hiLo.eval f₂ = BitVec.ofNat Width.w32.bits (hiVal % 2 ^ 32) ∧
-        c.hiHi.eval f₂ = BitVec.ofNat Width.w32.bits (hiVal / 2 ^ 32)) :
+    (hSlots : WideMovesSlotsOk c before f₁ f₂) (hVals : WideMovesValsOk c f₁ f₂ loVal hiVal) :
     (∀ k < before.nextSlot, (wideMovesFrame c f₂).slots k = f₂.slots k) ∧
       c.toRep.holdsSlots loVal hiVal (wideMovesFrame c f₂) := by
-  have ⟨hB, hG, hEq, hlBelow, hbBelow⟩ := hSlots
-  have ⟨hWloLo, hWloHi, hWhiLo, hWhiHi⟩ := hVals
+  have hB := hSlots.beforeLe
+  have hG := hSlots.afterLoLe
   refine
     ⟨fun k hk => by
       dsimp only [wideMovesFrame]
@@ -2386,40 +2435,40 @@ private theorem wideMovesFrame_holds {c : LoopCodeWide} {before : Alloc}
         LoopCodeWide.bLo, show k ≠ c.afterHi.nextSlot by omega,
         show k ≠ c.afterHi.nextSlot + 1 by omega, show k ≠ c.afterHi.nextSlot + 2 by omega,
         show k ≠ c.afterHi.nextSlot + 3 by omega, ↓reduceIte],
-      ?_, ?_, ?_, ?_⟩
+      ⟨?_, ?_, ?_, ?_⟩⟩
   · dsimp only [wideMovesFrame]
     simp only [Frame.set_slots, LoopCodeWide.cLo, LoopCodeWide.cHi,
       show c.afterHi.nextSlot ≠ c.afterHi.nextSlot + 1 by omega, ↓reduceIte]
-    rw [← hWloLo]
+    rw [← hVals.loLo]
     exact
       loop_op_eval_congr fun k hk => by
-        have hlt := hlBelow k (by simp [hk])
+        have hlt := hSlots.loBelow k (by simp [hk])
         simp [Frame.set_slots, LoopCodeWide.bHi, LoopCodeWide.bLo,
           show k ≠ c.afterHi.nextSlot + 2 by omega, show k ≠ c.afterHi.nextSlot + 3 by omega,
-          hEq k hlt]
+          hSlots.keptLo k hlt]
   · dsimp only [wideMovesFrame]
     simp only [Frame.set_slots, ↓reduceIte]
-    rw [← hWloHi]
+    rw [← hVals.loHi]
     exact
       loop_op_eval_congr fun k hk => by
-        have hlt := hlBelow k (by simp [hk])
+        have hlt := hSlots.loBelow k (by simp [hk])
         simp [Frame.set_slots, LoopCodeWide.cLo, LoopCodeWide.bHi, LoopCodeWide.bLo,
           show k ≠ c.afterHi.nextSlot by omega, show k ≠ c.afterHi.nextSlot + 2 by omega,
-          show k ≠ c.afterHi.nextSlot + 3 by omega, hEq k hlt]
+          show k ≠ c.afterHi.nextSlot + 3 by omega, hSlots.keptLo k hlt]
   · dsimp only [wideMovesFrame]
     simp only [Frame.set_slots, LoopCodeWide.bLo, LoopCodeWide.cHi, LoopCodeWide.cLo,
       LoopCodeWide.bHi, show c.afterHi.nextSlot + 2 ≠ c.afterHi.nextSlot + 1 by omega,
       show c.afterHi.nextSlot + 2 ≠ c.afterHi.nextSlot by omega,
       show c.afterHi.nextSlot + 2 ≠ c.afterHi.nextSlot + 3 by omega, ↓reduceIte]
-    exact hWhiLo
+    exact hVals.hiLo
   · dsimp only [wideMovesFrame]
     simp only [Frame.set_slots, LoopCodeWide.bHi, LoopCodeWide.cHi, LoopCodeWide.cLo,
       show c.afterHi.nextSlot + 3 ≠ c.afterHi.nextSlot + 1 by omega,
       show c.afterHi.nextSlot + 3 ≠ c.afterHi.nextSlot by omega, ↓reduceIte]
-    rw [← hWhiHi]
+    rw [← hVals.hiHi]
     exact
       loop_op_eval_congr fun k hk => by
-        have hlt := hbBelow k (by simp [hk])
+        have hlt := hSlots.hiBelow k (by simp [hk])
         simp [Frame.set_slots, LoopCodeWide.bLo, show k ≠ c.afterHi.nextSlot + 2 by omega]
 
 section wideInit

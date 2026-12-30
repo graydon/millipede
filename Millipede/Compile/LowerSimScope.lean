@@ -612,9 +612,9 @@ public theorem Keeps.writeOnly {span : Span} {mem' : Memory}
     (above : run.dataAddr + alloc.dataTop ≤ span.addr) :
     Keeps run scope alloc none .none fst { fst with mem := mem' }
     where
-  slots _ _ _ _ := rfl
-  bytes a _ hi _ _ := by
-    apply writes.outside a
+  slots _n _below _cells _notDest := rfl
+  bytes addr _lo hi _cells _notDest := by
+    apply writes.outside addr
     simp only [Span.contains, Bool.and_eq_false_iff, decide_eq_false_iff_not]
     exact .inl (by omega)
 

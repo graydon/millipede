@@ -999,18 +999,6 @@ public theorem Bytes.writeBytes_overlay (mem : Memory) (addr off : Nat) (outer i
         omega
     · rfl
 
-/-- Sub-span of `span` starting `off` bytes into `span` with length `len`. -/
-@[expose]
-public def Span.subspan (span : Span) (off len : Nat) : Span :=
-  ⟨span.addr + off, len, span.exclusive⟩
-
-/-- A sub-span contained in a span disjoint from `other` is also disjoint from `other`. -/
-public theorem Span.disjoint_of_subspan {span other : Span} {off len : Nat}
-    (inside : off + len ≤ span.len) (apart : span.disjoint other = true) :
-    (Span.subspan span off len).disjoint other = true := by
-  simp only [Span.subspan, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at apart ⊢
-  grind
-
 /-- Memory `after` keeps the regions of `before` and changes at most bytes inside `span`. This is
 proof-only evidence. -/
 public structure Memory.WritesOnly (span : Span) (before after : Memory) : Prop where
@@ -1039,7 +1027,7 @@ public theorem Memory.WritesOnly.eq_of_disjoint {span other : Span} {m₀ m₁ :
 
 /-- Reading bytes inside a span disjoint from a `Memory.WritesOnly` footprint returns the prior
 bytes. -/
-public theorem Memory.WritesOnly.readBytes_disjoint {span : Span} {m₀ m₁ : Memory}
+private theorem Memory.WritesOnly.readBytes_disjoint {span : Span} {m₀ m₁ : Memory}
     (writes : Memory.WritesOnly span m₀ m₁) {addr count : Nat}
     (apart : Span.disjoint ⟨addr, count, true⟩ span = true) :
     m₁.readBytes addr count = m₀.readBytes addr count := by
