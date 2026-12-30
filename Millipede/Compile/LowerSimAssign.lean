@@ -18,20 +18,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- Unpack a monadic bind step in `M`. -/
-private theorem assignBind_ok {α β : Type} {m : M α} {f : α → M β} {a a' : Alloc} {y : β}
-    (h : (m >>= f) a = .ok (y, a')) : ∃ x a₁, m a = .ok (x, a₁) ∧ f x a₁ = .ok (y, a') :=
-  M.bind_ok.1 h
-
-/-- Unpack a `Check`/`Borrow` `Except` bind step. -/
-private theorem assignExBind_ok {ε α β : Type} {m : Except ε α} {f : α → Except ε β} {y : β}
-    (h : (m >>= f) = .ok y) : ∃ x, m = .ok x ∧ f x = .ok y := by
-  cases hm : m with
-  | error e => simp [hm, bind, Except.bind] at h
-  | ok x =>
-    simp only [hm, bind, Except.bind] at h
-    exact ⟨x, rfl, h⟩
-
 /-- Type-checking consequences for an assignment expression. This is proof-only evidence. -/
 public structure TypedAssign (ctx : Check.Ctx) (p : Core.Place) (rhs : Exp) (ty : Option Ty)
     (placeTy : Ty) (rhsTy : Option Ty) : Prop where
@@ -53,15 +39,15 @@ public theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty :
     (h : Check.typeOf ctx (.assign p rhs) = .ok ty) :
     Check.placeWritable ctx p = .ok true ∧ ∃ t tyR, TypedAssign ctx p rhs ty t tyR := by
   simp only [Check.typeOf] at h
-  obtain ⟨u, hWr⟩ := assignExBind_ok h
-  obtain ⟨t, hPt⟩ := assignExBind_ok hWr.2
+  obtain ⟨u, hWr⟩ := simExBind_ok h
+  obtain ⟨t, hPt⟩ := simExBind_ok hWr.2
   refine ⟨expectWritable_ok hWr.1, t, ?_⟩
   have rest := hPt.2
   cases hr : Lower.Ty.holdsRef t <;> simp only [hr, Bool.false_eq_true, ↓reduceIte] at rest
   · by_cases ha : Check.assignsOutside 0 rhs
     · simp [ha, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at rest
     simp only [ha, Bool.false_eq_true, ↓reduceIte] at rest
-    obtain ⟨tyR, hTyR⟩ := assignExBind_ok rest
+    obtain ⟨tyR, hTyR⟩ := simExBind_ok rest
     have rest' := hTyR.2
     cases tyR with
     | none =>
@@ -82,16 +68,8 @@ public theorem typed_assign {ctx : Check.Ctx} {p : Core.Place} {rhs : Exp} {ty :
 
 /-- Context for weakening `Keeps` across a writable ref-free place destination. This is data. -/
 private structure PlaceKeepsCtx (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- current lowering scope -/
-  scope : Scope
-  /-- current allocator state -/
-  alloc : Alloc
-  /-- Core state before the store -/
-  st : State
-  /-- Flat state before the store -/
-  fstBefore : Flat.State width.bits
+  /-- invariant state context before the store -/
+  invCtx : InvStateCtx width
   /-- Flat state after the store -/
   fstAfter : Flat.State width.bits
   /-- stored value type -/
@@ -130,7 +108,7 @@ private structure PlaceCellView {width : Width} (q : PlaceCellQuery width) (cell
   /-- cell is writable -/
   writable : cell.writable = true
 
-/-- Unpack `PlaceDest.home` for a `.slot q.slot` destination. -/
+/-- `PlaceDest.home` for a `.slot q.slot` destination yields `PlaceCellView`. -/
 private theorem placeDest_slot_view {width : Width} {q : PlaceCellQuery width}
     (ok : PlaceDest q.run q.scope q.alloc q.fst q.ty (.slot q.slot) q.path) :
     ∃ cell, PlaceCellView q cell := by
@@ -140,7 +118,7 @@ private theorem placeDest_slot_view {width : Width} {q : PlaceCellQuery width}
   intro hc head cty w
   exact ⟨cell, hc, head, cty, w⟩
 
-/-- Unpack `PlaceDest.home` for a `.pair q.slot` destination. -/
+/-- `PlaceDest.home` for a `.pair q.slot` destination yields `PlaceCellView`. -/
 private theorem placeDest_pair_view {width : Width} {q : PlaceCellQuery width}
     (ok : PlaceDest q.run q.scope q.alloc q.fst q.ty (.pair q.slot) q.path) :
     ∃ cell, PlaceCellView q cell := by
@@ -155,7 +133,7 @@ evidence. -/
 private structure PairCellHit {width : Width} (c : PlaceKeepsCtx width) (n : Nat) (cell : Cell) :
     Prop where
   /-- cell belongs to the scope -/
-  inScope : cell ∈ cellsOf c.run c.scope
+  inScope : cell ∈ cellsOf c.invCtx.run c.invCtx.scope
   /-- `n` belongs to the cell's slots -/
   inCell : n ∈ cell.slots
   /-- cell type equals `c.ty` -/
@@ -166,17 +144,21 @@ private structure PairCellHit {width : Width} (c : PlaceKeepsCtx width) (n : Nat
 /-- A `.pair` destination of a writable ref-free place belongs to a `.pair` cell whose slots
 contain both pair slots. -/
 private theorem placeDest_pair_inCell {width : Width} {c : PlaceKeepsCtx width} {m n : Nat}
-    (inv : Inv c.run c.scope c.alloc c.st c.fstBefore)
-    (ok : PlaceDest c.run c.scope c.alloc c.fstBefore c.ty (.pair m) c.path)
+    (inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState)
+    (ok :
+      PlaceDest c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.flatState c.ty (.pair m) c.path)
     (hn : n ∈ destWrites (.pair m)) : ∃ cell, PairCellHit c n cell := by
   have noRef := ok.noRef
   have fits := ok.fits
   obtain ⟨cell, pv⟩ :=
-    placeDest_pair_view (q := ⟨c.run, c.scope, c.alloc, c.fstBefore, c.ty, c.path, m⟩) ok
+    placeDest_pair_view (q :=
+      ⟨c.invCtx.run, c.invCtx.scope, c.invCtx.alloc, c.invCtx.flatState, c.ty, c.path, m⟩) ok
   have hcMem := List.mem_of_getElem? (cellAt_index pv.cellAt).2
   have ⟨ltRoot, idx⟩ := cellAt_index pv.cellAt
   dsimp only at ltRoot
-  have hbd : (cellsOf c.run c.scope).length - 1 - c.path.root < c.st.cells.length := by
+  have hbd :
+    (cellsOf c.invCtx.run c.invCtx.scope).length - 1 - c.path.root <
+      c.invCtx.state.cells.length := by
     have := inv.cells.1
     omega
   have hholds := inv.cells.2 _ _ _ idx (List.getElem?_eq_getElem hbd)
@@ -197,7 +179,9 @@ private theorem placeDest_pair_inCell {width : Width} {c : PlaceKeepsCtx width} 
         simp only [Holds] at hholds
         have hadm := hholds.1
         obtain ⟨_, hword, -⟩ := hholds.2
-        cases hval : c.st.cells[(cellsOf c.run c.scope).length - 1 - c.path.root]'hbd <;>
+        cases hval :
+            c.invCtx.state.cells[(cellsOf c.invCtx.run c.invCtx.scope).length - 1 -
+                c.path.root]'hbd <;>
           simp [hval, Ty.admits, wordOf] at hadm hword
         obtain ⟨rfl, -⟩ := hadm
         omega
@@ -234,7 +218,7 @@ private structure HomeWithinView {width : Width} (run : Run width) (scope : Scop
   /-- `home` ends within `d.base + d.cellTy.size width` -/
   hi : home.addr + home.ty.size width ≤ d.base + d.cellTy.size width
 
-/-- Unpack `homeIn_cell` and `selAddr_within` into `HomeWithinView`. -/
+/-- `homeIn_cell` and `selAddr_within` yield `HomeWithinView`. -/
 private theorem homeIn_within_view {width : Width} {run : Run width} {scope : Scope} {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) :
     ∃ d : HomeWithinData, HomeWithinView run scope home d := by
@@ -245,10 +229,13 @@ private theorem homeIn_within_view {width : Width} {run : Run width} {scope : Sc
 /-- What storing at a place's home leaves alone is what every term leaves alone: the place is in
 a cell that may be written and holds no reference. -/
 private theorem Keeps.ofPlace {width : Width} {c : PlaceKeepsCtx width}
-    (inv : Inv c.run c.scope c.alloc c.st c.fstBefore)
-    (h : Keeps c.run c.scope c.alloc (some c.ty) c.dest c.fstBefore c.fstAfter)
-    (ok : PlaceDest c.run c.scope c.alloc c.fstBefore c.ty c.dest c.path) :
-    Keeps c.run c.scope c.alloc none .none c.fstBefore c.fstAfter
+    (inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState)
+    (h :
+      Keeps c.invCtx.run c.invCtx.scope c.invCtx.alloc (some c.ty) c.dest c.invCtx.flatState
+        c.fstAfter)
+    (ok :
+      PlaceDest c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.flatState c.ty c.dest c.path) :
+    Keeps c.invCtx.run c.invCtx.scope c.invCtx.alloc none .none c.invCtx.flatState c.fstAfter
     where
   slots n lt cells _ :=
     h.slots n lt cells fun hn => by
@@ -264,7 +251,8 @@ private theorem Keeps.ofPlace {width : Width} {c : PlaceKeepsCtx width}
         simp only [destWrites, List.mem_cons, List.not_mem_nil, or_false] at hn
         subst hn
         obtain ⟨cell, pv⟩ :=
-          placeDest_slot_view (q := ⟨c.run, c.scope, c.alloc, c.fstBefore, c.ty, c.path, n⟩) ok
+          placeDest_slot_view (q :=
+            ⟨c.invCtx.run, c.invCtx.scope, c.invCtx.alloc, c.invCtx.flatState, c.ty, c.path, n⟩) ok
         have head := pv.headSlot
         have inC : n ∈ cell.slots := by
           cases hp : cell.place <;>
@@ -311,16 +299,8 @@ private theorem Keeps.ofPlace {width : Width} {c : PlaceKeepsCtx width}
 
 /-- Context for converting a resolved `LocAt` into a `PlaceDest`. This is data. -/
 private structure PlaceDestCtx (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- current lowering scope -/
-  scope : Scope
-  /-- current allocator state -/
-  alloc : Alloc
-  /-- Core state -/
-  st : State
-  /-- Flat state -/
-  fst : Flat.State width.bits
+  /-- invariant state context -/
+  invCtx : InvStateCtx width
   /-- place type -/
   ty : Ty
   /-- resolved Core path -/
@@ -331,13 +311,13 @@ private structure PlaceDestCtx (width : Width) where
 /-- Proof obligations for `LocAt.placeDest`. This is proof-only evidence. -/
 private structure PlaceDestReady {width : Width} (c : PlaceDestCtx width) : Prop where
   /-- state invariant holds -/
-  inv : Inv c.run c.scope c.alloc c.st c.fst
+  inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState
   /-- resolved location matches `c.path` -/
-  at_ : LocAt c.run c.scope c.fst c.ty c.path c.loc
+  at_ : LocAt c.invCtx.run c.invCtx.scope c.invCtx.flatState c.ty c.path c.loc
   /-- location slots are allocated and not hidden -/
-  below : ∀ n ∈ locSlots c.loc, n < c.alloc.nextSlot ∧ n ∉ hiddenSlots c.scope
+  below : ∀ n ∈ locSlots c.loc, n < c.invCtx.alloc.nextSlot ∧ n ∉ hiddenSlots c.invCtx.scope
   /-- root cell is writable -/
-  writable : RootWritable c.run c.scope c.path
+  writable : RootWritable c.invCtx.run c.invCtx.scope c.path
   /-- type holds no reference -/
   noRef : Lower.Ty.holdsRef c.ty = false
 
@@ -345,17 +325,18 @@ private structure PlaceDestReady {width : Width} (c : PlaceDestCtx width) : Prop
 private structure MemLocAtView {width : Width} (c : PlaceDestCtx width) (a o : Nat)
     (home : PathHome) : Prop where
   /-- path home in memory -/
-  homeEq : homeIn c.run c.scope c.path = some home
+  homeEq : homeIn c.invCtx.run c.invCtx.scope c.path = some home
   /-- home type equals `c.ty` -/
   tyEq : home.ty = c.ty
   /-- base slot plus offset equals `home.addr` when size is positive -/
-  addrEq : 0 < c.ty.size width → (c.fst.frame.slots a).toNat + o = home.addr
+  addrEq : 0 < c.ty.size width → (c.invCtx.flatState.frame.slots a).toNat + o = home.addr
   /-- any scope cell holding `a` is a reference -/
-  refs : ∀ cell ∈ cellsOf c.run c.scope, a ∈ cell.slots → cell.isRef = true
+  refs : ∀ cell ∈ cellsOf c.invCtx.run c.invCtx.scope, a ∈ cell.slots → cell.isRef = true
 
-/-- Unpack `LocAt` for a `.mem a o` location. -/
+/-- `LocAt` for a `.mem a o` location yields `MemLocAtView`. -/
 private theorem locAt_mem_view {width : Width} {c : PlaceDestCtx width} {a o : Nat}
-    (at_ : LocAt c.run c.scope c.fst c.ty c.path (.mem a o)) : ∃ home, MemLocAtView c a o home := by
+    (at_ : LocAt c.invCtx.run c.invCtx.scope c.invCtx.flatState c.ty c.path (.mem a o)) :
+    ∃ home, MemLocAtView c a o home := by
   obtain ⟨home, hLoc⟩ := at_
   revert hLoc
   simp only [and_imp]
@@ -368,15 +349,16 @@ private structure NonMemLocView {width : Width} (c : PlaceDestCtx width) (loc : 
   /-- path has empty selector list -/
   selEmpty : c.path.sel = []
   /-- root cell lookup -/
-  cellAt : cellAt (cellsOf c.run c.scope) c.path.root = some cell
+  cellAt : cellAt (cellsOf c.invCtx.run c.invCtx.scope) c.path.root = some cell
   /-- location matches the cell's place -/
   placeEq : cellPlaceOf loc = some cell.place
   /-- cell type equals `c.ty` -/
   cellTy : cell.ty = c.ty
 
-/-- Unpack `LocAt` for a non-memory location into `NonMemLocView`. -/
+/-- `LocAt` for a non-memory location yields `NonMemLocView`. -/
 private theorem locAt_nonMem_view {width : Width} {c : PlaceDestCtx width} {loc : Loc}
-    (notMem : ∀ a o, loc ≠ .mem a o) (at_ : LocAt c.run c.scope c.fst c.ty c.path loc) :
+    (notMem : ∀ a o, loc ≠ .mem a o)
+    (at_ : LocAt c.invCtx.run c.invCtx.scope c.invCtx.flatState c.ty c.path loc) :
     ∃ cell, NonMemLocView c loc cell := by
   cases loc with
   | mem a o => exact absurd rfl (notMem a o)
@@ -389,7 +371,7 @@ private theorem locAt_nonMem_view {width : Width} {c : PlaceDestCtx width} {loc 
     intro hc place cty
     exact ⟨cell, sel, hc, place, cty⟩
 
-/-- Extract the small-scalar bound from a word-held scalar witness. -/
+/-- A word-held scalar fits within the machine word byte width. -/
 private theorem word_scalar_le {width : Width} {s : Core.Scalar} {v : Nat} {P : Nat → Prop}
     (h : ∃ w, (s.bytes width ≤ width.bytes ∧ s.word width v = w) ∧ P w) :
     s.bytes width ≤ width.bytes :=
@@ -409,7 +391,9 @@ private theorem placeDest_fits {width : Width} {c : PlaceDestCtx width} (ready :
     rw [hLoc] at at_
     obtain ⟨cell, nv⟩ := locAt_nonMem_view (by simp) at_
     obtain ⟨lt, idx⟩ := cellAt_index nv.cellAt
-    have hbd : (cellsOf c.run c.scope).length - 1 - c.path.root < c.st.cells.length := by
+    have hbd :
+      (cellsOf c.invCtx.run c.invCtx.scope).length - 1 - c.path.root <
+        c.invCtx.state.cells.length := by
       have := ready.inv.cells.1
       omega
     have holds := ready.inv.cells.2 _ _ _ idx (List.getElem?_eq_getElem hbd)
@@ -421,23 +405,29 @@ private theorem placeDest_fits {width : Width} {c : PlaceDestCtx width} (ready :
     dsimp only at cty holds
     generalize hty : c.ty = ty at cty noRef ⊢
     subst cty
-    generalize c.st.cells[(cellsOf c.run c.scope).length - 1 - c.path.root]'hbd = val at holds
+    generalize
+      c.invCtx.state.cells[(cellsOf c.invCtx.run c.invCtx.scope).length - 1 - c.path.root]'hbd =
+      val at holds
     cases cty' <;> cases val <;>
       simp [wordOf, Loc.dest, destFits, Ty.isWord, Lower.Ty.holdsRef,
         Lower.Ty.isWide] at holds noRef ⊢
     all_goals
       simp only [Ty.admits, beq_iff_eq, Bool.and_eq_true] at holds
-      obtain ⟨rfl, _⟩ := holds.1
+      obtain ⟨hAdm, hPair⟩ := holds
+      obtain ⟨rfl, _⟩ := hAdm
       first
-      | exact holds.2.1
-      | exact word_scalar_le holds.2
+      | exact hPair.1
+      | exact word_scalar_le hPair
 
 /-- A resolved place that may be written and whose type holds no reference is a destination
 that stands for the place. -/
 private theorem LocAt.placeDest {width : Width} {c : PlaceDestCtx width}
-    (ready : PlaceDestReady c) : PlaceDest c.run c.scope c.alloc c.fst c.ty c.loc.dest c.path := by
+    (ready : PlaceDestReady c) :
+    PlaceDest c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.flatState c.ty c.loc.dest
+      c.path := by
   have hFits := placeDest_fits ready
-  have hBelow : ∀ n ∈ destSlots c.loc.dest, n < c.alloc.nextSlot ∧ n ∉ hiddenSlots c.scope :=
+  have hBelow :
+    ∀ n ∈ destSlots c.loc.dest, n < c.invCtx.alloc.nextSlot ∧ n ∉ hiddenSlots c.invCtx.scope :=
     fun n hn =>
     ready.below n
       (by
@@ -490,23 +480,23 @@ private structure AssignLowered where
   /-- pre-resolution used to determine the place type -/
   res0 : Resolved
   /-- allocator after pre-resolution -/
-  a1 : Alloc
+  afterPre : Alloc
   /-- temporary address setup statement -/
-  tc : Flat.Stmt
+  tempCode : Flat.Stmt
   /-- temporary destination -/
-  td : Dest
+  tempDest : Dest
   /-- temporary source -/
-  ts : Src
+  tempSrc : Src
   /-- allocator after `tempFor` -/
-  a2 : Alloc
+  afterTemp : Alloc
   /-- lowered right-hand side statement -/
   rhsCode : Flat.Stmt
   /-- allocator after the right-hand side -/
-  a3 : Alloc
+  afterRhs : Alloc
   /-- post-right-hand-side place resolution -/
   res : Resolved
   /-- allocator after post-resolution -/
-  a4 : Alloc
+  afterRes : Alloc
   /-- copy statement from temporary to place -/
   copyCode : Flat.Stmt
 
@@ -514,32 +504,36 @@ private structure AssignLowered where
 private structure AssignLoweredOk (low : Lowered) (p : Core.Place) (rhs : Exp) (l : AssignLowered) :
     Prop where
   /-- pre-resolution succeeds -/
-  r0Ok : resolvePlace low.scope p low.before = .ok (l.res0, l.a1)
+  r0Ok : resolvePlace low.scope p low.before = .ok (l.res0, l.afterPre)
   /-- `tempFor` allocates the temporary -/
-  tempOk : tempFor low.scope.width l.res0.ty l.a1 = .ok ((l.tc, l.td, l.ts), l.a2)
-  /-- right-hand side lowers into `l.td` -/
-  rhsOk : lowerExp low.scope rhs l.td l.a2 = .ok (l.rhsCode, l.a3)
+  tempOk :
+    tempFor low.scope.width l.res0.ty l.afterPre =
+      .ok ((l.tempCode, l.tempDest, l.tempSrc), l.afterTemp)
+  /-- right-hand side lowers into `l.tempDest` -/
+  rhsOk : lowerExp low.scope rhs l.tempDest l.afterTemp = .ok (l.rhsCode, l.afterRhs)
   /-- post-right-hand-side place resolution succeeds -/
-  rOk : resolvePlace low.scope p l.a3 = .ok (l.res, l.a4)
+  rOk : resolvePlace low.scope p l.afterRhs = .ok (l.res, l.afterRes)
   /-- copy from temporary to place lowers -/
-  ccOk : copy low.scope.width l.res.ty l.ts l.res.loc.dest l.a4 = .ok (l.copyCode, low.after)
+  ccOk :
+    copy low.scope.width l.res.ty l.tempSrc l.res.loc.dest l.afterRes = .ok (l.copyCode, low.after)
   /-- enclosing code sequences tick, temp setup, rhs, place resolution, and copy -/
-  codeEq : low.code = seqs [.tick 1, l.tc, l.rhsCode, l.res.code, l.copyCode]
+  codeEq : low.code = seqs [.tick 1, l.tempCode, l.rhsCode, l.res.code, l.copyCode]
 
-/-- Unpack `lowerExp` on `.assign p rhs` into `AssignLowered`. -/
+/-- Lowering `.assign p rhs` decomposes into `AssignLowered` and `AssignLoweredOk`. -/
 private theorem lowered_assign {low : Lowered} {p : Core.Place} {rhs : Exp}
     (h : lowerExp low.scope (.assign p rhs) low.dest low.before = .ok (low.code, low.after)) :
     ∃ l : AssignLowered, AssignLoweredOk low p rhs l := by
   rw [lowerExp_assign] at h
-  obtain ⟨r0, a1, h1⟩ := assignBind_ok h
-  obtain ⟨tmp, a2, h2⟩ := assignBind_ok h1.2
-  obtain ⟨rhsCode, a3, h3⟩ := assignBind_ok h2.2
-  obtain ⟨r, a4, h4⟩ := assignBind_ok h3.2
-  obtain ⟨cc, a5, h5⟩ := assignBind_ok h4.2
+  obtain ⟨r0, afterPre, h1⟩ := simBind_ok h
+  obtain ⟨tmp, afterTemp, h2⟩ := simBind_ok h1.2
+  obtain ⟨tempCode, tempDest, tempSrc⟩ := tmp
+  obtain ⟨rhsCode, afterRhs, h3⟩ := simBind_ok h2.2
+  obtain ⟨r, afterRes, h4⟩ := simBind_ok h3.2
+  obtain ⟨cc, afterCopy, h5⟩ := simBind_ok h4.2
   obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 h5.2
   exact
-    ⟨⟨r0, a1, tmp.1, tmp.2.1, tmp.2.2, a2, rhsCode, a3, r, a4, cc⟩, h1.1, h2.1, h3.1, h4.1, h5.1,
-      codeEq.symm⟩
+    ⟨⟨r0, afterPre, tempCode, tempDest, tempSrc, afterTemp, rhsCode, afterRhs, r, afterRes, cc⟩,
+      h1.1, h2.1, h3.1, h4.1, h5.1, codeEq.symm⟩
 
 /-- Context for proving pair-apartness when copying a temporary into a ref-free place. This is
 data. -/
@@ -551,46 +545,47 @@ private structure CopyPairApartCtx (width : Width) where
   /-- allocator before the assignment -/
   before : Alloc
   /-- allocator before `tempFor` -/
-  a1 : Alloc
+  afterPre : Alloc
   /-- allocator after `tempFor` -/
-  a2 : Alloc
+  afterTemp : Alloc
   /-- allocator after place resolution -/
-  a4 : Alloc
+  afterRes : Alloc
   /-- Flat state after place resolution -/
-  fstP : Flat.State width.bits
+  fstPlace : Flat.State width.bits
   /-- assigned type -/
   ty : Ty
   /-- resolved Core path -/
   path : Path
   /-- temporary destination -/
-  td : Dest
+  tempDest : Dest
   /-- place destination -/
-  dl : Dest
+  placeDest : Dest
   /-- temporary source -/
-  ts : Src
+  tempSrc : Src
   /-- temporary address setup statement -/
-  tc : Flat.Stmt
+  tempCode : Flat.Stmt
 
 /-- Proof obligations for `assign_copy_pairApart`. This is proof-only evidence. -/
 private structure CopyPairApartReady {width : Width} (c : CopyPairApartCtx width) : Prop where
   /-- initial allocator invariant -/
   allocBefore : Allocated c.run c.scope c.before
-  /-- allocator grew from `c.before` to `c.a1` -/
-  g1 : Alloc.Grows c.before c.a1
+  /-- allocator grew from `c.before` to `c.afterPre` -/
+  growsPre : Alloc.Grows c.before c.afterPre
   /-- assigned type holds no reference -/
   noRef : Lower.Ty.holdsRef c.ty = false
   /-- `tempFor` allocated the temporary -/
-  tempOk : tempFor c.scope.width c.ty c.a1 = .ok ((c.tc, c.td, c.ts), c.a2)
+  tempOk :
+    tempFor c.scope.width c.ty c.afterPre = .ok ((c.tempCode, c.tempDest, c.tempSrc), c.afterTemp)
   /-- temporary source corresponds to destination -/
-  srcIs : TempSrc c.scope.width c.ty c.td c.ts
+  srcIs : TempSrc c.scope.width c.ty c.tempDest c.tempSrc
   /-- scope width equals `width` -/
   scopeW : c.scope.width = width
   /-- destination stands for `c.path` -/
-  destP : PlaceDest c.run c.scope c.a4 c.fstP c.ty c.dl c.path
+  destP : PlaceDest c.run c.scope c.afterRes c.fstPlace c.ty c.placeDest c.path
 
 /-- A ref-free temporary is never a `.pair` source. -/
 private theorem assign_copy_no_pair_src {width : Width} {c : CopyPairApartCtx width}
-    (ok : CopyPairApartReady c) {f : Nat} (hs : c.ts = .pair f) : False := by
+    (ok : CopyPairApartReady c) {f : Nat} (hs : c.tempSrc = .pair f) : False := by
   have srcIs := ok.srcIs
   have tempOk := ok.tempOk
   have noRef := ok.noRef
@@ -606,11 +601,11 @@ private theorem assign_copy_no_pair_src {width : Width} {c : CopyPairApartCtx wi
   | scalar s =>
     simp only [hty, tempFor] at tempOk
     split at tempOk
-    · obtain ⟨_, _, h1⟩ := assignBind_ok tempOk
-      obtain ⟨_, _, h2⟩ := assignBind_ok h1.2
+    · obtain ⟨_, _, h1⟩ := simBind_ok tempOk
+      obtain ⟨_, _, h2⟩ := simBind_ok h1.2
       obtain ⟨hT, -⟩ := M.pure_ok.1 h2.2
       cases (Prod.mk.inj (Prod.mk.inj hT).2).2
-    · obtain ⟨_, _, h1⟩ := assignBind_ok tempOk
+    · obtain ⟨_, _, h1⟩ := simBind_ok tempOk
       obtain ⟨hT, -⟩ := M.pure_ok.1 h1.2
       cases (Prod.mk.inj (Prod.mk.inj hT).2).2
   | ref _ _
@@ -620,8 +615,8 @@ private theorem assign_copy_no_pair_src {width : Width} {c : CopyPairApartCtx wi
   | enum _ _
   | slots _ _ =>
     simp only [hty, tempFor] at tempOk
-    obtain ⟨_, _, h1⟩ := assignBind_ok tempOk
-    obtain ⟨_, _, h2⟩ := assignBind_ok h1.2
+    obtain ⟨_, _, h1⟩ := simBind_ok tempOk
+    obtain ⟨_, _, h2⟩ := simBind_ok h1.2
     obtain ⟨hT, -⟩ := M.pure_ok.1 h2.2
     cases (Prod.mk.inj (Prod.mk.inj hT).2).2
 
@@ -636,8 +631,8 @@ private structure WidePairTarget where
 
 /-- Wide temporary high slot cannot collide with a `.pair` destination's base slot. -/
 private theorem assign_copy_wide_apart {width : Width} {c : CopyPairApartCtx width}
-    {t : WidePairTarget} (ok : CopyPairApartReady c) (hs : c.ts = .wide t.lo t.hi)
-    (hd : c.dl = .pair t.pairSlot) : t.hi ≠ .slot t.pairSlot := by
+    {t : WidePairTarget} (ok : CopyPairApartReady c) (hs : c.tempSrc = .wide t.lo t.hi)
+    (hd : c.placeDest = .pair t.pairSlot) : t.hi ≠ .slot t.pairSlot := by
   rcases t with ⟨lo, hi, g⟩
   dsimp only at hs hd ⊢
   have srcIs := ok.srcIs
@@ -651,9 +646,9 @@ private theorem assign_copy_wide_apart {width : Width} {c : CopyPairApartCtx wid
   rename_i s
   have hlt : c.scope.width.bytes < s.bytes c.scope.width := wide
   simp only [hty, tempFor, hlt, ↓reduceIte] at tempOk
-  obtain ⟨lo', a1', h1⟩ := assignBind_ok tempOk
+  obtain ⟨lo', a1', h1⟩ := simBind_ok tempOk
   obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-  obtain ⟨hi', a2', h2⟩ := assignBind_ok h1.2
+  obtain ⟨hi', a2', h2⟩ := simBind_ok h1.2
   obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
   obtain ⟨hTriple, -⟩ := M.pure_ok.1 h2.2
   have hTs := (Prod.mk.inj (Prod.mk.inj hTriple).2).2
@@ -661,7 +656,7 @@ private theorem assign_copy_wide_apart {width : Width} {c : CopyPairApartCtx wid
   have destP := ok.destP
   rw [hd] at destP
   obtain ⟨cell, pv⟩ :=
-    placeDest_pair_view (q := ⟨c.run, c.scope, c.a4, c.fstP, c.ty, c.path, g⟩) destP
+    placeDest_pair_view (q := ⟨c.run, c.scope, c.afterRes, c.fstPlace, c.ty, c.path, g⟩) destP
   have head := pv.headSlot
   have gInC : g ∈ cell.slots := by
     rcases cell with ⟨_, cp, _⟩
@@ -674,7 +669,7 @@ private theorem assign_copy_wide_apart {width : Width} {c : CopyPairApartCtx wid
   have hgLt : g < c.before.nextSlot :=
     (ok.allocBefore.slots g
         (List.mem_flatMap.2 ⟨cell, List.mem_of_getElem? (cellAt_index pv.cellAt).2, gInC⟩)).1
-  have := ok.g1.slots
+  have := ok.growsPre.slots
   intro heq
   cases heq
   omega
@@ -682,9 +677,9 @@ private theorem assign_copy_wide_apart {width : Width} {c : CopyPairApartCtx wid
 /-- Pair-apartness obligations for copying a temporary into a ref-free place destination. -/
 private theorem assign_copy_pairApart {width : Width} {c : CopyPairApartCtx width}
     (ok : CopyPairApartReady c) :
-    (∀ f g, c.ts = .pair f → c.dl = .pair g → g ≠ f + 1) ∧
-      (∀ lo hi g, c.ts = .wide lo hi → c.dl = .pair g → hi ≠ .slot g) ∧
-      (∀ a o g, c.ts = .mem a o → c.dl = .pair g → a ≠ g) := by
+    (∀ f g, c.tempSrc = .pair f → c.placeDest = .pair g → g ≠ f + 1) ∧
+      (∀ lo hi g, c.tempSrc = .wide lo hi → c.placeDest = .pair g → hi ≠ .slot g) ∧
+      (∀ a o g, c.tempSrc = .mem a o → c.placeDest = .pair g → a ≠ g) := by
   refine
     ⟨fun f _ hs _ => (assign_copy_no_pair_src ok hs).elim, fun lo hi g hs hd =>
       assign_copy_wide_apart (t := ⟨lo, hi, g⟩) ok hs hd, fun a o g hs hd => ?_⟩
@@ -704,8 +699,8 @@ private theorem assign_copy_pairApart {width : Width} {c : CopyPairApartCtx widt
       rw [ok.scopeW]
       exact fits
     simp only [hty, tempFor, hlt, ↓reduceIte] at tempOk
-    obtain ⟨_, a1', h1⟩ := assignBind_ok tempOk
-    obtain ⟨_, a2', h2⟩ := assignBind_ok h1.2
+    obtain ⟨_, a1', h1⟩ := simBind_ok tempOk
+    obtain ⟨_, a2', h2⟩ := simBind_ok h1.2
     obtain ⟨hTriple, -⟩ := M.pure_ok.1 h2.2
     cases (Prod.mk.inj (Prod.mk.inj hTriple).2).2
   | _ =>
@@ -714,20 +709,12 @@ private theorem assign_copy_pairApart {width : Width} {c : CopyPairApartCtx widt
 
 /-- Context for finishing an assignment once its right-hand side finishes normally. This is data. -/
 private structure AssignAfterRhsCtx (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- lowered enclosing assignment -/
-  low : Lowered
-  /-- checked enclosing assignment -/
-  chk : Checked
-  /-- Core state before the assignment -/
-  st : State
+  /-- shared expression simulation context for the enclosing assignment -/
+  base : ExpSimCtx width
   /-- Core state after the right-hand side -/
   stRhs : State
   /-- Core state after writing the place -/
   stOut : State
-  /-- Flat state before the assignment -/
-  fst : Flat.State width.bits
   /-- Flat state after temporary address setup -/
   fstHome : Flat.State width.bits
   /-- Flat state after the right-hand side -/
@@ -752,53 +739,44 @@ private structure AssignAfterRhsCtx (width : Width) where
 /-- Proof obligations for `assign_sim_after_rhs`. This is proof-only evidence. -/
 private structure AssignAfterRhsReady {width : Width} (c : AssignAfterRhsCtx width) : Prop where
   /-- pre-state invariant for the assignment -/
-  before : Before c.run c.low c.chk (.assign c.place c.rhs) c.st c.fst
+  before :
+    Before c.base.run c.base.low c.base.chk (.assign c.place c.rhs) c.base.state c.base.flatState
   /-- unpacked lowering evidence -/
-  lOk : AssignLoweredOk c.low c.place c.rhs c.lowParts
+  lOk : AssignLoweredOk c.base.low c.place c.rhs c.lowParts
   /-- place is writable -/
-  wr : Check.placeWritable c.chk.ctx c.place = .ok true
+  writable : Check.placeWritable c.base.chk.ctx c.place = .ok true
   /-- place has type `c.ty` -/
-  typedP : Check.placeTy c.chk.ctx c.place = .ok c.ty
+  typedP : Check.placeTy c.base.chk.ctx c.place = .ok c.ty
   /-- place type holds no reference -/
   noRef : Lower.Ty.holdsRef c.ty = false
   /-- assignment checked type is `some .unit` -/
-  chkUnit : c.chk.ty = some .unit
+  chkUnit : c.base.chk.ty = some .unit
   /-- pre-resolution type equals `c.ty` -/
   r0Ty : c.lowParts.res0.ty = c.ty
   /-- temporary home shape -/
   shape :
-    HomeShape c.low.scope.width c.ty c.lowParts.a1 c.home c.lowParts.tc c.lowParts.td c.lowParts.a2
+    HomeShape c.base.low.scope.width c.ty c.lowParts.afterPre c.home c.lowParts.tempCode
+      c.lowParts.tempDest c.lowParts.afterTemp
   /-- temporary source matches destination -/
-  srcIs : TempSrc c.low.scope.width c.ty c.lowParts.td c.lowParts.ts
+  srcIs : TempSrc c.base.low.scope.width c.ty c.lowParts.tempDest c.lowParts.tempSrc
   /-- temporary home witness -/
   temp :
-    LetHome c.run c.low.scope c.lowParts.a1 c.lowParts.a2 ⟨c.ty, c.home, true⟩ c.lowParts.td
-      c.fstHome
+    LetHome c.base.run c.base.low.scope c.lowParts.afterPre c.lowParts.afterTemp
+      ⟨c.ty, c.home, true⟩ c.lowParts.tempDest c.fstHome
   /-- normal-exit witness from `Before.intoHome` -/
   norm :
     IntoHomeNormal
-      ⟨c.run, c.low, c.chk, c.st, c.fst, .assign c.place c.rhs, c.rhs, ⟨c.ty, c.home, true⟩,
-        c.lowParts.a1, c.lowParts.a2, c.lowParts.a3, c.lowParts.tc, c.lowParts.rhsCode,
-        c.lowParts.res.code, [c.lowParts.copyCode], c.lowParts.td,
-        ⟨c.chk.ctx, c.tyRhs, c.chk.loans, c.chk.liveAfter ++ Borrow.placeLevels c.chk.ctx c.place⟩,
+      ⟨c.base, .assign c.place c.rhs, c.rhs, ⟨c.ty, c.home, true⟩, c.lowParts.afterPre,
+        c.lowParts.afterTemp, c.lowParts.afterRhs, c.lowParts.tempCode, c.lowParts.rhsCode,
+        c.lowParts.res.code, [c.lowParts.copyCode], c.lowParts.tempDest,
+        ⟨c.base.chk.ctx, c.tyRhs, c.base.chk.loans,
+          c.base.chk.liveAfter ++ Borrow.placeLevels c.base.chk.ctx c.place⟩,
         ⟨.normal c.val, c.stRhs⟩⟩
       c.fstHome c.fstRhs c.val
   /-- place resolves to `c.path` in `c.stRhs` -/
-  hres : c.place.resolve c.run.core.width c.stRhs = some c.path
+  resolved : c.place.resolve c.base.run.core.width c.stRhs = some c.path
   /-- setting `c.path` to `c.val` produces `c.stOut` -/
-  hset : c.stRhs.set c.path c.val = some c.stOut
-
-/-- Outcome of copying the assignment's temporary into the resolved place. This is proof-only
-evidence. -/
-private structure AssignCopyOut {width : Width} (c : AssignAfterRhsCtx width)
-    (fstP fstC : Flat.State width.bits) (charged : Nat) : Prop where
-  /-- work charged stays within `c.low.after.work` -/
-  workLe : c.lowParts.a4.work + charged ≤ c.low.after.work
-  /-- copy statement reaches `fstC` with `charged` added to cost -/
-  reach : Reaches c.run.flat c.lowParts.copyCode fstP { fstC with cost := fstC.cost + charged }
-  /-- place destination holds `c.val` in `fstC` -/
-  stored :
-    Stored (homeIn c.run c.low.scope) c.lowParts.a4 c.ty c.val fstP fstC c.lowParts.res.loc.dest
+  setOk : c.stRhs.set c.path c.val = some c.stOut
 
 /-- Proof obligations for `assign_copy_temp`. This is proof-only evidence. -/
 private structure AssignCopyReady {width : Width} (c : AssignAfterRhsCtx width)
@@ -809,18 +787,21 @@ private structure AssignCopyReady {width : Width} (c : AssignAfterRhsCtx width)
   rTy : c.lowParts.res.ty = c.ty
   /-- place resolution found `fstP` -/
   found :
-    PlaceFound c.run c.low.scope c.lowParts.a3 c.lowParts.a4 c.lowParts.res c.fstRhs fstP c.path
+    PlaceFound c.base.run c.base.low.scope c.lowParts.afterRhs c.lowParts.afterRes c.lowParts.res
+      c.fstRhs fstP c.path
   /-- state invariant at `fstP` -/
-  invP : Inv c.run c.low.scope c.lowParts.a4 c.stRhs fstP
+  invP : Inv c.base.run c.base.low.scope c.lowParts.afterRes c.stRhs fstP
   /-- resolved location stands for `c.path` -/
-  destP : PlaceDest c.run c.low.scope c.lowParts.a4 fstP c.ty c.lowParts.res.loc.dest c.path
+  destP :
+    PlaceDest c.base.run c.base.low.scope c.lowParts.afterRes fstP c.ty c.lowParts.res.loc.dest
+      c.path
 
 /-- A memory-backed temporary is disjoint from the resolved place's memory home. -/
 private theorem assign_copy_memApart {width : Width} {c : AssignAfterRhsCtx width}
     {fstP : Flat.State width.bits} (ok : AssignCopyReady c fstP)
-    (tempBelow : ∀ n ∈ srcSlots c.lowParts.ts, n < c.lowParts.a3.nextSlot) :
+    (tempBelow : ∀ n ∈ srcSlots c.lowParts.tempSrc, n < c.lowParts.afterRhs.nextSlot) :
     ∀ tSlot o b q,
-      c.lowParts.ts = .mem tSlot o →
+      c.lowParts.tempSrc = .mem tSlot o →
         c.lowParts.res.loc.dest = .mem b q →
         (fstP.frame.slots tSlot).toNat + o + c.ty.size width ≤ (fstP.frame.slots b).toNat + q ∨
           (fstP.frame.slots b).toNat + q + c.ty.size width ≤ (fstP.frame.slots tSlot).toNat + o ∨
@@ -835,7 +816,8 @@ private theorem assign_copy_memApart {width : Width} {c : AssignAfterRhsCtx widt
   rw [hd] at dP
   have hHome := dP.home.1
   obtain ⟨addr, home', at_⟩ := hHome
-  have hTempDest : DestOk c.run c.low.scope c.lowParts.a2 c.fstHome c.ty (.mem tSlot 0) := by
+  have hTempDest :
+    DestOk c.base.run c.base.low.scope c.lowParts.afterTemp c.fstHome c.ty (.mem tSlot 0) := by
     have hD := ok.ready.temp.dest
     rw [hTd] at hD
     exact hD
@@ -847,32 +829,36 @@ private theorem assign_copy_memApart {width : Width} {c : AssignAfterRhsCtx widt
   · rw [← at_ pos, effectiveAddr_of_fits pos (dP.room ok.invP pos).1] at hAp
     omega
 
-/-- Copy the assignment's temporary into the resolved place via `copy_stored`. -/
+/-- Copying the assignment's temporary into the resolved place produces `CopyStoredOut`. -/
 private theorem assign_copy_temp {width : Width} {c : AssignAfterRhsCtx width}
     {fstP : Flat.State width.bits} (ok : AssignCopyReady c fstP) :
-    ∃ fstC charged, AssignCopyOut c fstP fstC charged := by
+    ∃ fstC charged,
+      CopyStoredOut c.base.run.flat (homeIn c.base.run c.base.low.scope) c.lowParts.afterRes
+        c.lowParts.afterRes c.base.low.after c.ty c.val c.lowParts.res.loc.dest c.lowParts.copyCode
+        fstP fstC charged := by
   have ready := ok.ready
   have g1 :=
-    grows_resolvePlace c.low.scope c.place c.low.before c.lowParts.res0 c.lowParts.a1 ready.lOk.r0Ok
+    grows_resolvePlace c.base.low.scope c.place c.base.low.before c.lowParts.res0
+      c.lowParts.afterPre ready.lOk.r0Ok
   have tempOkT :
-    tempFor c.low.scope.width c.ty c.lowParts.a1 =
-      .ok ((c.lowParts.tc, c.lowParts.td, c.lowParts.ts), c.lowParts.a2) := by
+    tempFor c.base.low.scope.width c.ty c.lowParts.afterPre =
+      .ok
+        ((c.lowParts.tempCode, c.lowParts.tempDest, c.lowParts.tempSrc), c.lowParts.afterTemp) := by
     rw [← ready.r0Ty]
     exact ready.lOk.tempOk
-  have g3 :=
-    lowerExp_grows c.rhs c.low.scope c.lowParts.td c.lowParts.a2 c.lowParts.rhsCode c.lowParts.a3
-      ready.lOk.rhsOk
+  have g3 := simGrows_lowerExp ready.lOk.rhsOk
   have g4 :=
-    grows_resolvePlace c.low.scope c.place c.lowParts.a3 c.lowParts.res c.lowParts.a4 ready.lOk.rOk
+    grows_resolvePlace c.base.low.scope c.place c.lowParts.afterRhs c.lowParts.res
+      c.lowParts.afterRes ready.lOk.rOk
   have g5 :=
-    grows_copy c.low.scope.width c.lowParts.res.ty c.lowParts.ts c.lowParts.res.loc.dest
-      c.lowParts.a4 c.lowParts.copyCode c.low.after ready.lOk.ccOk
+    grows_copy c.base.low.scope.width c.lowParts.res.ty c.lowParts.tempSrc c.lowParts.res.loc.dest
+      c.lowParts.afterRes c.lowParts.copyCode c.base.low.after ready.lOk.ccOk
   have ccOkW := ready.lOk.ccOk
   rw [ok.rTy, ready.before.inv.scopeWidth] at ccOkW
   obtain ⟨srcR, srcIn⟩ :=
     StoreReady.tempSrc (c :=
-      ⟨c.run, c.low.scope, c.lowParts.a2, c.stRhs, c.fstRhs, c.ty, c.lowParts.td, c.lowParts.ts,
-        c.val⟩)
+      ⟨c.base.run, c.base.low.scope, c.lowParts.afterTemp, c.stRhs, c.fstRhs, c.ty,
+        c.lowParts.tempDest, c.lowParts.tempSrc, c.val⟩)
       ⟨⟨ready.norm.inv, ready.temp.dest.reframe ready.norm.kept,
           Nat.le_trans (g3.trans (g4.trans g5)).size ready.before.fits⟩,
         by
@@ -882,78 +868,80 @@ private theorem assign_copy_temp {width : Width} {c : AssignAfterRhsCtx width}
         have sh := ready.shape
         rw [h] at sh
         generalize c.home = hHome at sh
-        generalize c.lowParts.tc = tc at sh
-        generalize c.lowParts.a2 = a2 at sh
+        generalize c.lowParts.tempCode = tempCode at sh
+        generalize c.lowParts.afterTemp = afterTemp at sh
         cases sh with
         | none hUnit => exact ⟨hUnit, ready.norm.unitImp hUnit⟩,
         ready.norm.holds⟩
   dsimp only at srcR srcIn
-  have tempBelow : ∀ n ∈ srcSlots c.lowParts.ts, n < c.lowParts.a3.nextSlot := fun n h =>
+  have tempBelow : ∀ n ∈ srcSlots c.lowParts.tempSrc, n < c.lowParts.afterRhs.nextSlot := fun n h =>
     Nat.lt_of_lt_of_le (ready.temp.dest.below n (srcIn n h)).1 g3.slots
-  have hCopy :=
-    copy_stored (ctx := c.run.flat)
+  exact
+    copy_stored_view
+      ⟨c.base.run.flat, homeIn c.base.run c.base.low.scope, c.lowParts.afterRes, c.base.low.after,
+        c.ty, c.val, c.lowParts.tempSrc, c.lowParts.res.loc.dest, c.lowParts.copyCode, fstP⟩
       { grows := Nat.le_refl _, holds := srcR.fresh ok.found.fresh tempBelow
         srcBelow := fun n h => Nat.lt_of_lt_of_le (tempBelow n h) g4.slots
         destBelow := fun n h => (ok.destP.below n (destReads_slots h).1).1, fits := ok.destP.fits
         room := fun b q h pos => by
+          dsimp only at h
           have dP := ok.destP
           rw [h] at dP
           exact dP.room ok.invP pos
         pairApart :=
           assign_copy_pairApart (c :=
-            ⟨c.run, c.low.scope, c.low.before, c.lowParts.a1, c.lowParts.a2, c.lowParts.a4, fstP,
-              c.ty, c.path, c.lowParts.td, c.lowParts.res.loc.dest, c.lowParts.ts, c.lowParts.tc⟩)
+            ⟨c.base.run, c.base.low.scope, c.base.low.before, c.lowParts.afterPre,
+              c.lowParts.afterTemp, c.lowParts.afterRes, fstP, c.ty, c.path, c.lowParts.tempDest,
+              c.lowParts.res.loc.dest, c.lowParts.tempSrc, c.lowParts.tempCode⟩)
             ⟨ready.before.inv.allocated, g1, ready.noRef, tempOkT, ready.srcIs,
               ready.before.inv.scopeWidth, ok.destP⟩
         memApart := assign_copy_memApart ok tempBelow } ccOkW
-  obtain ⟨fstC, charged, hRes⟩ := hCopy
-  exact ⟨fstC, charged, hRes.1, hRes.2.1, hRes.2.2⟩
 
-/-- Resolve the place, copy the temporary into it, and finish an assignment with `Unit`. -/
+/-- An assignment finishes with `Unit` once its right-hand side finishes normally. -/
 private theorem assign_sim_after_rhs {width : Width} (c : AssignAfterRhsCtx width)
     (ready : AssignAfterRhsReady c) :
     ∃ fuel,
-      Finish c.run c.low.scope c.low.before c.chk.ty c.low.dest c.fst (.value .unit c.stOut)
-        (Flat.exec c.run.flat fuel c.low.code c.fst) := by
+      Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
+        c.base.flatState (.value .unit c.stOut)
+        (Flat.exec c.base.run.flat fuel c.base.low.code c.base.flatState) := by
   have g1 :=
-    grows_resolvePlace c.low.scope c.place c.low.before c.lowParts.res0 c.lowParts.a1 ready.lOk.r0Ok
+    grows_resolvePlace c.base.low.scope c.place c.base.low.before c.lowParts.res0 _ ready.lOk.r0Ok
   have g2 :=
-    grows_tempFor c.low.scope.width c.ty c.lowParts.a1 (c.lowParts.tc, c.lowParts.td, c.lowParts.ts)
-      c.lowParts.a2 (by simpa [ready.r0Ty] using ready.lOk.tempOk)
-  have g3 :=
-    lowerExp_grows c.rhs c.low.scope c.lowParts.td c.lowParts.a2 c.lowParts.rhsCode c.lowParts.a3
-      ready.lOk.rhsOk
+    grows_tempFor c.base.low.scope.width c.ty c.lowParts.afterPre _ _
+      (by simpa [ready.r0Ty] using ready.lOk.tempOk)
+  have g3 := simGrows_lowerExp ready.lOk.rhsOk
   have g4 :=
-    grows_resolvePlace c.low.scope c.place c.lowParts.a3 c.lowParts.res c.lowParts.a4 ready.lOk.rOk
+    grows_resolvePlace c.base.low.scope c.place c.lowParts.afterRhs c.lowParts.res _ ready.lOk.rOk
   have g5 :=
-    grows_copy c.low.scope.width c.lowParts.res.ty c.lowParts.ts c.lowParts.res.loc.dest
-      c.lowParts.a4 c.lowParts.copyCode c.low.after ready.lOk.ccOk
+    grows_copy c.base.low.scope.width c.lowParts.res.ty c.lowParts.tempSrc c.lowParts.res.loc.dest
+      c.lowParts.afterRes _ _ ready.lOk.ccOk
   have invR' := ready.norm.inv.realloc (ready.before.inv.allocated.grow (g1.trans (g2.trans g3)))
-  obtain ⟨rTy, hFound, writ⟩ :=
+  have hPlace :=
     resolvePlace_found invR' ready.before.agrees c.place
       ⟨ready.lOk.rOk, ready.typedP, by
-        simpa [ready.before.inv.scopeWidth, ready.before.inv.runOk.coreWidth] using ready.hres⟩
-  obtain ⟨fstP, found⟩ := hFound
+        simpa [ready.before.inv.scopeWidth, ready.before.inv.runOk.coreWidth] using ready.resolved⟩
+  obtain ⟨fstP, found⟩ := hPlace.found
   have invP' := (found.fresh.inv invR').realloc ((found.fresh.inv invR').allocated.grow g4)
   have destP :
-    PlaceDest c.run c.low.scope c.lowParts.a4 fstP c.ty c.lowParts.res.loc.dest c.path := by
+    PlaceDest c.base.run c.base.low.scope c.lowParts.afterRes fstP c.ty c.lowParts.res.loc.dest
+      c.path := by
     have hD :=
       LocAt.placeDest (c :=
-        ⟨c.run, c.low.scope, c.lowParts.a4, c.stRhs, fstP, c.lowParts.res.ty, c.path,
-          c.lowParts.res.loc⟩)
-        ⟨invP', found.at_, found.below, writ ready.wr, by simpa [rTy] using ready.noRef⟩
-    dsimp only at hD
-    rw [rTy] at hD
-    exact hD
-  obtain ⟨fstC, charged, copyOut⟩ := assign_copy_temp ⟨ready, rTy, found, invP', destP⟩
+        ⟨⟨c.base.run, c.base.low.scope, c.lowParts.afterRes, c.stRhs, fstP⟩, c.lowParts.res.ty,
+          c.path, c.lowParts.res.loc⟩)
+        ⟨invP', found.at_, found.below, hPlace.writable ready.writable, by
+          simpa [hPlace.ty] using ready.noRef⟩
+    rwa [hPlace.ty] at hD
+  obtain ⟨fstC, charged, copyOut⟩ := assign_copy_temp ⟨ready, hPlace.ty, found, invP', destP⟩
   obtain ⟨st3', set, invC⟩ := stored_place invP' destP copyOut.stored ready.norm.unitImp
-  rw [ready.hset, Option.some.injEq] at set
+  rw [ready.setOk, Option.some.injEq] at set
   subst set
-  have keepsAll : Keeps c.run c.low.scope c.low.before none .none c.fst fstC :=
+  have keepsAll :
+    Keeps c.base.run c.base.low.scope c.base.low.before none .none c.base.flatState fstC :=
     (ready.norm.keeps.then (found.fresh.mono (g1.trans (g2.trans g3)).slots).keeps).trans
       (Keeps.ofPlace (c :=
-        ⟨c.run, c.low.scope, c.lowParts.a4, c.stRhs, fstP, fstC, c.ty, c.lowParts.res.loc.dest,
-          c.path⟩)
+        ⟨⟨c.base.run, c.base.low.scope, c.lowParts.afterRes, c.stRhs, fstP⟩, fstC, c.ty,
+          c.lowParts.res.loc.dest, c.path⟩)
         invP' (copyOut.stored.keeps fun n h => (destP.below n (destReads_slots h).1).1) destP)
       (g1.trans (g2.trans (g3.trans g4))) (by simp [destReads])
   obtain ⟨-, fuel, ex⟩ :=
@@ -967,12 +955,12 @@ private theorem assign_sim_after_rhs {width : Width} (c : AssignAfterRhsCtx widt
         have := g5.work
         have := ready.before.workFits
         have slack := ready.norm.slack
-        simp only [copyOut.stored.cost, found.fresh.cost, State.set_steps ready.hset] at slack ⊢
+        simp only [copyOut.stored.cost, found.fresh.cost, State.set_steps ready.setOk] at slack ⊢
         omega)
   exact
     finish_unit (c :=
-      ⟨c.run, c.low.scope, c.low.before, c.stOut, c.fst, { fstC with cost := fstC.cost + charged },
-        c.low.dest⟩)
+      ⟨c.base.run, c.base.low.scope, c.base.low.before, c.stOut, c.base.flatState,
+        { fstC with cost := fstC.cost + charged }, c.base.low.dest⟩)
       invPaid ⟨keepsAll.slots, keepsAll.bytes⟩ (ready.before.dest .unit ready.chkUnit)
 
 /-- An assignment simulates when its right side does. The right side runs into a temporary, a
@@ -986,14 +974,12 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
   have hTyA := typed_assign before.typed
   obtain ⟨t, tyR, hTyped⟩ := hTyA.2
   obtain ⟨_, borrowed⟩ := before.borrowed
-  simp only [Borrow.borrowExp] at borrowed
-  obtain ⟨_, hBorrowR⟩ := assignExBind_ok borrowed
-  have g1 := grows_resolvePlace low.scope p low.before l.res0 l.a1 lOk.r0Ok
+  obtain ⟨_, hBorrowR⟩ := simExBind_ok (by simpa only [Borrow.borrowExp] using borrowed)
+  have g1 := grows_resolvePlace low.scope p low.before l.res0 l.afterPre lOk.r0Ok
   have r0Ty := resolvePlace_ty before.agrees p lOk.r0Ok hTyped.place
-  have g3 := lowerExp_grows rhs low.scope l.td l.a2 l.rhsCode l.a3 lOk.rhsOk
-  have g4 := grows_resolvePlace low.scope p l.a3 l.res l.a4 lOk.rOk
-  have g5 :=
-    grows_copy low.scope.width l.res.ty l.ts l.res.loc.dest l.a4 l.copyCode low.after lOk.ccOk
+  have g3 := simGrows_lowerExp lOk.rhsOk
+  have g4 := grows_resolvePlace low.scope p l.afterRhs l.res l.afterRes lOk.rOk
+  have g5 := grows_copy low.scope.width l.res.ty l.tempSrc l.res.loc.dest l.afterRes _ _ lOk.ccOk
   obtain ⟨home, shape, srcIs⟩ := tempFor_shape (by simpa [r0Ty] using lOk.tempOk)
   simp only [Exp.eval] at eval
   cases evalR : rhs.eval run.core st.tick with
@@ -1002,8 +988,8 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
     outR =>
     obtain ⟨fstH, hOut⟩ :=
       Before.intoHome (c :=
-        ⟨run, low, chk, st, fst, .assign p rhs, rhs, ⟨t, home, true⟩, l.a1, l.a2, l.a3, l.tc,
-          l.rhsCode, l.res.code, [l.copyCode], l.td,
+        ⟨⟨run, low, chk, st, fst⟩, .assign p rhs, rhs, ⟨t, home, true⟩, l.afterPre, l.afterTemp,
+          l.afterRhs, l.tempCode, l.rhsCode, l.res.code, [l.copyCode], l.tempDest,
           ⟨chk.ctx, tyR, chk.loans, chk.liveAfter ++ Borrow.placeLevels chk.ctx p⟩, outR⟩)
         ⟨before, g1, shape, Nat.le_trans (g3.trans (g4.trans g5)).size before.fits, lOk.codeEq,
           fun t' ht => (hTyped.someImp t' ht).1, fun fstH inv dest =>
@@ -1038,7 +1024,7 @@ public theorem assign_sim (width : Width) (p : Core.Place) (rhs : Exp) (simRhs :
           subst eval
           exact
             assign_sim_after_rhs
-              ⟨run, low, chk, st, stR, st3, fst, fstH, fstR, p, path, rhs, t, tyR, v, l, home⟩
+              ⟨⟨run, low, chk, st, fst⟩, stR, st3, fstH, fstR, p, path, rhs, t, tyR, v, l, home⟩
               ⟨before, lOk, hTyA.1, hTyped.place, hTyped.noRef, (hTyped.someImp t norm.tyEq).2,
                 r0Ty, shape, srcIs, hOut.home, norm, hres, hset⟩
 

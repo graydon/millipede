@@ -18,21 +18,78 @@ open Millipede.Core
 
 /-- A successful monadic bind in `M` yields an intermediate value, allocator state, and proofs for
 both steps. -/
-private theorem simBind_ok {α β : Type} {step : M α} {cont : α → M β} {before after : Alloc}
+public theorem simBind_ok {α β : Type} {step : M α} {cont : α → M β} {before after : Alloc}
     {result : β} (h : (step >>= cont) before = .ok (result, after)) :
     ∃ value mid, step before = .ok (value, mid) ∧ cont value mid = .ok (result, after) :=
   M.bind_ok.1 h
 
 /-- A successful `Except.bind` yields an intermediate value and proofs for both steps. -/
-private theorem simExBind_ok {ε α β : Type} {step : Except ε α} {cont : α → Except ε β} {result : β}
+public theorem simExBind_ok {ε α β : Type} {step : Except ε α} {cont : α → Except ε β} {result : β}
     (h : (step >>= cont) = .ok result) : ∃ value, step = .ok value ∧ cont value = .ok result :=
   except_bind_ok.1 h
 
+/-- Binding `freshSlot` before a continuation passes `before.nextSlot` and bumps `nextSlot` by one. -/
+public theorem simFresh_bind_ok {α : Type} {cont : Nat → M α} {before after : Alloc} {result : α}
+    (h : (freshSlot >>= cont) before = .ok (result, after)) :
+    cont before.nextSlot { before with nextSlot := before.nextSlot + 1 } = .ok (result, after) := by
+  obtain ⟨slot, mid, hBind⟩ := M.bind_ok.1 h
+  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 hBind.1
+  exact hBind.2
+
+/-- Lowering an atom operand grows the allocator monotonically. -/
+public theorem simGrows_atomOperand {scope : Scope} {atom : Atom} {before after : Alloc}
+    {res : Flat.Stmt × Flat.Operand} (h : atomOperand scope atom before = .ok (res, after)) :
+    Alloc.Grows before after :=
+  grows_atomOperand scope atom before res after h
+
+/-- Lowering a wide atom pair grows the allocator monotonically. -/
+public theorem simGrows_atomWide {scope : Scope} {atom : Atom} {before after : Alloc}
+    {res : Flat.Stmt × Flat.Operand × Flat.Operand}
+    (h : atomWide scope atom before = .ok (res, after)) : Alloc.Grows before after :=
+  grows_atomWide scope atom before res after h
+
 /-- Lowering an expression grows the allocator monotonically. -/
-private theorem grows_lowerExp_of {scope : Scope} {exp : Exp} {dest : Dest} {before after : Alloc}
+public theorem simGrows_lowerExp {scope : Scope} {exp : Exp} {dest : Dest} {before after : Alloc}
     {code : Flat.Stmt} (h : lowerExp scope exp dest before = .ok (code, after)) :
     Alloc.Grows before after :=
   lowerExp_grows exp scope dest before code after h
+
+/-- Lowering an atom source grows the allocator monotonically. -/
+public theorem simGrows_atomSrc {scope : Scope} {atom : Atom} {before after : Alloc}
+    {res : Flat.Stmt × Src × Ty} (h : atomSrc scope atom before = .ok (res, after)) :
+    Alloc.Grows before after :=
+  grows_atomSrc scope atom before res after h
+
+/-- Allocating data bytes in the frame grows the allocator monotonically. -/
+public theorem simGrows_allocData {width : Width} {ty : Ty} {before after : Alloc} {off : Nat}
+    (h : allocData width ty before = .ok (off, after)) : Alloc.Grows before after :=
+  grows_allocData width ty before off after h
+
+/-- Shared state tuple for lemmas parameterized by a single `Inv` relation. This is data. -/
+public structure InvStateCtx (width : Width) where
+  /-- enclosing function run -/
+  run : Run width
+  /-- current lowering scope -/
+  scope : Scope
+  /-- current allocator state -/
+  alloc : Alloc
+  /-- Core state -/
+  state : State
+  /-- Flat state -/
+  flatState : Flat.State width.bits
+
+/-- Shared context for expression simulation lemmas starting from `Before`. This is data. -/
+public structure ExpSimCtx (width : Width) where
+  /-- enclosing function run -/
+  run : Run width
+  /-- lowered expression bundle -/
+  low : Lowered
+  /-- type- and borrow-checked expression bundle -/
+  chk : Checked
+  /-- Core state before the expression -/
+  state : State
+  /-- Flat state before the expression -/
+  flatState : Flat.State width.bits
 
 /-- Named projection of a normal `Finish` proof into its four components. This is proof-only
 evidence. -/
@@ -174,8 +231,8 @@ private theorem seq_parts {ctx : ExprContext} {first second : Exp}
         typedSecond
         borrowFirst := ⟨targetsFirst, hBorrowFirst⟩
         borrowSecond := ⟨_, hBorrowSecond⟩
-        growsFirst := grows_lowerExp_of hFirst.1
-        growsSecond := grows_lowerExp_of hSecond.1 }⟩
+        growsFirst := simGrows_lowerExp hFirst.1
+        growsSecond := simGrows_lowerExp hSecond.1 }⟩
 
 /-- Inputs for running the second expression of a sequence after the first finishes normally. This
 is data. -/
@@ -333,8 +390,8 @@ public theorem seq_sim (width : Width) {first second : Exp} (simFirst : ExpSim w
 
 /-! ## Branches -/
 
-/-- Inputs of a Flat conditional branch step: context, condition operand, both branch statements,
-starting state, and taken-branch outcome. This is data. -/
+/-- Context, condition operand, branch statements, starting state, and taken-branch outcome for a
+Flat conditional branch step. This is data. -/
 public structure FlatIte (bits : Nat) where
   /-- the Flat execution context -/
   ctx : Flat.Ctx bits
@@ -359,9 +416,8 @@ public theorem Ends.ite_true {bits : Nat} (ite : FlatIte bits)
   simp only [Flat.exec, nonzero, ↓reduceIte]
   exact exec
 
-/-- A branch of a term: lowered into the term's destination with an allocation state between the
-term's, checked in its context with a type that is the term's whenever it is some type, and
-making only the term's calls. This is proof-only evidence. -/
+/-- Lowering, typing, borrowing, and call-site evidence for one branch of a conditional or switch
+expression. This is proof-only evidence. -/
 public structure IteBranch (low : Lowered) (chk : Checked) (whole branch : Exp)
     (branchLow : Lowered) (ty : Option Ty) : Prop where
   /-- the branch was lowered into the term's destination -/
@@ -586,8 +642,8 @@ private theorem ite_parts {ctx : ExprContext} {cond : Atom} {thenBranch elseBran
         borrowThen := ⟨targetsThen, hBorrowThen⟩
         borrowElse := ⟨targetsElse, hBorrowElse⟩
         growsCond := grows_atomOperand ctx.low.scope cond ctx.low.before _ _ hCond.1
-        growsThen := grows_lowerExp_of hThen.1
-        growsElse := grows_lowerExp_of hElse.1 }⟩
+        growsThen := simGrows_lowerExp hThen.1
+        growsElse := simGrows_lowerExp hElse.1 }⟩
 
 /-- A successful boolean `Atom.evalScalar` implies `Atom.eval` returns `.scalar .bool`. -/
 private theorem evalScalar_bool_eval {width : Width} {cells : List Val} {cond : Atom} {n : Nat}
@@ -600,48 +656,47 @@ private theorem evalScalar_bool_eval {width : Width} {cells : List Val} {cond : 
   next eq => rw [eq, h]
 
 /-- Inputs for evaluating a lowered scalar atom operand into a Flat state. This is data. -/
-private structure CondQuery (width : Width) where
-  /-- the enclosing function run -/
-  run : Run width
-  /-- the lowering scope -/
-  scope : Scope
-  /-- the allocator state before lowering the operand -/
-  alloc : Alloc
-  /-- the allocator state after lowering the operand -/
+public structure AtomWordQuery (width : Width) where
+  /-- state invariant context before lowering the operand -/
+  invCtx : InvStateCtx width
+  /-- allocator state after lowering the operand -/
   after : Alloc
-  /-- the Core state -/
-  st : State
-  /-- the Flat state before evaluating the operand -/
-  fst : Flat.State width.bits
-  /-- the scalar atom being lowered -/
+  /-- scalar atom being lowered -/
   atom : Atom
-  /-- the lowered Flat code computing the operand -/
+  /-- lowered Flat code computing the operand -/
   code : Flat.Stmt
-  /-- the resulting Flat operand -/
-  op : Flat.Operand
-  /-- the scalar type of the atom -/
+  /-- resulting Flat operand -/
+  operand : Flat.Operand
+  /-- scalar type of the atom -/
   scalar : Core.Scalar
-  /-- the natural value produced by the atom -/
+  /-- natural value produced by the atom -/
   val : Nat
 
 /-- Outcome of evaluating a scalar atom operand into a Flat state. This is proof-only evidence. -/
-private structure CondWord {width : Width} (q : CondQuery width) (fst' : Flat.State width.bits) :
-    Prop where
-  /-- the operand code reaches `fst'` -/
-  reach : Reaches q.run.flat q.code q.fst fst'
-  /-- only temporaries above `q.alloc` changed -/
-  fresh : OnlyFresh q.alloc q.fst fst'
-  /-- the operand holds the scalar's word -/
-  word : q.op.eval fst'.frame = BitVec.ofNat width.bits (q.scalar.word width q.val)
+public structure AtomWordOut {width : Width} (query : AtomWordQuery width)
+    (fst' : Flat.State width.bits) : Prop where
+  /-- operand code reaches `fst'` -/
+  reach : Reaches query.invCtx.run.flat query.code query.invCtx.flatState fst'
+  /-- only temporaries above `query.invCtx.alloc` changed -/
+  fresh : OnlyFresh query.invCtx.alloc query.invCtx.flatState fst'
+  /-- operand holds the scalar's word -/
+  word : query.operand.eval fst'.frame = BitVec.ofNat width.bits (query.scalar.word width query.val)
 
-/-- The operand produced by `atomOperand` evaluates to the scalar atom's word in `CondWord`. -/
-private theorem cond_word {width : Width} (q : CondQuery width)
-    (inv : Inv q.run q.scope q.alloc q.st q.fst)
-    (lowered : atomOperand q.scope q.atom q.alloc = .ok ((q.code, q.op), q.after))
-    (value : q.atom.eval width q.st.cells = some (.scalar q.scalar q.val)) :
-    ∃ fst', CondWord q fst' := by
-  obtain ⟨fuel, fst', rest⟩ := atomOperand_word inv lowered value
-  obtain ⟨exec, fresh, word⟩ := rest
+/-- The operand produced by `atomOperand` evaluates to the scalar atom's word in `AtomWordOut`. -/
+public theorem atomOperand_word_view {width : Width} (query : AtomWordQuery width)
+    (inv :
+      Inv query.invCtx.run query.invCtx.scope query.invCtx.alloc query.invCtx.state
+        query.invCtx.flatState)
+    (lowered :
+      atomOperand query.invCtx.scope query.atom query.invCtx.alloc =
+        .ok ((query.code, query.operand), query.after))
+    (value :
+      query.atom.eval width query.invCtx.state.cells = some (.scalar query.scalar query.val)) :
+    ∃ fst', AtomWordOut query fst' := by
+  obtain ⟨fuel, fst', hStep⟩ := atomOperand_word inv lowered value
+  revert hStep
+  simp only [and_imp]
+  intro exec fresh word
   exact ⟨fst', ⟨fuel, exec⟩, fresh, word⟩
 
 /-- Sequencing the tick, condition evaluation, and conditional branch outcome gives the final
@@ -699,8 +754,8 @@ public theorem ite_sim (width : Width) {cond : Atom} {thenBranch elseBranch : Ex
   | some
     n =>
     obtain ⟨fstCond, condRun⟩ :=
-      cond_word
-        ⟨run, low.scope, low.before, parts.afterCond, st.tick, { fst with cost := fst.cost + 1 },
+      atomOperand_word_view
+        ⟨⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩, parts.afterCond,
           cond, parts.condCode, parts.condOp, .bool, n⟩
         before.inv.tick partsOk.condOk (evalScalar_bool_eval condValue)
     have opWord :

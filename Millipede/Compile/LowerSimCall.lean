@@ -67,6 +67,7 @@ private theorem setAll_map {w : Nat} :
       setAll_map _ ns vs nd.2 (by simpa using len)]
   | _, [], _ :: _, _, h | _, _ :: _, [], _, h => by simp at h
 
+/-- Setting slots via `setAll` preserves the frame's data block base address. -/
 @[simp]
 private theorem setAll_dataAddr' {w : Nat} :
     ∀ (frame : Flat.Frame w) (ns : List Nat) (vs : List (Word w)),
@@ -78,16 +79,8 @@ private theorem setAll_dataAddr' {w : Nat} :
 
 /-- State bundle for re-establishing `Inv` across a call. This is data. -/
 private structure AfterCallCtx (width : Width) where
-  /-- run parameters -/
-  run : Run width
-  /-- lowering scope -/
-  scope : Scope
-  /-- allocator before the call -/
-  alloc : Alloc
-  /-- Core state before the call -/
-  st : State
-  /-- Flat state before the call -/
-  fstBefore : Flat.State width.bits
+  /-- state invariant context before the call -/
+  invCtx : InvStateCtx width
   /-- Flat state after the call -/
   fstAfter : Flat.State width.bits
   /-- Core step count after the call -/
@@ -96,29 +89,31 @@ private structure AfterCallCtx (width : Width) where
 /-- Hypotheses establishing `Inv` after a call. This is proof-only evidence. -/
 private structure AfterCallIn {width : Width} (c : AfterCallCtx width) : Prop where
   /-- state invariant before the call -/
-  inv : Inv c.run c.scope c.alloc c.st c.fstBefore
+  inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState
   /-- allocated slots are preserved -/
-  slots : ∀ n, n < c.alloc.nextSlot → c.fstAfter.frame.slots n = c.fstBefore.frame.slots n
+  slots :
+    ∀ n, n < c.invCtx.alloc.nextSlot → c.fstAfter.frame.slots n = c.invCtx.flatState.frame.slots n
   /-- data block base address is preserved -/
-  dataAddr : c.fstAfter.frame.dataAddr = c.fstBefore.frame.dataAddr
+  dataAddr : c.fstAfter.frame.dataAddr = c.invCtx.flatState.frame.dataAddr
   /-- memory regions are preserved -/
-  regions : c.fstAfter.mem.regions = c.fstBefore.mem.regions
+  regions : c.fstAfter.mem.regions = c.invCtx.flatState.mem.regions
   /-- cell bytes and non-free bytes are preserved -/
   bytes :
     ∀ a,
-      (c.run.free a = false ∨
-          ∃ cell ∈ cellsOf c.run c.scope, ∃ s, cell.span width = some s ∧ s.contains a = true) →
-        c.fstAfter.mem.bytes a = c.fstBefore.mem.bytes a
+      (c.invCtx.run.free a = false ∨
+          ∃ cell ∈ cellsOf c.invCtx.run c.invCtx.scope,
+            ∃ s, cell.span width = some s ∧ s.contains a = true) →
+        c.fstAfter.mem.bytes a = c.invCtx.flatState.mem.bytes a
   /-- step bound covers pre-call cost -/
-  stepsLe : c.fstBefore.cost ≤ (c.run.work + 1) * c.steps
+  stepsLe : c.invCtx.flatState.cost ≤ (c.invCtx.run.work + 1) * c.steps
   /-- call cost is preserved -/
-  costEq : c.fstAfter.cost = c.fstBefore.cost
+  costEq : c.fstAfter.cost = c.invCtx.flatState.cost
 
 /-- `Inv` holds after a call that keeps the slots allocated before and the regions, changes no
 byte of a cell or outside the free stack, and makes the events those of the Core call. -/
 private theorem inv_afterCall {width : Width} {c : AfterCallCtx width} (inp : AfterCallIn c) :
-    Inv c.run c.scope c.alloc
-      { c.st with
+    Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc
+      { c.invCtx.state with
         world := c.fstAfter.world, steps := c.steps }
       c.fstAfter :=
   ({ inp.inv with
@@ -134,10 +129,10 @@ private theorem inv_afterCall {width : Width} {c : AfterCallCtx width} (inp : Af
           regions := inp.regions.trans inp.inv.regions, world := rfl
           untouched := fun a free notSpans =>
             (inp.bytes a (.inl free)).trans (inp.inv.untouched a free notSpans) } :
-        Inv c.run c.scope c.alloc
-          { c.st with
+        Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc
+          { c.invCtx.state with
             world := c.fstAfter.world, steps := c.steps }
-          { c.fstBefore with
+          { c.invCtx.flatState with
             mem := c.fstAfter.mem, world := c.fstAfter.world }).frame
     (fun n mem =>
       inp.slots n (mem.elim (inp.inv.allocated.slots n · |>.1) (inp.inv.allocated.hidden n)))
@@ -296,18 +291,10 @@ private def HiddenAfter {width : Width} (run : Run width) (scope : Scope) (sig :
 
 /-- Context for `hiddenOf_ready`. This is data. -/
 private structure HiddenReadyCtx (width : Width) where
-  /-- run parameters -/
-  run : Run width
-  /-- lowering scope -/
-  scope : Scope
-  /-- allocator before `hiddenOf` -/
-  before : Alloc
+  /-- state invariant context before `hiddenOf` -/
+  invCtx : InvStateCtx width
   /-- allocator after `hiddenOf` -/
   after : Alloc
-  /-- Core state -/
-  st : State
-  /-- Flat state before `hiddenOf` -/
-  fst : Flat.State width.bits
   /-- call signature -/
   sig : Sig
   /-- result class of `sig.result` -/
@@ -321,15 +308,16 @@ private structure HiddenReadyCtx (width : Width) where
 private structure HiddenReadyOut {width : Width} (c : HiddenReadyCtx width)
     (fst' : Flat.State width.bits) : Prop where
   /-- hidden setup code reaches `fst'` -/
-  reach : Reaches c.run.flat c.hidden.code c.fst fst'
-  /-- only temporaries above `c.before` change -/
-  fresh : OnlyFresh c.before c.fst fst'
+  reach : Reaches c.invCtx.run.flat c.hidden.code c.invCtx.flatState fst'
+  /-- only temporaries above `c.invCtx.alloc` change -/
+  fresh : OnlyFresh c.invCtx.alloc c.invCtx.flatState fst'
   /-- hidden words satisfy `HiddenWords` -/
   hiddenWords :
-    HiddenWords c.run c.scope fst'.mem c.cls
+    HiddenWords c.invCtx.run c.invCtx.scope fst'.mem c.cls
       (c.hidden.words.map fun op => (op.eval fst'.frame).toNat)
   /-- post-setup buffer facts hold -/
-  hiddenAfter : HiddenAfter c.run c.scope c.sig c.before c.after fst' c.cls c.dest c.hidden
+  hiddenAfter :
+    HiddenAfter c.invCtx.run c.invCtx.scope c.sig c.invCtx.alloc c.after fst' c.cls c.dest c.hidden
 
 /-- `tempFor` on a type returning via a hidden result buffer allocates a frame slot and address. -/
 private theorem tempFor_of_hidden {width : Width} {ty : Ty} (noRef : Lower.Ty.holdsRef ty = false)
@@ -368,7 +356,7 @@ private structure HiddenUnpackParts where
 private structure HiddenUnpackOk {width : Width} (c : HiddenReadyCtx width) (bytes : Nat)
     (u : HiddenUnpackParts) : Prop where
   /-- `allocData` allocates `u.off` -/
-  offOk : allocData width c.sig.result c.before = .ok (u.off, u.afterAlloc)
+  offOk : allocData width c.sig.result c.invCtx.alloc = .ok (u.off, u.afterAlloc)
   /-- `copy` lowers `u.copyOut` -/
   copyOk :
     copy width c.sig.result (.mem u.afterAlloc.nextSlot 0) c.dest
@@ -387,37 +375,43 @@ private structure HiddenUnpackOk {width : Width} (c : HiddenReadyCtx width) (byt
   /-- result type is larger than two machine words -/
   big : 2 * width.bytes < c.sig.result.size width
 
-/-- Unpack `hiddenOf` on a `.hidden bytes` result class into `HiddenUnpackParts`. -/
+/-- Lowering `hiddenOf` on a `.hidden bytes` result class unpacks into `HiddenUnpackParts`. -/
 private theorem hiddenOf_unpack {width : Width} {c : HiddenReadyCtx width} {bytes : Nat}
-    (scopeWidth : c.scope.width = width)
+    (scopeWidth : c.invCtx.scope.width = width)
     (clsOk : ResultClass.ofTy width c.sig.result = .ok (.hidden bytes))
-    (lowered : hiddenOf c.scope c.sig (.hidden bytes) c.dest c.before = .ok (c.hidden, c.after)) :
+    (lowered :
+      hiddenOf c.invCtx.scope c.sig (.hidden bytes) c.dest c.invCtx.alloc =
+        .ok (c.hidden, c.after)) :
     ∃ u : HiddenUnpackParts, HiddenUnpackOk c bytes u := by
   obtain ⟨noRef, shape⟩ := ofTy_ok clsOk
   rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, big⟩ <;> simp at h
   subst h
   unfold hiddenOf at lowered
-  obtain ⟨tempRes, a₃, hBind₁⟩ := M.bind_ok.1 lowered
+  obtain ⟨tempRes, a₃, hBind₁⟩ := simBind_ok lowered
   obtain ⟨cd, d, src⟩ := tempRes
-  obtain ⟨memPair, a₄, hBind₂⟩ := M.bind_ok.1 hBind₁.2
+  obtain ⟨memPair, a₄, hBind₂⟩ := simBind_ok hBind₁.2
   obtain ⟨b, o⟩ := memPair
-  obtain ⟨t, a₅, hBind₃⟩ := M.bind_ok.1 hBind₂.2
-  obtain ⟨out, a₆, hBind₄⟩ := M.bind_ok.1 hBind₃.2
+  obtain ⟨t, a₅, hBind₃⟩ := simBind_ok hBind₂.2
+  obtain ⟨out, a₆, hBind₄⟩ := simBind_ok hBind₃.2
   obtain ⟨hHidEq, hAfterEq⟩ := M.pure_ok.1 hBind₄.2
   subst hAfterEq
   have tempOk := hBind₁.1
   have copyOk := hBind₄.1
   rw [scopeWidth] at tempOk copyOk
   rw [tempFor_of_hidden noRef big] at tempOk
-  obtain ⟨off, a', hTemp₁⟩ := M.bind_ok.1 tempOk
-  obtain ⟨t', a'', hTemp₂⟩ := M.bind_ok.1 hTemp₁.2
+  obtain ⟨off, a', hTemp₁⟩ := simBind_ok tempOk
+  obtain ⟨t', a'', hTemp₂⟩ := simBind_ok hTemp₁.2
   obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 hTemp₂.1
-  obtain ⟨hTempPair, hA3⟩ := M.pure_ok.1 hTemp₂.2
-  obtain ⟨rfl, hTempRest⟩ := Prod.mk.inj hTempPair
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hTempRest
+  have hTempPure := M.pure_ok.1 hTemp₂.2
+  revert hTempPure
+  simp only [Prod.mk.injEq, and_imp]
+  intro rfl rfl rfl hA3
   subst hA3
-  obtain ⟨hMemPair, hA4⟩ := by simpa only [memDest, M.pure_ok] using hBind₂.1
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hMemPair
+  have hMemPure : (a'.nextSlot, 0) = (b, o) ∧ { a' with nextSlot := a'.nextSlot + 1 } = a₄ := by
+    simpa only [memDest, M.pure_ok] using hBind₂.1
+  revert hMemPure
+  simp only [Prod.mk.injEq, and_imp]
+  intro rfl rfl hA4
   subst hA4
   obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 hBind₃.1
   exact ⟨⟨off, a', out⟩, hTemp₁.1, copyOk, hHidEq, rfl, big⟩
@@ -426,15 +420,15 @@ private theorem hiddenOf_unpack {width : Width} {c : HiddenReadyCtx width} {byte
 private structure HiddenReadyIn {width : Width} (c : HiddenReadyCtx width) (bytes : Nat) :
     Prop where
   /-- state invariant holds -/
-  inv : Inv c.run c.scope c.before c.st c.fst
+  inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState
   /-- result class is `.hidden bytes` -/
   clsEq : c.cls = .hidden bytes
   /-- result class matches `c.sig.result` -/
   clsOk : ResultClass.ofTy width c.sig.result = .ok c.cls
   /-- `hiddenOf` lowered `c.hidden` -/
-  lowered : hiddenOf c.scope c.sig c.cls c.dest c.before = .ok (c.hidden, c.after)
-  /-- allocated data fits in `c.run.dataBytes` -/
-  fits : c.after.dataMax ≤ c.run.dataBytes
+  lowered : hiddenOf c.invCtx.scope c.sig c.cls c.dest c.invCtx.alloc = .ok (c.hidden, c.after)
+  /-- allocated data fits in `c.invCtx.run.dataBytes` -/
+  fits : c.after.dataMax ≤ c.invCtx.run.dataBytes
 
 /-- Hidden-buffer branch of `hiddenOf_ready`. -/
 private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width} {bytes : Nat}
@@ -443,31 +437,32 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
   have lowered := inp.lowered
   rw [inp.clsEq] at clsOk lowered
   have growsH :=
-    grows_hiddenOf c.scope c.sig (.hidden bytes) c.dest c.before c.hidden c.after lowered
+    grows_hiddenOf c.invCtx.scope c.sig (.hidden bytes) c.dest c.invCtx.alloc c.hidden c.after
+      lowered
   obtain ⟨u, uOk⟩ := hiddenOf_unpack inp.inv.scopeWidth clsOk lowered
   obtain ⟨lo, top, slotsEq⟩ := allocData_ok uOk.offOk
   have hCopyTop : u.afterAlloc.dataTop ≤ c.after.dataTop :=
     (grows_copy width c.sig.result (.mem u.afterAlloc.nextSlot 0) c.dest
         { u.afterAlloc with nextSlot := u.afterAlloc.nextSlot + 2 } u.copyOut c.after
         uOk.copyOk).top
-  have home : FreshHome c.run c.before c.after ⟨c.sig.result, .frame u.off, true⟩ :=
+  have home : FreshHome c.invCtx.run c.invCtx.alloc c.after ⟨c.sig.result, .frame u.off, true⟩ :=
     ⟨growsH, inp.fits, by simp [varCell, Cell.slots], fun o h => by
       cases h
       dsimp only
       omega⟩
   have hSpan :=
-    home.span inp.inv (s := ⟨c.run.dataAddr + u.off, c.sig.result.size width, true⟩)
+    home.span inp.inv (s := ⟨c.invCtx.run.dataAddr + u.off, c.sig.result.size width, true⟩)
       (by simp [varCell, Cell.span])
   revert hSpan
   simp only [and_imp]
   intro apart _ fitsH _ writable _
   have hBig := uOk.big
-  have hLt : c.run.dataAddr + u.off < 2 ^ width.bits := by omega
+  have hLt : c.invCtx.run.dataAddr + u.off < 2 ^ width.bits := by omega
   let fst₁ : Flat.State width.bits :=
-    { c.fst with
+    { c.invCtx.flatState with
       frame :=
-        c.fst.frame.set u.afterAlloc.nextSlot
-          (BitVec.ofNat width.bits (c.fst.frame.dataAddr + u.off)) }
+        c.invCtx.flatState.frame.set u.afterAlloc.nextSlot
+          (BitVec.ofNat width.bits (c.invCtx.flatState.frame.dataAddr + u.off)) }
   let fst₂ : Flat.State width.bits :=
     { fst₁ with
       frame :=
@@ -478,11 +473,12 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
   refine ⟨fst₂, ?_, (OnlyFresh.set (by omega) _).trans (OnlyFresh.set (by omega) _), ?_, ?_⟩
   · rw [← uOk.hidEq]
     exact
-      (Reaches.frameAddr (ctx := c.run.flat) c.fst u.afterAlloc.nextSlot u.off).seq
+      (Reaches.frameAddr (ctx := c.invCtx.run.flat) c.invCtx.flatState u.afterAlloc.nextSlot
+            u.off).seq
         (Reaches.bin fst₁ (u.afterAlloc.nextSlot + 1) .add (.slot u.afterAlloc.nextSlot) (.imm 0))
   · rw [inp.clsEq, ← uOk.hidEq]
     exact
-      ⟨c.run.dataAddr + u.off, by
+      ⟨c.invCtx.run.dataAddr + u.off, by
         simp [fst₂, Flat.BinOp.eval, fst₁, inp.inv.dataAddr, Nat.mod_eq_of_lt hLt], by
         rwa [← hSizeEq], by simpa [fst₂, fst₁, ← hSizeEq] using writable, fun cell hc t ht => by
         rw [Span.disjoint_comm]
@@ -493,7 +489,7 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
         ⟨u.afterAlloc.nextSlot, { u.afterAlloc with nextSlot := u.afterAlloc.nextSlot + 2 }, u.off⟩,
         by simpa only [inp.inv.scopeWidth] using uOk.copyOk, by simp [slotsEq],
         Nat.lt_add_of_pos_right (by decide),
-        show c.before.nextSlot ≤ u.afterAlloc.nextSlot + 2 by omega, by
+        show c.invCtx.alloc.nextSlot ≤ u.afterAlloc.nextSlot + 2 by omega, by
         simp [fst₂, Flat.BinOp.eval, fst₁, inp.inv.dataAddr, Nat.mod_eq_of_lt hLt], by
         simp [fst₂, fst₁, inp.inv.dataAddr, Nat.mod_eq_of_lt hLt], lo,
         show u.off + bytes ≤ c.after.dataTop by omega, hSizeEq⟩
@@ -501,18 +497,18 @@ private theorem hiddenOf_ready_hidden {width : Width} {c : HiddenReadyCtx width}
 /-- The code of a call's hidden result pointer changes only temporaries and leaves words that
 `HiddenWords` accepts, a fresh buffer when the result goes through one. -/
 private theorem hiddenOf_ready {width : Width} {c : HiddenReadyCtx width}
-    (inv : Inv c.run c.scope c.before c.st c.fst)
+    (inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState)
     (clsOk : ResultClass.ofTy width c.sig.result = .ok c.cls)
-    (lowered : hiddenOf c.scope c.sig c.cls c.dest c.before = .ok (c.hidden, c.after))
-    (fits : c.after.dataMax ≤ c.run.dataBytes) : ∃ fst', HiddenReadyOut c fst' := by
+    (lowered : hiddenOf c.invCtx.scope c.sig c.cls c.dest c.invCtx.alloc = .ok (c.hidden, c.after))
+    (fits : c.after.dataMax ≤ c.invCtx.run.dataBytes) : ∃ fst', HiddenReadyOut c fst' := by
   cases hCls : c.cls with
   | hidden bytes => exact hiddenOf_ready_hidden ⟨inv, hCls, clsOk, lowered, fits⟩
   | _ =>
     rw [hCls] at lowered
     obtain ⟨hHidEq, hAfterEq⟩ := M.pure_ok.1 lowered
-    refine ⟨c.fst, ?_, OnlyFresh.refl _ _, ?_, ?_⟩
+    refine ⟨c.invCtx.flatState, ?_, OnlyFresh.refl _ _, ?_, ?_⟩
     · rw [← hHidEq]
-      exact Reaches.skip c.fst
+      exact Reaches.skip c.invCtx.flatState
     · rw [hCls, ← hHidEq]
       simp [HiddenWords]
     · rw [hCls, ← hHidEq, ← hAfterEq]
@@ -522,16 +518,8 @@ private theorem hiddenOf_ready {width : Width} {c : HiddenReadyCtx width}
 
 /-- Query for classifying a byte belonging to a cell of `cellsOf`. This is data. -/
 private structure CellByteQuery (width : Width) where
-  /-- run parameters -/
-  run : Run width
-  /-- lowering scope -/
-  scope : Scope
-  /-- allocator -/
-  alloc : Alloc
-  /-- Core state -/
-  st : State
-  /-- Flat state -/
-  fst : Flat.State width.bits
+  /-- state invariant context -/
+  invCtx : InvStateCtx width
   /-- cell containing the byte -/
   cell : Cell
   /-- Flat span of `cell` -/
@@ -541,10 +529,11 @@ private structure CellByteQuery (width : Width) where
 
 /-- A byte of a cell lies in the data block below its top, or outside the free stack. -/
 private theorem cell_byte {width : Width} {q : CellByteQuery width}
-    (inv : Inv q.run q.scope q.alloc q.st q.fst) (hc : q.cell ∈ cellsOf q.run q.scope)
-    (hs : q.cell.span width = some q.span) (ha : q.span.contains q.addr = true) :
-    q.run.dataAddr ≤ q.addr ∧ q.addr < q.run.dataAddr + q.alloc.dataTop ∨
-      q.run.free q.addr = false := by
+    (inv : Inv q.invCtx.run q.invCtx.scope q.invCtx.alloc q.invCtx.state q.invCtx.flatState)
+    (hc : q.cell ∈ cellsOf q.invCtx.run q.invCtx.scope) (hs : q.cell.span width = some q.span)
+    (ha : q.span.contains q.addr = true) :
+    q.invCtx.run.dataAddr ≤ q.addr ∧ q.addr < q.invCtx.run.dataAddr + q.invCtx.alloc.dataTop ∨
+      q.invCtx.run.free q.addr = false := by
   simp only [cellsOf, List.mem_append, List.mem_map] at hc
   rcases hc with ⟨v, hv, hCell⟩ | target
   · rw [← hCell] at hs
@@ -625,18 +614,10 @@ private structure CoreCall (core : Core.Ctx) (callee : Callee) (sig : Sig) (st :
 
 /-- Context for stepping a call statement via `call_step`. This is data. -/
 private structure CallStepCtx (width : Width) where
-  /-- run parameters -/
-  run : Run width
-  /-- lowering scope -/
-  scope : Scope
-  /-- allocator before the call -/
-  alloc : Alloc
-  /-- Core state before the call -/
-  st : State
+  /-- state invariant context before the call statement -/
+  invCtx : InvStateCtx width
   /-- Core state after writing back finals -/
   stAfter : State
-  /-- Flat state before the call statement -/
-  fst : Flat.State width.bits
   /-- call signature -/
   sig : Sig
   /-- calling convention -/
@@ -646,9 +627,9 @@ private structure CallStepCtx (width : Width) where
   /-- C calling convention flag -/
   cCall : Bool
   /-- hidden pointer words -/
-  hw : List Nat
+  hiddenWords : List Nat
   /-- argument words -/
-  ws : List Nat
+  argWords : List Nat
   /-- callee being called -/
   callee : Callee
   /-- Core call result -/
@@ -664,61 +645,66 @@ private structure CallStepCtx (width : Width) where
 private structure CallStepIn {width : Width} (c : CallStepCtx width) : Prop where
   /-- call start invariants -/
   start :
-    CallStart c.run c.scope c.alloc c.st c.fst c.sig c.conv c.vals (cCall := c.cCall) c.hw c.ws
+    CallStart c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState c.sig
+      c.conv c.vals (cCall := c.cCall) c.hiddenWords c.argWords
   /-- Core call result and write-back -/
-  core : CoreCall c.run.core c.callee c.sig c.st c.vals c.result c.stAfter
-  /-- destination slots are distinct and fresh above `c.alloc` -/
-  dstsOk : c.dsts.Nodup ∧ ∀ d ∈ c.dsts, c.alloc.nextSlot ≤ d
+  core : CoreCall c.invCtx.run.core c.callee c.sig c.invCtx.state c.vals c.result c.stAfter
+  /-- destination slots are distinct and fresh above `c.invCtx.alloc` -/
+  dstsOk : c.dsts.Nodup ∧ ∀ d ∈ c.dsts, c.invCtx.alloc.nextSlot ≤ d
   /-- all call words fit in target machine words -/
-  bounded : ∀ w ∈ c.hw ++ c.ws, w < 2 ^ width.bits
+  bounded : ∀ w ∈ c.hiddenWords ++ c.argWords, w < 2 ^ width.bits
   /-- the call statement answers Core's call -/
   answers :
     ∀ passed,
-      CallInput c.run c.sig c.conv passed (c.hw ++ c.ws) c.fst.mem →
-        c.run.core.call c.callee c.sig passed c.fst.world = some c.result →
-        StmtAnswers c.run c.sig c.conv passed (c.hw ++ c.ws) c.stmt c.dsts c.fst c.result
+      CallInput c.invCtx.run c.sig c.conv passed (c.hiddenWords ++ c.argWords)
+          c.invCtx.flatState.mem →
+        c.invCtx.run.core.call c.callee c.sig passed c.invCtx.flatState.world = some c.result →
+        StmtAnswers c.invCtx.run c.sig c.conv passed (c.hiddenWords ++ c.argWords) c.stmt c.dsts
+          c.invCtx.flatState c.result
   /-- Core step count equals `c.steps` -/
-  stepsEq : c.st.steps = c.steps
+  stepsEq : c.invCtx.state.steps = c.steps
 
 /-- Postcondition of `call_step`. This is proof-only evidence. -/
 private structure CallStepOut {width : Width} (c : CallStepCtx width)
     (fst' : Flat.State width.bits) : Prop where
   /-- call statement reaches `fst'` -/
-  reach : Reaches c.run.flat c.stmt c.fst fst'
+  reach : Reaches c.invCtx.run.flat c.stmt c.invCtx.flatState fst'
   /-- state invariant holds after the call -/
   inv :
-    Inv c.run c.scope c.alloc
+    Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc
       { c.stAfter with
         world := c.result.world, steps := c.steps }
       fst'
   /-- cost is unchanged by the call statement -/
-  cost : fst'.cost = c.fst.cost
+  cost : fst'.cost = c.invCtx.flatState.cost
   /-- slots outside `c.dsts` are unchanged -/
-  slots : ∀ n, n ∉ c.dsts → fst'.frame.slots n = c.fst.frame.slots n
+  slots : ∀ n, n ∉ c.dsts → fst'.frame.slots n = c.invCtx.flatState.frame.slots n
   /-- non-cell bytes in the caller's data block are unchanged -/
   bytes :
     ∀ a,
-      c.run.dataAddr ≤ a →
-        a < c.run.dataAddr + c.alloc.dataTop →
-        (∀ cell ∈ cellsOf c.run c.scope, ∀ s, cell.span width = some s → s.contains a = false) →
-        fst'.mem.bytes a = c.fst.mem.bytes a
+      c.invCtx.run.dataAddr ≤ a →
+        a < c.invCtx.run.dataAddr + c.invCtx.alloc.dataTop →
+        (∀ cell ∈ cellsOf c.invCtx.run c.invCtx.scope,
+          ∀ s, cell.span width = some s → s.contains a = false) →
+        fst'.mem.bytes a = c.invCtx.flatState.mem.bytes a
   /-- result words cut to represented result words -/
   outs :
     ∃ outs : List (Word width.bits),
-      resultRepresents width c.conv.result c.sig.result c.result.result (c.hw ++ c.ws)
-            (outs.map (·.toNat)) fst'.mem =
+      resultRepresents width c.conv.result c.sig.result c.result.result
+            (c.hiddenWords ++ c.argWords) (outs.map (·.toNat)) fst'.mem =
           true ∧
         CutTo width c.sig ((c.dsts.map fst'.frame.slots).take c.conv.resultWords) outs
 
-/-- Build `CallInput` from `CallStart` and a verified `callView` equation. -/
+/-- `CallStart` and a verified `callView` equation yield `CallInput`. -/
 private theorem callInput_of_start {width : Width} {c : CallStepCtx width} (inp : CallStepIn c)
     {passed : List Val}
     (view :
-      callView width c.sig c.conv passed (c.hw ++ c.ws) c.fst.mem =
+      callView width c.sig c.conv passed (c.hiddenWords ++ c.argWords) c.invCtx.flatState.mem =
         ⟨true,
-          argSpans width (homeIn c.run c.scope) c.sig.params c.vals ++
-            (hiddenSpan c.conv (c.hw ++ c.ws)).toList⟩) :
-    CallInput c.run c.sig c.conv passed (c.hw ++ c.ws) c.fst.mem :=
+          argSpans width (homeIn c.invCtx.run c.invCtx.scope) c.sig.params c.vals ++
+            (hiddenSpan c.conv (c.hiddenWords ++ c.argWords)).toList⟩) :
+    CallInput c.invCtx.run c.sig c.conv passed (c.hiddenWords ++ c.argWords)
+      c.invCtx.flatState.mem :=
   { convOk := inp.start.convOk, bounded := inp.bounded, view := by rw [view]
     free := fun a h => by
       simp only [calleeFree, Bool.and_eq_true, Bool.not_eq_true', Bool.and_eq_false_imp,
@@ -726,28 +712,29 @@ private theorem callInput_of_start {width : Width} {c : CallStepCtx width} (inp 
       have hf := inp.start.inv.runOk.free a h.1
       simp only [List.any_eq_false, Region.contains, Bool.and_eq_true, decide_eq_true_eq, not_and,
         Nat.not_lt] at hf
-      by_cases lo : c.run.dataAddr ≤ a <;>
+      by_cases lo : c.invCtx.run.dataAddr ≤ a <;>
         simp [inp.start.inv.regions, frameRegion, Region.contains, lo, h.2] <;>
         exact hf }
 
-/-- Bytes outside the free stack or below `c.alloc.dataTop` and apart from exclusive argument
+/-- Bytes outside the free stack or below `c.invCtx.alloc.dataTop` and apart from exclusive argument
 spans remain unchanged across a call outcome. -/
 private theorem call_step_key {width : Width} {c : CallStepCtx width} {memOut : Memory}
     (inp : CallStepIn c)
     (untouched :
       ∀ a,
-        calleeFree c.run a = false →
+        calleeFree c.invCtx.run a = false →
           (∀
             S ∈
-              argSpans width (homeIn c.run c.scope) c.sig.params c.vals ++
-                (hiddenSpan c.conv (c.hw ++ c.ws)).toList,
+              argSpans width (homeIn c.invCtx.run c.invCtx.scope) c.sig.params c.vals ++
+                (hiddenSpan c.conv (c.hiddenWords ++ c.argWords)).toList,
             S.exclusive = true → S.contains a = false) →
-          memOut.bytes a = c.fst.mem.bytes a) :
+          memOut.bytes a = c.invCtx.flatState.mem.bytes a) :
     ∀ a,
-      (c.run.free a = false ∨ c.run.dataAddr ≤ a ∧ a < c.run.dataAddr + c.alloc.dataTop) →
-        (∀ S ∈ argSpans width (homeIn c.run c.scope) c.sig.params c.vals,
+      (c.invCtx.run.free a = false ∨
+          c.invCtx.run.dataAddr ≤ a ∧ a < c.invCtx.run.dataAddr + c.invCtx.alloc.dataTop) →
+        (∀ S ∈ argSpans width (homeIn c.invCtx.run c.invCtx.scope) c.sig.params c.vals,
           S.exclusive = true → S.contains a = false) →
-        memOut.bytes a = c.fst.mem.bytes a := by
+        memOut.bytes a = c.invCtx.flatState.mem.bytes a := by
   have inv := inp.start.inv
   have top := inv.allocated.top
   have fits := inp.start.fits
@@ -765,21 +752,23 @@ private theorem call_step_key {width : Width} {c : CallStepCtx width} {memOut : 
       · simp [inv.runOk.block a (by omega) hi] at free
       · omega
 
-/-- Bytes below `c.alloc.dataTop` outside every cell of `cellsOf` remain unchanged across a call
-outcome. -/
+/-- Bytes below `c.invCtx.alloc.dataTop` outside every cell of `cellsOf` remain unchanged across a
+call outcome. -/
 private theorem call_step_bytes_apart {width : Width} {c : CallStepCtx width} {memOut : Memory}
-    (inv : Inv c.run c.scope c.alloc c.st c.fst)
+    (inv : Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.state c.invCtx.flatState)
     (key :
       ∀ a,
-        (c.run.free a = false ∨ c.run.dataAddr ≤ a ∧ a < c.run.dataAddr + c.alloc.dataTop) →
-          (∀ S ∈ argSpans width (homeIn c.run c.scope) c.sig.params c.vals,
+        (c.invCtx.run.free a = false ∨
+            c.invCtx.run.dataAddr ≤ a ∧ a < c.invCtx.run.dataAddr + c.invCtx.alloc.dataTop) →
+          (∀ S ∈ argSpans width (homeIn c.invCtx.run c.invCtx.scope) c.sig.params c.vals,
             S.exclusive = true → S.contains a = false) →
-          memOut.bytes a = c.fst.mem.bytes a) :
+          memOut.bytes a = c.invCtx.flatState.mem.bytes a) :
     ∀ a,
-      c.run.dataAddr ≤ a →
-        a < c.run.dataAddr + c.alloc.dataTop →
-        (∀ cell ∈ cellsOf c.run c.scope, ∀ s, cell.span width = some s → s.contains a = false) →
-        memOut.bytes a = c.fst.mem.bytes a := by
+      c.invCtx.run.dataAddr ≤ a →
+        a < c.invCtx.run.dataAddr + c.invCtx.alloc.dataTop →
+        (∀ cell ∈ cellsOf c.invCtx.run c.invCtx.scope,
+          ∀ s, cell.span width = some s → s.contains a = false) →
+        memOut.bytes a = c.invCtx.flatState.mem.bytes a := by
   intro a lo hi cells
   refine key a (.inr ⟨lo, hi⟩) fun S mem _ => Bool.eq_false_iff.2 fun h => ?_
   rw [argSpans_filterMap] at mem
@@ -787,8 +776,7 @@ private theorem call_step_bytes_apart {width : Width} {c : CallStepCtx width} {m
   have hPos : 0 < S.len := by
     simp [Span.contains] at h
     omega
-  obtain ⟨cell, cs, cellOut⟩ :=
-    (spanIn_cell (q := ⟨c.run, c.scope, c.alloc, c.st, c.fst, p.2, p.1, S⟩) inv hp).2 hPos
+  obtain ⟨cell, cs, cellOut⟩ := (spanIn_cell (q := ⟨c.invCtx, p.2, p.1, S⟩) inv hp).2 hPos
   have hCell := cells cell cellOut.mem cs cellOut.spanEq
   have hLo : cs.addr ≤ S.addr := cellOut.loLe
   have hHi : S.addr + S.len ≤ cs.addr + cs.len := cellOut.hiLe
@@ -813,24 +801,27 @@ private theorem call_step {width : Width} {c : CallStepCtx width} (inp : CallSte
   have rep := stmtOut.answers.rep
   rw [view] at rep
   let fst' : Flat.State width.bits :=
-    { c.fst with
-      frame := c.fst.frame.setAll c.dsts raw.results, mem := raw.mem, world := raw.world }
+    { c.invCtx.flatState with
+      frame := c.invCtx.flatState.frame.setAll c.dsts raw.results, mem := raw.mem,
+      world := raw.world }
   obtain ⟨regions, untouched⟩ := rep.untouched
   have key := call_step_key inp untouched
   have invWB :=
     writeBack_inv (ctx :=
-      ⟨c.run, c.scope, c.alloc, out.mem, c.cCall, (hiddenSpan c.conv (c.hw ++ c.ws)).toList⟩)
+      ⟨c.invCtx.run, c.invCtx.scope, c.invCtx.alloc, out.mem, c.cCall,
+        (hiddenSpan c.conv (c.hiddenWords ++ c.argWords)).toList⟩)
       c.sig.params c.vals c.result.finals inv
       ⟨_, _, _, (ofSig_parts inp.start.convOk).1, inp.start.args⟩ rep.finals inp.core.back
-  have hCostLe : c.fst.cost ≤ (c.run.work + 1) * c.steps := by
+  have hCostLe : c.invCtx.flatState.cost ≤ (c.invCtx.run.work + 1) * c.steps := by
     rw [← inp.stepsEq]
     exact inv.cost
   have invAfter :=
-    inv_afterCall (c := ⟨c.run, c.scope, c.alloc, c.stAfter, _, fst', c.steps⟩)
+    inv_afterCall (c :=
+      ⟨⟨c.invCtx.run, c.invCtx.scope, c.invCtx.alloc, c.stAfter, _⟩, fst', c.steps⟩)
       ⟨invWB, fun n lt =>
         setAll_slots _ _ _ n fun h => by
-          have hDst : c.alloc.nextSlot ≤ n := inp.dstsOk.2 n h
-          have hLt : n < c.alloc.nextSlot := lt
+          have hDst : c.invCtx.alloc.nextSlot ≤ n := inp.dstsOk.2 n h
+          have hLt : n < c.invCtx.alloc.nextSlot := lt
           omega,
         by simp [fst'], by simp only [fst', stmtOut.answers.mem, regions, (copyBack_bytes _ _ _).1],
         fun a cond => by
@@ -842,8 +833,7 @@ private theorem call_step {width : Width} {c : CallStepCtx width} (inp : CallSte
             exact
               key a
                 (cond.elim .inl fun ⟨cell, hc, cs, hcs, ha⟩ =>
-                  (cell_byte (q := ⟨c.run, c.scope, c.alloc, c.st, c.fst, cell, cs, a⟩) inv hc hcs
-                      ha).symm)
+                  (cell_byte (q := ⟨c.invCtx, cell, cs, a⟩) inv hc hcs ha).symm)
                 (fun S mem ex => Bool.eq_false_iff.2 fun h => hnot ⟨S, mem, ex, h⟩),
         hCostLe, rfl⟩
   rw [show fst'.world = c.result.world from stmtOut.answers.world.trans rep.world] at invAfter
@@ -1067,21 +1057,21 @@ private structure LoweredCallParts where
   /-- argument operands -/
   words : List Flat.Operand
   /-- allocator after `argsWords` -/
-  aArgs : Alloc
+  allocArgs : Alloc
   /-- lowered hidden pointer data -/
   hidden : Hidden
   /-- allocator after `hiddenOf` -/
-  aHid : Alloc
+  allocHid : Alloc
   /-- result destination slots -/
   dsts : List Nat
   /-- call statement -/
   callStmt : Flat.Stmt
   /-- allocator after `callStmtOf` -/
-  aStmt : Alloc
+  allocStmt : Alloc
   /-- result extraction code -/
   resultCode : Flat.Stmt
   /-- final allocator after `resultCodeOf` -/
-  aRes : Alloc
+  allocRes : Alloc
 
 /-- Proof obligations linking `LoweredCallParts` to `lowerExp`. This is proof-only evidence. -/
 private structure LoweredCallOk (width : Width) (scope : Scope) (dest : Dest) (before after : Alloc)
@@ -1094,20 +1084,20 @@ private structure LoweredCallOk (width : Width) (scope : Scope) (dest : Dest) (b
   /-- `argsWords` lowers `args` -/
   argsOk :
     argsWords scope (calleeIsC callee) p.conv.params args before =
-      .ok ((p.argCode, p.words), p.aArgs)
+      .ok ((p.argCode, p.words), p.allocArgs)
   /-- `hiddenOf` lowers the hidden buffer setup -/
-  hidOk : hiddenOf scope sig p.conv.result dest p.aArgs = .ok (p.hidden, p.aHid)
-  /-- destination slots are contiguous from `p.aHid.nextSlot` -/
-  dstsEq : p.dsts = (List.range p.conv.resultWords).map (p.aHid.nextSlot + ·)
+  hidOk : hiddenOf scope sig p.conv.result dest p.allocArgs = .ok (p.hidden, p.allocHid)
+  /-- destination slots are contiguous from `p.allocHid.nextSlot` -/
+  dstsEq : p.dsts = (List.range p.conv.resultWords).map (p.allocHid.nextSlot + ·)
   /-- `callStmtOf` lowers the call statement -/
   stmtOk :
     callStmtOf scope callee p.hidden.words p.words p.dsts
-        { p.aHid with nextSlot := p.aHid.nextSlot + p.conv.resultWords } =
-      .ok (p.callStmt, p.aStmt)
+        { p.allocHid with nextSlot := p.allocHid.nextSlot + p.conv.resultWords } =
+      .ok (p.callStmt, p.allocStmt)
   /-- `resultCodeOf` lowers the result extraction -/
   resOk :
-    resultCodeOf width sig.result p.conv.result p.dsts p.hidden.dest p.aStmt =
-      .ok (p.resultCode, p.aRes)
+    resultCodeOf width sig.result p.conv.result p.dsts p.hidden.dest p.allocStmt =
+      .ok (p.resultCode, p.allocRes)
   /-- `p.callCode` sequences arguments, hidden setup, call, and result handling -/
   callEq :
     seqs
@@ -1115,7 +1105,7 @@ private structure LoweredCallOk (width : Width) (scope : Scope) (dest : Dest) (b
           seqs [maskOf width sig.result p.dsts, p.resultCode, p.hidden.copyOut]] =
       p.callCode
   /-- final allocator matches `after` -/
-  afterEq : p.aRes = after
+  afterEq : p.allocRes = after
 
 /-- Query for unpacking `lowerExp` on a call expression. This is data. -/
 private structure UnpackCallQuery where
@@ -1130,7 +1120,7 @@ private structure UnpackCallQuery where
   /-- argument atoms -/
   args : List Atom
 
-/-- Unpack `lowerExp` on a `.call` expression into `LoweredCallParts`. -/
+/-- Lowering a `.call` expression unpacks into `LoweredCallParts`. -/
 private theorem unpack_lowerCall {q : UnpackCallQuery} (scopeWidth : q.low.scope.width = q.width)
     (lowered :
       lowerExp q.low.scope (.call q.callee q.sig q.args) q.low.dest q.low.before =
@@ -1138,40 +1128,36 @@ private theorem unpack_lowerCall {q : UnpackCallQuery} (scopeWidth : q.low.scope
     ∃ p : LoweredCallParts,
       LoweredCallOk q.width q.low.scope q.low.dest q.low.before q.low.after q.low.code q.callee
         q.sig q.args p := by
-  cases q with
-  | mk width low callee sig args =>
-    dsimp only at scopeWidth lowered ⊢
-    rw [lowerExp_call] at lowered
-    obtain ⟨callCode, a₁, hCall⟩ := M.bind_ok.1 lowered
-    obtain ⟨codeEq, hAfter₁⟩ := M.pure_ok.1 hCall.2
-    subst hAfter₁
-    have callOk := hCall.1
-    unfold lowerCall at callOk
-    rw [scopeWidth] at callOk
-    cases convOk : Convention.ofSig width sig with
-    | error e => simp only [convOk, M.bind_ok, M.refuse_ok, false_and, exists_false] at callOk
-    | ok conv =>
-      simp only [convOk] at callOk
-      obtain ⟨_, _, hSkip⟩ := M.bind_ok.1 callOk
-      obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hSkip.1
-      obtain ⟨argPair, aArgs, hArgs⟩ := M.bind_ok.1 hSkip.2
-      obtain ⟨argCode, words⟩ := argPair
-      obtain ⟨hidden, aHid, hHid⟩ := M.bind_ok.1 hArgs.2
-      obtain ⟨dsts, aDsts, hDsts⟩ := M.bind_ok.1 hHid.2
-      obtain ⟨callStmt, aStmt, hStmt⟩ := M.bind_ok.1 hDsts.2
-      obtain ⟨resultCode, aRes, hRes⟩ := M.bind_ok.1 hStmt.2
-      obtain ⟨callEq, hAfterEq⟩ := M.pure_ok.1 hRes.2
-      obtain ⟨dstsEq, rfl⟩ := freshSlots_ok _ hDsts.1
-      have stmtOk := hStmt.1
-      simp only [List.length_range] at dstsEq stmtOk
-      have argsOk :
-        argsWords low.scope (calleeIsC callee) conv.params args low.before =
-          .ok ((argCode, words), aArgs) := by
-        cases callee <;> exact hArgs.1
-      exact
-        ⟨⟨callCode, conv, argCode, words, aArgs, hidden, aHid, dsts, callStmt, aStmt, resultCode,
-            aRes⟩,
-          codeEq.symm, convOk, argsOk, hHid.1, dstsEq, stmtOk, hRes.1, callEq, hAfterEq⟩
+  rw [lowerExp_call] at lowered
+  obtain ⟨callCode, a₁, hCall⟩ := simBind_ok lowered
+  obtain ⟨codeEq, hAfter₁⟩ := M.pure_ok.1 hCall.2
+  have callOk := hCall.1
+  unfold lowerCall at callOk
+  rw [scopeWidth] at callOk
+  cases convOk : Convention.ofSig q.width q.sig with
+  | error e => simp only [convOk, M.bind_ok, M.refuse_ok, false_and, exists_false] at callOk
+  | ok conv =>
+    simp only [convOk] at callOk
+    obtain ⟨_, _, hSkip⟩ := simBind_ok callOk
+    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hSkip.1
+    obtain ⟨argPair, aArgs, hArgs⟩ := simBind_ok hSkip.2
+    obtain ⟨argCode, words⟩ := argPair
+    obtain ⟨hidden, aHid, hHid⟩ := simBind_ok hArgs.2
+    obtain ⟨dsts, aDsts, hDsts⟩ := simBind_ok hHid.2
+    obtain ⟨callStmt, aStmt, hStmt⟩ := simBind_ok hDsts.2
+    obtain ⟨resultCode, aRes, hRes⟩ := simBind_ok hStmt.2
+    obtain ⟨callEq, hAfterEq⟩ := M.pure_ok.1 hRes.2
+    obtain ⟨dstsEq, rfl⟩ := freshSlots_ok _ hDsts.1
+    have stmtOk := hStmt.1
+    simp only [List.length_range] at dstsEq stmtOk
+    have argsOk :
+      argsWords q.low.scope (calleeIsC q.callee) conv.params q.args q.low.before =
+        .ok ((argCode, words), aArgs) := by
+      cases hCal : q.callee <;> simpa [hCal, calleeIsC] using hArgs.1
+    exact
+      ⟨⟨callCode, conv, argCode, words, aArgs, hidden, aHid, dsts, callStmt, aStmt, resultCode,
+          aRes⟩,
+        codeEq.symm, convOk, argsOk, hHid.1, dstsEq, stmtOk, hRes.1, callEq, hAfterEq.trans hAfter₁⟩
 
 /-- Context for dispatching the call statement across syscalls, Millipede functions, and C
 functions. This is data. -/
@@ -1201,8 +1187,8 @@ private structure CallDispatchOut {width : Width} (c : CallDispatchCtx width) (w
     Prop where
   /-- written destination slots are distinct -/
   nodup : wdsts.Nodup
-  /-- written destination slots are fresh above `c.parts.aHid` -/
-  fresh : ∀ d ∈ wdsts, c.parts.aHid.nextSlot ≤ d
+  /-- written destination slots are fresh above `c.parts.allocHid` -/
+  fresh : ∀ d ∈ wdsts, c.parts.allocHid.nextSlot ≤ d
   /-- taking `conv.resultWords` recovers `c.parts.dsts` -/
   takeEq : wdsts.take c.parts.conv.resultWords = c.parts.dsts
   /-- statement answers any Core call -/
@@ -1229,16 +1215,16 @@ private structure CallDispatchIn {width : Width} (c : CallDispatchCtx width) : P
   /-- calling convention matches `c.sig` -/
   convOk : Convention.ofSig width c.sig = .ok c.parts.conv
   /-- destination slots match the contiguous range -/
-  dstsEq : c.parts.dsts = (List.range c.parts.conv.resultWords).map (c.parts.aHid.nextSlot + ·)
+  dstsEq : c.parts.dsts = (List.range c.parts.conv.resultWords).map (c.parts.allocHid.nextSlot + ·)
   /-- `callStmtOf` lowered `c.parts.callStmt` -/
   stmtOk :
     callStmtOf c.scope c.callee c.parts.hidden.words c.parts.words c.parts.dsts
-        { c.parts.aHid with nextSlot := c.parts.aHid.nextSlot + c.parts.conv.resultWords } =
-      .ok (c.parts.callStmt, c.parts.aStmt)
+        { c.parts.allocHid with nextSlot := c.parts.allocHid.nextSlot + c.parts.conv.resultWords } =
+      .ok (c.parts.callStmt, c.parts.allocStmt)
   /-- hidden buffer post-setup facts -/
   hiddenAfter :
-    HiddenAfter c.run c.scope c.sig c.parts.aArgs c.parts.aHid c.fstPre c.parts.conv.result c.dest
-      c.parts.hidden
+    HiddenAfter c.run c.scope c.sig c.parts.allocArgs c.parts.allocHid c.fstPre c.parts.conv.result
+      c.dest c.parts.hidden
   /-- argument words satisfy `ArgsHold` at `c.fstPre` -/
   holdsPre :
     ArgsHold width (homeIn c.run c.scope) (calleeIsC c.callee) c.parts.conv.params c.sig.params
@@ -1248,8 +1234,8 @@ private structure CallDispatchIn {width : Width} (c : CallDispatchCtx width) : P
 private theorem syscall_no_hidden {width : Width} {c : CallDispatchCtx width}
     (resOut : SyscallResultOut width c.sig c.parts.conv)
     (hHiddenAfter :
-      HiddenAfter c.run c.scope c.sig c.parts.aArgs c.parts.aHid c.fstPre c.parts.conv.result c.dest
-        c.parts.hidden) :
+      HiddenAfter c.run c.scope c.sig c.parts.allocArgs c.parts.allocHid c.fstPre
+        c.parts.conv.result c.dest c.parts.hidden) :
     c.parts.hidden.words = [] := by
   rcases resOut.shape with ⟨h, -⟩ | ⟨_, sr⟩
   · rw [h] at hHiddenAfter
@@ -1257,7 +1243,7 @@ private theorem syscall_no_hidden {width : Width} {c : CallDispatchCtx width}
   · rw [sr.resEq] at hHiddenAfter
     rw [hHiddenAfter.1]
 
-/-- Dispatch a lowered system-call statement and prove it answers Core's syscall. -/
+/-- A lowered system-call statement writes fresh slots and answers Core's syscall. -/
 private theorem call_dispatch_syscall {width : Width} {c : CallDispatchCtx width} {number : Nat}
     (inp : CallDispatchIn c) (hCal : c.callee = .syscall number) :
     ∃ wdsts : List Nat, CallDispatchOut c wdsts := by
@@ -1268,18 +1254,18 @@ private theorem call_dispatch_syscall {width : Width} {c : CallDispatchCtx width
   have sysOut :=
     callStmtOf_syscall (q :=
       ⟨c.scope, number, c.parts.hidden.words, c.parts.words, c.parts.dsts,
-        { c.parts.aHid with nextSlot := c.parts.aHid.nextSlot + c.parts.conv.resultWords },
-        c.parts.aStmt, c.parts.callStmt⟩)
+        { c.parts.allocHid with nextSlot := c.parts.allocHid.nextSlot + c.parts.conv.resultWords },
+        c.parts.allocStmt, c.parts.callStmt⟩)
       stmtOk
   have hShort : c.parts.conv.resultWords ≤ 1 := by
     have hLen := sysOut.short
     simpa [inp.dstsEq] using hLen
   have ⟨first, take⟩ :
-    c.parts.dsts.head?.getD (c.parts.aHid.nextSlot + c.parts.conv.resultWords) =
-        c.parts.aHid.nextSlot ∧
-      [c.parts.aHid.nextSlot].take c.parts.conv.resultWords = c.parts.dsts :=
+    c.parts.dsts.head?.getD (c.parts.allocHid.nextSlot + c.parts.conv.resultWords) =
+        c.parts.allocHid.nextSlot ∧
+      [c.parts.allocHid.nextSlot].take c.parts.conv.resultWords = c.parts.dsts :=
     by rcases Nat.le_one_iff_eq_zero_or_eq_one.1 hShort with h | h <;> simp [inp.dstsEq, h]
-  refine ⟨[c.parts.aHid.nextSlot], by simp, by simp, take, fun passed r input core => ?_⟩
+  refine ⟨[c.parts.allocHid.nextSlot], by simp, by simp, take, fun passed r input core => ?_⟩
   rw [hCal] at core
   have resOut :=
     syscall_result (q := ⟨c.parts.conv, c.run.core, number, c.sig, passed, c.fstPre.world, r⟩)
@@ -1303,7 +1289,7 @@ private theorem call_dispatch_syscall {width : Width} {c : CallDispatchCtx width
   have hStmtEq :
     c.parts.callStmt =
       .syscall (.imm number :: c.parts.words)
-        (c.parts.dsts.headD (c.parts.aHid.nextSlot + c.parts.conv.resultWords)) :=
+        (c.parts.dsts.headD (c.parts.allocHid.nextSlot + c.parts.conv.resultWords)) :=
     sysOut.stmtEq
   refine ⟨raw, out, ?_, by simp [perfOut.resultsLen], perfOut.answers⟩
   rw [hStmtEq]
@@ -1331,7 +1317,7 @@ private theorem call_dispatch_answers {width : Width} {c : CallDispatchCtx width
       ⟨c.parts.dsts, by
         rw [inp.dstsEq]
         exact
-          List.Pairwise.map (fun x => c.parts.aHid.nextSlot + x)
+          List.Pairwise.map (fun x => c.parts.allocHid.nextSlot + x)
             (fun _ _ h e => h (Nat.add_left_cancel e)) List.nodup_range,
         fun d h => by
         rw [inp.dstsEq] at h
@@ -1384,8 +1370,8 @@ private structure CallResultStoreCtx (width : Width) where
 /-- Postcondition of storing a call's result into `dest`. This is proof-only evidence. -/
 private structure CallResultStoreOut {width : Width} (c : CallResultStoreCtx width)
     (fstFinal : Flat.State width.bits) (charged : Nat) : Prop where
-  /-- work charged stays within `c.parts.aRes.work` -/
-  workLe : charged ≤ c.parts.aRes.work
+  /-- work charged stays within `c.parts.allocRes.work` -/
+  workLe : charged ≤ c.parts.allocRes.work
   /-- result extraction code reaches `fstFinal` with `charged` extra cost -/
   reach :
     Reaches c.run.flat
@@ -1393,7 +1379,7 @@ private structure CallResultStoreOut {width : Width} (c : CallResultStoreCtx wid
       c.fstPost { fstFinal with cost := fstFinal.cost + charged }
   /-- destination holds the result value -/
   stored :
-    Stored (homeIn c.run c.scope) c.parts.aArgs c.sig.result c.result.result c.fstPost fstFinal
+    Stored (homeIn c.run c.scope) c.parts.allocArgs c.sig.result c.result.result c.fstPost fstFinal
       c.dest
   /-- result value encodes to bytes -/
   enc : ∃ bytes, c.sig.result.encode width c.result.result = some bytes
@@ -1404,35 +1390,37 @@ private structure CallResultStoreIn {width : Width} (c : CallResultStoreCtx widt
   scopeWidth : c.scope.width = width
   /-- destination is ready to receive `c.sig.result` -/
   ready :
-    StoreReady c.run c.scope c.parts.aArgs
+    StoreReady c.run c.scope c.parts.allocArgs
       { c.stAfter with
         world := c.result.world, steps := c.steps }
       c.fstPost c.sig.result c.dest
   /-- result class matches `c.sig.result` -/
   clsOk : ResultClass.ofTy width c.sig.result = .ok c.parts.conv.result
   /-- destination slots match the contiguous range -/
-  dstsEq : c.parts.dsts = (List.range c.parts.conv.resultWords).map (c.parts.aHid.nextSlot + ·)
+  dstsEq : c.parts.dsts = (List.range c.parts.conv.resultWords).map (c.parts.allocHid.nextSlot + ·)
   /-- `resultCodeOf` lowered `c.parts.resultCode` -/
   resOk :
     resultCodeOf width c.sig.result c.parts.conv.result c.parts.dsts c.parts.hidden.dest
-        c.parts.aStmt =
-      .ok (c.parts.resultCode, c.parts.aRes)
+        c.parts.allocStmt =
+      .ok (c.parts.resultCode, c.parts.allocRes)
   /-- hidden buffer post-setup facts -/
   hiddenAfter :
-    HiddenAfter c.run c.scope c.sig c.parts.aArgs c.parts.aHid c.fstPre c.parts.conv.result c.dest
-      c.parts.hidden
+    HiddenAfter c.run c.scope c.sig c.parts.allocArgs c.parts.allocHid c.fstPre c.parts.conv.result
+      c.dest c.parts.hidden
   /-- call statement kept slots outside `c.wdsts` -/
   slotsKept : ∀ n, n ∉ c.wdsts → c.fstPost.frame.slots n = c.fstPre.frame.slots n
-  /-- written slots are fresh above `c.parts.aHid` -/
-  wdstsFresh : ∀ d ∈ c.wdsts, c.parts.aHid.nextSlot ≤ d
+  /-- written slots are fresh above `c.parts.allocHid` -/
+  wdstsFresh : ∀ d ∈ c.wdsts, c.parts.allocHid.nextSlot ≤ d
   /-- allocator grows across `callStmtOf` -/
   growsStmt :
-    Alloc.Grows { c.parts.aHid with nextSlot := c.parts.aHid.nextSlot + c.parts.conv.resultWords }
-      c.parts.aStmt
+    Alloc.Grows
+      { c.parts.allocHid with nextSlot := c.parts.allocHid.nextSlot + c.parts.conv.resultWords }
+      c.parts.allocStmt
   /-- allocator grows across `callStmtOf` and `resultCodeOf` -/
   growsRes :
-    Alloc.Grows { c.parts.aHid with nextSlot := c.parts.aHid.nextSlot + c.parts.conv.resultWords }
-      c.parts.aRes
+    Alloc.Grows
+      { c.parts.allocHid with nextSlot := c.parts.allocHid.nextSlot + c.parts.conv.resultWords }
+      c.parts.allocRes
   /-- `c.outs` represents `c.result.result` -/
   resRep :
     resultRepresents width c.parts.conv.result c.sig.result c.result.result
@@ -1441,7 +1429,7 @@ private structure CallResultStoreIn {width : Width} (c : CallResultStoreCtx widt
         (c.outs.map (·.toNat)) c.fstPost.mem =
       true
   /-- hidden buffer allocation stays within `c.run.dataBytes` -/
-  hidDataFits : c.parts.aHid.dataTop ≤ c.run.dataBytes
+  hidDataFits : c.parts.allocHid.dataTop ≤ c.run.dataBytes
   /-- destination slots cut to `c.outs` -/
   cut : CutTo width c.sig (c.parts.dsts.map c.fstPost.frame.slots) c.outs
 
@@ -1462,8 +1450,8 @@ private structure HiddenCopyIn {width : Width} (h : HiddenCopyCtx width) : Prop 
   storeIn : CallResultStoreIn h.store
   /-- hidden buffer properties -/
   bufInfo :
-    HiddenBufInfo h.store.run h.store.scope h.store.sig h.store.parts.aArgs h.store.parts.aHid
-      h.store.fstPre h.bytes h.store.dest h.store.parts.hidden h.loc
+    HiddenBufInfo h.store.run h.store.scope h.store.sig h.store.parts.allocArgs
+      h.store.parts.allocHid h.store.fstPre h.bytes h.store.dest h.store.parts.hidden h.loc
   /-- result type holds no reference -/
   noRef : Lower.Ty.holdsRef h.store.sig.result = false
   /-- result type exceeds two machine words -/
@@ -1477,15 +1465,15 @@ private structure HiddenCopyIn {width : Width} (h : HiddenCopyCtx width) : Prop 
 /-- Outcome of copying a hidden call result into its destination. This is proof-only evidence. -/
 private structure HiddenCopyOut {width : Width} (c : CallResultStoreCtx width)
     (fstFinal : Flat.State width.bits) (charged : Nat) : Prop where
-  /-- work charged stays within `c.parts.aHid.work` -/
-  workLe : charged ≤ c.parts.aHid.work
+  /-- work charged stays within `c.parts.allocHid.work` -/
+  workLe : charged ≤ c.parts.allocHid.work
   /-- copy-out statement reaches `fstFinal` with `charged` extra cost -/
   reach :
     Reaches c.run.flat c.parts.hidden.copyOut c.fstPost
       { fstFinal with cost := fstFinal.cost + charged }
   /-- destination holds the result value -/
   stored :
-    Stored (homeIn c.run c.scope) c.parts.aArgs c.sig.result c.result.result c.fstPost fstFinal
+    Stored (homeIn c.run c.scope) c.parts.allocArgs c.sig.result c.result.result c.fstPost fstFinal
       c.dest
 
 /-- A type requiring a hidden return buffer cannot fit in a wide register pair destination. -/
@@ -1529,7 +1517,7 @@ private theorem hidden_copy_mem_apart {width : Width} {h : HiddenCopyCtx width}
   rw [t₀Same, inp.bufInfo.slotVal]
   omega
 
-/-- Copy a call's hidden-buffer result into `h.store.dest` using `copy_stored`. -/
+/-- Copying a call's hidden-buffer result into `h.store.dest` yields `HiddenCopyOut`. -/
 private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
     (inp : HiddenCopyIn h) : ∃ fstFinal charged, HiddenCopyOut h.store fstFinal charged := by
   have copyOk := inp.bufInfo.copyOk
@@ -1537,7 +1525,7 @@ private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
   have blen := (Layout.roundTrip width _ _ _ inp.enc).1
   have hCopySlots :=
     (grows_copy width h.store.sig.result (.mem h.loc.baseSlot 0) h.store.dest h.loc.mid
-        h.store.parts.hidden.copyOut h.store.parts.aHid copyOk).slots
+        h.store.parts.hidden.copyOut h.store.parts.allocHid copyOk).slots
   have hSlotLt := inp.bufInfo.slotLt
   have t₀Same :
     h.store.fstPost.frame.slots h.loc.baseSlot = h.store.fstPre.frame.slots h.loc.baseSlot :=
@@ -1545,9 +1533,10 @@ private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
       have hF := inp.storeIn.wdstsFresh h.loc.baseSlot hMem
       omega
   have blockEnd := inp.storeIn.ready.inv.runOk.blockEnd
-  have hOffFits : h.loc.off + h.bytes ≤ h.store.parts.aHid.dataTop := inp.bufInfo.offFits
+  have hOffFits : h.loc.off + h.bytes ≤ h.store.parts.allocHid.dataTop := inp.bufInfo.offFits
   have hSizeEq : h.store.sig.result.size width = h.bytes := inp.bufInfo.sizeEq
-  have hHidTopFits : h.store.parts.aHid.dataTop ≤ h.store.run.dataBytes := inp.storeIn.hidDataFits
+  have hHidTopFits : h.store.parts.allocHid.dataTop ≤ h.store.run.dataBytes :=
+    inp.storeIn.hidDataFits
   have hSlotVal := inp.bufInfo.slotVal
   obtain ⟨readable, -⟩ :=
     frame_access inp.storeIn.ready.inv.regions (mem := h.store.fstPost.mem) (addr :=
@@ -1558,7 +1547,7 @@ private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
     rw [Ty.encodeIn_eq width _ _ inp.noRef]
     exact inp.enc
   have hStored :=
-    copy_stored (ctx := h.store.run.flat) (alloc := h.store.parts.aArgs) (mid := h.loc.mid)
+    copy_stored (ctx := h.store.run.flat) (alloc := h.store.parts.allocArgs) (mid := h.loc.mid)
       (homeOf := homeIn h.store.run h.store.scope) (fst := h.store.fstPost) (src :=
       .mem h.loc.baseSlot 0) (v := h.store.result.result)
       { grows := inp.bufInfo.midGe
@@ -1583,11 +1572,12 @@ private theorem call_store_hidden_copy {width : Width} {h : HiddenCopyCtx width}
           cases hs
           exact (hidden_copy_mem_apart inp t₀Same b p hd).imp_right Or.inl }
       copyOk
-  obtain ⟨fstFinal, charged, hRes⟩ := hStored
-  obtain ⟨costLe, reach, stored⟩ := hRes
+  revert hStored
+  simp only [exists_imp, and_imp]
+  intro fstFinal charged costLe reach stored
   exact ⟨fstFinal, charged, by omega, reach, stored⟩
 
-/-- Store a call's result when it was returned through the hidden result buffer. -/
+/-- A call result returned through a hidden buffer is stored in `c.dest`. -/
 private theorem call_store_hidden {width : Width} {c : CallResultStoreCtx width} {bytes : Nat}
     (inp : CallResultStoreIn c) (hCls : c.parts.conv.result = .hidden bytes) :
     ∃ fstFinal charged, CallResultStoreOut c fstFinal charged := by
@@ -1617,7 +1607,7 @@ private theorem call_store_hidden {width : Width} {c : CallResultStoreCtx width}
     obtain ⟨fst₄, charged, copyOut⟩ :=
       call_store_hidden_copy (h := ⟨c, bytes, loc, bs⟩) ⟨inp, hInfo, noRef, big, enc, resRep.2⟩
     have hWork := inp.growsRes.work
-    have hCopyWork : charged ≤ c.parts.aHid.work := copyOut.workLe
+    have hCopyWork : charged ≤ c.parts.allocHid.work := copyOut.workLe
     have maskSkip : maskOf width c.sig.result c.parts.dsts = .skip := by
       rw [inp.dstsEq]
       simp only [Convention.resultWords, hCls, ResultClass.wordCount, List.range_one, List.map]
@@ -1637,7 +1627,7 @@ private theorem call_store_hidden {width : Width} {c : CallResultStoreCtx width}
     · rw [maskSkip, ← hResCode]
       exact (Reaches.skip _).seqs_cons ((Reaches.skip _).seqs_cons copyOut.reach)
 
-/-- Store a call's result when the result has class `.none` for zero-sized `Unit`. -/
+/-- A zero-sized `Unit` call result with class `.none` is stored in `c.dest`. -/
 private theorem call_store_none {width : Width} {c : CallResultStoreCtx width}
     (inp : CallResultStoreIn c) (hCls : c.parts.conv.result = .none) :
     ∃ fstFinal charged, CallResultStoreOut c fstFinal charged := by
@@ -1687,7 +1677,7 @@ private theorem call_store_none {width : Width} {c : CallResultStoreCtx width}
           rw [Ty.encodeIn_eq width _ _ noRef]
           exact resRep.2, by simpa [writeBytes_nil] using OnlyFresh.refl _ c.fstPost⟩
 
-/-- Store a call's result into `c.dest` across all result classes. -/
+/-- A call's result is stored into `c.dest` across all result classes. -/
 private theorem call_store_result {width : Width} {c : CallResultStoreCtx width}
     (inp : CallResultStoreIn c) : ∃ fstFinal charged, CallResultStoreOut c fstFinal charged := by
   cases hc : c.parts.conv.result with
@@ -1710,10 +1700,10 @@ private theorem call_store_result {width : Width} {c : CallResultStoreCtx width}
     next bytes enc =>
       have hGrowsSlots := inp.growsStmt.slots
       simp only [Convention.resultWords, hc, ResultClass.wordCount] at hGrowsSlots
-      have hDstsRange : c.parts.dsts = (List.range n).map (c.parts.aArgs.nextSlot + ·) := by
+      have hDstsRange : c.parts.dsts = (List.range n).map (c.parts.allocArgs.nextSlot + ·) := by
         rw [inp.dstsEq, hHidAlloc]
         simp [Convention.resultWords, hc, ResultClass.wordCount]
-      have hMidSlots : c.parts.aArgs.nextSlot + n ≤ c.parts.aStmt.nextSlot := by
+      have hMidSlots : c.parts.allocArgs.nextSlot + n ≤ c.parts.allocStmt.nextSlot := by
         rw [← hHidAlloc]
         exact hGrowsSlots
       have hResWords :
@@ -1723,11 +1713,12 @@ private theorem call_store_result {width : Width} {c : CallResultStoreCtx width}
         simpa [resultRepresents, enc] using resRep
       obtain ⟨fst₄, reach, stored⟩ :=
         resultCode_stored
-          ⟨c.run, c.scope, c.parts.aArgs, c.parts.aStmt, c.parts.aRes,
-            { c.stAfter with
-              world := c.result.world, steps := c.steps },
-            c.fstPost, c.sig.result, c.result.result, c.dest, n, size, bytes, c.parts.dsts,
-            c.parts.resultCode⟩
+          ⟨⟨c.run, c.scope, c.parts.allocArgs,
+              { c.stAfter with
+                world := c.result.world, steps := c.steps },
+              c.fstPost⟩,
+            c.parts.allocStmt, c.parts.allocRes, c.sig.result, c.result.result, c.dest, n, size,
+            bytes, c.parts.dsts, c.parts.resultCode⟩
           ⟨inp.ready, clsOk, enc,
             resultSlots_of (c :=
               ⟨c.sig, c.fstPost, c.parts.dsts, c.outs, n, size, c.result.result, [], c.fstPost.mem,
@@ -1783,26 +1774,23 @@ private structure CallEvalOk {width : Width} (q : CallEvalQuery width) (d : Call
           { d.stAfter with
             world := d.result.world, steps := q.st.steps + 1 } }
 
-/-- Unpack `Exp.eval` on a `.call` expression into `CallEvalData`. -/
+/-- Evaluation of a `.call` expression unpacks into `CallEvalData`. -/
 private theorem call_eval_unpack {width : Width} {q : CallEvalQuery width}
     (coreWidth : q.run.core.width = width)
     (eval : Exp.eval q.run.core (.call q.callee q.sig q.args) q.st = some q.out) :
     ∃ d : CallEvalData, CallEvalOk q d := by
-  cases q with
-  | mk run callee sig args st out =>
-    dsimp only at coreWidth eval ⊢
-    simp only [Exp.eval, coreWidth] at eval
-    cases hvals : List.mapM (Atom.eval width st.cells) args <;> simp only [hvals] at eval
-    · cases eval
-    rename_i vals
-    cases hpass : st.passArgs sig.params vals <;> simp only [hpass] at eval
-    · cases eval
-    rename_i passed
-    cases hr : run.core.call callee sig passed st.world <;> simp only [hr] at eval
-    · cases eval
-    rename_i r
-    obtain ⟨st', hback, rfl⟩ := Option.map_eq_some_iff.1 eval
-    exact ⟨⟨vals, passed, r, st'⟩, hvals, hpass, hr, hback, rfl⟩
+  simp only [Exp.eval, coreWidth] at eval
+  cases hvals : List.mapM (Atom.eval width q.st.cells) q.args <;> simp only [hvals] at eval
+  · cases eval
+  rename_i vals
+  cases hpass : q.st.passArgs q.sig.params vals <;> simp only [hpass] at eval
+  · cases eval
+  rename_i passed
+  cases hr : q.run.core.call q.callee q.sig passed q.st.world <;> simp only [hr] at eval
+  · cases eval
+  rename_i r
+  obtain ⟨st', hback, hOutEq⟩ := Option.map_eq_some_iff.1 eval
+  exact ⟨⟨vals, passed, r, st'⟩, hvals, hpass, hr, hback, hOutEq.symm⟩
 
 /-- Query for proving a hidden result span lies in fresh data-block storage. This is data. -/
 private structure HiddenFreshQuery (width : Width) where
@@ -1819,12 +1807,13 @@ private structure HiddenFreshQuery (width : Width) where
   /-- Flat state after hidden setup -/
   fstHid : Flat.State width.bits
 
-/-- Any hidden result span from `HiddenAfter` lies in the fresh data block above `aArgs.dataTop`. -/
+/-- Any hidden result span from `HiddenAfter` lies in the fresh data block above
+`allocArgs.dataTop`. -/
 private theorem call_hidden_fresh {width : Width} {q : HiddenFreshQuery width}
     (hAfter :
-      HiddenAfter q.run q.scope q.sig q.parts.aArgs q.parts.aHid q.fstHid q.parts.conv.result q.dest
-        q.parts.hidden)
-    (hTopFit : q.parts.aHid.dataTop ≤ q.run.dataBytes) :
+      HiddenAfter q.run q.scope q.sig q.parts.allocArgs q.parts.allocHid q.fstHid
+        q.parts.conv.result q.dest q.parts.hidden)
+    (hTopFit : q.parts.allocHid.dataTop ≤ q.run.dataBytes) :
     ∀
       S ∈
         (hiddenSpan q.parts.conv
@@ -1832,7 +1821,8 @@ private theorem call_hidden_fresh {width : Width} {q : HiddenFreshQuery width}
               q.parts.words.map fun op => (op.eval q.fstHid.frame).toNat)).toList,
       ∀ a,
         S.contains a = true →
-          q.run.dataAddr + q.parts.aArgs.dataTop ≤ a ∧ a < q.run.dataAddr + q.run.dataBytes := by
+          q.run.dataAddr + q.parts.allocArgs.dataTop ≤ a ∧
+            a < q.run.dataAddr + q.run.dataBytes := by
   intro S mem a h
   obtain ⟨hLoc, hsOut⟩ := hiddenSpan_mem mem
   simp only [HiddenAfter, hsOut.resEq] at hAfter
@@ -1848,16 +1838,8 @@ private theorem call_hidden_fresh {width : Width} {q : HiddenFreshQuery width}
 
 /-- Intermediate state of `call_sim` right before running the call statement. This is data. -/
 private structure CallSimMid (width : Width) where
-  /-- run parameters -/
-  run : Run width
-  /-- lowered expression bundle -/
-  low : Lowered
-  /-- checker bundle -/
-  chk : Checked
-  /-- Core state before the call -/
-  st : State
-  /-- Flat state before the call -/
-  fst : Flat.State width.bits
+  /-- base expression simulation context -/
+  base : ExpSimCtx width
   /-- Core outcome -/
   out : Outcome
   /-- callee -/
@@ -1869,7 +1851,7 @@ private structure CallSimMid (width : Width) where
   /-- unpacked lowering parts -/
   parts : LoweredCallParts
   /-- unpacked Core evaluation data -/
-  ev : CallEvalData
+  evalData : CallEvalData
   /-- Flat state after evaluating arguments -/
   fstArgs : Flat.State width.bits
   /-- Flat state after hidden setup -/
@@ -1881,102 +1863,111 @@ private structure CallSimMid (width : Width) where
 evidence. -/
 private structure CallSimMidIn {width : Width} (m : CallSimMid width) : Prop where
   /-- initial simulation bundle -/
-  before : Before m.run m.low m.chk (.call m.callee m.sig m.args) m.st m.fst
+  before :
+    Before m.base.run m.base.low m.base.chk (.call m.callee m.sig m.args) m.base.state
+      m.base.flatState
   /-- checker result type equals `some m.sig.result` -/
-  tyEq : m.chk.ty = some m.sig.result
+  tyEq : m.base.chk.ty = some m.sig.result
   /-- unpacked lowering obligations -/
   partsOk :
-    LoweredCallOk width m.low.scope m.low.dest m.low.before m.low.after m.low.code m.callee m.sig
-      m.args m.parts
+    LoweredCallOk width m.base.low.scope m.base.low.dest m.base.low.before m.base.low.after
+      m.base.low.code m.callee m.sig m.args m.parts
   /-- unpacked evaluation obligations -/
-  evOk : CallEvalOk ⟨m.run, m.callee, m.sig, m.args, m.st, m.out⟩ m.ev
+  evalOk : CallEvalOk ⟨m.base.run, m.callee, m.sig, m.args, m.base.state, m.out⟩ m.evalData
   /-- result class matches `m.sig.result` -/
   clsOk : ResultClass.ofTy width m.sig.result = .ok m.parts.conv.result
   /-- borrow-checker non-aliasing guarantee on arguments -/
-  apart : Borrow.NoAlias.apart (Borrow.NoAlias.argSpans m.sig.params m.ev.vals) = true
+  apart : Borrow.NoAlias.apart (Borrow.NoAlias.argSpans m.sig.params m.evalData.vals) = true
   /-- allocator grows across arguments -/
-  growsArgs : m.low.before.Grows m.parts.aArgs
+  growsArgs : m.base.low.before.Grows m.parts.allocArgs
   /-- allocator grows across hidden setup -/
-  growsHid : m.parts.aArgs.Grows m.parts.aHid
+  growsHid : m.parts.allocArgs.Grows m.parts.allocHid
   /-- allocator grows across call statement -/
   growsStmt :
-    Alloc.Grows { m.parts.aHid with nextSlot := m.parts.aHid.nextSlot + m.parts.conv.resultWords }
-      m.parts.aStmt
+    Alloc.Grows
+      { m.parts.allocHid with nextSlot := m.parts.allocHid.nextSlot + m.parts.conv.resultWords }
+      m.parts.allocStmt
   /-- allocator grows across call statement and result code -/
   growsRes :
-    Alloc.Grows { m.parts.aHid with nextSlot := m.parts.aHid.nextSlot + m.parts.conv.resultWords }
-      m.parts.aRes
+    Alloc.Grows
+      { m.parts.allocHid with nextSlot := m.parts.allocHid.nextSlot + m.parts.conv.resultWords }
+      m.parts.allocRes
   /-- argument words evaluation output -/
   argsOut :
-    ArgsWordsOut m.run m.low.scope m.low.before m.parts.aArgs (calleeIsC m.callee)
-      m.parts.conv.params m.sig.params m.ev.vals m.parts.argCode m.parts.words
-      { m.fst with cost := m.fst.cost + 1 } m.fstArgs
+    ArgsWordsOut m.base.run m.base.low.before m.parts.allocArgs m.parts.argCode m.parts.words
+      { m.base.flatState with cost := m.base.flatState.cost + 1 } m.fstArgs
+      (ArgsHold width (homeIn m.base.run m.base.low.scope) (calleeIsC m.callee) m.parts.conv.params
+        m.sig.params m.evalData.vals)
   /-- hidden pointer setup output -/
   hidOut :
     HiddenReadyOut
-      ⟨m.run, m.low.scope, m.parts.aArgs, m.parts.aHid, m.st.tick, m.fstArgs, m.sig,
-        m.parts.conv.result, m.low.dest, m.parts.hidden⟩
+      ⟨⟨m.base.run, m.base.low.scope, m.parts.allocArgs, m.base.state.tick, m.fstArgs⟩,
+        m.parts.allocHid, m.sig, m.parts.conv.result, m.base.low.dest, m.parts.hidden⟩
       m.fstHid
   /-- call dispatch output -/
   dispOut :
     CallDispatchOut
-      ⟨m.run, m.low.scope, m.low.dest, m.callee, m.sig, m.args, m.ev.vals, m.parts, m.fstHid⟩
+      ⟨m.base.run, m.base.low.scope, m.base.low.dest, m.callee, m.sig, m.args, m.evalData.vals,
+        m.parts, m.fstHid⟩
       m.wdsts
   /-- argument words hold in `m.fstHid` -/
   holdsPre :
-    ArgsHold width (homeIn m.run m.low.scope) (calleeIsC m.callee) m.parts.conv.params m.sig.params
-      m.ev.vals (m.parts.words.map fun op => (op.eval m.fstHid.frame).toNat)
-  /-- `m.parts.aHid.dataMax` fits in `m.run.dataBytes` -/
-  hidMaxFits : m.parts.aHid.dataMax ≤ m.run.dataBytes
-  /-- `m.parts.aHid.dataTop` fits in `m.run.dataBytes` -/
-  hidTopFits : m.parts.aHid.dataTop ≤ m.run.dataBytes
+    ArgsHold width (homeIn m.base.run m.base.low.scope) (calleeIsC m.callee) m.parts.conv.params
+      m.sig.params m.evalData.vals (m.parts.words.map fun op => (op.eval m.fstHid.frame).toNat)
+  /-- `m.parts.allocHid.dataMax` fits in `m.base.run.dataBytes` -/
+  hidMaxFits : m.parts.allocHid.dataMax ≤ m.base.run.dataBytes
+  /-- `m.parts.allocHid.dataTop` fits in `m.base.run.dataBytes` -/
+  hidTopFits : m.parts.allocHid.dataTop ≤ m.base.run.dataBytes
 
-/-- Execute the call statement from `CallSimMidIn` and return `CallStepOut` and `Keeps`. -/
+/-- Running the call statement from `CallSimMidIn` yields `CallStepOut` and `Keeps`. -/
 private theorem call_sim_run_step {width : Width} {m : CallSimMid width} (inp : CallSimMidIn m) :
     ∃ fst₃,
       CallStepOut
-          ⟨m.run, m.low.scope, m.parts.aArgs, m.st.tick, m.ev.stAfter.tick, m.fstHid, m.sig,
-            m.parts.conv, m.ev.vals, calleeIsC m.callee,
+          ⟨⟨m.base.run, m.base.low.scope, m.parts.allocArgs, m.base.state.tick, m.fstHid⟩,
+            m.evalData.stAfter.tick, m.sig, m.parts.conv, m.evalData.vals, calleeIsC m.callee,
             m.parts.hidden.words.map fun op => (op.eval m.fstHid.frame).toNat,
-            m.parts.words.map fun op => (op.eval m.fstHid.frame).toNat, m.callee, m.ev.result,
-            m.parts.callStmt, m.wdsts, m.st.steps + 1⟩
+            m.parts.words.map fun op => (op.eval m.fstHid.frame).toNat, m.callee, m.evalData.result,
+            m.parts.callStmt, m.wdsts, m.base.state.steps + 1⟩
           fst₃ ∧
-        Keeps m.run m.low.scope m.low.before none .none { m.fst with cost := m.fst.cost + 1 }
-          fst₃ := by
+        Keeps m.base.run m.base.low.scope m.base.low.before none .none
+          { m.base.flatState with cost := m.base.flatState.cost + 1 } fst₃ := by
   have start := inp.before.start inp.tyEq
   have inv₁ := (inp.argsOut.fresh.inv start.inv).realloc (start.inv.allocated.grow inp.growsArgs)
-  have hDispFresh : ∀ d ∈ m.wdsts, m.parts.aHid.nextSlot ≤ d := inp.dispOut.fresh
+  have hDispFresh : ∀ d ∈ m.wdsts, m.parts.allocHid.nextSlot ≤ d := inp.dispOut.fresh
   have hHidSize := inp.growsHid.size
   have hHidMax := inp.hidMaxFits
   obtain ⟨fst₃, stepOut⟩ :=
     call_step (c :=
-      ⟨m.run, m.low.scope, m.parts.aArgs, m.st.tick, m.ev.stAfter.tick, m.fstHid, m.sig,
-        m.parts.conv, m.ev.vals, calleeIsC m.callee,
+      ⟨⟨m.base.run, m.base.low.scope, m.parts.allocArgs, m.base.state.tick, m.fstHid⟩,
+        m.evalData.stAfter.tick, m.sig, m.parts.conv, m.evalData.vals, calleeIsC m.callee,
         m.parts.hidden.words.map fun op => (op.eval m.fstHid.frame).toNat,
-        m.parts.words.map fun op => (op.eval m.fstHid.frame).toNat, m.callee, m.ev.result,
-        m.parts.callStmt, m.wdsts, m.st.steps + 1⟩)
-      ⟨⟨inp.hidOut.fresh.inv inv₁, show m.parts.aArgs.dataMax ≤ m.run.dataBytes by omega,
+        m.parts.words.map fun op => (op.eval m.fstHid.frame).toNat, m.callee, m.evalData.result,
+        m.parts.callStmt, m.wdsts, m.base.state.steps + 1⟩)
+      ⟨⟨inp.hidOut.fresh.inv inv₁, show m.parts.allocArgs.dataMax ≤ m.base.run.dataBytes by omega,
           inp.partsOk.convOk, inp.holdsPre, inp.hidOut.hiddenWords,
-          call_hidden_fresh (q := ⟨m.run, m.low.scope, m.sig, m.parts, m.low.dest, m.fstHid⟩)
+          call_hidden_fresh (q :=
+            ⟨m.base.run, m.base.low.scope, m.sig, m.parts, m.base.low.dest, m.fstHid⟩)
             inp.hidOut.hiddenAfter inp.hidTopFits,
           inp.apart⟩,
-        ⟨⟨m.ev.passed, (State.addSteps_passArgs (st := m.st) (d := 1) _ _).trans inp.evOk.passEq,
-            inp.evOk.callEq⟩,
-          (State.addSteps_writeBack (d := 1) m.st _ _ _).trans
-            (by simp [inp.evOk.backEq, State.tick, State.addSteps])⟩,
+        ⟨⟨m.evalData.passed,
+            (State.addSteps_passArgs (st := m.base.state) (d := 1) _ _).trans inp.evalOk.passEq,
+            inp.evalOk.callEq⟩,
+          (State.addSteps_writeBack (d := 1) m.base.state _ _ _).trans
+            (by simp [inp.evalOk.backEq, State.tick, State.addSteps])⟩,
         ⟨inp.dispOut.nodup, fun d h =>
-          show m.parts.aArgs.nextSlot ≤ d by
+          show m.parts.allocArgs.nextSlot ≤ d
+            by
             have hF := hDispFresh d h
             have hS := inp.growsHid.slots
             omega⟩,
         fun w h => by
         rw [← List.map_append] at h
         obtain ⟨op, -, rfl⟩ := List.mem_map.1 h
-        exact (op.eval _).isLt, fun passed => inp.dispOut.answers passed m.ev.result, rfl⟩
+        exact (op.eval _).isLt, fun passed => inp.dispOut.answers passed m.evalData.result, rfl⟩
   have hStepSlots : ∀ n, n ∉ m.wdsts → fst₃.frame.slots n = m.fstHid.frame.slots n := stepOut.slots
   have hStepBytes := stepOut.bytes
   have hHidSlots :
-    ∀ n, n < m.parts.aArgs.nextSlot → m.fstHid.frame.slots n = m.fstArgs.frame.slots n :=
+    ∀ n, n < m.parts.allocArgs.nextSlot → m.fstHid.frame.slots n = m.fstArgs.frame.slots n :=
     inp.hidOut.fresh.slots
   have hHidMem := inp.hidOut.fresh.mem
   refine ⟨fst₃, stepOut, fun n lt _ _ => ?_, fun a lo hi cells _ => ?_⟩
@@ -1987,10 +1978,10 @@ private theorem call_sim_run_step {width : Width} {m : CallSimMid width} (inp : 
         omega,
       hHidSlots n (by omega), inp.argsOut.fresh.slots n lt]
   · have hArgsTop := inp.growsArgs.top
-    rw [hStepBytes a lo (show a < m.run.dataAddr + m.parts.aArgs.dataTop by omega) cells, hHidMem,
-      inp.argsOut.fresh.mem]
+    rw [hStepBytes a lo (show a < m.base.run.dataAddr + m.parts.allocArgs.dataTop by omega) cells,
+      hHidMem, inp.argsOut.fresh.mem]
 
-/-- Convert a unit-typed encoded result value into `Val.unit`. -/
+/-- A unit-typed encoded result value is `Val.unit`. -/
 private theorem call_result_unit_eq {width : Width} {ty : Ty} {val : Val} {bytes : List UInt8}
     (enc : Ty.encode width ty val = some bytes) (hUnit : ty = .unit) : val = .unit := by
   rw [hUnit] at enc
@@ -2000,26 +1991,27 @@ private theorem call_result_unit_eq {width : Width} {ty : Ty} {val : Val} {bytes
     | exact hv
     | cases enc
 
-/-- Execute the call statement and result storage to finish `call_sim`. -/
+/-- Running the call statement and storing its result finishes `call_sim`. -/
 private theorem call_sim_finish {width : Width} {m : CallSimMid width} (inp : CallSimMidIn m) :
     ∃ fuel,
-      Finish m.run m.low.scope m.low.before m.chk.ty m.low.dest m.fst m.out
-        (Flat.exec m.run.flat fuel m.low.code m.fst) := by
+      Finish m.base.run m.base.low.scope m.base.low.before m.base.chk.ty m.base.low.dest
+        m.base.flatState m.out
+        (Flat.exec m.base.run.flat fuel m.base.low.code m.base.flatState) := by
   have start := inp.before.start inp.tyEq
   obtain ⟨fst₃, stepOut, keepsT⟩ := call_sim_run_step inp
   obtain ⟨outs, resRep, cut⟩ := stepOut.outs
   rw [← List.map_take, inp.dispOut.takeEq] at cut
   obtain ⟨destOk₃, destKept⟩ := start.dest.keep keepsT inp.growsArgs
   have ready :
-    StoreReady m.run m.low.scope m.parts.aArgs
-      { m.ev.stAfter with
-        world := m.ev.result.world, steps := m.st.steps + 1 }
-      fst₃ m.sig.result m.low.dest :=
+    StoreReady m.base.run m.base.low.scope m.parts.allocArgs
+      { m.evalData.stAfter with
+        world := m.evalData.result.world, steps := m.base.state.steps + 1 }
+      fst₃ m.sig.result m.base.low.dest :=
     ⟨stepOut.inv, destOk₃, Nat.le_trans inp.growsHid.size inp.hidMaxFits⟩
   obtain ⟨fst₄, charged, resOut⟩ :=
     call_store_result (c :=
-      ⟨m.run, m.low.scope, m.low.dest, m.sig, m.parts, m.ev.stAfter, m.ev.result, m.st.steps + 1,
-        m.fstHid, fst₃, m.wdsts, outs⟩)
+      ⟨m.base.run, m.base.low.scope, m.base.low.dest, m.sig, m.parts, m.evalData.stAfter,
+        m.evalData.result, m.base.state.steps + 1, m.fstHid, fst₃, m.wdsts, outs⟩)
       ⟨inp.before.inv.scopeWidth, ready, inp.clsOk, inp.partsOk.dstsEq, inp.partsOk.resOk,
         inp.hidOut.hiddenAfter, stepOut.slots, inp.dispOut.fresh, inp.growsStmt, inp.growsRes,
         resRep, inp.hidTopFits, cut⟩
@@ -2028,7 +2020,8 @@ private theorem call_sim_finish {width : Width} {m : CallSimMid width} (inp : Ca
     (stored_finish ready resOut.stored (call_result_unit_eq enc)).after
       ⟨keepsT, inp.growsArgs, start.inv.allocated, fun _ _ => destKept⟩
   have reach :
-    Reaches m.run.flat m.parts.callCode { m.fst with cost := m.fst.cost + 1 }
+    Reaches m.base.run.flat m.parts.callCode
+      { m.base.flatState with cost := m.base.flatState.cost + 1 }
       { fst₄ with cost := fst₄.cost + charged } := by
     rw [← inp.partsOk.callEq]
     exact
@@ -2036,23 +2029,23 @@ private theorem call_sim_finish {width : Width} {m : CallSimMid width} (inp : Ca
         (inp.hidOut.reach.seqs_cons (stepOut.reach.seqs_cons resOut.reach))
   have hOutEq :
     m.out =
-      { signal := .normal m.ev.result.result,
+      { signal := .normal m.evalData.result.result,
         state :=
-          { m.ev.stAfter with
-            world := m.ev.result.world, steps := m.st.steps + 1 } } :=
-    inp.evOk.outEq
+          { m.evalData.stAfter with
+            world := m.evalData.result.world, steps := m.base.state.steps + 1 } } :=
+    inp.evalOk.outEq
   rw [inp.partsOk.codeEq, inp.tyEq, hOutEq]
   refine
     finish_after_tick
-      ⟨m.run, m.low.scope, m.low.before, some m.sig.result, m.low.dest, m.fst,
-        { fst₄ with cost := fst₄.cost + charged },
-        { signal := .normal m.ev.result.result,
+      ⟨m.base.run, m.base.low.scope, m.base.low.before, some m.sig.result, m.base.low.dest,
+        m.base.flatState, { fst₄ with cost := fst₄.cost + charged },
+        { signal := .normal m.evalData.result.result,
           state :=
-            { m.ev.stAfter with
-              world := m.ev.result.world, steps := m.st.steps + 1 } },
+            { m.evalData.stAfter with
+              world := m.evalData.result.world, steps := m.base.state.steps + 1 } },
         m.parts.callCode⟩
       reach (finish.charge ?_)
-  have hLeWork : charged ≤ m.low.after.work := by
+  have hLeWork : charged ≤ m.base.low.after.work := by
     rw [← inp.partsOk.afterEq]
     exact resOut.workLe
   simpa [resOut.stored.cost, stepOut.cost, inp.hidOut.fresh.cost, inp.argsOut.fresh.cost,
@@ -2072,15 +2065,16 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
   simp only [Borrow.NoAlias.Visit.sound, Bool.and_eq_true, evOk.valsEq] at sound
   have growsArgs :=
     grows_argsWords low.scope (calleeIsC callee) p.conv.params args low.before (p.argCode, p.words)
-      p.aArgs pOk.argsOk
+      p.allocArgs pOk.argsOk
   have growsHid :=
-    grows_hiddenOf low.scope sig p.conv.result low.dest p.aArgs p.hidden p.aHid pOk.hidOk
+    grows_hiddenOf low.scope sig p.conv.result low.dest p.allocArgs p.hidden p.allocHid pOk.hidOk
   have growsStmt :=
-    grows_callStmtOf low.scope callee p.hidden.words p.words p.dsts _ p.callStmt p.aStmt pOk.stmtOk
+    grows_callStmtOf low.scope callee p.hidden.words p.words p.dsts _ p.callStmt p.allocStmt
+      pOk.stmtOk
   have growsRes :=
     growsStmt.trans
-      (grows_resultCodeOf width sig.result p.conv.result p.dsts p.hidden.dest p.aStmt p.resultCode
-        p.aRes pOk.resOk)
+      (grows_resultCodeOf width sig.result p.conv.result p.dsts p.hidden.dest p.allocStmt
+        p.resultCode p.allocRes pOk.resOk)
   have hResSize := growsRes.size
   have hBeforeFits := before.fits
   rw [← pOk.afterEq] at hBeforeFits
@@ -2093,8 +2087,9 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
   have inv₁ := (argsOut.fresh.inv start.inv).realloc (start.inv.allocated.grow growsArgs)
   obtain ⟨fst₂, hidOut⟩ :=
     hiddenOf_ready (c :=
-      ⟨run, low.scope, p.aArgs, p.aHid, st.tick, fst₁, sig, p.conv.result, low.dest, p.hidden⟩) inv₁
-      clsOk pOk.hidOk (show p.aHid.dataMax ≤ run.dataBytes by omega)
+      ⟨⟨run, low.scope, p.allocArgs, st.tick, fst₁⟩, p.allocHid, sig, p.conv.result, low.dest,
+        p.hidden⟩)
+      inv₁ clsOk pOk.hidOk (show p.allocHid.dataMax ≤ run.dataBytes by omega)
   have holdsPre :
     ArgsHold width (homeIn run low.scope) (calleeIsC callee) p.conv.params sig.params ev.vals
       (p.words.map fun op => (op.eval fst₂.frame).toNat) := by
@@ -2104,13 +2099,13 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
     call_dispatch_answers (c := ⟨run, low.scope, low.dest, callee, sig, args, ev.vals, p, fst₂⟩)
       ⟨before.callees, scopeWidth, before.inv.runOk.coreWidth, pOk.convOk, pOk.dstsEq, pOk.stmtOk,
         hidOut.hiddenAfter, holdsPre⟩
-  have hTopFit : p.aHid.dataTop ≤ run.dataBytes := by
+  have hTopFit : p.allocHid.dataTop ≤ run.dataBytes := by
     have hFit := growsHid.fit (growsArgs.fit before.inv.allocated.top)
     omega
   exact
     call_sim_finish (m :=
-      ⟨run, low, chk, st, fst, out, callee, sig, args, p, ev, fst₁, fst₂, wdsts⟩)
+      ⟨⟨run, low, chk, st, fst⟩, out, callee, sig, args, p, ev, fst₁, fst₂, wdsts⟩)
       ⟨before, tyEq, pOk, evOk, clsOk, sound.2, growsArgs, growsHid, growsStmt, growsRes, argsOut,
-        hidOut, dispOut, holdsPre, show p.aHid.dataMax ≤ run.dataBytes by omega, hTopFit⟩
+        hidOut, dispOut, holdsPre, show p.allocHid.dataMax ≤ run.dataBytes by omega, hTopFit⟩
 
 end Millipede.Lower.Sim

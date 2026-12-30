@@ -17,29 +17,6 @@ open Millipede.Core
 variable {width : Width} {run : Run width} {scope : Scope} {nv : Var} {dest : Dest}
   {fst₀ fst fstB : Flat.State width.bits}
 
-/-! ## Monadic unpacking -/
-
-/-- A successful monadic bind in `M` yields an intermediate value, allocator state, and proofs for
-both steps. -/
-private theorem letBind_ok {α β : Type} {step : M α} {cont : α → M β} {before after : Alloc}
-    {result : β} (h : (step >>= cont) before = .ok (result, after)) :
-    ∃ value mid, step before = .ok (value, mid) ∧ cont value mid = .ok (result, after) :=
-  M.bind_ok.1 h
-
-/-- A successful `freshSlot` bind passes `before.nextSlot` and the incremented allocator to the
-continuation. -/
-private theorem letFresh_bind_ok {α : Type} {cont : Nat → M α} {before after : Alloc} {result : α}
-    (h : (freshSlot >>= cont) before = .ok (result, after)) :
-    cont before.nextSlot { before with nextSlot := before.nextSlot + 1 } = .ok (result, after) := by
-  obtain ⟨slot, mid, hstep⟩ := M.bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 hstep.1
-  exact hstep.2
-
-/-- A successful `Except.bind` yields an intermediate value and proofs for both steps. -/
-private theorem letExBind_ok {ε α β : Type} {step : Except ε α} {cont : α → Except ε β} {result : β}
-    (h : (step >>= cont) = .ok result) : ∃ value, step = .ok value ∧ cont value = .ok result :=
-  except_bind_ok.1 h
-
 /-! ## The lowered `let` -/
 
 /-- Typing outcome of a `let` expression. This is proof-only evidence. -/
@@ -153,7 +130,7 @@ private theorem homeDest_frame_shape (query : HomeDestQuery) {off : Nat}
     HomeShape query.width query.ty query.alloc (.frame off) query.homeCode query.homeDest
       query.allocDest := by
   simp only [Lower.homeDest] at destOk
-  have hPure := letFresh_bind_ok destOk
+  have hPure := simFresh_bind_ok destOk
   obtain ⟨hPair, hAlloc⟩ := M.pure_ok.1 hPure
   obtain ⟨hCode, hDest⟩ := Prod.mk.inj hPair
   rw [← hCode, ← hDest, ← hAlloc]
@@ -170,7 +147,7 @@ private theorem homeShape_scalar_unborrowed (query : HomeDestQuery) {s : Core.Sc
   simp only [homeFor, Bool.false_eq_true, ↓reduceIte] at homeOk
   by_cases hw : query.width.bytes < s.bytes query.width
   · simp only [hw, ↓reduceIte] at homeOk
-    have hPure := letFresh_bind_ok (letFresh_bind_ok homeOk)
+    have hPure := simFresh_bind_ok (simFresh_bind_ok homeOk)
     obtain ⟨hHome, hAlloc1⟩ := M.pure_ok.1 hPure
     have hwide : Ty.isWide query.width (.scalar s) = true := by simpa [Ty.isWide] using hw
     rw [← hHome] at destOk ⊢
@@ -181,7 +158,7 @@ private theorem homeShape_scalar_unborrowed (query : HomeDestQuery) {s : Core.Sc
     rw [← hCode, ← hDest, ← hAlloc2]
     exact HomeShape.wide hwide
   · simp only [hw, ↓reduceIte] at homeOk
-    have hPure := letFresh_bind_ok homeOk
+    have hPure := simFresh_bind_ok homeOk
     obtain ⟨hHome, hAlloc1⟩ := M.pure_ok.1 hPure
     have hnot : Ty.isWide query.width (.scalar s) = false := by simpa [Ty.isWide] using hw
     rw [← hHome] at destOk ⊢
@@ -204,7 +181,7 @@ public theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁
     cases borrowed with
     | true =>
       simp only [homeFor, ↓reduceIte] at homeOk
-      obtain ⟨off, aOff, hData⟩ := letBind_ok homeOk
+      obtain ⟨off, aOff, hData⟩ := simBind_ok homeOk
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hData.2
       exact
         homeDest_frame_shape ⟨width, .scalar s, alloc, aOff, a₂, .frame off, hc, hd⟩
@@ -224,14 +201,14 @@ public theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁
     cases borrowed with
     | true =>
       simp only [↓reduceIte] at homeOk
-      obtain ⟨off, aOff, hData⟩ := letBind_ok homeOk
+      obtain ⟨off, aOff, hData⟩ := simBind_ok homeOk
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hData.2
       exact
         homeDest_frame_shape ⟨width, .ref exclusive inner, alloc, aOff, a₂, .frame off, hc, hd⟩
           ⟨by simp, by simp, hData.1⟩ destOk
     | false =>
       simp only [Bool.false_eq_true, ↓reduceIte] at homeOk
-      have hPure := letFresh_bind_ok homeOk
+      have hPure := simFresh_bind_ok homeOk
       obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hPure
       simp only [Lower.homeDest, Ty.isWide, Bool.false_eq_true, ↓reduceIte] at destOk
       obtain ⟨hPair, rfl⟩ := M.pure_ok.1 destOk
@@ -239,7 +216,7 @@ public theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁
       exact .slot (by simp [Ty.isWord]) (by simp [Ty.isWide])
   | slice exclusive elem =>
     simp only [homeFor] at homeOk
-    have hPure := letFresh_bind_ok (letFresh_bind_ok homeOk)
+    have hPure := simFresh_bind_ok (simFresh_bind_ok homeOk)
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hPure
     simp only [Lower.homeDest] at destOk
     obtain ⟨hPair, rfl⟩ := M.pure_ok.1 destOk
@@ -250,7 +227,7 @@ public theorem homeShape {width : Width} {ty : Ty} {borrowed : Bool} {alloc a₁
   | enum _ _
   | slots _ _ =>
     simp only [homeFor] at homeOk
-    obtain ⟨off, aOff, hData⟩ := letBind_ok homeOk
+    obtain ⟨off, aOff, hData⟩ := simBind_ok homeOk
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 hData.2
     exact
       homeDest_frame_shape ⟨width, _, alloc, aOff, a₂, .frame off, hc, hd⟩
@@ -564,8 +541,8 @@ private theorem letHome_frame {alloc : Alloc} {st : State} {spec : FrameHomeSpec
           simp only
           omega }⟩
 
-/-- A home in slots or nowhere: its code does nothing, and a home in the data block: its code puts
-the address of the home's bytes in a new slot. Either way the home is a `LetHome`. -/
+/-- A home in slots or nowhere runs no setup code, whereas a home in the data block puts its
+address in a new slot; either way the resulting home satisfies `LetHome`. -/
 -- readability-allow: binders (public LowerSimLet API called by LowerCt, LowerCtExpr)
 public theorem letHome {alloc : Alloc} {st : State} (inv : Inv run scope alloc st fst)
     {hc : Flat.Stmt} {hd : Dest} {a₂ : Alloc}
@@ -687,12 +664,8 @@ public structure LetBound {width : Width} (run : Run width) (scope : Scope) (bef
 /-- Data identifying a `let` body or `match` arm run in a scope extended by one bound variable.
 This is data. -/
 public structure LetBodyCtx (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- outer lowering scope -/
-  scope : Scope
-  /-- allocator state before the enclosing term -/
-  before : Alloc
+  /-- outer run, scope, pre-term allocator, pre-push Core state, and pre-term Flat state -/
+  invCtx : InvStateCtx width
   /-- allocator state when entering the body -/
   inBody : Alloc
   /-- allocator state after the body -/
@@ -701,12 +674,8 @@ public structure LetBodyCtx (width : Width) where
   var : Var
   /-- destination of the enclosing term -/
   dest : Dest
-  /-- Core state before pushing the bound value -/
-  st : State
   /-- bound Core value -/
   val : Val
-  /-- Flat state before the enclosing term -/
-  fst : Flat.State width.bits
   /-- Flat state at entry to the body -/
   fstB : Flat.State width.bits
   /-- body Core expression -/
@@ -724,59 +693,69 @@ public structure LetBodyCtx (width : Width) where
 proof-only evidence. -/
 public structure LetBodyReady {width : Width} (c : LetBodyCtx width) : Prop where
   /-- pre-body binding invariant -/
-  bound : LetBound c.run c.scope c.before c.inBody c.var c.st c.val c.fst c.fstB
+  bound :
+    LetBound c.invCtx.run c.invCtx.scope c.invCtx.alloc c.inBody c.var c.invCtx.state c.val
+      c.invCtx.flatState c.fstB
   /-- body simulation hypothesis -/
   sim : ExpSim width c.exp
   /-- every visit of the body is sound -/
   sound :
-    ∀ visit ∈ Borrow.NoAlias.visits c.run.core c.exp (c.st.push c.val),
-      VisitOk width c.run.core visit
+    ∀ visit ∈ Borrow.NoAlias.visits c.invCtx.run.core c.exp (c.invCtx.state.push c.val),
+      VisitOk width c.invCtx.run.core visit
   /-- constructor building `Before` for the body from its pushed `Inv` and `DestOk` -/
   mkBefore :
-    Inv c.run (c.scope.push c.var) c.inBody (c.st.push c.val) c.fstB →
-      (∀ t, c.chkB.ty = some t → DestOk c.run (c.scope.push c.var) c.inBody c.fstB t c.dest) →
-      Before c.run ⟨c.scope.push c.var, c.dest, c.inBody, c.after, c.code⟩ c.chkB c.exp
-        (c.st.push c.val) c.fstB
+    Inv c.invCtx.run (c.invCtx.scope.push c.var) c.inBody (c.invCtx.state.push c.val) c.fstB →
+      (∀ t,
+        c.chkB.ty = some t →
+          DestOk c.invCtx.run (c.invCtx.scope.push c.var) c.inBody c.fstB t c.dest) →
+      Before c.invCtx.run ⟨c.invCtx.scope.push c.var, c.dest, c.inBody, c.after, c.code⟩ c.chkB
+        c.exp (c.invCtx.state.push c.val) c.fstB
   /-- outer destination is valid for the outer checked type -/
-  destOk : ∀ t, c.chk.ty = some t → DestOk c.run c.scope c.before c.fst t c.dest
+  destOk :
+    ∀ t,
+      c.chk.ty = some t →
+        DestOk c.invCtx.run c.invCtx.scope c.invCtx.alloc c.invCtx.flatState t c.dest
   /-- body checked type implies outer checked type -/
   same : ∀ t, c.chkB.ty = some t → c.chk.ty = some t
   /-- normal body result holds no reference to the bound variable -/
   escape :
     ∀ v',
       c.out.signal = .normal v' →
-        Borrow.NoAlias.pointsBelow (cellsOf c.run c.scope).length v' = true
+        Borrow.NoAlias.pointsBelow (cellsOf c.invCtx.run c.invCtx.scope).length v' = true
   /-- body evaluates to `c.out` -/
-  eval : c.exp.eval c.run.core (c.st.push c.val) = some c.out
+  eval : c.exp.eval c.invCtx.run.core (c.invCtx.state.push c.val) = some c.out
 
 /-- The body of a `let` or an arm of a `match`, run in the scope with its variable by `Inv.push`,
 finishes as the term around it once the variable is dropped, when its value holds no reference to
 the variable. -/
 public theorem LetBound.body {c : LetBodyCtx width} (ready : LetBodyReady c) :
     ∃ fuel,
-      Finish c.run c.scope c.before c.chk.ty c.dest c.fst c.out.pop
-        (Flat.exec c.run.flat fuel c.code c.fstB) := by
+      Finish c.invCtx.run c.invCtx.scope c.invCtx.alloc c.chk.ty c.dest c.invCtx.flatState c.out.pop
+        (Flat.exec c.invCtx.run.flat fuel c.code c.fstB) := by
   have b := ready.bound
   have destBody := fun t ht =>
     ((ready.destOk t (ready.same t ht)).push b.fresh).keep b.keeps.push b.fresh.grows
   have down := ((Bool.and_eq_true _ _).mp (ready.sound _ (visits_self _ _ _)).1).1
   obtain ⟨fuel, fin⟩ :=
-    ready.sim c.run _ c.chkB _ c.fstB c.out
+    ready.sim c.invCtx.run _ c.chkB _ c.fstB c.out
       (ready.mkBefore (b.inv.push b.fresh b.holds down) fun t ht => (destBody t ht).1) ready.eval
   refine ⟨fuel, Finish.retype ?_ ready.same⟩
   have keeps :
     ∀ {fstE : Flat.State width.bits},
-      Keeps c.run (c.scope.push c.var) c.inBody c.chkB.ty c.dest c.fstB fstE →
-        Keeps c.run c.scope c.before c.chkB.ty c.dest c.fst fstE :=
+      Keeps c.invCtx.run (c.invCtx.scope.push c.var) c.inBody c.chkB.ty c.dest c.fstB fstE →
+        Keeps c.invCtx.run c.invCtx.scope c.invCtx.alloc c.chkB.ty c.dest c.invCtx.flatState fstE :=
     fun k =>
     b.keeps.trans
-      (keeps_pop (p := ⟨c.run, c.scope, c.before, c.inBody, c.var, c.chkB.ty, c.dest⟩) k b.fresh)
+      (keeps_pop (p :=
+        ⟨c.invCtx.run, c.invCtx.scope, c.invCtx.alloc, c.inBody, c.var, c.chkB.ty, c.dest⟩) k
+        b.fresh)
       (Alloc.Grows.refl _) fun t ht => (destBody t ht).2
   have popInv :
     ∀ {st : State} {fstE : Flat.State width.bits},
-      Inv c.run (c.scope.push c.var) c.inBody st fstE → Inv c.run c.scope c.before st.pop fstE :=
+      Inv c.invCtx.run (c.invCtx.scope.push c.var) c.inBody st fstE →
+        Inv c.invCtx.run c.invCtx.scope c.invCtx.alloc st.pop fstE :=
     fun inv => inv.pop.realloc b.allocated
-  generalize Flat.exec c.run.flat fuel c.code c.fstB = o at fin
+  generalize Flat.exec c.invCtx.run.flat fuel c.code c.fstB = o at fin
   match o, fin with
   | .normal fstE, ⟨k, rest⟩ =>
     refine ⟨keeps k, ?_⟩
@@ -797,16 +776,8 @@ public theorem LetBound.body {c : LetBodyCtx width} (ready : LetBodyReady c) :
 /-- Data for running a subexpression into a fresh home after the enclosing term's tick. This is
 data. -/
 public structure IntoHomeCtx (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- lowered enclosing term -/
-  low : Lowered
-  /-- checked enclosing term -/
-  chk : Checked
-  /-- Core state before the enclosing term -/
-  st : State
-  /-- Flat state before the enclosing term -/
-  fst : Flat.State width.bits
+  /-- shared expression simulation context for the enclosing term -/
+  base : ExpSimCtx width
   /-- enclosing Core expression -/
   exp : Exp
   /-- subexpression evaluated into the home -/
@@ -837,29 +808,32 @@ public structure IntoHomeCtx (width : Width) where
 /-- Proof obligations for `Before.intoHome`. This is proof-only evidence. -/
 public structure IntoHomeReady {width : Width} (c : IntoHomeCtx width) : Prop where
   /-- pre-state invariant for the enclosing term -/
-  before : Before c.run c.low c.chk c.exp c.st c.fst
-  /-- allocator grew from `c.low.before` to `c.allocHome` -/
-  grows : Alloc.Grows c.low.before c.allocHome
+  before : Before c.base.run c.base.low c.base.chk c.exp c.base.state c.base.flatState
+  /-- allocator grew from `c.base.low.before` to `c.allocHome` -/
+  grows : Alloc.Grows c.base.low.before c.allocHome
   /-- home shape matches `c.var` -/
   shape :
-    HomeShape c.low.scope.width c.var.ty c.allocHome c.var.home c.homeCode c.homeDest c.allocPart
+    HomeShape c.base.low.scope.width c.var.ty c.allocHome c.var.home c.homeCode c.homeDest
+      c.allocPart
   /-- data block holds `c.allocPart` -/
-  fits : c.allocPart.dataMax ≤ c.run.dataBytes
+  fits : c.allocPart.dataMax ≤ c.base.run.dataBytes
   /-- enclosing lowered code sequences tick, home address, part, and continuation -/
-  code : c.low.code = seqs (.tick 1 :: c.homeCode :: c.partCode :: c.nextStmt :: c.tailStmts)
+  code : c.base.low.code = seqs (.tick 1 :: c.homeCode :: c.partCode :: c.nextStmt :: c.tailStmts)
   /-- any checked type of `part` equals `c.var.ty` -/
   tyIs : ∀ t, c.chkPart.ty = some t → t = c.var.ty
   /-- constructor building `Before` for `part` from `Inv` and `DestOk` -/
   mkBefore :
     ∀ fstH,
-      Inv c.run c.low.scope c.allocPart c.st.tick fstH →
-        (∀ t, c.chkPart.ty = some t → DestOk c.run c.low.scope c.allocPart fstH t c.homeDest) →
-        Before c.run ⟨c.low.scope, c.homeDest, c.allocPart, c.allocEnd, c.partCode⟩ c.chkPart c.part
-          c.st.tick fstH
+      Inv c.base.run c.base.low.scope c.allocPart c.base.state.tick fstH →
+        (∀ t,
+          c.chkPart.ty = some t →
+            DestOk c.base.run c.base.low.scope c.allocPart fstH t c.homeDest) →
+        Before c.base.run ⟨c.base.low.scope, c.homeDest, c.allocPart, c.allocEnd, c.partCode⟩
+          c.chkPart c.part c.base.state.tick fstH
   /-- simulation hypothesis for `part` -/
   sim : ExpSim width c.part
   /-- Core evaluation of `part` produces `c.outPart` -/
-  eval : c.part.eval c.run.core c.st.tick = some c.outPart
+  eval : c.part.eval c.base.run.core c.base.state.tick = some c.outPart
 
 /-- Normal-exit outcome of `Before.intoHome` at state `fstB`. This is proof-only evidence. -/
 public structure IntoHomeNormal {width : Width} (c : IntoHomeCtx width)
@@ -867,13 +841,14 @@ public structure IntoHomeNormal {width : Width} (c : IntoHomeCtx width)
   /-- continuation from `fstB` lifts to the full enclosing code -/
   cont :
     ∀ {o},
-      Ends c.run.flat (seqs (c.nextStmt :: c.tailStmts)) fstB o → Ends c.run.flat c.low.code c.fst o
-  /-- outer cells were kept from `c.fst` to `fstB` -/
-  keeps : Keeps c.run c.low.scope c.low.before none .none c.fst fstB
+      Ends c.base.run.flat (seqs (c.nextStmt :: c.tailStmts)) fstB o →
+        Ends c.base.run.flat c.base.low.code c.base.flatState o
+  /-- outer cells were kept from `c.base.flatState` to `fstB` -/
+  keeps : Keeps c.base.run c.base.low.scope c.base.low.before none .none c.base.flatState fstB
   /-- state invariant holds at `fstB` -/
-  inv : Inv c.run c.low.scope c.allocPart c.outPart.state fstB
-  /-- `fstB` has at least `c.run.work` cost slack -/
-  slack : fstB.cost + c.run.work ≤ (c.run.work + 1) * c.outPart.state.steps
+  inv : Inv c.base.run c.base.low.scope c.allocPart c.outPart.state fstB
+  /-- `fstB` has at least `c.base.run.work` cost slack -/
+  slack : fstB.cost + c.base.run.work ≤ (c.base.run.work + 1) * c.outPart.state.steps
   /-- checked type of `part` equals `some c.var.ty` -/
   tyEq : c.chkPart.ty = some c.var.ty
   /-- `Unit` type forces `v = .unit` -/
@@ -884,20 +859,21 @@ public structure IntoHomeNormal {width : Width} (c : IntoHomeCtx width)
   holds :
     ∀ cell,
       destCell fstB c.var.ty c.homeDest = some cell →
-        Holds width (homeIn c.run c.low.scope) fstB cell v
+        Holds width (homeIn c.base.run c.base.low.scope) fstB cell v
 
 /-- Combined outcome of `Before.intoHome` at home-address state `fstH`. This is proof-only
 evidence. -/
 public structure IntoHomeOut {width : Width} (c : IntoHomeCtx width)
     (fstH : Flat.State width.bits) : Prop where
   /-- the allocated home satisfies `LetHome` -/
-  home : LetHome c.run c.low.scope c.allocHome c.allocPart c.var c.homeDest fstH
+  home : LetHome c.base.run c.base.low.scope c.allocHome c.allocPart c.var c.homeDest fstH
   /-- non-normal exit of `part` finishes the enclosing term directly -/
   stops :
     (∀ v, c.outPart.signal ≠ .normal v) →
       ∃ fuel,
-        Finish c.run c.low.scope c.low.before c.chk.ty c.low.dest c.fst c.outPart
-          (Flat.exec c.run.flat fuel c.low.code c.fst)
+        Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
+          c.base.flatState c.outPart
+          (Flat.exec c.base.run.flat fuel c.base.low.code c.base.flatState)
   /-- normal exit of `part` reaches `fstB` satisfying `IntoHomeNormal` -/
   normal : ∀ v, c.outPart.signal = .normal v → ∃ fstB, IntoHomeNormal c fstH fstB v
 
@@ -906,21 +882,22 @@ This is proof-only evidence. -/
 private structure IntoHomeStopsIn {width : Width} (c : IntoHomeCtx width)
     (fstH : Flat.State width.bits) (fuel : Nat) (outFlat : Flat.Outcome width.bits) : Prop where
   /-- execution of `c.partCode` produced `outFlat` -/
-  exec : Flat.exec c.run.flat fuel c.partCode fstH = outFlat
+  exec : Flat.exec c.base.run.flat fuel c.partCode fstH = outFlat
   /-- `outFlat` finishes `c.outPart` -/
-  fin : Finish c.run c.low.scope c.allocPart c.chkPart.ty c.homeDest fstH c.outPart outFlat
-  /-- prefixing `c.partCode` and tail statements yields `c.low.code` -/
+  fin :
+    Finish c.base.run c.base.low.scope c.allocPart c.chkPart.ty c.homeDest fstH c.outPart outFlat
+  /-- prefixing `c.partCode` and tail statements yields `c.base.low.code` -/
   pre :
     ∀ {o},
-      Ends c.run.flat (seqs (c.partCode :: c.nextStmt :: c.tailStmts)) fstH o →
-        Ends c.run.flat c.low.code c.fst o
+      Ends c.base.run.flat (seqs (c.partCode :: c.nextStmt :: c.tailStmts)) fstH o →
+        Ends c.base.run.flat c.base.low.code c.base.flatState o
   /-- lifting `Keeps` from the part to the enclosing term -/
   keeps :
     ∀ {fstB : Flat.State width.bits},
-      Keeps c.run c.low.scope c.allocPart c.chkPart.ty c.homeDest fstH fstB →
-        Keeps c.run c.low.scope c.low.before none .none c.fst fstB
+      Keeps c.base.run c.base.low.scope c.allocPart c.chkPart.ty c.homeDest fstH fstB →
+        Keeps c.base.run c.base.low.scope c.base.low.before none .none c.base.flatState fstB
   /-- allocator invariant at term entry -/
-  allocOk : Allocated c.run c.low.scope c.low.before
+  allocOk : Allocated c.base.run c.base.low.scope c.base.low.before
   /-- Core outcome of `c.part` is not normal -/
   stops : ∀ v, c.outPart.signal ≠ .normal v
 
@@ -928,8 +905,9 @@ private structure IntoHomeStopsIn {width : Width} (c : IntoHomeCtx width)
 private theorem intoHome_stops {c : IntoHomeCtx width} {fstH : Flat.State width.bits} {fuel : Nat}
     {outFlat : Flat.Outcome width.bits} (inp : IntoHomeStopsIn c fstH fuel outFlat) :
     ∃ fuel',
-      Finish c.run c.low.scope c.low.before c.chk.ty c.low.dest c.fst c.outPart
-        (Flat.exec c.run.flat fuel' c.low.code c.fst) := by
+      Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
+        c.base.flatState c.outPart
+        (Flat.exec c.base.run.flat fuel' c.base.low.code c.base.flatState) := by
   have notNormal : ∀ mid, outFlat ≠ .normal mid := fun mid h => by
     subst h
     obtain ⟨-, r⟩ := inp.fin
@@ -946,10 +924,9 @@ private theorem intoHome_stops {c : IntoHomeCtx width} {fstH : Flat.State width.
   | .ret _ _, ⟨v', signal, returns, inv⟩ => exact ⟨v', signal, returns, inv.realloc inp.allocOk⟩
   | .normal mid, _ => exact False.elim (notNormal mid rfl)
 
-/-- A term whose code, after its tick, computes a new home's address and runs a part into the
-home: the home is a `LetHome` in the state `fstH` after its code; when the part does not finish
-normally, neither does the term; otherwise the code runs on to `fstB`, keeping what every term
-keeps, and the home holds the part's value. -/
+/-- After ticking and computing a new home's address, running a subexpression into that home
+yields `LetHome` at `fstH` and either finishes directly on an early exit or continues at `fstB`
+holding the produced value. -/
 public theorem Before.intoHome {c : IntoHomeCtx width} (ready : IntoHomeReady c) :
     ∃ fstH, IntoHomeOut c fstH := by
   have invT := (ready.before.inv.tick).realloc (ready.before.inv.allocated.grow ready.grows)
@@ -959,8 +936,8 @@ public theorem Before.intoHome {c : IntoHomeCtx width} (ready : IntoHomeReady c)
   have gH := (home.fresh c.allocPart (Alloc.Grows.refl _) ready.fits).grows
   have keeps :
     ∀ {fstB : Flat.State width.bits},
-      Keeps c.run c.low.scope c.allocPart c.chkPart.ty c.homeDest fstH fstB →
-        Keeps c.run c.low.scope c.low.before none .none c.fst fstB :=
+      Keeps c.base.run c.base.low.scope c.allocPart c.chkPart.ty c.homeDest fstH fstB →
+        Keeps c.base.run c.base.low.scope c.base.low.before none .none c.base.flatState fstB :=
     fun k =>
     (Keeps.tick.then (freshH.mono ready.grows.slots).keeps).then
       (k.fromFresh (ready.grows.trans gH)
@@ -971,28 +948,30 @@ public theorem Before.intoHome {c : IntoHomeCtx width} (ready : IntoHomeReady c)
         have := ready.grows.top
         omega)
   have invV :
-    Inv c.run c.low.scope c.allocPart c.st.tick { fstH with cost := fstH.cost + c.run.work } :=
+    Inv c.base.run c.base.low.scope c.allocPart c.base.state.tick
+      { fstH with cost := fstH.cost + c.base.run.work } :=
     ((freshH.inv invT).realloc (ready.before.inv.allocated.grow (ready.grows.trans gH))).withCost
       (by
         simpa [freshH.cost, State.tick] using
-          charge_le ready.before.inv.cost (Nat.le_refl c.run.work))
+          charge_le ready.before.inv.cost (Nat.le_refl c.base.run.work))
   obtain ⟨fuel, ahead⟩ :=
-    ready.sim c.run _ c.chkPart c.st.tick _ c.outPart
+    ready.sim c.base.run _ c.chkPart c.base.state.tick _ c.outPart
       (ready.mkBefore _ invV fun t ht => by
         obtain rfl := ready.tyIs t ht
         exact ⟨home.dest.below, home.dest.fits, home.dest.fresh, home.dest.noWrap⟩)
       ready.eval
   rw [exec_addCost] at ahead
-  generalize exec : Flat.exec c.run.flat fuel c.partCode fstH = o at ahead
-  have fin : Finish c.run c.low.scope c.allocPart c.chkPart.ty c.homeDest fstH c.outPart o :=
+  generalize exec : Flat.exec c.base.run.flat fuel c.partCode fstH = o at ahead
+  have fin :
+    Finish c.base.run c.base.low.scope c.allocPart c.chkPart.ty c.homeDest fstH c.outPart o :=
     ahead.uncharge.restart rfl rfl
   have pre :
     ∀ {o},
-      Ends c.run.flat (seqs (c.partCode :: c.nextStmt :: c.tailStmts)) fstH o →
-        Ends c.run.flat c.low.code c.fst o :=
+      Ends c.base.run.flat (seqs (c.partCode :: c.nextStmt :: c.tailStmts)) fstH o →
+        Ends c.base.run.flat c.base.low.code c.base.flatState o :=
     fun h => by
     rw [ready.code]
-    exact Ends.seqs_cons (Reaches.tick c.fst 1) (Ends.seqs_cons reachH h)
+    exact Ends.seqs_cons (Reaches.tick c.base.flatState 1) (Ends.seqs_cons reachH h)
   refine
     ⟨fstH, home, fun stops =>
       intoHome_stops ⟨exec, fin, pre, keeps, ready.before.inv.allocated, stops⟩, fun v sig => ?_⟩
@@ -1018,9 +997,9 @@ private structure LetLowered where
   /-- allocator state after `homeFor` -/
   aHome : Alloc
   /-- code computing the home's address -/
-  hc : Flat.Stmt
+  homeCode : Flat.Stmt
   /-- destination of the home -/
-  hd : Dest
+  homeDest : Dest
   /-- allocator state after `homeDest` -/
   aBound : Alloc
   /-- lowered statement of the bound expression -/
@@ -1038,28 +1017,29 @@ private structure LetLoweredOk (low : Lowered) (ty : Ty) (bound body : Exp) (l :
   /-- `homeFor` succeeds -/
   homeOk : homeFor low.scope.width ty (borrowsAt 0 body) low.before = .ok (l.vhome, l.aHome)
   /-- `homeDest` succeeds -/
-  destOk : Lower.homeDest low.scope.width ty l.vhome l.aHome = .ok ((l.hc, l.hd), l.aBound)
-  /-- bound expression lowers into `l.hd` -/
-  boundOk : lowerExp low.scope bound l.hd l.aBound = .ok (l.boundCode, l.aBody)
+  destOk :
+    Lower.homeDest low.scope.width ty l.vhome l.aHome = .ok ((l.homeCode, l.homeDest), l.aBound)
+  /-- bound expression lowers into `l.homeDest` -/
+  boundOk : lowerExp low.scope bound l.homeDest l.aBound = .ok (l.boundCode, l.aBody)
   /-- body expression lowers in the extended scope -/
   bodyOk :
     lowerExp (low.scope.push ⟨ty, l.vhome, true⟩) body low.dest l.aBody = .ok (l.bodyCode, l.aAfter)
   /-- enclosing code is the sequence of tick, home address, bound, and body -/
-  codeEq : low.code = seqs [.tick 1, l.hc, l.boundCode, l.bodyCode]
+  codeEq : low.code = seqs [.tick 1, l.homeCode, l.boundCode, l.bodyCode]
   /-- post-`let` allocator restores `dataTop` -/
   afterEq : low.after = { l.aAfter with dataTop := low.before.dataTop }
 
-/-- Unpack the lowered pieces of a `let` expression. -/
+/-- A lowered `let` expression decomposes into `LetLowered` and `LetLoweredOk`. -/
 private theorem lowered_letIn {low : Lowered} {ty : Ty} {bound body : Exp}
     (h :
       lowerExp low.scope (.letIn ty bound body) low.dest low.before = .ok (low.code, low.after)) :
     ∃ l : LetLowered, LetLoweredOk low ty bound body l := by
   rw [lowerExp_letIn] at h
   obtain ⟨_, inner, afterEq⟩ := withinScope_ok h
-  obtain ⟨vhome, aHome, hHome⟩ := letBind_ok inner
-  obtain ⟨hdPair, aBound, hDest⟩ := letBind_ok hHome.2
-  obtain ⟨boundCode, aBody, hBound⟩ := letBind_ok hDest.2
-  obtain ⟨bodyCode, aAfter, hBody⟩ := letBind_ok hBound.2
+  obtain ⟨vhome, aHome, hHome⟩ := simBind_ok inner
+  obtain ⟨hdPair, aBound, hDest⟩ := simBind_ok hHome.2
+  obtain ⟨boundCode, aBody, hBound⟩ := simBind_ok hDest.2
+  obtain ⟨bodyCode, aAfter, hBody⟩ := simBind_ok hBound.2
   obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hBody.2
   exact
     ⟨⟨vhome, aHome, hdPair.1, hdPair.2, aBound, boundCode, aBody, bodyCode, aAfter⟩, hHome.1,
@@ -1081,26 +1061,18 @@ private theorem borrowed_letIn {chk : Checked} {ty : Ty} {bound body : Exp}
             .ok result := by
   obtain ⟨_, borrowed⟩ := h
   simp only [Borrow.borrowExp] at borrowed
-  obtain ⟨targets, h1⟩ := letExBind_ok borrowed
-  obtain ⟨rBody, h2⟩ := letExBind_ok h1.2
+  obtain ⟨targets, h1⟩ := simExBind_ok borrowed
+  obtain ⟨rBody, h2⟩ := simExBind_ok h1.2
   exact ⟨targets, h1.1, rBody, h2.1⟩
 
 /-- Context for running the body of a `let` after its bound term finishes normally. This is data. -/
 private structure LetSimBodyCtx (width : Width) where
-  /-- enclosing function run -/
-  run : Run width
-  /-- lowered enclosing `let` -/
-  low : Lowered
-  /-- checked enclosing `let` -/
-  chk : Checked
-  /-- Core state before the `let` -/
-  st : State
+  /-- shared expression simulation context for the enclosing `let` -/
+  base : ExpSimCtx width
   /-- Core state after the bound term -/
   stBound : State
   /-- bound value -/
   val : Val
-  /-- Flat state before the `let` -/
-  fst : Flat.State width.bits
   /-- Flat state after home address setup -/
   fstH : Flat.State width.bits
   /-- Flat state after the bound term -/
@@ -1123,72 +1095,77 @@ private structure LetSimBodyCtx (width : Width) where
 /-- Proof obligations for `letIn_sim_body`. This is proof-only evidence. -/
 private structure LetSimBodyReady {width : Width} (c : LetSimBodyCtx width) : Prop where
   /-- pre-state invariant for the `let` -/
-  before : Before c.run c.low c.chk (.letIn c.ty c.bound c.body) c.st c.fst
+  before :
+    Before c.base.run c.base.low c.base.chk (.letIn c.ty c.bound c.body) c.base.state
+      c.base.flatState
   /-- unpacked lowering evidence -/
-  lOk : LetLoweredOk c.low c.ty c.bound c.body c.lowered
+  lOk : LetLoweredOk c.base.low c.ty c.bound c.body c.lowered
   /-- body typechecks -/
-  typedBody : Check.typeOf (c.chk.ctx.push c.ty .local) c.body = .ok c.chk.ty
+  typedBody : Check.typeOf (c.base.chk.ctx.push c.ty .local) c.body = .ok c.base.chk.ty
   /-- body borrow-checks -/
   borrowBody :
     ∃ rBody,
-      Borrow.borrowExp (c.chk.ctx.push c.ty .local)
-          (c.targets.map (⟨(c.chk.ctx.push c.ty .local).vars.length - 1, ·⟩) ++ c.chk.loans)
-          c.chk.liveAfter c.body =
+      Borrow.borrowExp (c.base.chk.ctx.push c.ty .local)
+          (c.targets.map (⟨(c.base.chk.ctx.push c.ty .local).vars.length - 1, ·⟩) ++
+            c.base.chk.loans)
+          c.base.chk.liveAfter c.body =
         .ok rBody
   /-- home allocation witness -/
   home :
-    LetHome c.run c.low.scope c.low.before c.lowered.aBound ⟨c.ty, c.lowered.vhome, true⟩
-      c.lowered.hd c.fstH
+    LetHome c.base.run c.base.low.scope c.base.low.before c.lowered.aBound
+      ⟨c.ty, c.lowered.vhome, true⟩ c.lowered.homeDest c.fstH
   /-- normal-exit witness for the bound term -/
   norm :
     IntoHomeNormal
-      ⟨c.run, c.low, c.chk, c.st, c.fst, .letIn c.ty c.bound c.body, c.bound,
-        ⟨c.ty, c.lowered.vhome, true⟩, c.low.before, c.lowered.aBound, c.lowered.aBody,
-        c.lowered.hc, c.lowered.boundCode, c.lowered.bodyCode, [], c.lowered.hd,
-        ⟨c.chk.ctx, c.tyBound, c.chk.loans,
-          c.chk.liveAfter ++ Borrow.usedLevels (c.chk.ctx.push c.ty .local) c.body⟩,
+      ⟨c.base, .letIn c.ty c.bound c.body, c.bound, ⟨c.ty, c.lowered.vhome, true⟩,
+        c.base.low.before, c.lowered.aBound, c.lowered.aBody, c.lowered.homeCode,
+        c.lowered.boundCode, c.lowered.bodyCode, [], c.lowered.homeDest,
+        ⟨c.base.chk.ctx, c.tyBound, c.base.chk.loans,
+          c.base.chk.liveAfter ++ Borrow.usedLevels (c.base.chk.ctx.push c.ty .local) c.body⟩,
         ⟨.normal c.val, c.stBound⟩⟩
       c.fstH c.fstB c.val
   /-- simulation hypothesis for the body -/
   simBody : ExpSim width c.body
   /-- bound expression evaluates normally -/
-  evalBound : c.bound.eval c.run.core c.st.tick = some ⟨.normal c.val, c.stBound⟩
+  evalBound : c.bound.eval c.base.run.core c.base.state.tick = some ⟨.normal c.val, c.stBound⟩
   /-- body expression evaluates to `c.outBody` -/
-  evalBody : c.body.eval c.run.core (c.stBound.push c.val) = some c.outBody
+  evalBody : c.body.eval c.base.run.core (c.stBound.push c.val) = some c.outBody
   /-- every visit of the `let` is sound -/
   soundLet :
     ∀
       visit ∈
-        (⟨.letIn c.ty c.bound c.body, c.st⟩ ::
-          (Borrow.NoAlias.visits c.run.core c.bound c.st.tick ++
-            Borrow.NoAlias.visits c.run.core c.body (c.stBound.push c.val))),
-      VisitOk width c.run.core visit
+        (⟨.letIn c.ty c.bound c.body, c.base.state⟩ ::
+          (Borrow.NoAlias.visits c.base.run.core c.bound c.base.state.tick ++
+            Borrow.NoAlias.visits c.base.run.core c.body (c.stBound.push c.val))),
+      VisitOk width c.base.run.core visit
 
-/-- Finish a `let` once its bound term has evaluated normally into its fresh home. -/
+/-- A `let` finishes once its bound term has evaluated normally into its fresh home. -/
 private theorem letIn_sim_body {width : Width} (c : LetSimBodyCtx width)
     (ready : LetSimBodyReady c) :
     ∃ fuel,
-      Finish c.run c.low.scope c.low.before c.chk.ty c.low.dest c.fst c.outBody.pop
-        (Flat.exec c.run.flat fuel c.low.code c.fst) := by
+      Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
+        c.base.flatState c.outBody.pop
+        (Flat.exec c.base.run.flat fuel c.base.low.code c.base.flatState) := by
   let nv : Var := ⟨c.ty, c.lowered.vhome, true⟩
   have growsBound :=
-    lowerExp_grows c.bound c.low.scope c.lowered.hd c.lowered.aBound c.lowered.boundCode
+    lowerExp_grows c.bound c.base.low.scope c.lowered.homeDest c.lowered.aBound c.lowered.boundCode
       c.lowered.aBody ready.lOk.boundOk
   have growsBody :=
-    lowerExp_grows c.body (c.low.scope.push nv) c.low.dest c.lowered.aBody c.lowered.bodyCode
-      c.lowered.aAfter ready.lOk.bodyOk
-  have fitsAll : c.lowered.aAfter.dataMax ≤ c.run.dataBytes := by
+    lowerExp_grows c.body (c.base.low.scope.push nv) c.base.low.dest c.lowered.aBody
+      c.lowered.bodyCode c.lowered.aAfter ready.lOk.bodyOk
+  have fitsAll : c.lowered.aAfter.dataMax ≤ c.base.run.dataBytes := by
     simpa [ready.lOk.afterEq] using ready.before.fits
-  have workAll : c.lowered.aAfter.work ≤ c.run.work := by
+  have workAll : c.lowered.aAfter.work ≤ c.base.run.work := by
     simpa [ready.lOk.afterEq] using ready.before.workFits
   let chkB : Checked :=
-    ⟨c.chk.ctx.push c.ty .local, c.chk.ty,
-      c.targets.map (⟨(c.chk.ctx.push c.ty .local).vars.length - 1, ·⟩) ++ c.chk.loans,
-      c.chk.liveAfter⟩
+    ⟨c.base.chk.ctx.push c.ty .local, c.base.chk.ty,
+      c.targets.map (⟨(c.base.chk.ctx.push c.ty .local).vars.length - 1, ·⟩) ++ c.base.chk.loans,
+      c.base.chk.liveAfter⟩
   obtain ⟨fuelBody, fin⟩ :=
     LetBound.body (c :=
-      ⟨c.run, c.low.scope, c.low.before, c.lowered.aBody, c.lowered.aAfter, nv, c.low.dest,
-        c.stBound, c.val, c.fst, c.fstB, c.body, c.lowered.bodyCode, c.chk, chkB, c.outBody⟩)
+      ⟨⟨c.base.run, c.base.low.scope, c.base.low.before, c.stBound, c.base.flatState⟩,
+        c.lowered.aBody, c.lowered.aAfter, nv, c.base.low.dest, c.val, c.fstB, c.body,
+        c.lowered.bodyCode, c.base.chk, chkB, c.outBody⟩)
       ⟨⟨ready.norm.keeps, ready.before.inv.allocated,
           ready.home.fresh c.lowered.aBody growsBound (Nat.le_trans growsBody.size fitsAll),
           ready.norm.inv.realloc ready.before.inv.allocated,
@@ -1227,16 +1204,12 @@ public theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
   let nv : Var := ⟨ty, l.vhome, true⟩
   obtain ⟨tyBound, hTyped⟩ := typed_let before.typed
   obtain ⟨targets, borrowBound, borrowBody⟩ := borrowed_letIn before.borrowed
-  have growsBound := lowerExp_grows bound low.scope l.hd l.aBound l.boundCode l.aBody lOk.boundOk
-  have growsBody :=
-    lowerExp_grows body (low.scope.push nv) low.dest l.aBody l.bodyCode l.aAfter lOk.bodyOk
+  have growsBound := simGrows_lowerExp lOk.boundOk
+  have growsBody := simGrows_lowerExp lOk.bodyOk
   have fitsAll : l.aAfter.dataMax ≤ run.dataBytes := by simpa [lOk.afterEq] using before.fits
   have workAll : l.aAfter.work ≤ run.work := by simpa [lOk.afterEq] using before.workFits
-  have soundLet := fun visit mem =>
-    before.sound visit
-      (by
-        rw [Borrow.NoAlias.visits.eq_def]
-        exact mem)
+  have soundLet := before.sound
+  rw [Borrow.NoAlias.visits.eq_def] at soundLet
   dsimp only at soundLet
   simp only [Exp.eval] at eval
   cases evalBound : bound.eval run.core st.tick with
@@ -1245,8 +1218,8 @@ public theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
     outB =>
     obtain ⟨fstH, hOut⟩ :=
       Before.intoHome (c :=
-        ⟨run, low, chk, st, fst, .letIn ty bound body, bound, nv, low.before, l.aBound, l.aBody,
-          l.hc, l.boundCode, l.bodyCode, [], l.hd,
+        ⟨⟨run, low, chk, st, fst⟩, .letIn ty bound body, bound, nv, low.before, l.aBound, l.aBody,
+          l.homeCode, l.boundCode, l.bodyCode, [], l.homeDest,
           ⟨chk.ctx, tyBound, chk.loans,
             chk.liveAfter ++ Borrow.usedLevels (chk.ctx.push ty .local) body⟩,
           outB⟩)
@@ -1278,7 +1251,7 @@ public theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
         subst eval
         exact
           letIn_sim_body
-            ⟨run, low, chk, st, stB, v, fst, fstH, fstB, ty, bound, body, l, tyBound, targets,
+            ⟨⟨run, low, chk, st, fst⟩, stB, v, fstH, fstB, ty, bound, body, l, tyBound, targets,
               outBody⟩
             ⟨before, lOk, (hTyped.someImp _ norm.tyEq).2, borrowBody, hOut.home, norm, simBody,
               evalBound, evalBody, soundLet⟩
@@ -1289,8 +1262,8 @@ public theorem ofSig_parts {width : Width} {sig : Sig} {conv : Convention}
     paramClasses width 0 sig.params = .ok conv.params ∧
       ResultClass.ofTy width sig.result = .ok conv.result := by
   simp only [Convention.ofSig] at h
-  obtain ⟨params, h1⟩ := letExBind_ok h
-  obtain ⟨res, h2⟩ := letExBind_ok h1.2
+  obtain ⟨params, h1⟩ := simExBind_ok h
+  obtain ⟨res, h2⟩ := simExBind_ok h1.2
   simp only [pure, Except.pure, Except.ok.injEq] at h2
   rw [← h2.2]
   exact ⟨h1.1, h2.1⟩

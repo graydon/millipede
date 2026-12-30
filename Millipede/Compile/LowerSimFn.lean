@@ -24,11 +24,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- Unpack a monadic bind step in `M`. -/
-private theorem fnBind_ok {α β : Type} {m : M α} {f : α → M β} {a a' : Alloc} {y : β}
-    (h : (m >>= f) a = .ok (y, a')) : ∃ x a₁, m a = .ok (x, a₁) ∧ f x a₁ = .ok (y, a') :=
-  M.bind_ok.1 h
-
 /-! ## Returning from a function -/
 
 /-- Context for lowering and executing a function return statement. This is data. -/
@@ -98,21 +93,6 @@ public structure ReturnOut {width : Width} (c : ReturnCtx width) (after : Alloc)
   /-- state invariant is preserved -/
   inv : Inv c.run c.scope c.alloc c.st out.fstOut
 
-/-- Bundled state context for projecting `Inv` properties. This is data. -/
-private structure InvStateCtx where
-  /-- target machine width -/
-  width : Width
-  /-- enclosing function run -/
-  run : Run width
-  /-- current lowering scope -/
-  scope : Scope
-  /-- allocator state -/
-  alloc : Alloc
-  /-- Core state -/
-  st : State
-  /-- Flat state -/
-  fst : Flat.State width.bits
-
 /-- Named view of `Inv.hiddenBuf` facts for a hidden result buffer. This is proof-only evidence. -/
 private structure HiddenBufView {width : Width} (run : Run width) (scope : Scope)
     (fst : Flat.State width.bits) (bytes : Nat) : Prop where
@@ -132,10 +112,11 @@ private structure HiddenBufView {width : Width} (run : Run width) (scope : Scope
     ∀ cell ∈ cellsOf run scope,
       ∀ span, cell.span width = some span → span.disjoint ⟨run.hidden, bytes, true⟩ = true
 
-/-- Project `Inv.hiddenBuf` into a named `HiddenBufView`. -/
-private theorem hiddenBuf_view {ctx : InvStateCtx} {bytes : Nat}
-    (inv : Inv ctx.run ctx.scope ctx.alloc ctx.st ctx.fst) (hr : ctx.scope.result = .hidden bytes) :
-    HiddenBufView ctx.run ctx.scope ctx.fst bytes := by
+/-- `Inv.hiddenBuf` yields a named `HiddenBufView`. -/
+private theorem hiddenBuf_view {width : Width} {ctx : InvStateCtx width} {bytes : Nat}
+    (inv : Inv ctx.run ctx.scope ctx.alloc ctx.state ctx.flatState)
+    (hr : ctx.scope.result = .hidden bytes) :
+    HiddenBufView ctx.run ctx.scope ctx.flatState bytes := by
   have h := inv.hiddenBuf bytes hr
   revert h
   simp only [and_imp]
@@ -154,7 +135,7 @@ private structure Sext32Out {width : Width} (c : ReturnCtx width) (op : Flat.Ope
     (fstNext.frame.slots c.mid.nextSlot).toNat =
       Scalar.word .w64 .i32 ((op.eval c.fst.frame).toNat % 2 ^ 32)
 
-/-- Wrap `sext32_reaches` into `Sext32Out`. -/
+/-- `sext32_reaches` yields a named `Sext32Out`. -/
 private theorem sext32_step {width : Width} {c : ReturnCtx width} (bits : width.bits = 64)
     (op : Flat.Operand) : ∃ fstNext, Sext32Out c op fstNext := by
   obtain ⟨fstNext, reach, hRest⟩ :=
@@ -162,9 +143,7 @@ private theorem sext32_step {width : Width} {c : ReturnCtx width} (bits : width.
   exact ⟨fstNext, reach, hRest.1, hRest.2⟩
 
 /-- Data inputs for `return_sext32`. This is data. -/
-private structure ReturnSext32Spec where
-  /-- target machine width -/
-  width : Width
+private structure ReturnSext32Spec (width : Width) where
   /-- return execution context -/
   ctx : ReturnCtx width
   /-- allocator after `emitReturn` -/
@@ -178,9 +157,9 @@ private structure ReturnSext32Spec where
 
 /-- Proof obligations for returning a sign-extended 32-bit scalar on a 64-bit target. This is
 proof-only evidence. -/
-private structure ReturnSext32Ok (spec : ReturnSext32Spec) : Prop where
+private structure ReturnSext32Ok {width : Width} (spec : ReturnSext32Spec width) : Prop where
   /-- target is 64-bit -/
-  bits : spec.width.bits = 64
+  bits : width.bits = 64
   /-- state invariant holds -/
   inv : Inv spec.ctx.run spec.ctx.scope spec.ctx.alloc spec.ctx.st spec.ctx.fst
   /-- allocator grew from `spec.ctx.alloc` to `spec.ctx.mid` -/
@@ -188,47 +167,38 @@ private structure ReturnSext32Ok (spec : ReturnSext32Spec) : Prop where
   /-- result class is a single 4-byte word -/
   one : spec.ctx.scope.result = .words 1 4
   /-- value encodes to `spec.bytes` -/
-  enc : Ty.encode spec.width spec.ctx.scope.resultTy spec.ctx.val = some spec.bytes
+  enc : Ty.encode width spec.ctx.scope.resultTy spec.ctx.val = some spec.bytes
   /-- low 32 bits of `spec.op` equal `spec.valNat` -/
   opMod : (spec.op.eval spec.ctx.fst.frame).toNat % 2 ^ 32 = spec.valNat
-  /-- expected result words equal `[Scalar.word spec.width .i32 spec.valNat]` -/
+  /-- expected result words equal `[Scalar.word width .i32 spec.valNat]` -/
   rwf :
-    resultWordsFor spec.width spec.ctx.scope.resultTy spec.bytes 1 =
-      [Scalar.word spec.width .i32 spec.valNat]
+    resultWordsFor width spec.ctx.scope.resultTy spec.bytes 1 = [Scalar.word width .i32 spec.valNat]
 
 /-- Sign-extending a 32-bit return operand on a 64-bit target yields a valid `ReturnOut`. -/
-private theorem return_sext32 {spec : ReturnSext32Spec} (ok : ReturnSext32Ok spec) :
-    ∃ out : ReturnData spec.width,
+private theorem return_sext32 {width : Width} {spec : ReturnSext32Spec width}
+    (ok : ReturnSext32Ok spec) :
+    ∃ out : ReturnData width,
       ReturnOut spec.ctx spec.after
         (seqs [sext32 spec.ctx.mid.nextSlot spec.op, .ret [.slot spec.ctx.mid.nextSlot]]) out := by
-  cases spec with
-  | mk width ctx after op valNat bytes =>
-    dsimp only at ok ⊢
-    have bits := ok.bits
-    have hw64 : width = .w64 := by
-      cases width
-      subst bits
-      rfl
-    subst hw64
-    obtain ⟨fst2, sext⟩ := sext32_step (c := ctx) bits op
-    refine
-      ⟨⟨_, fst2, 0⟩, Nat.zero_le _, sext.fresh.cost, Ends.seq_normal sext.reach (Ends.ret _ _), ?_,
-        (sext.fresh.mono ok.below).inv ok.inv⟩
-    have hEnc := ok.enc
-    have hOne := ok.one
-    have hOpMod := ok.opMod
-    have hRwf := ok.rwf
-    dsimp only at hEnc hOne hOpMod hRwf
-    have hSlot := sext.slotEq
-    simp only [Returns, resultRepresents, hOne, hEnc, List.map_cons, List.map_nil,
-      show Flat.Operand.eval fst2.frame (.slot ctx.mid.nextSlot) = fst2.frame.slots ctx.mid.nextSlot
-          from rfl,
-      hSlot, hOpMod, hRwf, beq_self_eq_true]
+  have bits := ok.bits
+  have hw64 : width = .w64 := by
+    cases width
+    subst bits
+    rfl
+  subst hw64
+  obtain ⟨fst2, sext⟩ := sext32_step (c := spec.ctx) bits spec.op
+  refine
+    ⟨⟨_, fst2, 0⟩, Nat.zero_le _, sext.fresh.cost, Ends.seq_normal sext.reach (Ends.ret _ _), ?_,
+      (sext.fresh.mono ok.below).inv ok.inv⟩
+  simp only [Returns, resultRepresents, ok.one, ok.enc, List.map_cons, List.map_nil,
+    show
+        Flat.Operand.eval fst2.frame (.slot spec.ctx.mid.nextSlot) =
+          fst2.frame.slots spec.ctx.mid.nextSlot
+        from rfl,
+    sext.slotEq, ok.opMod, ok.rwf, beq_self_eq_true]
 
 /-- Bundled inputs for `emitReturn` case lemmas. This is data. -/
-private structure EmitReturnIn where
-  /-- target machine width -/
-  width : Width
+private structure EmitReturnIn (width : Width) where
   /-- return execution context -/
   ctx : ReturnCtx width
   /-- allocator after `emitReturn` -/
@@ -237,7 +207,7 @@ private structure EmitReturnIn where
   code : Flat.Stmt
 
 /-- Common obligations for `emitReturn` case lemmas. This is proof-only evidence. -/
-private structure EmitReturnReady (inp : EmitReturnIn) : Prop where
+private structure EmitReturnReady {width : Width} (inp : EmitReturnIn width) : Prop where
   /-- state invariant and source readiness -/
   ready : ReturnReady inp.ctx
   /-- `emitReturn` produced `inp.code` and `inp.after` -/
@@ -259,7 +229,7 @@ private structure WideReturnView {width : Width} (c : ReturnCtx width) (lo hi : 
   /-- high operand holds `valNat / 2 ^ width.bits` -/
   hiEq : hi.eval c.fst.frame = BitVec.ofNat width.bits (valNat / 2 ^ width.bits)
 
-/-- Extract `WideReturnView` from a `.wide lo hi` source witness. -/
+/-- A `.wide lo hi` source witness yields `WideReturnView`. -/
 private theorem wideReturn_view {width : Width} {c : ReturnCtx width} {lo hi : Flat.Operand}
     (holds : SrcAt (homeIn c.run c.scope) c.fst c.scope.resultTy c.val (.wide lo hi)) :
     ∃ scalar valNat, WideReturnView c lo hi scalar valNat := by
@@ -288,59 +258,60 @@ private theorem resultWords_wide (n : Nat) (nLt64 : n < 2 ^ 64) :
     Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)]
 
 /-- Returning a 64-bit wide scalar from two 32-bit operands produces `ReturnOut`. -/
-private theorem emitReturn_wide {inp : EmitReturnIn} {lo hi : Flat.Operand}
+private theorem emitReturn_wide {width : Width} {inp : EmitReturnIn width} {lo hi : Flat.Operand}
     (ready : EmitReturnReady inp) (hSrc : inp.ctx.src = .wide lo hi) :
-    ∃ out : ReturnData inp.width, ReturnOut inp.ctx inp.after inp.code out := by
-  cases inp with
-  | mk width c after code =>
-    have hReady : ReturnReady c := ready.ready
-    have lowered : emitReturn c.scope c.src c.mid = .ok (code, after) := ready.lowered
-    dsimp only at hSrc ⊢
-    have clsW : ResultClass.ofTy width c.scope.resultTy = .ok c.scope.result := by
-      simpa [hReady.inv.scopeWidth] using hReady.cls
-    obtain ⟨-, shape⟩ := ofTy_ok clsW
-    have holds := hReady.holds
-    rw [hSrc] at holds lowered
-    obtain ⟨s, n, wv⟩ := wideReturn_view holds
-    have hw32 : width = .w32 := by
-      have h32 : width.bits = 32 := by
-        rcases width.valid with h | h
-        · exact h
-        · have := (Scalar.bytes_le width s).2.2
-          have : width.bytes = 8 := by simp [Width.bytes, h]
-          have hWide := wv.wide
-          omega
-      cases width
-      subst h32
-      rfl
-    subst hw32
-    have wb : Width.w32.bytes = 4 := rfl
-    have sBytes : s.bytes .w32 = 8 := by
-      have hWide := wv.wide
-      cases s <;> simp [Scalar.bytes, wb] at hWide ⊢
-    have two : c.scope.result = .words 2 8 := by
-      rw [wb] at shape
-      rcases shape with ⟨-, zero⟩ | ⟨-, -, le⟩ | ⟨h, -⟩ | ⟨-, gt⟩ <;> rw [wv.tyEq] at * <;>
-        simp [Ty.size, Ty.shape, sBytes] at * <;>
-        first
-        | exact h
-        | omega
-    obtain ⟨rfl, -⟩ := by simpa only [emitReturn, two, M.pure_ok] using lowered
-    have nLt : n < s.size .w32 := wv.inRange
-    have nLt64 : n < 2 ^ 64 := by
-      have hWide := wv.wide
-      cases s <;> simp [Scalar.bytes, Scalar.size, wb] at hWide nLt ⊢ <;> omega
-    have rw2 := resultWords_wide n nLt64
-    refine ⟨⟨_, c.fst, 0⟩, Nat.zero_le _, rfl, Ends.ret c.fst [lo, hi], ?_, hReady.inv⟩
-    have loNat : (lo.eval c.fst.frame).toNat = n % 2 ^ 32 := by
-      rw [wv.loEq, BitVec.toNat_ofNat]
-      exact Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega)
-    have hiNat : (hi.eval c.fst.frame).toNat = n / 2 ^ 32 := by
-      rw [wv.hiEq, BitVec.toNat_ofNat]
-      exact Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)
-    simp only [Returns, resultRepresents, two, wv.tyEq, wv.valEq, Ty.encode, nLt, and_true,
-      ↓reduceIte, sBytes, List.map_cons, List.map_nil, loNat, hiNat, resultWordsFor,
-      show (2 : Nat) ≠ 1 by decide, false_and, and_false, rw2, beq_self_eq_true]
+    ∃ out : ReturnData width, ReturnOut inp.ctx inp.after inp.code out := by
+  have hReady := ready.ready
+  have lowered := ready.lowered
+  have clsW : ResultClass.ofTy width inp.ctx.scope.resultTy = .ok inp.ctx.scope.result := by
+    simpa [hReady.inv.scopeWidth] using hReady.cls
+  obtain ⟨-, shape⟩ := ofTy_ok clsW
+  have holds := hReady.holds
+  rw [hSrc] at holds lowered
+  obtain ⟨s, n, wv⟩ := wideReturn_view holds
+  have hw32 : width = .w32 := by
+    have h32 : width.bits = 32 := by
+      rcases width.valid with h | h
+      · exact h
+      · have := (Scalar.bytes_le width s).2.2
+        have : width.bytes = 8 := by simp [Width.bytes, h]
+        have hWide := wv.wide
+        omega
+    cases width
+    subst h32
+    rfl
+  subst hw32
+  have wb : Width.w32.bytes = 4 := rfl
+  have sBytes : s.bytes .w32 = 8 := by
+    have hWide := wv.wide
+    cases s <;> simp [Scalar.bytes, wb] at hWide ⊢
+  have two : inp.ctx.scope.result = .words 2 8 := by
+    rw [wb] at shape
+    rcases shape with ⟨-, zero⟩ | ⟨-, -, le⟩ | ⟨h, -⟩ | ⟨-, gt⟩ <;> rw [wv.tyEq] at * <;>
+      simp [Ty.size, Ty.shape, sBytes] at * <;>
+      first
+      | exact h
+      | omega
+  have hCode : Flat.Stmt.ret [lo, hi] = inp.code :=
+    (by simpa only [emitReturn, two, M.pure_ok] using lowered : _ ∧ _).1
+  have nLt : n < s.size .w32 := wv.inRange
+  have nLt64 : n < 2 ^ 64 := by
+    have hWide := wv.wide
+    cases s <;> simp [Scalar.bytes, Scalar.size, wb] at hWide nLt ⊢ <;> omega
+  have rw2 := resultWords_wide n nLt64
+  refine
+    ⟨⟨_, inp.ctx.fst, 0⟩, Nat.zero_le _, rfl, by
+      rw [← hCode]
+      exact Ends.ret inp.ctx.fst [lo, hi], ?_, hReady.inv⟩
+  have loNat : (lo.eval inp.ctx.fst.frame).toNat = n % 2 ^ 32 := by
+    rw [wv.loEq, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega)
+  have hiNat : (hi.eval inp.ctx.fst.frame).toNat = n / 2 ^ 32 := by
+    rw [wv.hiEq, BitVec.toNat_ofNat]
+    exact Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)
+  simp only [Returns, resultRepresents, two, wv.tyEq, wv.valEq, Ty.encode, nLt, and_true,
+    ↓reduceIte, sBytes, List.map_cons, List.map_nil, loNat, hiNat, resultWordsFor,
+    show (2 : Nat) ≠ 1 by decide, false_and, and_false, rw2, beq_self_eq_true]
 
 /-- Decoded scalar facts for a `.word op` return source. This is proof-only evidence. -/
 private structure WordReturnScalar {width : Width} (c : ReturnCtx width) (op : Flat.Operand)
@@ -356,7 +327,7 @@ private structure WordReturnScalar {width : Width} (c : ReturnCtx width) (op : F
   /-- `op` evaluates to `s.word width n` -/
   opWord : op.eval c.fst.frame = BitVec.ofNat width.bits (s.word width n)
 
-/-- Extract scalar metadata from a ref-free `.word op` return source. -/
+/-- A ref-free `.word op` return source witness yields `WordReturnScalar`. -/
 private theorem wordReturn_scalar {width : Width} {c : ReturnCtx width} {op : Flat.Operand}
     (noRef : Lower.Ty.holdsRef c.scope.resultTy = false)
     (holds : SrcAt (homeIn c.run c.scope) c.fst c.scope.resultTy c.val (.word op)) :
@@ -377,21 +348,21 @@ private theorem wordReturn_scalar {width : Width} {c : ReturnCtx width} {op : Fl
 
 /-- Preconditions for returning a 32-bit scalar word on a 64-bit target. This is proof-only
 evidence. -/
-private structure WordSext32Ok (inp : EmitReturnIn) (op : Flat.Operand) (scalar : Core.Scalar) :
-    Prop where
+private structure WordSext32Ok {width : Width} (inp : EmitReturnIn width) (op : Flat.Operand)
+    (scalar : Core.Scalar) : Prop where
   /-- return source is `.word op` -/
   srcEq : inp.ctx.src = .word op
   /-- target is 64-bit -/
-  bits64 : inp.width.bits = 64
+  bits64 : width.bits = 64
   /-- scalar is signed or unsigned 32-bit -/
   isWord32 : scalar = .i32 ∨ scalar = .u32
   /-- result class is one word of `scalar`'s byte size -/
-  oneWord : inp.ctx.scope.result = .words 1 (scalar.bytes inp.width)
+  oneWord : inp.ctx.scope.result = .words 1 (scalar.bytes width)
 
 /-- Context for returning a sign-extended 32-bit scalar word on a 64-bit target. This is data. -/
-private structure WordSext32Ctx where
+private structure WordSext32Ctx (width : Width) where
   /-- return lowering inputs -/
-  ret : EmitReturnIn
+  ret : EmitReturnIn width
   /-- operand holding the scalar -/
   op : Flat.Operand
   /-- scalar type -/
@@ -399,147 +370,140 @@ private structure WordSext32Ctx where
   /-- natural value of the scalar -/
   valNat : Nat
 
-/-- Return a 32-bit scalar word on a 64-bit target by sign-extending via `sext32`. -/
-private theorem emitReturn_word_sext32 {spec : WordSext32Ctx} (ready : EmitReturnReady spec.ret)
+/-- Returning a 32-bit scalar word on a 64-bit target via `sext32` produces `ReturnOut`. -/
+private theorem emitReturn_word_sext32 {width : Width} {spec : WordSext32Ctx width}
+    (ready : EmitReturnReady spec.ret)
     (ws : WordReturnScalar spec.ret.ctx spec.op spec.scalar spec.valNat)
     (extra : WordSext32Ok spec.ret spec.op spec.scalar) :
-    ∃ out : ReturnData spec.ret.width, ReturnOut spec.ret.ctx spec.ret.after spec.ret.code out := by
-  cases spec with
-  | mk inp op scalar valNat =>
-    cases inp with
-    | mk width c after code =>
-      have hReady : ReturnReady c := ready.ready
-      have lowered : emitReturn c.scope c.src c.mid = .ok (code, after) := ready.lowered
-      have hSrc : c.src = .word op := extra.srcEq
-      have hBits : width.bits = 64 := extra.bits64
-      have hOne : c.scope.result = .words 1 (scalar.bytes width) := extra.oneWord
-      have hTy : c.scope.resultTy = .scalar scalar := ws.tyEq
-      have hVal : c.val = .scalar scalar valNat := ws.valEq
-      have hRange : valNat < scalar.size width := ws.inRange
-      have hOpWord : op.eval c.fst.frame = BitVec.ofNat width.bits (scalar.word width valNat) :=
-        ws.opWord
-      have isW : isWord32 (.scalar scalar) = true := by rcases extra.isWord32 with rfl | rfl <;> rfl
-      have sBytes4 : scalar.bytes width = 4 := by
-        rcases extra.isWord32 with rfl | rfl <;> simp [Scalar.bytes]
-      have nLt : valNat < 2 ^ 32 := by
-        rcases extra.isWord32 with rfl | rfl <;> simpa [Scalar.size] using hRange
-      rw [hSrc] at lowered
-      simp only [emitReturn, hOne, hTy, hReady.inv.scopeWidth, hBits, isW] at lowered
-      obtain ⟨t, a1, h1⟩ := fnBind_ok lowered
-      obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-      obtain ⟨rfl, -⟩ := M.pure_ok.1 h1.2
-      exact
-        return_sext32 (spec := ⟨width, c, after, op, valNat, Memory.natBytes valNat 4⟩)
-          ⟨hBits, hReady.inv, hReady.below, by simpa [sBytes4] using hOne, by
-            simp [hTy, hVal, Ty.encode, hRange, sBytes4], by
-            rw [hOpWord, BitVec.toNat_ofNat, hBits]
-            rcases extra.isWord32 with rfl | rfl
-            · simp only [Scalar.word, hBits, Nat.reducePow]
-              split <;> omega
-            · rw [Scalar.word_of_ne width (by decide)]
-              dsimp only
-              omega,
-            by
-            simp [hTy, resultWordsFor, hBits, extra.isWord32, Layout.bytesToNat_natBytes,
-              show (256 : Nat) ^ 4 = 2 ^ 32 by decide, Nat.mod_eq_of_lt nLt]⟩
+    ∃ out : ReturnData width, ReturnOut spec.ret.ctx spec.ret.after spec.ret.code out := by
+  have hReady := ready.ready
+  have lowered := ready.lowered
+  have isW : isWord32 (.scalar spec.scalar) = true := by
+    rcases extra.isWord32 with h | h <;> simp [h, isWord32]
+  have sBytes4 : spec.scalar.bytes width = 4 := by
+    rcases extra.isWord32 with h | h <;> simp [h, Scalar.bytes]
+  have nLt : spec.valNat < 2 ^ 32 := by
+    have hRange := ws.inRange
+    rcases extra.isWord32 with h | h <;> simpa [h, Scalar.size] using hRange
+  rw [extra.srcEq] at lowered
+  simp only [emitReturn, extra.oneWord, ws.tyEq, hReady.inv.scopeWidth, extra.bits64,
+    isW] at lowered
+  obtain ⟨t, a1, h1⟩ := simBind_ok lowered
+  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
+  obtain ⟨hCode, -⟩ := M.pure_ok.1 h1.2
+  rw [← hCode]
+  exact
+    return_sext32 (spec :=
+      ⟨spec.ret.ctx, spec.ret.after, spec.op, spec.valNat, Memory.natBytes spec.valNat 4⟩)
+      ⟨extra.bits64, hReady.inv, hReady.below, by simpa [sBytes4] using extra.oneWord, by
+        simp [ws.tyEq, ws.valEq, Ty.encode, ws.inRange, sBytes4], by
+        rw [ws.opWord, BitVec.toNat_ofNat, extra.bits64]
+        rcases extra.isWord32 with h | h
+        · rw [h]
+          simp only [Scalar.word, extra.bits64, Nat.reducePow]
+          split <;> omega
+        · rw [h, Scalar.word_of_ne width (by decide)]
+          dsimp only
+          omega,
+        by
+        simp [ws.tyEq, resultWordsFor, extra.bits64, extra.isWord32, Layout.bytesToNat_natBytes,
+          show (256 : Nat) ^ 4 = 2 ^ 32 by decide, Nat.mod_eq_of_lt nLt]⟩
 
 /-- Extra preconditions for returning a single-word scalar operand on a 32-bit target. This is
 proof-only evidence. -/
-private structure WordW32Ok (spec : WordSext32Ctx) : Prop where
+private structure WordW32Ok {width : Width} (spec : WordSext32Ctx width) : Prop where
   /-- source is `.word spec.op` -/
   srcEq : spec.ret.ctx.src = .word spec.op
   /-- target is 32-bit -/
-  bits : spec.ret.width.bits = 32
+  bits : width.bits = 32
   /-- result class is one word -/
-  one : spec.ret.ctx.scope.result = .words 1 (spec.scalar.bytes spec.ret.width)
+  one : spec.ret.ctx.scope.result = .words 1 (spec.scalar.bytes width)
 
 /-- Returning a single-word scalar operand on a 32-bit target produces `ReturnOut`. -/
-private theorem emitReturn_word_w32 {spec : WordSext32Ctx} (ready : EmitReturnReady spec.ret)
+private theorem emitReturn_word_w32 {width : Width} {spec : WordSext32Ctx width}
+    (ready : EmitReturnReady spec.ret)
     (ws : WordReturnScalar spec.ret.ctx spec.op spec.scalar spec.valNat) (extra : WordW32Ok spec) :
-    ∃ out : ReturnData spec.ret.width, ReturnOut spec.ret.ctx spec.ret.after spec.ret.code out := by
-  cases spec with
-  | mk inp op s n =>
-    cases inp with
-    | mk width c after code =>
-      have hReady : ReturnReady c := ready.ready
-      have lowered : emitReturn c.scope c.src c.mid = .ok (code, after) := ready.lowered
-      have hSrc : c.src = .word op := extra.srcEq
-      have bits : width.bits = 32 := extra.bits
-      have one : c.scope.result = .words 1 (s.bytes width) := extra.one
-      rw [hSrc] at lowered
-      have not64 : c.scope.width.bits ≠ 64 := by
-        rw [hReady.inv.scopeWidth, bits]
-        omega
-      have wNot64 : width.bits ≠ 64 := by omega
-      obtain ⟨rfl, -⟩ := by
-        simpa only [emitReturn, one, not64, decide_false, Bool.false_and, Bool.false_eq_true,
-          ↓reduceIte, M.pure_ok] using lowered
-      have hTy : c.scope.resultTy = .scalar s := ws.tyEq
-      have hVal : c.val = .scalar s n := ws.valEq
-      have hRange : n < s.size width := ws.inRange
-      have hSmall : s.bytes width ≤ width.bytes := ws.small
-      have hOpWord : op.eval c.fst.frame = BitVec.ofNat width.bits (s.word width n) := ws.opWord
-      have nLtW : n < 2 ^ width.bits := by
-        refine Nat.lt_of_lt_of_le hRange ?_
-        have wb : width.bytes = 4 := by simp [Width.bytes, bits]
-        rw [wb] at hSmall
-        rw [bits]
-        cases s <;> simp [Scalar.size, Scalar.bytes, bits] at hSmall ⊢ <;> omega
-      have sw : s.word width n = n := by cases s <;> simp [Scalar.word, bits]
-      refine ⟨⟨_, c.fst, 0⟩, Nat.zero_le _, rfl, Ends.ret c.fst [op], ?_, hReady.inv⟩
-      simp only [Returns, resultRepresents, one, hTy, hVal, Ty.encode, hRange, and_true, ↓reduceIte,
-        List.map_cons, List.map_nil, hOpWord, sw, BitVec.toNat_ofNat, Nat.mod_eq_of_lt nLtW,
-        resultWordsFor, wNot64, false_and, resultWords_scalar (width := width) hSmall hRange,
-        beq_self_eq_true]
+    ∃ out : ReturnData width, ReturnOut spec.ret.ctx spec.ret.after spec.ret.code out := by
+  have hReady := ready.ready
+  have lowered := ready.lowered
+  rw [extra.srcEq] at lowered
+  have not64 : spec.ret.ctx.scope.width.bits ≠ 64 := by
+    rw [hReady.inv.scopeWidth, extra.bits]
+    omega
+  have wNot64 : width.bits ≠ 64 := by
+    have := extra.bits
+    omega
+  have hCode : Flat.Stmt.ret [spec.op] = spec.ret.code :=
+    (by
+        simpa only [emitReturn, extra.one, not64, decide_false, Bool.false_and, Bool.false_eq_true,
+          ↓reduceIte, M.pure_ok] using lowered :
+        _ ∧ _).1
+  have nLtW : spec.valNat < 2 ^ width.bits := by
+    refine Nat.lt_of_lt_of_le ws.inRange ?_
+    have hSmall := ws.small
+    have wb : width.bytes = 4 := by simp [Width.bytes, extra.bits]
+    rw [wb] at hSmall
+    rw [extra.bits]
+    cases hS : spec.scalar <;> simp [hS, Scalar.size, Scalar.bytes, extra.bits] at hSmall ⊢ <;>
+      omega
+  have sw : spec.scalar.word width spec.valNat = spec.valNat := by
+    cases spec.scalar <;> simp [Scalar.word, extra.bits]
+  refine
+    ⟨⟨_, spec.ret.ctx.fst, 0⟩, Nat.zero_le _, rfl, by
+      rw [← hCode]
+      exact Ends.ret spec.ret.ctx.fst [spec.op], ?_, hReady.inv⟩
+  simp only [Returns, resultRepresents, extra.one, ws.tyEq, ws.valEq, Ty.encode, ws.inRange,
+    and_true, ↓reduceIte, List.map_cons, List.map_nil, ws.opWord, sw, BitVec.toNat_ofNat,
+    Nat.mod_eq_of_lt nLtW, resultWordsFor, wNot64, false_and,
+    resultWords_scalar (width := width) ws.small ws.inRange, beq_self_eq_true]
 
 /-- Returning a single-word scalar operand produces `ReturnOut`. -/
-private theorem emitReturn_word {inp : EmitReturnIn} {op : Flat.Operand}
+private theorem emitReturn_word {width : Width} {inp : EmitReturnIn width} {op : Flat.Operand}
     (ready : EmitReturnReady inp) (hSrc : inp.ctx.src = .word op) :
-    ∃ out : ReturnData inp.width, ReturnOut inp.ctx inp.after inp.code out := by
-  cases inp with
-  | mk width c after code =>
-    have hReady : ReturnReady c := ready.ready
-    have lowered : emitReturn c.scope c.src c.mid = .ok (code, after) := ready.lowered
-    dsimp only at hSrc ⊢
-    have clsW : ResultClass.ofTy width c.scope.resultTy = .ok c.scope.result := by
-      simpa [hReady.inv.scopeWidth] using hReady.cls
-    obtain ⟨noRef, shape⟩ := ofTy_ok clsW
-    have holds := hReady.holds
-    rw [hSrc] at holds lowered
-    obtain ⟨s, n, ws⟩ := wordReturn_scalar noRef holds
-    obtain ⟨_, sPos, _⟩ := Scalar.bytes_le width s
-    have one : c.scope.result = .words 1 (s.bytes width) := by
-      have hSmall := ws.small
-      rcases shape with ⟨-, zero⟩ | ⟨h, -, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [ws.tyEq] at * <;>
-        simp only [Ty.size, Ty.shape] at * <;>
-        first
-        | exact h
-        | omega
-    rcases width.valid with bits | bits
-    · exact
-        emitReturn_word_w32 (spec := ⟨⟨width, c, after, code⟩, op, s, n⟩) ready ws ⟨hSrc, bits, one⟩
-    · by_cases w32 : s = .i32 ∨ s = .u32
-      · exact
-          emitReturn_word_sext32 (spec := ⟨⟨width, c, after, code⟩, op, s, n⟩) ready ws
-            ⟨hSrc, bits, w32, one⟩
-      · have isWF : isWord32 (.scalar s) = false := by
-          cases s <;>
-            first
-            | rfl
-            | exact absurd (.inl rfl) w32
-            | exact absurd (.inr rfl) w32
-        have i32 : s ≠ .i32 := fun h => w32 (.inl h)
-        obtain ⟨rfl, -⟩ := by
-          simpa only [emitReturn, one, ws.tyEq, isWF, Bool.and_false, Bool.false_eq_true,
-            ↓reduceIte, M.pure_ok] using lowered
-        refine ⟨⟨_, c.fst, 0⟩, Nat.zero_le _, rfl, Ends.ret c.fst [op], ?_, hReady.inv⟩
-        have nLtW : n < 2 ^ width.bits := by
-          rw [bits]
-          exact Nat.lt_of_lt_of_le ws.inRange (Scalar.size_le_64 bits s)
-        simp only [Returns, resultRepresents, one, ws.tyEq, ws.valEq, Ty.encode, ws.inRange,
-          and_true, ↓reduceIte, List.map_cons, List.map_nil, ws.opWord, Scalar.word_of_ne width i32,
-          BitVec.toNat_ofNat, Nat.mod_eq_of_lt nLtW, resultWordsFor, Ty.scalar.injEq, w32,
-          and_false, resultWords_scalar (width := width) ws.small ws.inRange, beq_self_eq_true]
+    ∃ out : ReturnData width, ReturnOut inp.ctx inp.after inp.code out := by
+  have hReady := ready.ready
+  have lowered := ready.lowered
+  have clsW : ResultClass.ofTy width inp.ctx.scope.resultTy = .ok inp.ctx.scope.result := by
+    simpa [hReady.inv.scopeWidth] using hReady.cls
+  obtain ⟨noRef, shape⟩ := ofTy_ok clsW
+  have holds := hReady.holds
+  rw [hSrc] at holds lowered
+  obtain ⟨s, n, ws⟩ := wordReturn_scalar noRef holds
+  obtain ⟨_, sPos, _⟩ := Scalar.bytes_le width s
+  have one : inp.ctx.scope.result = .words 1 (s.bytes width) := by
+    have hSmall := ws.small
+    rcases shape with ⟨-, zero⟩ | ⟨h, -, -⟩ | ⟨-, big, -⟩ | ⟨-, big⟩ <;> rw [ws.tyEq] at * <;>
+      simp only [Ty.size, Ty.shape] at * <;>
+      first
+      | exact h
+      | omega
+  rcases width.valid with bits | bits
+  · exact emitReturn_word_w32 (spec := ⟨inp, op, s, n⟩) ready ws ⟨hSrc, bits, one⟩
+  · by_cases w32 : s = .i32 ∨ s = .u32
+    · exact emitReturn_word_sext32 (spec := ⟨inp, op, s, n⟩) ready ws ⟨hSrc, bits, w32, one⟩
+    · have isWF : isWord32 (.scalar s) = false := by
+        cases s <;>
+          first
+          | rfl
+          | exact absurd (.inl rfl) w32
+          | exact absurd (.inr rfl) w32
+      have i32 : s ≠ .i32 := fun h => w32 (.inl h)
+      have hCode : Flat.Stmt.ret [op] = inp.code :=
+        (by
+            simpa only [emitReturn, one, ws.tyEq, isWF, Bool.and_false, Bool.false_eq_true,
+              ↓reduceIte, M.pure_ok] using lowered :
+            _ ∧ _).1
+      refine
+        ⟨⟨_, inp.ctx.fst, 0⟩, Nat.zero_le _, rfl, by
+          rw [← hCode]
+          exact Ends.ret inp.ctx.fst [op], ?_, hReady.inv⟩
+      have nLtW : n < 2 ^ width.bits := by
+        rw [bits]
+        exact Nat.lt_of_lt_of_le ws.inRange (Scalar.size_le_64 bits s)
+      simp only [Returns, resultRepresents, one, ws.tyEq, ws.valEq, Ty.encode, ws.inRange, and_true,
+        ↓reduceIte, List.map_cons, List.map_nil, ws.opWord, Scalar.word_of_ne width i32,
+        BitVec.toNat_ofNat, Nat.mod_eq_of_lt nLtW, resultWordsFor, Ty.scalar.injEq, w32, and_false,
+        resultWords_scalar (width := width) ws.small ws.inRange, beq_self_eq_true]
 
 /-- Decoded memory-source facts for returning from `.mem t o`. This is proof-only evidence. -/
 private structure MemReturnInfo {width : Width} (c : ReturnCtx width) (t o : Nat) : Prop where
@@ -559,68 +523,72 @@ private structure MemReturnInfo {width : Width} (c : ReturnCtx width) (t o : Nat
 
 /-- Extra preconditions for returning a memory source into a hidden buffer. This is proof-only
 evidence. -/
-private structure MemHiddenOk (inp : EmitReturnIn) (t o : Nat) : Prop where
+private structure MemHiddenOk {width : Width} (inp : EmitReturnIn width) (t o : Nat) : Prop where
   /-- source is `.mem t o` -/
   srcEq : inp.ctx.src = .mem t o
   /-- result class is a hidden buffer of the result type's size -/
-  hidden : inp.ctx.scope.result = .hidden (inp.ctx.scope.resultTy.size inp.width)
+  hidden : inp.ctx.scope.result = .hidden (inp.ctx.scope.resultTy.size width)
   /-- result type exceeds two machine words -/
-  wide : 2 * inp.width.bytes < inp.ctx.scope.resultTy.size inp.width
+  wide : 2 * width.bytes < inp.ctx.scope.resultTy.size width
 
 /-- Returning a memory source into the hidden result buffer produces `ReturnOut`. -/
-private theorem emitReturn_mem_hidden {inp : EmitReturnIn} {t o : Nat} (ready : EmitReturnReady inp)
-    (info : MemReturnInfo inp.ctx t o) (extra : MemHiddenOk inp t o) :
-    ∃ out : ReturnData inp.width, ReturnOut inp.ctx inp.after inp.code out := by
-  cases inp with
-  | mk width c after code =>
-    have hReady : ReturnReady c := ready.ready
-    have lowered : emitReturn c.scope c.src c.mid = .ok (code, after) := ready.lowered
-    have hSrc : c.src = .mem t o := extra.srcEq
-    have hHid : c.scope.result = .hidden (c.scope.resultTy.size width) := extra.hidden
-    have hWide : 2 * width.bytes < c.scope.resultTy.size width := extra.wide
-    have hInfo : MemReturnInfo c t o := info
-    rw [hSrc] at lowered
-    simp only [emitReturn, hHid, copy] at lowered
-    obtain ⟨copyCode, a1, h1⟩ := fnBind_ok lowered
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h1.2
-    have copied := h1.1
-    rw [hReady.inv.scopeWidth] at copied
-    have pos : 0 < c.scope.resultTy.size width := by omega
-    have hb := hiddenBuf_view (ctx := ⟨width, c.run, c.scope, c.alloc, c.st, c.fst⟩) hReady.inv hHid
-    dsimp only at hb
-    have hiddenSlot : c.scope.hiddenSlot ∈ hiddenSlots c.scope := by simp [hiddenSlots, hHid]
-    have hiddenWord := hReady.inv.hidden _ hiddenSlot
-    have hiddenBelow := Nat.lt_of_lt_of_le (hReady.inv.allocated.hidden _ hiddenSlot) hReady.below
-    have hHidFits := hb.fits
-    have hiddenAt : (c.fst.frame.slots c.scope.hiddenSlot).toNat = c.run.hidden := by
-      rw [hiddenWord, BitVec.toNat_ofNat,
-        Nat.mod_eq_of_lt (by omega : c.run.hidden < 2 ^ width.bits)]
-    have hApart := hReady.hiddenApart t o hSrc hHid pos
-    have hCopy :=
-      copyBytes_reaches (ctx := c.run.flat) (slots := ⟨t, o, c.scope.hiddenSlot, 0⟩) (copy :=
-        ⟨(c.fst.frame.slots t).toNat + o, c.run.hidden, c.scope.resultTy.size width, c.fst.mem⟩)
-        copied
-        { bits := width.valid, srcBelow := hInfo.tBelow, dstBelow := hiddenBelow,
-          ok := ⟨hInfo.fitsAddr pos, hb.fits, hInfo.readable, hb.writable, hApart.imp_right Or.inl⟩,
-          mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
-    obtain ⟨fst2, charged, hRes⟩ := hCopy
-    have le := hRes.1
-    have reach := hRes.2.1
-    have fresh := hRes.2.2
-    refine
-      ⟨⟨_, fst2, charged⟩, show charged ≤ a1.work by omega, fresh.cost,
-        Ends.seq_normal reach (Ends.ret _ _), ?_,
-        (fresh.mono hReady.below).inv
-          (hReady.inv.writeApart (by simpa [readBytes_length] using hb.apart) fun a lo hi =>
-            .inr (hb.inside a lo (by simpa [readBytes_length] using hi)).2)⟩
-    have written :=
-      readBytes_writeBytes_self c.fst.mem c.run.hidden
-        (c.fst.mem.readBytes ((c.fst.frame.slots t).toNat + o) (c.scope.resultTy.size width))
-    rw [readBytes_length] at written
-    simp only [Returns, resultRepresents, hHid, hInfo.enc, fresh.mem, ByteCopy.after, List.map_cons,
-      List.map_nil, Flat.Operand.eval, fresh.slots _ hiddenBelow, hiddenWord, BitVec.toNat_ofNat,
-      Nat.mod_eq_of_lt (by omega : c.run.hidden < 2 ^ width.bits), readBytes_length, written,
-      beq_self_eq_true, Bool.and_self]
+private theorem emitReturn_mem_hidden {width : Width} {inp : EmitReturnIn width} {t o : Nat}
+    (ready : EmitReturnReady inp) (info : MemReturnInfo inp.ctx t o) (extra : MemHiddenOk inp t o) :
+    ∃ out : ReturnData width, ReturnOut inp.ctx inp.after inp.code out := by
+  have hReady := ready.ready
+  have lowered := ready.lowered
+  rw [extra.srcEq] at lowered
+  simp only [emitReturn, extra.hidden, copy] at lowered
+  obtain ⟨copyCode, a1, h1⟩ := simBind_ok lowered
+  obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 h1.2
+  have copied := h1.1
+  rw [hReady.inv.scopeWidth] at copied
+  have hWide := extra.wide
+  have pos : 0 < inp.ctx.scope.resultTy.size width := by omega
+  have hb :=
+    hiddenBuf_view (ctx := ⟨inp.ctx.run, inp.ctx.scope, inp.ctx.alloc, inp.ctx.st, inp.ctx.fst⟩)
+      hReady.inv extra.hidden
+  have hiddenSlot : inp.ctx.scope.hiddenSlot ∈ hiddenSlots inp.ctx.scope := by
+    simp [hiddenSlots, extra.hidden]
+  have hiddenWord := hReady.inv.hidden _ hiddenSlot
+  have hiddenBelow := Nat.lt_of_lt_of_le (hReady.inv.allocated.hidden _ hiddenSlot) hReady.below
+  have hHidFits : inp.ctx.run.hidden + inp.ctx.scope.resultTy.size width ≤ 2 ^ width.bits := hb.fits
+  have hiddenAt :
+    (inp.ctx.fst.frame.slots inp.ctx.scope.hiddenSlot).toNat = inp.ctx.run.hidden := by
+    rw [hiddenWord, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt (by omega : inp.ctx.run.hidden < 2 ^ width.bits)]
+  have hApart := hReady.hiddenApart t o extra.srcEq extra.hidden pos
+  have hCopy :=
+    copyBytes_reaches (ctx := inp.ctx.run.flat) (slots := ⟨t, o, inp.ctx.scope.hiddenSlot, 0⟩)
+      (copy :=
+      ⟨(inp.ctx.fst.frame.slots t).toNat + o, inp.ctx.run.hidden, inp.ctx.scope.resultTy.size width,
+        inp.ctx.fst.mem⟩)
+      copied
+      { bits := width.valid, srcBelow := info.tBelow, dstBelow := hiddenBelow,
+        ok := ⟨info.fitsAddr pos, hb.fits, info.readable, hb.writable, hApart.imp_right Or.inl⟩,
+        mem := rfl, srcAt := rfl, dstAt := by simp [hiddenAt] }
+  revert hCopy
+  simp only [exists_imp, and_imp]
+  intro fst2 charged le reach fresh
+  refine
+    ⟨⟨_, fst2, charged⟩, by
+      dsimp only
+      rw [← hAfter]
+      omega, fresh.cost, by
+      rw [← hCode]
+      exact Ends.seq_normal reach (Ends.ret _ _), ?_,
+      (fresh.mono hReady.below).inv
+        (hReady.inv.writeApart (by simpa [readBytes_length] using hb.apart) fun a lo hi =>
+          .inr (hb.inside a lo (by simpa [readBytes_length] using hi)).2)⟩
+  have written :=
+    readBytes_writeBytes_self inp.ctx.fst.mem inp.ctx.run.hidden
+      (inp.ctx.fst.mem.readBytes ((inp.ctx.fst.frame.slots t).toNat + o)
+        (inp.ctx.scope.resultTy.size width))
+  rw [readBytes_length] at written
+  simp only [Returns, resultRepresents, extra.hidden, info.enc, fresh.mem, ByteCopy.after,
+    List.map_cons, List.map_nil, Flat.Operand.eval, fresh.slots _ hiddenBelow, hiddenWord,
+    BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : inp.ctx.run.hidden < 2 ^ width.bits),
+    readBytes_length, written, beq_self_eq_true, Bool.and_self]
 
 /-- Bounding `bytesToNat (readBytes ... len)` below `2 ^ width.bits` when `len ≤ width.bytes`. -/
 private theorem bytesToNat_readBytes_lt_width {width : Width} (mem : Memory) (addr len : Nat)
@@ -685,7 +653,7 @@ private structure BytesToWordStepOk {width : Width} (step : BytesToWordStepIn wi
   readable :
     step.fst.mem.readable ((step.fst.frame.slots step.slot).toNat + step.offset) step.len = true
 
-/-- Execute one `bytesToWord` step and return its named `BytesToWordStepOut`. -/
+/-- Running one `bytesToWord` step produces `BytesToWordStepOut`. -/
 private theorem bytesToWord_step {width : Width} {step : BytesToWordStepIn width}
     (ok : BytesToWordStepOk step) : ∃ fstNext, BytesToWordStepOut step fstNext := by
   have hBelow := ok.slotBelow
@@ -694,31 +662,32 @@ private theorem bytesToWord_step {width : Width} {step : BytesToWordStepIn width
       { bits := width.valid, srcBelow := Nat.lt_trans hBelow (Nat.lt_succ_self _),
         dstBelow := Nat.lt_succ_self _, apart := Nat.ne_of_gt hBelow, small := ok.small,
         fits := ok.fits, readable := ok.readable }
-  obtain ⟨fstNext, reach, hFresh⟩ := hRes
-  have hSlot := hFresh.2.1
-  exact ⟨fstNext, reach, hFresh.1, by omega, hFresh.2.2⟩
+  revert hRes
+  simp only [exists_imp, and_imp]
+  intro fstNext reach fresh hSlot hWord
+  exact ⟨fstNext, reach, fresh, by omega, hWord⟩
 
 /-- Extra preconditions for returning a one-word memory source. This is proof-only evidence. -/
-private structure MemOneOk (inp : EmitReturnIn) (t o : Nat) : Prop where
+private structure MemOneOk {width : Width} (inp : EmitReturnIn width) (t o : Nat) : Prop where
   /-- source is `.mem t o` -/
   srcEq : inp.ctx.src = .mem t o
   /-- result class is one word -/
-  words : inp.ctx.scope.result = .words 1 (inp.ctx.scope.resultTy.size inp.width)
+  words : inp.ctx.scope.result = .words 1 (inp.ctx.scope.resultTy.size width)
   /-- byte size is positive -/
-  pos : 0 < inp.ctx.scope.resultTy.size inp.width
+  pos : 0 < inp.ctx.scope.resultTy.size width
   /-- byte size fits in one word -/
-  leWord : inp.ctx.scope.resultTy.size inp.width ≤ inp.width.bytes
+  leWord : inp.ctx.scope.resultTy.size width ≤ width.bytes
 
 /-- Preconditions for sign-extending a 4-byte one-word memory return on a 64-bit target. This is
 proof-only evidence. -/
-private structure MemOneSext32Ok (inp : EmitReturnIn) (slot offset : Nat) (first : Flat.Stmt)
-    (fstNext : Flat.State inp.width.bits) : Prop where
+private structure MemOneSext32Ok {width : Width} (inp : EmitReturnIn width) (slot offset : Nat)
+    (first : Flat.Stmt) (fstNext : Flat.State width.bits) : Prop where
   /-- target is 64-bit -/
-  bits64 : inp.width.bits = 64
+  bits64 : width.bits = 64
   /-- result type is 32-bit scalar -/
   isWord32 : inp.ctx.scope.resultTy = .scalar .i32 ∨ inp.ctx.scope.resultTy = .scalar .u32
   /-- result class is one word -/
-  words : inp.ctx.scope.result = .words 1 (inp.ctx.scope.resultTy.size inp.width)
+  words : inp.ctx.scope.result = .words 1 (inp.ctx.scope.resultTy.size width)
   /-- return statement consists of `first`, `sext32`, and `.ret` -/
   codeEq :
     inp.code =
@@ -732,15 +701,15 @@ private structure MemOneSext32Ok (inp : EmitReturnIn) (slot offset : Nat) (first
   /-- first result slot holds the loaded bytes as a word -/
   wordEq :
     fstNext.frame.slots inp.ctx.mid.nextSlot =
-      BitVec.ofNat inp.width.bits
+      BitVec.ofNat width.bits
         (Layout.bytesToNat
           (inp.ctx.fst.mem.readBytes ((inp.ctx.fst.frame.slots slot).toNat + offset)
-            (min (inp.ctx.scope.resultTy.size inp.width) inp.width.bytes)))
+            (min (inp.ctx.scope.resultTy.size width) width.bytes)))
 
 /-- Context for `emitReturn_mem_one_sext32`. This is data. -/
-private structure MemOneSext32Ctx where
+private structure MemOneSext32Ctx (width : Width) where
   /-- return lowering inputs -/
-  ret : EmitReturnIn
+  ret : EmitReturnIn width
   /-- memory address slot -/
   slot : Nat
   /-- byte offset from `slot` -/
@@ -748,16 +717,16 @@ private structure MemOneSext32Ctx where
   /-- first word-load statement -/
   first : Flat.Stmt
   /-- Flat state after `first` -/
-  fstNext : Flat.State ret.width.bits
+  fstNext : Flat.State width.bits
 
-/-- Sign-extend a 4-byte one-word memory return on a 64-bit target. -/
-private theorem emitReturn_mem_one_sext32 {c : MemOneSext32Ctx} (ready : EmitReturnReady c.ret)
-    (info : MemReturnInfo c.ret.ctx c.slot c.offset)
+/-- Sign-extending a 4-byte one-word memory return on a 64-bit target produces `ReturnOut`. -/
+private theorem emitReturn_mem_one_sext32 {width : Width} {c : MemOneSext32Ctx width}
+    (ready : EmitReturnReady c.ret) (info : MemReturnInfo c.ret.ctx c.slot c.offset)
     (extra : MemOneSext32Ok c.ret c.slot c.offset c.first c.fstNext) :
-    ∃ out : ReturnData c.ret.width, ReturnOut c.ret.ctx c.ret.after c.ret.code out := by
-  have sz4 : c.ret.ctx.scope.resultTy.size c.ret.width = 4 := by
+    ∃ out : ReturnData width, ReturnOut c.ret.ctx c.ret.after c.ret.code out := by
+  have sz4 : c.ret.ctx.scope.resultTy.size width = 4 := by
     rcases extra.isWord32 with h | h <;> simp [h, Ty.size, Ty.shape, Scalar.bytes]
-  have wb8 : c.ret.width.bytes = 8 := by simp [Width.bytes, extra.bits64]
+  have wb8 : width.bytes = 8 := by simp [Width.bytes, extra.bits64]
   have lt32 :
     Layout.bytesToNat
         (c.ret.ctx.fst.mem.readBytes ((c.ret.ctx.fst.frame.slots c.slot).toNat + c.offset) 4) <
@@ -769,7 +738,7 @@ private theorem emitReturn_mem_one_sext32 {c : MemOneSext32Ctx} (ready : EmitRet
   rw [sz4, wb8, show min 4 8 = 4 from rfl] at r1Word
   obtain ⟨retData, hOut⟩ :=
     return_sext32 (spec :=
-      ⟨c.ret.width, { c.ret.ctx with fst := c.fstNext }, c.ret.after, .slot c.ret.ctx.mid.nextSlot,
+      ⟨{ c.ret.ctx with fst := c.fstNext }, c.ret.after, .slot c.ret.ctx.mid.nextSlot,
         Layout.bytesToNat
           (c.ret.ctx.fst.mem.readBytes ((c.ret.ctx.fst.frame.slots c.slot).toNat + c.offset) 4),
         c.ret.ctx.fst.mem.readBytes ((c.ret.ctx.fst.frame.slots c.slot).toNat + c.offset) 4⟩)
@@ -782,9 +751,7 @@ private theorem emitReturn_mem_one_sext32 {c : MemOneSext32Ctx} (ready : EmitRet
   exact Ends.seq_normal extra.reachFirst hOut.ends
 
 /-- Context for returning a one-word memory load without 32-to-64 sign extension. This is data. -/
-private structure MemOnePlainCtx where
-  /-- target machine width -/
-  width : Width
+private structure MemOnePlainCtx (width : Width) where
   /-- return execution context -/
   ctx : ReturnCtx width
   /-- allocator after first word load -/
@@ -800,46 +767,44 @@ private structure MemOnePlainCtx where
 
 /-- Preconditions for returning a single-word memory load without 32-to-64 sign extension. This is
 proof-only evidence. -/
-private structure MemOnePlainOk (p : MemOnePlainCtx) : Prop where
+private structure MemOnePlainOk {width : Width} (p : MemOnePlainCtx width) : Prop where
   /-- return readiness holds -/
   ready : ReturnReady p.ctx
   /-- memory return source info holds -/
   info : MemReturnInfo p.ctx p.slot p.offset
   /-- result class is one word -/
-  words : p.ctx.scope.result = .words 1 (p.ctx.scope.resultTy.size p.width)
+  words : p.ctx.scope.result = .words 1 (p.ctx.scope.resultTy.size width)
   /-- no 32-to-64 sign extension applies -/
   noSext :
-    ¬(p.width.bits = 64 ∧
-        (p.ctx.scope.resultTy = .scalar .i32 ∨ p.ctx.scope.resultTy = .scalar .u32))
+    ¬(width.bits = 64 ∧ (p.ctx.scope.resultTy = .scalar .i32 ∨ p.ctx.scope.resultTy = .scalar .u32))
   /-- first word load reached `p.fstNext` -/
   step :
     BytesToWordStepOut
       ⟨p.ctx.run.flat, p.ctx.fst, p.ctx.mid, p.after, p.first,
-        min (p.ctx.scope.resultTy.size p.width) p.width.bytes, p.slot, p.offset⟩
+        min (p.ctx.scope.resultTy.size width) width.bytes, p.slot, p.offset⟩
       p.fstNext
 
-/-- Finish a one-word memory return when no 32-to-64 sign extension is needed. -/
-private theorem emitReturn_mem_one_plain {p : MemOnePlainCtx} (ok : MemOnePlainOk p) :
-    ∃ out : ReturnData p.width,
+/-- A one-word memory return needing no 32-to-64 sign extension produces `ReturnOut`. -/
+private theorem emitReturn_mem_one_plain {width : Width} {p : MemOnePlainCtx width}
+    (ok : MemOnePlainOk p) :
+    ∃ out : ReturnData width,
       ReturnOut p.ctx p.after (p.first.seq (.ret [.slot p.ctx.mid.nextSlot])) out := by
   have ltW :=
-    bytesToNat_readBytes_lt_width (width := p.width) p.ctx.fst.mem
+    bytesToNat_readBytes_lt_width (width := width) p.ctx.fst.mem
       ((p.ctx.fst.frame.slots p.slot).toNat + p.offset)
-      (min (p.ctx.scope.resultTy.size p.width) p.width.bytes) (Nat.min_le_right _ _)
+      (min (p.ctx.scope.resultTy.size width) width.bytes) (Nat.min_le_right _ _)
   have hNo := ok.noSext
   exact
     ⟨⟨_, p.fstNext, 0⟩, Nat.zero_le _, ok.step.fresh.cost,
       Ends.seq_normal ok.step.reach (Ends.ret p.fstNext _), by
       simp only [Returns, resultRepresents, ok.words, ok.info.enc, resultWordsFor, true_and, hNo,
-        ↓reduceIte, (resultWords_read p.width p.ctx.fst.mem _ _).1, List.map_cons, List.map_nil,
+        ↓reduceIte, (resultWords_read width p.ctx.fst.mem _ _).1, List.map_cons, List.map_nil,
         Flat.Operand.eval, ok.step.wordEq, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ltW,
         beq_self_eq_true],
       (ok.step.fresh.mono ok.ready.below).inv ok.ready.inv⟩
 
 /-- Context for the first `bytesToWord` load of a memory return. This is data. -/
-private structure MemFirstStepCtx where
-  /-- target machine width -/
-  width : Width
+private structure MemFirstStepCtx (width : Width) where
   /-- return execution context -/
   ctx : ReturnCtx width
   /-- base address slot -/
@@ -852,125 +817,126 @@ private structure MemFirstStepCtx where
   afterLoad : Alloc
 
 /-- Proof obligations for `emitReturn_mem_first_step`. This is proof-only evidence. -/
-private structure MemFirstStepIn (f : MemFirstStepCtx) : Prop where
+private structure MemFirstStepIn {width : Width} (f : MemFirstStepCtx width) : Prop where
   /-- return readiness holds -/
   ready : ReturnReady f.ctx
   /-- memory return source info holds -/
   info : MemReturnInfo f.ctx f.slot f.offset
   /-- result type has positive byte size -/
-  pos : 0 < f.ctx.scope.resultTy.size f.width
+  pos : 0 < f.ctx.scope.resultTy.size width
   /-- `bytesToWord` lowered `f.first` -/
   firstOk :
     bytesToWord f.ctx.scope.width.bytes
-        (min (f.ctx.scope.resultTy.size f.width) f.ctx.scope.width.bytes) f.slot f.offset
+        (min (f.ctx.scope.resultTy.size width) f.ctx.scope.width.bytes) f.slot f.offset
         f.ctx.mid.nextSlot { f.ctx.mid with nextSlot := f.ctx.mid.nextSlot + 1 } =
       .ok (f.first, f.afterLoad)
 
-/-- Execute the first `bytesToWord` load for returning a memory source. -/
-private theorem emitReturn_mem_first_step {f : MemFirstStepCtx} (inp : MemFirstStepIn f) :
+/-- Running the first `bytesToWord` load for a memory return produces `BytesToWordStepOut`. -/
+private theorem emitReturn_mem_first_step {width : Width} {f : MemFirstStepCtx width}
+    (inp : MemFirstStepIn f) :
     ∃ fst2,
       BytesToWordStepOut
         ⟨f.ctx.run.flat, f.ctx.fst, f.ctx.mid, f.afterLoad, f.first,
-          min (f.ctx.scope.resultTy.size f.width) f.width.bytes, f.slot, f.offset⟩
+          min (f.ctx.scope.resultTy.size width) width.bytes, f.slot, f.offset⟩
         fst2 := by
   have fits := inp.info.fitsAddr inp.pos
-  have wb : f.width.bits / 8 = f.width.bytes := by
-    rcases f.width.valid with h | h <;> simp [Width.bytes, h]
+  have wb : width.bits / 8 = width.bytes := by
+    rcases width.valid with h | h <;> simp [Width.bytes, h]
   have firstOk' :
-    bytesToWord (f.width.bits / 8) (min (f.ctx.scope.resultTy.size f.width) f.width.bytes) f.slot
-        f.offset f.ctx.mid.nextSlot { f.ctx.mid with nextSlot := f.ctx.mid.nextSlot + 1 } =
+    bytesToWord (width.bits / 8) (min (f.ctx.scope.resultTy.size width) width.bytes) f.slot f.offset
+        f.ctx.mid.nextSlot { f.ctx.mid with nextSlot := f.ctx.mid.nextSlot + 1 } =
       .ok (f.first, f.afterLoad) := by
     simpa [inp.ready.inv.scopeWidth, wb] using inp.firstOk
   have fitsMin :
     (f.ctx.fst.frame.slots f.slot).toNat + f.offset +
-        min (f.ctx.scope.resultTy.size f.width) f.width.bytes ≤
-      2 ^ f.width.bits := by
+        min (f.ctx.scope.resultTy.size width) width.bytes ≤
+      2 ^ width.bits := by
     omega
   exact
     bytesToWord_step (step :=
       ⟨f.ctx.run.flat, f.ctx.fst, f.ctx.mid, f.afterLoad, f.first,
-        min (f.ctx.scope.resultTy.size f.width) f.width.bytes, f.slot, f.offset⟩)
+        min (f.ctx.scope.resultTy.size width) width.bytes, f.slot, f.offset⟩)
       ⟨firstOk', inp.info.tBelow, Nat.min_le_right _ _, fitsMin,
         readable_within inp.info.readable (start := 0) (len :=
-          min (f.ctx.scope.resultTy.size f.width) f.width.bytes) (by omega)⟩
+          min (f.ctx.scope.resultTy.size width) width.bytes) (by omega)⟩
 
 /-- Returning a one-word memory source produces `ReturnOut`. -/
-private theorem emitReturn_mem_one {inp : EmitReturnIn} {t o : Nat} (ready : EmitReturnReady inp)
-    (info : MemReturnInfo inp.ctx t o) (extra : MemOneOk inp t o) :
-    ∃ out : ReturnData inp.width, ReturnOut inp.ctx inp.after inp.code out := by
-  cases inp with
-  | mk width c after code =>
-    have hReady : ReturnReady c := ready.ready
-    have lowered : emitReturn c.scope c.src c.mid = .ok (code, after) := ready.lowered
-    have hSrc : c.src = .mem t o := extra.srcEq
-    have hWords : c.scope.result = .words 1 (c.scope.resultTy.size width) := extra.words
-    have hInfo : MemReturnInfo c t o := info
-    rw [hSrc] at lowered
-    simp only [emitReturn, hWords] at lowered
-    obtain ⟨r1, a1, h1⟩ := fnBind_ok lowered
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-    obtain ⟨first, a2, h2⟩ := fnBind_ok h1.2
-    have rest := h2.2
-    obtain ⟨fst2, step1⟩ :=
-      emitReturn_mem_first_step (f := ⟨width, c, t, o, first, a2⟩) ⟨hReady, hInfo, extra.pos, h2.1⟩
-    rcases width.valid with bits | bits
-    · have not64 : c.scope.width.bits ≠ 64 := by
-        rw [hReady.inv.scopeWidth, bits]
-        omega
-      obtain ⟨rfl, rfl⟩ := by simpa only [↓reduceIte, not64, false_and, M.pure_ok] using rest
+private theorem emitReturn_mem_one {width : Width} {inp : EmitReturnIn width} {t o : Nat}
+    (ready : EmitReturnReady inp) (info : MemReturnInfo inp.ctx t o) (extra : MemOneOk inp t o) :
+    ∃ out : ReturnData width, ReturnOut inp.ctx inp.after inp.code out := by
+  have hReady := ready.ready
+  have lowered := ready.lowered
+  rw [extra.srcEq] at lowered
+  simp only [emitReturn, extra.words] at lowered
+  obtain ⟨r1, a1, h1⟩ := simBind_ok lowered
+  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
+  obtain ⟨first, a2, h2⟩ := simBind_ok h1.2
+  have rest := h2.2
+  obtain ⟨fst2, step1⟩ :=
+    emitReturn_mem_first_step (f := ⟨inp.ctx, t, o, first, a2⟩) ⟨hReady, info, extra.pos, h2.1⟩
+  rcases width.valid with bits | bits
+  · have not64 : inp.ctx.scope.width.bits ≠ 64 := by
+      rw [hReady.inv.scopeWidth, bits]
+      omega
+    obtain ⟨hCode, hAft⟩ :
+      first.seq (.ret [.slot inp.ctx.mid.nextSlot]) = inp.code ∧ a2 = inp.after := by
+      simpa only [not64, decide_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte,
+        M.pure_ok] using rest
+    rw [← hCode, ← hAft]
+    exact
+      emitReturn_mem_one_plain (p := ⟨inp.ctx, a2, first, fst2, t, o⟩)
+        ⟨hReady, info, extra.words, by simp [bits], step1⟩
+  · by_cases w32 : inp.ctx.scope.resultTy = .scalar .i32 ∨ inp.ctx.scope.resultTy = .scalar .u32
+    · have isW : isWord32 inp.ctx.scope.resultTy = true := by
+        rcases w32 with h | h <;> simp [h, isWord32]
+      have hRest :
+        first.seq
+              ((sext32 inp.ctx.mid.nextSlot (.slot inp.ctx.mid.nextSlot)).seq
+                (.ret [.slot inp.ctx.mid.nextSlot])) =
+            inp.code ∧
+          a2 = inp.after := by
+        simpa only [↓reduceIte, hReady.inv.scopeWidth, bits, isW, decide_true, Bool.and_self,
+          M.pure_ok] using rest
       exact
-        emitReturn_mem_one_plain (p := ⟨width, c, after, first, fst2, t, o⟩)
-          ⟨hReady, hInfo, hWords, by simp [bits], step1⟩
-    · by_cases w32 : c.scope.resultTy = .scalar .i32 ∨ c.scope.resultTy = .scalar .u32
-      · have isW : isWord32 c.scope.resultTy = true := by
-          rcases w32 with h | h <;> simp [h, isWord32]
-        have hRest :
-          first.seq
-                ((sext32 c.mid.nextSlot (.slot c.mid.nextSlot)).seq (.ret [.slot c.mid.nextSlot])) =
-              code ∧
-            a2 = after := by
-          simpa only [↓reduceIte, hReady.inv.scopeWidth, bits, isW, decide_true, Bool.and_self,
-            M.pure_ok] using rest
-        exact
-          emitReturn_mem_one_sext32 (c := ⟨⟨width, c, after, code⟩, t, o, first, fst2⟩) ready hInfo
-            ⟨bits, w32, hWords, hRest.1.symm, step1.reach, step1.fresh, step1.wordEq⟩
-      · have isWF : isWord32 c.scope.resultTy = false := by
-          cases hty : c.scope.resultTy with
-          | scalar s =>
-            cases s <;>
-              first
-              | rfl
-              | exact (w32 (.inl hty)).elim
-              | exact (w32 (.inr hty)).elim
-          | _ => rfl
-        obtain ⟨rfl, rfl⟩ := by
-          simpa only [↓reduceIte, isWF, Bool.and_false, Bool.false_eq_true, M.pure_ok] using rest
-        exact
-          emitReturn_mem_one_plain (p := ⟨width, c, a2, first, fst2, t, o⟩)
-            ⟨hReady, hInfo, hWords, fun h => w32 h.2, step1⟩
+        emitReturn_mem_one_sext32 (c := ⟨inp, t, o, first, fst2⟩) ready info
+          ⟨bits, w32, extra.words, hRest.1.symm, step1.reach, step1.fresh, step1.wordEq⟩
+    · have isWF : isWord32 inp.ctx.scope.resultTy = false := by
+        cases hty : inp.ctx.scope.resultTy with
+        | scalar s =>
+          cases s <;>
+            first
+            | rfl
+            | exact (w32 (.inl hty)).elim
+            | exact (w32 (.inr hty)).elim
+        | _ => rfl
+      obtain ⟨hCode, hAft⟩ :
+        first.seq (.ret [.slot inp.ctx.mid.nextSlot]) = inp.code ∧ a2 = inp.after := by
+        simpa only [↓reduceIte, isWF, Bool.and_false, Bool.false_eq_true, M.pure_ok] using rest
+      rw [← hCode, ← hAft]
+      exact
+        emitReturn_mem_one_plain (p := ⟨inp.ctx, a2, first, fst2, t, o⟩)
+          ⟨hReady, info, extra.words, fun h => w32 h.2, step1⟩
 
 /-- Extra preconditions for returning a two-word memory source. This is proof-only evidence. -/
-private structure MemTwoOk (inp : EmitReturnIn) (t o : Nat) : Prop where
+private structure MemTwoOk {width : Width} (inp : EmitReturnIn width) (t o : Nat) : Prop where
   /-- source is `.mem t o` -/
   srcEq : inp.ctx.src = .mem t o
   /-- result class is two words -/
-  words : inp.ctx.scope.result = .words 2 (inp.ctx.scope.resultTy.size inp.width)
+  words : inp.ctx.scope.result = .words 2 (inp.ctx.scope.resultTy.size width)
   /-- byte size exceeds one machine word -/
-  gtWord : inp.width.bytes < inp.ctx.scope.resultTy.size inp.width
+  gtWord : width.bytes < inp.ctx.scope.resultTy.size width
   /-- byte size fits in two machine words -/
-  leTwo : inp.ctx.scope.resultTy.size inp.width ≤ 2 * inp.width.bytes
+  leTwo : inp.ctx.scope.resultTy.size width ≤ 2 * width.bytes
 
 /-- Context for assembling the final `ReturnOut` after both `bytesToWord` loads of a two-word
 memory return. This is data. -/
-private structure MemTwoFinishCtx where
-  /-- target machine width -/
-  width : Width
+private structure MemTwoFinishCtx (width : Width) where
   /-- return execution context -/
   ctx : ReturnCtx width
   /-- allocator after first word load -/
-  a2 : Alloc
+  afterFirst : Alloc
   /-- allocator after second word load -/
-  a4 : Alloc
+  afterSecond : Alloc
   /-- first word load statement -/
   first : Flat.Stmt
   /-- second word load statement -/
@@ -985,58 +951,60 @@ private structure MemTwoFinishCtx where
   offset : Nat
 
 /-- Proof obligations for `emitReturn_mem_two_finish`. This is proof-only evidence. -/
-private structure MemTwoFinishOk (f : MemTwoFinishCtx) : Prop where
+private structure MemTwoFinishOk {width : Width} (f : MemTwoFinishCtx width) : Prop where
   /-- return readiness holds -/
   ready : ReturnReady f.ctx
   /-- memory return source info holds -/
   info : MemReturnInfo f.ctx f.slot f.offset
   /-- result class is two words -/
-  words : f.ctx.scope.result = .words 2 (f.ctx.scope.resultTy.size f.width)
+  words : f.ctx.scope.result = .words 2 (f.ctx.scope.resultTy.size width)
   /-- byte size exceeds one machine word -/
-  gtWord : f.width.bytes < f.ctx.scope.resultTy.size f.width
+  gtWord : width.bytes < f.ctx.scope.resultTy.size width
   /-- byte size fits in two machine words -/
-  leTwo : f.ctx.scope.resultTy.size f.width ≤ 2 * f.width.bytes
+  leTwo : f.ctx.scope.resultTy.size width ≤ 2 * width.bytes
   /-- first word load outcome -/
   step1 :
     BytesToWordStepOut
-      ⟨f.ctx.run.flat, f.ctx.fst, f.ctx.mid, f.a2, f.first,
-        min (f.ctx.scope.resultTy.size f.width) f.width.bytes, f.slot, f.offset⟩
+      ⟨f.ctx.run.flat, f.ctx.fst, f.ctx.mid, f.afterFirst, f.first,
+        min (f.ctx.scope.resultTy.size width) width.bytes, f.slot, f.offset⟩
       f.fst2
   /-- second word load outcome -/
   step2 :
     BytesToWordStepOut
-      ⟨f.ctx.run.flat, f.fst2, f.a2, f.a4, f.second,
-        f.ctx.scope.resultTy.size f.width - f.width.bytes, f.slot, f.offset + f.width.bytes⟩
+      ⟨f.ctx.run.flat, f.fst2, f.afterFirst, f.afterSecond, f.second,
+        f.ctx.scope.resultTy.size width - width.bytes, f.slot, f.offset + width.bytes⟩
       f.fst3
 
-/-- Assemble `ReturnOut` from the two `bytesToWord` steps of a two-word memory return. -/
-private theorem emitReturn_mem_two_finish {f : MemTwoFinishCtx} (ok : MemTwoFinishOk f) :
-    ∃ out : ReturnData f.width,
-      ReturnOut f.ctx f.a4
-        (seqs [f.first, f.second, .ret [.slot f.ctx.mid.nextSlot, .slot f.a2.nextSlot]]) out := by
+/-- The two `bytesToWord` steps of a two-word memory return assemble into `ReturnOut`. -/
+private theorem emitReturn_mem_two_finish {width : Width} {f : MemTwoFinishCtx width}
+    (ok : MemTwoFinishOk f) :
+    ∃ out : ReturnData width,
+      ReturnOut f.ctx f.afterSecond
+        (seqs [f.first, f.second, .ret [.slot f.ctx.mid.nextSlot, .slot f.afterFirst.nextSlot]])
+        out := by
   have hGt := ok.gtWord
   have hLe := ok.leTwo
-  have hSlotLt : f.ctx.mid.nextSlot < f.a2.nextSlot := ok.step1.slotLt
+  have hSlotLt : f.ctx.mid.nextSlot < f.afterFirst.nextSlot := ok.step1.slotLt
   have tSame : f.fst2.frame.slots f.slot = f.ctx.fst.frame.slots f.slot :=
     ok.step1.fresh.slots f.slot ok.info.tBelow
   have lt1 :=
-    bytesToNat_readBytes_lt_width (width := f.width) f.ctx.fst.mem
-      ((f.ctx.fst.frame.slots f.slot).toNat + f.offset) f.width.bytes (Nat.le_refl _)
+    bytesToNat_readBytes_lt_width (width := width) f.ctx.fst.mem
+      ((f.ctx.fst.frame.slots f.slot).toNat + f.offset) width.bytes (Nat.le_refl _)
   have lt2 :=
-    bytesToNat_readBytes_lt_width (width := f.width) f.ctx.fst.mem
-      ((f.ctx.fst.frame.slots f.slot).toNat + (f.offset + f.width.bytes))
-      (f.ctx.scope.resultTy.size f.width - f.width.bytes) (by omega)
+    bytesToNat_readBytes_lt_width (width := width) f.ctx.fst.mem
+      ((f.ctx.fst.frame.slots f.slot).toNat + (f.offset + width.bytes))
+      (f.ctx.scope.resultTy.size width - width.bytes) (by omega)
   exact
     ⟨⟨_, f.fst3, 0⟩, Nat.zero_le _, ok.step2.fresh.cost.trans ok.step1.fresh.cost,
       Ends.seqs_cons ok.step1.reach (Ends.seqs_cons ok.step2.reach (Ends.ret f.fst3 _)), by
       simp only [Returns, resultRepresents, ok.words, ok.info.enc, ok.step1.fresh.mem,
         resultWordsFor, show (2 : Nat) ≠ 1 by omega, false_and, and_false, ↓reduceIte,
-        (resultWords_read f.width f.ctx.fst.mem _ _).2,
-        show min (f.ctx.scope.resultTy.size f.width) f.width.bytes = f.width.bytes by omega,
+        (resultWords_read width f.ctx.fst.mem _ _).2,
+        show min (f.ctx.scope.resultTy.size width) width.bytes = width.bytes by omega,
         List.map_cons, List.map_nil,
         show
-            min (f.ctx.scope.resultTy.size f.width - f.width.bytes) f.width.bytes =
-              f.ctx.scope.resultTy.size f.width - f.width.bytes
+            min (f.ctx.scope.resultTy.size width - width.bytes) width.bytes =
+              f.ctx.scope.resultTy.size width - width.bytes
             by omega,
         Flat.Operand.eval, ok.step2.fresh.slots f.ctx.mid.nextSlot hSlotLt, ok.step1.wordEq,
         ok.step2.wordEq, tSame, Nat.add_assoc, BitVec.toNat_ofNat, Nat.mod_eq_of_lt lt1,
@@ -1045,62 +1013,61 @@ private theorem emitReturn_mem_two_finish {f : MemTwoFinishCtx} (ok : MemTwoFini
         ok.ready.inv⟩
 
 /-- Returning a two-word memory source produces `ReturnOut`. -/
-private theorem emitReturn_mem_two {inp : EmitReturnIn} {t o : Nat} (ready : EmitReturnReady inp)
-    (info : MemReturnInfo inp.ctx t o) (extra : MemTwoOk inp t o) :
-    ∃ out : ReturnData inp.width, ReturnOut inp.ctx inp.after inp.code out := by
-  cases inp with
-  | mk width c after code =>
-    have hReady : ReturnReady c := ready.ready
-    have lowered : emitReturn c.scope c.src c.mid = .ok (code, after) := ready.lowered
-    have hSrc : c.src = .mem t o := extra.srcEq
-    have hWords : c.scope.result = .words 2 (c.scope.resultTy.size width) := extra.words
-    have hGt : width.bytes < c.scope.resultTy.size width := extra.gtWord
-    have hLe : c.scope.resultTy.size width ≤ 2 * width.bytes := extra.leTwo
-    have hInfo : MemReturnInfo c t o := info
-    rw [hSrc] at lowered
-    simp only [emitReturn, hWords] at lowered
-    obtain ⟨r1, a1, h1⟩ := fnBind_ok lowered
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-    obtain ⟨first, a2, h2⟩ := fnBind_ok h1.2
-    simp only [show (2 : Nat) ≠ 1 by decide, ↓reduceIte] at h2
-    obtain ⟨r2, a3, h3⟩ := fnBind_ok h2.2
-    obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h3.1
-    obtain ⟨second, a4, h4⟩ := fnBind_ok h3.2
-    obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h4.2
-    have fits := hInfo.fitsAddr (by omega)
-    have wb : width.bits / 8 = width.bytes := by
-      rcases width.valid with h | h <;> simp [Width.bytes, h]
-    have wbPos : 0 < width.bytes := by rcases width.valid with h | h <;> simp [Width.bytes, h]
-    obtain ⟨fst2, step1⟩ :=
-      emitReturn_mem_first_step (f := ⟨width, c, t, o, first, a2⟩)
-        ⟨hReady, hInfo, show 0 < c.scope.resultTy.size width by omega, h2.1⟩
-    have tSame : fst2.frame.slots t = c.fst.frame.slots t := step1.fresh.slots t hInfo.tBelow
-    have secondOk' :
-      bytesToWord (width.bits / 8) (c.scope.resultTy.size width - width.bytes) t (o + width.bytes)
-          a2.nextSlot { a2 with nextSlot := a2.nextSlot + 1 } =
-        .ok (second, a4) := by
-      simpa [hReady.inv.scopeWidth, wb] using h4.1
-    have hSlotLt : c.mid.nextSlot < a2.nextSlot := step1.slotLt
-    have fitsSecond :
-      (fst2.frame.slots t).toNat + (o + width.bytes) + (c.scope.resultTy.size width - width.bytes) ≤
-        2 ^ width.bits := by
-      rw [tSame]
-      omega
-    have secondSmall : c.scope.resultTy.size width - width.bytes ≤ width.bytes := by omega
-    have secondRead :
-      fst2.mem.readable ((fst2.frame.slots t).toNat + (o + width.bytes))
-          (c.scope.resultTy.size width - width.bytes) =
-        true := by
-      rw [tSame, step1.fresh.mem, ← Nat.add_assoc]
-      exact readable_within hInfo.readable (by omega)
-    obtain ⟨fst3, step2⟩ :=
-      bytesToWord_step (step :=
-        ⟨c.run.flat, fst2, a2, a4, second, c.scope.resultTy.size width - width.bytes, t,
-          o + width.bytes⟩)
-        ⟨secondOk', Nat.lt_trans hInfo.tBelow hSlotLt, secondSmall, fitsSecond, secondRead⟩
-    exact
-      emitReturn_mem_two_finish (f := ⟨width, c, a2, a4, first, second, fst2, fst3, t, o⟩)
-        ⟨hReady, hInfo, hWords, hGt, hLe, step1, step2⟩
+private theorem emitReturn_mem_two {width : Width} {inp : EmitReturnIn width} {t o : Nat}
+    (ready : EmitReturnReady inp) (info : MemReturnInfo inp.ctx t o) (extra : MemTwoOk inp t o) :
+    ∃ out : ReturnData width, ReturnOut inp.ctx inp.after inp.code out := by
+  have hReady := ready.ready
+  have lowered := ready.lowered
+  have hGt := extra.gtWord
+  have hLe := extra.leTwo
+  rw [extra.srcEq] at lowered
+  simp only [emitReturn, extra.words] at lowered
+  obtain ⟨r1, a1, h1⟩ := simBind_ok lowered
+  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
+  obtain ⟨first, afterFirst, h2⟩ := simBind_ok h1.2
+  simp only [show (2 : Nat) ≠ 1 by decide, ↓reduceIte] at h2
+  obtain ⟨r2, a3, h3⟩ := simBind_ok h2.2
+  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h3.1
+  obtain ⟨second, afterSecond, h4⟩ := simBind_ok h3.2
+  obtain ⟨hCode, hAft⟩ := M.pure_ok.1 h4.2
+  have fits := info.fitsAddr (by omega)
+  have wb : width.bits / 8 = width.bytes := by
+    rcases width.valid with h | h <;> simp [Width.bytes, h]
+  have wbPos : 0 < width.bytes := by rcases width.valid with h | h <;> simp [Width.bytes, h]
+  obtain ⟨fst2, step1⟩ :=
+    emitReturn_mem_first_step (f := ⟨inp.ctx, t, o, first, afterFirst⟩)
+      ⟨hReady, info, show 0 < inp.ctx.scope.resultTy.size width by omega, h2.1⟩
+  have tSame : fst2.frame.slots t = inp.ctx.fst.frame.slots t := step1.fresh.slots t info.tBelow
+  have secondOk' :
+    bytesToWord (width.bits / 8) (inp.ctx.scope.resultTy.size width - width.bytes) t
+        (o + width.bytes) afterFirst.nextSlot
+        { afterFirst with nextSlot := afterFirst.nextSlot + 1 } =
+      .ok (second, afterSecond) := by
+    simpa [hReady.inv.scopeWidth, wb] using h4.1
+  have hSlotLt : inp.ctx.mid.nextSlot < afterFirst.nextSlot := step1.slotLt
+  have fitsSecond :
+    (fst2.frame.slots t).toNat + (o + width.bytes) +
+        (inp.ctx.scope.resultTy.size width - width.bytes) ≤
+      2 ^ width.bits := by
+    rw [tSame]
+    omega
+  have secondSmall : inp.ctx.scope.resultTy.size width - width.bytes ≤ width.bytes := by omega
+  have secondRead :
+    fst2.mem.readable ((fst2.frame.slots t).toNat + (o + width.bytes))
+        (inp.ctx.scope.resultTy.size width - width.bytes) =
+      true := by
+    rw [tSame, step1.fresh.mem, ← Nat.add_assoc]
+    exact readable_within info.readable (by omega)
+  obtain ⟨fst3, step2⟩ :=
+    bytesToWord_step (step :=
+      ⟨inp.ctx.run.flat, fst2, afterFirst, afterSecond, second,
+        inp.ctx.scope.resultTy.size width - width.bytes, t, o + width.bytes⟩)
+      ⟨secondOk', Nat.lt_trans info.tBelow hSlotLt, secondSmall, fitsSecond, secondRead⟩
+  rw [← hCode, ← hAft]
+  exact
+    emitReturn_mem_two_finish (f :=
+      ⟨inp.ctx, afterFirst, afterSecond, first, second, fst2, fst3, t, o⟩)
+      ⟨hReady, info, extra.words, hGt, hLe, step1, step2⟩
 
 /-- `emitReturn` returns words that represent the value, and keeps `Inv` but for the cost of its
 word loops. A value of no bytes returns no word; a scalar in an operand is its own word; the
@@ -1123,7 +1090,7 @@ public theorem emitReturn_ends {width : Width} {c : ReturnCtx width} {after : Al
       simp [hty, Ty.size, Ty.shape] at zero
       omega
     all_goals simp [h, emitReturn] at lowered
-  | wide lo hi => exact emitReturn_wide (inp := ⟨width, c, after, code⟩) ⟨ready, lowered⟩ hSrc
+  | wide lo hi => exact emitReturn_wide (inp := ⟨c, after, code⟩) ⟨ready, lowered⟩ hSrc
   | none =>
     have holds := ready.holds
     rw [hSrc] at holds lowered
@@ -1138,14 +1105,13 @@ public theorem emitReturn_ends {width : Width} {c : ReturnCtx width} {after : Al
     exact
       ⟨⟨[], c.fst, 0⟩, Nat.zero_le _, rfl, Ends.ret c.fst [], by
         simp [Returns, resultRepresents, hNone, unitTy, valUnit, Ty.encode], ready.inv⟩
-  | word op => exact emitReturn_word (inp := ⟨width, c, after, code⟩) ⟨ready, lowered⟩ hSrc
+  | word op => exact emitReturn_word (inp := ⟨c, after, code⟩) ⟨ready, lowered⟩ hSrc
   | mem t o =>
     have holds := ready.holds
     rw [hSrc] at holds
-    obtain ⟨bytes, enc, hMem⟩ := holds
-    have fitsAddr := hMem.1
-    have readable := hMem.2.1
-    have read := hMem.2.2
+    revert holds
+    simp only [SrcAt, exists_imp, and_imp]
+    intro bytes enc fitsAddr readable read
     have len := Ty.encodeIn_length width _ _ c.val bytes enc
     rw [Ty.encodeIn_eq width _ _ noRef, ← read, len] at enc
     rw [len] at fitsAddr readable
@@ -1158,15 +1124,9 @@ public theorem emitReturn_ends {width : Width} {c : ReturnCtx width} {after : Al
       exact
         ⟨⟨[], c.fst, 0⟩, Nat.zero_le _, rfl, Ends.ret c.fst [], by
           simp [Returns, resultRepresents, hNone, enc, zero, Memory.readBytes], ready.inv⟩
-    · exact
-        emitReturn_mem_one (inp := ⟨width, c, after, code⟩) ⟨ready, lowered⟩ info
-          ⟨hSrc, hW1, pos, le⟩
-    · exact
-        emitReturn_mem_two (inp := ⟨width, c, after, code⟩) ⟨ready, lowered⟩ info
-          ⟨hSrc, hW2, gt, le⟩
-    · exact
-        emitReturn_mem_hidden (inp := ⟨width, c, after, code⟩) ⟨ready, lowered⟩ info
-          ⟨hSrc, hHid, gt⟩
+    · exact emitReturn_mem_one (inp := ⟨c, after, code⟩) ⟨ready, lowered⟩ info ⟨hSrc, hW1, pos, le⟩
+    · exact emitReturn_mem_two (inp := ⟨c, after, code⟩) ⟨ready, lowered⟩ info ⟨hSrc, hW2, gt, le⟩
+    · exact emitReturn_mem_hidden (inp := ⟨c, after, code⟩) ⟨ready, lowered⟩ info ⟨hSrc, hHid, gt⟩
 
 /-- Context for turning a found atom into `ReturnReady`. This is data. -/
 public structure AtomReturnCtx (width : Width) where
@@ -1224,15 +1184,17 @@ private structure MemCellView {width : Width} (a : AtomReturnCtx width) (t o : N
   /-- address matches `data.base` when size is positive -/
   atBase : 0 < a.scope.resultTy.size width → (a.fstAfter.frame.slots t).toNat + o = data.base
 
-/-- Extract `MemCellView` from `AtomFound.memCell`. -/
+/-- `AtomFound.memCell` yields a named `MemCellView`. -/
 private theorem memCell_view {width : Width} {a : AtomReturnCtx width} {t o : Nat}
     (found :
       AtomFound a.run a.scope a.alloc a.mid a.code a.fstBefore a.fstAfter a.scope.resultTy a.val
         a.src)
     (hs : a.src = .mem t o) : ∃ data : MemCellData, MemCellView a t o data := by
-  obtain ⟨idx, cell, hBase⟩ := found.memCell t o hs
-  obtain ⟨base, hCell⟩ := hBase
-  exact ⟨⟨idx, cell, base⟩, by refine ⟨?_, ?_, ?_, ?_⟩ <;> simp_all⟩
+  have hCell := found.memCell t o hs
+  revert hCell
+  simp only [exists_imp, and_imp]
+  intro idx cell base hAt hTy hPl hBase
+  exact ⟨⟨idx, cell, base⟩, hAt, hTy, hPl, hBase⟩
 
 /-- A found atom is ready to be returned: its bytes in memory are a cell's, which shares none
 with the hidden result buffer. -/
@@ -1247,7 +1209,7 @@ public theorem AtomFound.returnReady {width : Width} {a : AtomReturnCtx width}
     dsimp only at hs hr pos ⊢
     obtain ⟨data, v⟩ := memCell_view inp.found hs
     have hb :=
-      hiddenBuf_view (ctx := ⟨width, a.run, a.scope, a.alloc, a.st, a.fstAfter⟩)
+      hiddenBuf_view (ctx := ⟨a.run, a.scope, a.alloc, a.st, a.fstAfter⟩)
         (inp.found.fresh.inv inp.inv) hr
     have disjoint :=
       hb.apart data.cell (List.mem_of_getElem? v.cellAt)
@@ -1284,9 +1246,9 @@ public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat
     simp only [tempFor] at h
     by_cases hw : width.bytes < s.bytes width
     · simp only [hw, ↓reduceIte] at h
-      obtain ⟨n1, a1, h1⟩ := fnBind_ok h
+      obtain ⟨n1, a1, h1⟩ := simBind_ok h
       obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-      obtain ⟨n2, a2, h2⟩ := fnBind_ok h1.2
+      obtain ⟨n2, a2, h2⟩ := simBind_ok h1.2
       obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
       obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h2.2
       obtain ⟨rfl, rfl, rfl⟩ := hTriple
@@ -1295,7 +1257,7 @@ public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat
         HomeShape.wide (width := width) (ty := .scalar s) (alloc := a)
           (by simp [Lower.Ty.isWide, hw])
     · simp only [hw, ↓reduceIte] at h
-      obtain ⟨n1, a1, h1⟩ := fnBind_ok h
+      obtain ⟨n1, a1, h1⟩ := simBind_ok h
       obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
       obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h1.2
       obtain ⟨rfl, rfl, rfl⟩ := hTriple
@@ -1305,16 +1267,16 @@ public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat
           simp [TempSrc]⟩
   | ref _ _ =>
     simp only [tempFor] at h
-    obtain ⟨n1, a1, h1⟩ := fnBind_ok h
+    obtain ⟨n1, a1, h1⟩ := simBind_ok h
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
     obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h1.2
     obtain ⟨rfl, rfl, rfl⟩ := hTriple
     exact ⟨.slot a.nextSlot, .slot rfl rfl, by simp [TempSrc]⟩
   | slice _ _ =>
     simp only [tempFor] at h
-    obtain ⟨n1, a1, h1⟩ := fnBind_ok h
+    obtain ⟨n1, a1, h1⟩ := simBind_ok h
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h1.1
-    obtain ⟨n2, a2, h2⟩ := fnBind_ok h1.2
+    obtain ⟨n2, a2, h2⟩ := simBind_ok h1.2
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
     obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h2.2
     obtain ⟨rfl, rfl, rfl⟩ := hTriple
@@ -1325,8 +1287,8 @@ public theorem tempFor_shape {width : Width} {ty : Ty} {a a' : Alloc} {dc : Flat
   | enum _ _
   | slots _ _ =>
     simp only [tempFor] at h
-    obtain ⟨off, a1, h1⟩ := fnBind_ok h
-    obtain ⟨t, a2, h2⟩ := fnBind_ok h1.2
+    obtain ⟨off, a1, h1⟩ := simBind_ok h
+    obtain ⟨t, a2, h2⟩ := simBind_ok h1.2
     obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 h2.1
     obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 h2.2
     obtain ⟨rfl, rfl, rfl⟩ := hTriple
@@ -1518,31 +1480,32 @@ private theorem finals_represent_slice_head {width : Width} {inp : FinalsSliceSt
   obtain ⟨len, -⟩ : _ ∧ _ := by simpa [Ty.encode] using enc
   simp [finalsRepresent, len, enc, read, tailOk]
 
-/-- Proof obligations for dispatching a reference parameter in `finals_represent`. This is
-proof-only evidence. -/
-private structure FinalsRefDispatchIn {width : Width} (inp : FinalsRefStepIn width) (ex : Bool)
+/-- Proof obligations for dispatching a by-reference parameter (reference or slice) in
+`finals_represent`. This is proof-only evidence. -/
+private structure FinalsDispatchIn {width : Width} (ctx : FinalsStepCtx width) (paramTy : Ty)
+    (cell : Cell) (span : Span) (origVal val : Val) (tys : List Ty) (restSpans : List Span)
     (next : Nat) (finals : List Val) : Prop where
-  /-- target span holds `inp.origVal` -/
-  targetOk :
-    TargetOk width inp.ctx.mem ⟨inp.target, .mem inp.span.addr, inp.span.exclusive⟩ inp.span
-      inp.origVal
-  /-- final cell value at `next + 0` is `inp.val` -/
-  cellEq : inp.ctx.st.cellAt (next + 0) = some inp.val
-  /-- target cell holds `inp.val` in the Flat state -/
-  holds :
-    Holds width inp.ctx.homeOf inp.ctx.fst ⟨inp.target, .mem inp.span.addr, inp.span.exclusive⟩
-      inp.val
+  /-- target span holds `origVal` -/
+  targetOk : TargetOk width ctx.mem cell span origVal
+  /-- final cell value at `next + 0` is `val` -/
+  cellEq : ctx.st.cellAt (next + 0) = some val
+  /-- target cell holds `val` in the Flat state -/
+  holds : Holds width ctx.homeOf ctx.fst cell val
   /-- `finalValues` evaluates to `finals` -/
-  values : finalValues inp.ctx.st (.ref ex inp.target :: inp.tys) next = some finals
+  values : finalValues ctx.st (paramTy :: tys) next = some finals
   /-- inductive hypothesis for the remaining parameters -/
   rest :
     ∀ finals',
-      finalValues inp.ctx.st inp.tys (next + 1) = some finals' →
-        finalsRepresent width inp.ctx.fst.mem inp.tys inp.restSpans finals' = true
+      finalValues ctx.st tys (next + 1) = some finals' →
+        finalsRepresent width ctx.fst.mem tys restSpans finals' = true
 
 /-- Reference-case dispatch for `finals_represent`, handling shared and exclusive references. -/
 private theorem finals_represent_ref_step {width : Width} {inp : FinalsRefStepIn width} {ex : Bool}
-    {next : Nat} {finals : List Val} (step : FinalsRefDispatchIn inp ex next finals) :
+    {next : Nat} {finals : List Val}
+    (step :
+      FinalsDispatchIn inp.ctx (.ref ex inp.target)
+        ⟨inp.target, .mem inp.span.addr, inp.span.exclusive⟩ inp.span inp.origVal inp.val inp.tys
+        inp.restSpans next finals) :
     finalsRepresent width inp.ctx.fst.mem (.ref ex inp.target :: inp.tys)
         (inp.span :: inp.restSpans) finals =
       true := by
@@ -1562,32 +1525,13 @@ private theorem finals_represent_ref_step {width : Width} {inp : FinalsRefStepIn
       finals_represent_ref_head (inp := { inp with restFinals := finals' }) step.targetOk step.holds
         (step.rest finals' hr)
 
-/-- Proof obligations for dispatching a slice parameter in `finals_represent`. This is proof-only
-evidence. -/
-private structure FinalsSliceDispatchIn {width : Width} (inp : FinalsSliceStepIn width) (ex : Bool)
-    (next : Nat) (finals : List Val) : Prop where
-  /-- target span holds `.agg inp.elems` -/
-  targetOk :
-    TargetOk width inp.ctx.mem
-      ⟨.arr inp.elem inp.elems.length, .mem inp.span.addr, inp.span.exclusive⟩ inp.span
-      (.agg inp.elems)
-  /-- final cell value at `next + 0` is `inp.val` -/
-  cellEq : inp.ctx.st.cellAt (next + 0) = some inp.val
-  /-- target cell holds `inp.val` in the Flat state -/
-  holds :
-    Holds width inp.ctx.homeOf inp.ctx.fst
-      ⟨.arr inp.elem inp.elems.length, .mem inp.span.addr, inp.span.exclusive⟩ inp.val
-  /-- `finalValues` evaluates to `finals` -/
-  values : finalValues inp.ctx.st (.slice ex inp.elem :: inp.tys) next = some finals
-  /-- inductive hypothesis for the remaining parameters -/
-  rest :
-    ∀ finals',
-      finalValues inp.ctx.st inp.tys (next + 1) = some finals' →
-        finalsRepresent width inp.ctx.fst.mem inp.tys inp.restSpans finals' = true
-
 /-- Slice-case dispatch for `finals_represent`, handling shared and exclusive slices. -/
 private theorem finals_represent_slice_step {width : Width} {inp : FinalsSliceStepIn width}
-    {ex : Bool} {next : Nat} {finals : List Val} (step : FinalsSliceDispatchIn inp ex next finals) :
+    {ex : Bool} {next : Nat} {finals : List Val}
+    (step :
+      FinalsDispatchIn inp.ctx (.slice ex inp.elem)
+        ⟨.arr inp.elem inp.elems.length, .mem inp.span.addr, inp.span.exclusive⟩ inp.span
+        (.agg inp.elems) inp.val inp.tys inp.restSpans next finals) :
     finalsRepresent width inp.ctx.fst.mem (.slice ex inp.elem :: inp.tys)
         (inp.span :: inp.restSpans) finals =
       true := by
@@ -1735,8 +1679,11 @@ public theorem StoreReady.tempSrc {width : Width} {c : TempSrcCtx width} (ok : T
       rw [hty] at hCell
       cases hval : c.val <;> rw [hval] at hCell <;>
         simp only [Holds, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hCell
-      obtain ⟨rfl, -, hWide⟩ := hCell
-      exact ⟨s, _, rfl, rfl, hw', by simp [Ty.admits, hWide.1.2], hWide.2.1, hWide.2.2⟩
+      revert hCell
+      simp only [and_imp]
+      intro _ _ hEqS hLt hLo hHi
+      subst hEqS
+      exact ⟨s, _, rfl, rfl, hw', by simp [Ty.admits, hLt], hLo, hHi⟩
     | _ =>
       rw [hty] at hw
       simp [Lower.Ty.isWide] at hw
@@ -1782,7 +1729,7 @@ private theorem tempReady {width : Width} {c : ReturnCtx width} {dest : Dest}
   have noWrap := hReady.dest.noWrap _ _ rfl pos
   obtain ⟨lo, hi, -⟩ := hReady.dest.fresh.2 _ rfl _ rfl pos
   simp only [effectiveAddr_ofNat noWrap rfl] at lo hi
-  have hb := hiddenBuf_view (ctx := ⟨width, c.run, c.scope, c.alloc, c.st, c.fst⟩) hReady.inv hr
+  have hb := hiddenBuf_view (ctx := ⟨c.run, c.scope, c.alloc, c.st, c.fst⟩) hReady.inv hr
   dsimp only at hb
   have top := Nat.le_trans hReady.inv.allocated.top hReady.fits
   refine Decidable.byContradiction fun h => ?_
@@ -1813,23 +1760,23 @@ private structure FnLowered where
   /-- lowered parameter entry -/
   params : Params
   /-- allocator after `lowerParams` -/
-  a1 : Alloc
+  afterParams : Alloc
   /-- temporary address setup code -/
-  dc : Flat.Stmt
+  tempCode : Flat.Stmt
   /-- temporary destination -/
   dest : Dest
   /-- temporary source -/
   src : Src
   /-- allocator after `tempFor` -/
-  a2 : Alloc
+  afterTemp : Alloc
   /-- lowered function body statement -/
   bodyCode : Flat.Stmt
   /-- allocator after lowering the body -/
-  a3 : Alloc
+  afterBody : Alloc
   /-- lowered return statement -/
   retCode : Flat.Stmt
   /-- final allocator state -/
-  a4 : Alloc
+  afterRet : Alloc
 
 /-- Proof obligations linking `FnLowered` to `lowerFn`. This is proof-only evidence. -/
 private structure FnLoweredOk (width : Width) (f : Core.Fn) (conv : Convention) (flatFn : Flat.Fn)
@@ -1841,32 +1788,33 @@ private structure FnLoweredOk (width : Width) (f : Core.Fn) (conv : Convention) 
         | .hidden _ => 1
         | _ => 0)
         f.sig.params.length { nextSlot := conv.argWords } =
-      .ok (l.params, l.a1)
+      .ok (l.params, l.afterParams)
   /-- temporary allocation succeeds -/
-  tempOk : tempFor width f.sig.result l.a1 = .ok ((l.dc, l.dest, l.src), l.a2)
+  tempOk : tempFor width f.sig.result l.afterParams = .ok ((l.tempCode, l.dest, l.src), l.afterTemp)
   /-- body lowering succeeds -/
   bodyOk :
     lowerExp
         { width, vars := l.params.vars.reverse, inLoop := false, resultTy := f.sig.result,
           result := conv.result, hiddenSlot := 0 }
-        f.body l.dest l.a2 =
-      .ok (l.bodyCode, l.a3)
+        f.body l.dest l.afterTemp =
+      .ok (l.bodyCode, l.afterBody)
   /-- return lowering succeeds -/
   retOk :
     emitReturn
         { width, vars := l.params.vars.reverse, inLoop := false, resultTy := f.sig.result,
           result := conv.result, hiddenSlot := 0 }
-        l.src l.a3 =
-      .ok (l.retCode, l.a4)
+        l.src l.afterBody =
+      .ok (l.retCode, l.afterRet)
   /-- `flatFn` equals the lowered function record -/
   fnEq :
-    { name := f.name, params := conv.argWords, results := conv.resultWords, slots := l.a4.nextSlot,
-      dataBytes := Layout.roundUp l.a4.dataMax l.a4.dataAlign, dataAlign := l.a4.dataAlign,
-      work := l.a4.work, hiddenResult := Convention.hiddenOf width f.sig,
-      hiddenCalls := hiddenCalls width f.body,
+    { name := f.name, params := conv.argWords, results := conv.resultWords,
+      slots := l.afterRet.nextSlot,
+      dataBytes := Layout.roundUp l.afterRet.dataMax l.afterRet.dataAlign,
+      dataAlign := l.afterRet.dataAlign, work := l.afterRet.work,
+      hiddenResult := Convention.hiddenOf width f.sig, hiddenCalls := hiddenCalls width f.body,
       body :=
         seqs
-          [l.params.entry, l.dc,
+          [l.params.entry, l.tempCode,
             match l.dest with
             | .slot n => .mov n (.imm 0)
             | .pair n => .seq (.mov n (.imm 0)) (.mov (n + 1) (.imm 0))
@@ -1874,7 +1822,7 @@ private structure FnLoweredOk (width : Width) (f : Core.Fn) (conv : Convention) 
             l.bodyCode, l.retCode] } =
       flatFn
 
-/-- Unpack `lowerFn` into `FnLowered`. -/
+/-- Lowering a function via `lowerFn` decomposes into `FnLowered` and `FnLoweredOk`. -/
 private theorem lowered_fn {width : Width} {f : Core.Fn} {conv : Convention} {flatFn : Flat.Fn}
     (convOk : Convention.ofSig width f.sig = .ok conv) (lowered : lowerFn width f = .ok flatFn) :
     ∃ l : FnLowered, FnLoweredOk width f conv flatFn l := by
@@ -1883,27 +1831,26 @@ private theorem lowered_fn {width : Width} {f : Core.Fn} {conv : Convention} {fl
   · cases lowered
   rename_i flatBody alloc runOk
   simp only [Except.ok.injEq, StateT.run] at lowered runOk
-  obtain ⟨params, a1, h1⟩ := fnBind_ok runOk
-  obtain ⟨tmp, a2, h2⟩ := fnBind_ok h1.2
-  obtain ⟨bodyCode, a3, h3⟩ := fnBind_ok h2.2
-  obtain ⟨retCode, a4, h4⟩ := fnBind_ok h3.2
+  obtain ⟨params, afterParams, h1⟩ := simBind_ok runOk
+  obtain ⟨tmp, afterTemp, h2⟩ := simBind_ok h1.2
+  obtain ⟨tempCode, dest, src⟩ := tmp
+  obtain ⟨bodyCode, afterBody, h3⟩ := simBind_ok h2.2
+  obtain ⟨retCode, afterRet, h4⟩ := simBind_ok h3.2
   obtain ⟨rfl, rfl⟩ := M.pure_ok.1 h4.2
   exact
-    ⟨⟨params, a1, tmp.1, tmp.2.1, tmp.2.2, a2, bodyCode, a3, retCode, a4⟩, h1.1, h2.1, h3.1, h4.1,
-      lowered⟩
+    ⟨⟨params, afterParams, tempCode, dest, src, afterTemp, bodyCode, afterBody, retCode, afterRet⟩,
+      h1.1, h2.1, h3.1, h4.1, lowered⟩
 
 /-- Inputs for zero-initializing a function's result temporary. This is data. -/
-private structure FnInitDestIn where
-  /-- target machine width -/
-  width : Width
+private structure FnInitDestIn (width : Width) where
   /-- function entry context -/
   entry : Entry width
   /-- parameter variable bindings -/
   vars : List Var
   /-- allocator before `tempFor` -/
-  a1 : Alloc
+  afterParams : Alloc
   /-- allocator after `tempFor` -/
-  a2 : Alloc
+  afterTemp : Alloc
   /-- Flat state after temporary address setup -/
   fstQ : Flat.State width.bits
   /-- allocated temporary home -/
@@ -1914,7 +1861,8 @@ private structure FnInitDestIn where
   src : Src
 
 /-- Outcome of zero-initializing a function's result temporary. This is proof-only evidence. -/
-private structure FnInitDestOut (inp : FnInitDestIn) (fst2 : Flat.State inp.width.bits) : Prop where
+private structure FnInitDestOut {width : Width} (inp : FnInitDestIn width)
+    (fst2 : Flat.State width.bits) : Prop where
   /-- zero-initialization reaches `fst2` -/
   reach :
     Reaches inp.entry.flat
@@ -1923,33 +1871,46 @@ private structure FnInitDestOut (inp : FnInitDestIn) (fst2 : Flat.State inp.widt
       | .pair n => .seq (.mov n (.imm 0)) (.mov (n + 1) (.imm 0))
       | _ => .skip)
       inp.fstQ fst2
-  /-- only slots at or above `inp.a1` change -/
-  fresh : OnlyFresh inp.a1 inp.fstQ fst2
+  /-- only slots at or above `inp.afterParams` change -/
+  fresh : OnlyFresh inp.afterParams inp.fstQ fst2
   /-- slots read by `inp.dest` are unchanged -/
   kept : ∀ n ∈ destReads inp.dest, fst2.frame.slots n = inp.fstQ.frame.slots n
 
 /-- Zero-initializing a slot or pair temporary changes only fresh slots and keeps `destReads`. -/
-private theorem fn_init_dest {inp : FnInitDestIn}
-    (srcIs : TempSrc inp.width inp.entry.fn.sig.result inp.dest inp.src)
+private theorem fn_init_dest {width : Width} {inp : FnInitDestIn width}
+    (srcIs : TempSrc width inp.entry.fn.sig.result inp.dest inp.src)
     (temp :
-      LetHome inp.entry.run { inp.entry.scope with vars := inp.vars } inp.a1 inp.a2
+      LetHome inp.entry.run { inp.entry.scope with vars := inp.vars } inp.afterParams inp.afterTemp
         ⟨inp.entry.fn.sig.result, inp.home, true⟩ inp.dest inp.fstQ) :
     ∃ fst2, FnInitDestOut inp fst2 := by
-  cases inp with
-  | mk width entry vars a1 a2 fstQ home dest src =>
-    rcases srcIs with ⟨rfl, -⟩ | ⟨n, rfl, -⟩ | ⟨n, rfl, -⟩ | ⟨n, _, rfl, -⟩ | ⟨t, rfl, -⟩ <;>
-      first
-      | exact ⟨fstQ, Reaches.skip _, OnlyFresh.refl _ _, fun _ _ => rfl⟩
-      |
-        exact
-          ⟨_, Reaches.mov _ _ _, OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _, by
-            simp [destReads]⟩
-      |
-        exact
-          ⟨_, (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
-            (OnlyFresh.set (temp.slotsAbove n (by simp [destSlots])) _).trans
-              (OnlyFresh.set (temp.slotsAbove (n + 1) (by simp [destSlots])) _),
-            by simp [destReads]⟩
+  rcases srcIs with ⟨hD, -⟩ | ⟨n, hD, -⟩ | ⟨n, hD, -⟩ | ⟨n, _, hD, -⟩ | ⟨t, hD, -⟩
+  · exact ⟨inp.fstQ, by simp [hD, Reaches.skip], OnlyFresh.refl _ _, fun _ _ => rfl⟩
+  · have hSlots := temp.slotsAbove
+    rw [hD] at hSlots
+    exact
+      ⟨_, by
+        simp only [hD]
+        exact Reaches.mov _ _ _, OnlyFresh.set (hSlots n (by simp [destSlots])) _, by
+        simp [hD, destReads]⟩
+  · have hSlots := temp.slotsAbove
+    rw [hD] at hSlots
+    exact
+      ⟨_, by
+        simp only [hD]
+        exact (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
+        (OnlyFresh.set (hSlots n (by simp [destSlots])) _).trans
+          (OnlyFresh.set (hSlots (n + 1) (by simp [destSlots])) _),
+        by simp [hD, destReads]⟩
+  · have hSlots := temp.slotsAbove
+    rw [hD] at hSlots
+    exact
+      ⟨_, by
+        simp only [hD]
+        exact (Reaches.mov _ _ _).seq (Reaches.mov _ _ _),
+        (OnlyFresh.set (hSlots n (by simp [destSlots])) _).trans
+          (OnlyFresh.set (hSlots (n + 1) (by simp [destSlots])) _),
+        by simp [hD, destReads]⟩
+  · exact ⟨inp.fstQ, by simp [hD, Reaches.skip], OnlyFresh.refl _ _, fun _ _ => rfl⟩
 
 /-- Checked metadata for a function's body extracted from `Check.fn` and `Borrow.fn`. This is
 proof-only evidence. -/
@@ -1972,7 +1933,7 @@ private structure FnCheckedBody (width : Width) (f : Core.Fn) (tyB : Option Ty) 
           [] [] f.body =
         .ok r
 
-/-- Extract `FnCheckedBody` from `Check.fn` and `Borrow.fn`. -/
+/-- `Check.fn` and `Borrow.fn` yield `FnCheckedBody`. -/
 private theorem fn_checked_body {width : Width} {f : Core.Fn} {conv : Convention}
     (convOk : Convention.ofSig width f.sig = .ok conv)
     (checked : Check.fn width (callSites f.body) f = .ok () ∧ Borrow.fn width f = .ok ()) :
@@ -2002,9 +1963,7 @@ private theorem fn_checked_body {width : Width} {f : Core.Fn} {conv : Convention
   exact ⟨tyB, typed, tyIs, borrowed, borrowOk⟩
 
 /-- Context for converting a body `Finish` into a function return. This is data. -/
-private structure FnBodyRetCtx where
-  /-- target machine width -/
-  width : Width
+private structure FnBodyRetCtx (width : Width) where
   /-- function entry context -/
   entry : Entry width
   /-- unpacked lowered function -/
@@ -2022,7 +1981,8 @@ private structure FnBodyRetCtx where
 
 /-- Post-body return outcome combining normal fallthrough and explicit `return`. This is
 proof-only evidence. -/
-private structure FnBodyRetOut (c : FnBodyRetCtx) (data : ReturnData c.width) : Prop where
+private structure FnBodyRetOut {width : Width} (c : FnBodyRetCtx width) (data : ReturnData width) :
+    Prop where
   /-- work charged stays within `c.entry.flatFn.work` -/
   workLe : data.charged ≤ c.entry.flatFn.work
   /-- body followed by `retCode` ends with `.ret data.vals` -/
@@ -2035,18 +1995,18 @@ private structure FnBodyRetOut (c : FnBodyRetCtx) (data : ReturnData c.width) : 
       data.vals data.fstOut.mem
   /-- state invariant holds at `data.fstOut` -/
   inv :
-    Inv c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse } c.lowered.a2
+    Inv c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse } c.lowered.afterTemp
       c.out.state data.fstOut
 
 /-- Proof obligations for converting a body `Finish` into `FnBodyRetOut`. This is proof-only
 evidence. -/
-private structure FnBodyRetIn (c : FnBodyRetCtx) : Prop where
+private structure FnBodyRetIn {width : Width} (c : FnBodyRetCtx width) : Prop where
   /-- function lowering obligations -/
-  lOk : FnLoweredOk c.width c.entry.fn c.entry.conv c.entry.flatFn c.lowered
+  lOk : FnLoweredOk width c.entry.fn c.entry.conv c.entry.flatFn c.lowered
   /-- body simulation finished -/
   finish :
-    Finish c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse } c.lowered.a2
-      c.tyBody c.lowered.dest c.fstStart c.out
+    Finish c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse }
+      c.lowered.afterTemp c.tyBody c.lowered.dest c.fstStart c.out
       (Flat.exec c.entry.flat c.fuel c.lowered.bodyCode c.fstStart)
   /-- normal body type equals `c.entry.fn.sig.result` -/
   tyIs : ∀ t, c.tyBody = some t → t = c.entry.fn.sig.result
@@ -2054,23 +2014,23 @@ private structure FnBodyRetIn (c : FnBodyRetCtx) : Prop where
   sigResult : c.out.signal.result = some c.result
   /-- `c.lowered.dest` is valid in `c.fstStart` -/
   destOk2 :
-    DestOk c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse } c.lowered.a2
-      c.fstStart c.entry.fn.sig.result c.lowered.dest
+    DestOk c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse }
+      c.lowered.afterTemp c.fstStart c.entry.fn.sig.result c.lowered.dest
   /-- temporary source matches destination -/
-  srcIs : TempSrc c.width c.entry.fn.sig.result c.lowered.dest c.lowered.src
+  srcIs : TempSrc width c.entry.fn.sig.result c.lowered.dest c.lowered.src
   /-- `.none` destination implies `Unit` result type -/
   noneUnit : c.lowered.dest = .none → c.entry.fn.sig.result = .unit
   /-- result class matches result type -/
-  resCls : ResultClass.ofTy c.width c.entry.fn.sig.result = .ok c.entry.conv.result
-  /-- `c.lowered.a2.dataMax` fits in `c.entry.run.dataBytes` -/
-  fitsA2 : c.lowered.a2.dataMax ≤ c.entry.run.dataBytes
-  /-- `c.lowered.a2.nextSlot ≤ c.lowered.a3.nextSlot` -/
-  g3Slots : c.lowered.a2.nextSlot ≤ c.lowered.a3.nextSlot
+  resCls : ResultClass.ofTy width c.entry.fn.sig.result = .ok c.entry.conv.result
+  /-- `c.lowered.afterTemp.dataMax` fits in `c.entry.run.dataBytes` -/
+  fitsTemp : c.lowered.afterTemp.dataMax ≤ c.entry.run.dataBytes
+  /-- `c.lowered.afterTemp.nextSlot ≤ c.lowered.afterBody.nextSlot` -/
+  g3Slots : c.lowered.afterTemp.nextSlot ≤ c.lowered.afterBody.nextSlot
 
-/-- Turn a body's `Finish` into `FnBodyRetOut` by running `emitReturn` on normal fallthrough or
-stopping immediately on `.ret`. -/
-private theorem fn_body_return {c : FnBodyRetCtx} (inp : FnBodyRetIn c) :
-    ∃ data : ReturnData c.width, FnBodyRetOut c data := by
+/-- A body's `Finish` yields `FnBodyRetOut` via `emitReturn` on normal fallthrough or directly on
+`.ret`. -/
+private theorem fn_body_return {width : Width} {c : FnBodyRetCtx width} (inp : FnBodyRetIn c) :
+    ∃ data : ReturnData width, FnBodyRetOut c data := by
   have finish := inp.finish
   cases hx : Flat.exec c.entry.flat c.fuel c.lowered.bodyCode c.fstStart <;> rw [hx] at finish
   case normal fstB =>
@@ -2085,14 +2045,16 @@ private theorem fn_body_return {c : FnBodyRetCtx} (inp : FnBodyRetIn c) :
       obtain rfl := inp.tyIs t ht
       obtain ⟨retData, hOut⟩ :=
         emitReturn_ends (c :=
-          ⟨c.entry.run, { c.entry.scope with vars := c.lowered.params.vars.reverse }, c.lowered.a2,
-            c.lowered.a3, c.out.state, fstB, c.lowered.src, c.result⟩)
+          ⟨c.entry.run, { c.entry.scope with vars := c.lowered.params.vars.reverse },
+            c.lowered.afterTemp, c.lowered.afterBody, c.out.state, fstB, c.lowered.src, c.result⟩)
           (tempReady
-            ⟨⟨invB, inp.destOk2.reframe (keeps.reads inp.destOk2), inp.fitsA2⟩, inp.srcIs, fun h =>
-              ⟨inp.noneUnit h, unitOk (inp.noneUnit h)⟩, fun cell hc => holdsB _ cell ht hc⟩
+            ⟨⟨invB, inp.destOk2.reframe (keeps.reads inp.destOk2), inp.fitsTemp⟩, inp.srcIs,
+              fun h => ⟨inp.noneUnit h, unitOk (inp.noneUnit h)⟩, fun cell hc =>
+              holdsB _ cell ht hc⟩
             inp.resCls inp.g3Slots)
           inp.lOk.retOk
-      have workEq : c.lowered.a4.work = c.entry.flatFn.work := congrArg Flat.Fn.work inp.lOk.fnEq
+      have workEq : c.lowered.afterRet.work = c.entry.flatFn.work :=
+        congrArg Flat.Fn.work inp.lOk.fnEq
       exact
         ⟨retData, by simpa [workEq] using hOut.workLe, Ends.seqs_cons ⟨c.fuel, hx⟩ hOut.ends,
           hOut.returns, hOut.inv⟩
@@ -2100,8 +2062,9 @@ private theorem fn_body_return {c : FnBodyRetCtx} (inp : FnBodyRetIn c) :
       rw [hs] at sig
       exact sig.elim
   case branch d fstB =>
+    obtain ⟨_, hSig, _⟩ := finish
     have hRes := inp.sigResult
-    rcases finish.2.1 with ⟨h, -⟩ | ⟨h, -⟩ <;> simp [h, Signal.result] at hRes
+    rcases hSig with ⟨h, -⟩ | ⟨h, -⟩ <;> simp [h, Signal.result] at hRes
   case ret vals' fstF =>
     obtain ⟨v, hs, hRet⟩ := finish
     have hRes := inp.sigResult
@@ -2163,7 +2126,7 @@ private structure FnRealisesReady {width : Width} (inp : FnRealisesIn width) : P
   /-- state invariant holds at return -/
   invF :
     Inv inp.entry.run { inp.entry.scope with vars := inp.lowered.params.vars.reverse }
-      inp.lowered.a2 inp.out.state inp.retData.fstOut
+      inp.lowered.afterTemp inp.out.state inp.retData.fstOut
 
 /-- Final memory after leaving the frame represents the final values of mutable parameters. -/
 private theorem fn_sim_realises_finals {width : Width} {inp : FnRealisesIn width}
@@ -2200,7 +2163,7 @@ private theorem fn_sim_realises_finals {width : Width} {inp : FnRealisesIn width
       rw [Nat.zero_add, State.cellAt_index (by omega), same]
       exact hv, (r.invF.cells.2 _ _ _ idx hv).congrMem rfl fun addr len _ _ => rfl⟩
 
-/-- Assemble the final `Runs` and `Represents` witnesses of `fn_sim` from the completed return. -/
+/-- A completed return yields the `Runs` and `Represents` witnesses of `fn_sim`. -/
 private theorem fn_sim_realises {width : Width} {inp : FnRealisesIn width}
     (r : FnRealisesReady inp) :
     ∃ flatOut : CallOutcome width.bits,
@@ -2216,6 +2179,7 @@ private theorem fn_sim_realises {width : Width} {inp : FnRealisesIn width}
   have params' :
     (inp.entry.words.map (BitVec.ofNat width.bits)).length = inp.entry.flatFn.params := by
     rw [List.length_map, r.ok.parts.1, ← r.lOk.fnEq]
+  obtain ⟨_, hBlock, _⟩ := r.premises.placed
   refine
     ⟨⟨inp.retData.vals,
         leaveFrame inp.retData.fstOut.mem inp.entry.dataAddr inp.entry.flatFn.dataBytes,
@@ -2223,7 +2187,7 @@ private theorem fn_sim_realises {width : Width} {inp : FnRealisesIn width}
       ⟨inp.fuelAll, inp.retData.fstOut.cost + inp.retData.charged, ?_, ?_⟩,
       ⟨r.invF.world, ?_, fn_sim_realises_finals r, ?_, fun a nf ns => r.invF.untouched a nf ns⟩⟩
   · simp only [Flat.Fn.run, params', ne_eq, not_true_eq_false, ↓reduceIte,
-      enterFrame_ok (fun a lo hi => r.ok.free a (r.premises.placed.2.1 a lo hi))]
+      enterFrame_ok (fun a lo hi => r.ok.free a (hBlock a lo hi))]
     have hRan := r.ran
     dsimp only [Entry.start] at hRan
     rw [hRan]
@@ -2259,9 +2223,7 @@ private theorem fn_sim_realises {width : Width} {inp : FnRealisesIn width}
     exact List.erase_cons_head _ _
 
 /-- Context for building `Before` for a function's body. This is data. -/
-private structure FnBeforeCtx where
-  /-- target machine width -/
-  width : Width
+private structure FnBeforeCtx (width : Width) where
   /-- function entry context -/
   entry : Entry width
   /-- unpacked lowered function -/
@@ -2274,47 +2236,45 @@ private structure FnBeforeCtx where
   fstStart : Flat.State width.bits
 
 /-- Proof obligations for building `Before` for a function's body. This is proof-only evidence. -/
-private structure FnBeforeIn (c : FnBeforeCtx) : Prop where
+private structure FnBeforeIn {width : Width} (c : FnBeforeCtx width) : Prop where
   /-- function-level premises -/
   premises :
-    Premises c.width c.entry.core c.entry.flat c.entry.fn c.entry.flatFn c.entry.dataAddr
-      c.entry.free
+    Premises width c.entry.core c.entry.flat c.entry.fn c.entry.flatFn c.entry.dataAddr c.entry.free
   /-- convention matches signature -/
-  convOk : Convention.ofSig c.width c.entry.fn.sig = .ok c.entry.conv
+  convOk : Convention.ofSig width c.entry.fn.sig = .ok c.entry.conv
   /-- view represents arguments -/
   view :
-    (callView c.width c.entry.fn.sig c.entry.conv c.entry.vals c.entry.words
-          c.entry.mem).represents =
+    (callView width c.entry.fn.sig c.entry.conv c.entry.vals c.entry.words c.entry.mem).represents =
       true
   /-- lowering obligations -/
-  lOk : FnLoweredOk c.width c.entry.fn c.entry.conv c.entry.flatFn c.lowered
+  lOk : FnLoweredOk width c.entry.fn c.entry.conv c.entry.flatFn c.lowered
   /-- entry cells match parameters -/
   hen : entryCells c.entry.fn.sig.params c.entry.vals 0 = some c.cells
   /-- checked body metadata -/
-  chk : FnCheckedBody c.width c.entry.fn c.tyBody
+  chk : FnCheckedBody width c.entry.fn c.tyBody
   /-- parameter variable types match signature -/
   paramTys : c.lowered.params.vars.map Var.ty = c.entry.fn.sig.params
   /-- parameter writability matches signature -/
   paramW : ∀ v ∈ c.lowered.params.vars, v.writable = false
   /-- body allocator fits in `c.entry.run.dataBytes` -/
-  fitsBody : c.lowered.a3.dataMax ≤ c.entry.run.dataBytes
-  /-- return lowering grew `c.lowered.a3` to `c.lowered.a4` -/
-  g4 : Alloc.Grows c.lowered.a3 c.lowered.a4
+  fitsBody : c.lowered.afterBody.dataMax ≤ c.entry.run.dataBytes
+  /-- return lowering grew `c.lowered.afterBody` to `c.lowered.afterRet` -/
+  growsRet : Alloc.Grows c.lowered.afterBody c.lowered.afterRet
   /-- state invariant at `c.fstStart` -/
   inv2 :
-    Inv c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse } c.lowered.a2
+    Inv c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse } c.lowered.afterTemp
       ⟨c.cells.params.reverse ++ c.cells.targets.reverse, c.entry.world, 0⟩ c.fstStart
   /-- destination is valid in `c.fstStart` -/
   destOk2 :
-    DestOk c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse } c.lowered.a2
-      c.fstStart c.entry.fn.sig.result c.lowered.dest
+    DestOk c.entry.run { c.entry.scope with vars := c.lowered.params.vars.reverse }
+      c.lowered.afterTemp c.fstStart c.entry.fn.sig.result c.lowered.dest
 
-/-- Construct the `Before` witness for simulating a function's body. -/
-private theorem fn_sim_before {c : FnBeforeCtx} (inp : FnBeforeIn c) :
+/-- A function's lowered body and checked metadata satisfy `Before`. -/
+private theorem fn_sim_before {width : Width} {c : FnBeforeCtx width} (inp : FnBeforeIn c) :
     Before c.entry.run
-      ⟨{ c.entry.scope with vars := c.lowered.params.vars.reverse }, c.lowered.dest, c.lowered.a2,
-        c.lowered.a3, c.lowered.bodyCode⟩
-      ⟨{ width := c.width, vars := c.entry.fn.sig.params.reverse.map (⟨·, .param⟩),
+      ⟨{ c.entry.scope with vars := c.lowered.params.vars.reverse }, c.lowered.dest,
+        c.lowered.afterTemp, c.lowered.afterBody, c.lowered.bodyCode⟩
+      ⟨{ width, vars := c.entry.fn.sig.params.reverse.map (⟨·, .param⟩),
          result := c.entry.fn.sig.result, inLoop := false, callable := callSites c.entry.fn.body },
         c.tyBody, [], []⟩
       c.entry.fn.body ⟨c.cells.params.reverse ++ c.cells.targets.reverse, c.entry.world, 0⟩
@@ -2329,7 +2289,7 @@ private theorem fn_sim_before {c : FnBeforeCtx} (inp : FnBeforeIn c) :
       workFits := by
         show _ ≤ c.entry.flatFn.work
         rw [← inp.lOk.fnEq]
-        exact inp.g4.work
+        exact inp.growsRet.work
       typed := inp.chk.typed, borrowed := inp.chk.borrowed
       agrees :=
         ⟨rfl, by simp [List.map_reverse, Function.comp_def, inp.paramTys], rfl, rfl,
@@ -2358,9 +2318,7 @@ private theorem fn_sim_before {c : FnBeforeCtx} (inp : FnBeforeIn c) :
         exact inp.destOk2 }
 
 /-- Context for running parameter entry setup via `Entry.Ok.paramsInv`. This is data. -/
-private structure ParamsInvIn where
-  /-- target machine width -/
-  width : Width
+private structure ParamsInvIn (width : Width) where
   /-- function entry context -/
   entry : Entry width
   /-- unpacked lowered function -/
@@ -2369,7 +2327,8 @@ private structure ParamsInvIn where
   cells : EntryCells
 
 /-- Named outcome of `Entry.Ok.paramsInv`. This is proof-only evidence. -/
-private structure ParamsInvOut (inp : ParamsInvIn) (fstP : Flat.State inp.width.bits) : Prop where
+private structure ParamsInvOut {width : Width} (inp : ParamsInvIn width)
+    (fstP : Flat.State width.bits) : Prop where
   /-- parameter variable types match signature -/
   paramTys : inp.lowered.params.vars.map Var.ty = inp.entry.fn.sig.params
   /-- parameter variables are immutable -/
@@ -2379,22 +2338,28 @@ private structure ParamsInvOut (inp : ParamsInvIn) (fstP : Flat.State inp.width.
   /-- state invariant holds after parameter entry -/
   inv :
     Inv inp.entry.run { inp.entry.scope with vars := inp.lowered.params.vars.reverse }
-      inp.lowered.a1 ⟨inp.cells.params.reverse ++ inp.cells.targets.reverse, inp.entry.world, 0⟩
-      fstP
+      inp.lowered.afterParams
+      ⟨inp.cells.params.reverse ++ inp.cells.targets.reverse, inp.entry.world, 0⟩ fstP
 
-/-- Wrap `Entry.Ok.paramsInv` into `ParamsInvOut`. -/
-private theorem paramsInv_run {inp : ParamsInvIn} (ok : inp.entry.Ok)
+/-- `Entry.Ok.paramsInv` yields a named `ParamsInvOut`. -/
+private theorem paramsInv_run {width : Width} {inp : ParamsInvIn width} (ok : inp.entry.Ok)
     (hen : entryCells inp.entry.fn.sig.params inp.entry.vals 0 = some inp.cells)
     (paramsOk :
-      lowerParams inp.width inp.entry.fn.body inp.entry.fn.sig.params inp.entry.conv.params
+      lowerParams width inp.entry.fn.body inp.entry.fn.sig.params inp.entry.conv.params
           (match inp.entry.conv.result with
           | .hidden _ => 1
           | _ => 0)
           inp.entry.fn.sig.params.length { nextSlot := inp.entry.conv.argWords } =
-        .ok (inp.lowered.params, inp.lowered.a1))
-    (fits : inp.lowered.a1.dataMax ≤ inp.entry.run.dataBytes) : ∃ fstP, ParamsInvOut inp fstP := by
-  obtain ⟨paramTys, paramW, hState⟩ := ok.paramsInv hen paramsOk fits
-  obtain ⟨fstP, reachP, invP⟩ := hState
+        .ok (inp.lowered.params, inp.lowered.afterParams))
+    (fits : inp.lowered.afterParams.dataMax ≤ inp.entry.run.dataBytes) :
+    ∃ fstP, ParamsInvOut inp fstP := by
+  have hInv := ok.paramsInv hen paramsOk fits
+  revert hInv
+  simp only [and_imp]
+  intro paramTys paramW hState
+  revert hState
+  simp only [exists_imp, and_imp]
+  intro fstP reachP invP
   exact ⟨fstP, paramTys, paramW, reachP, invP⟩
 
 /-- Unpacked intermediate values from `Fn.meaning`. This is data. -/
@@ -2423,7 +2388,7 @@ private structure FnMeaningOk (core : Core.Ctx) (fn : Core.Fn) (vals : List Val)
   /-- call result equals the unpacked triple -/
   resEq : res = ⟨md.result, md.finals, md.out.state.world⟩
 
-/-- Unpack `Fn.meaning` into `FnMeaningData` and `FnMeaningOk`. -/
+/-- Evaluating `Fn.meaning` decomposes into `FnMeaningData` and `FnMeaningOk`. -/
 private theorem fn_meaning_parts {core : Core.Ctx} {fn : Core.Fn} {vals : List Val} {world : World}
     {res : CallResult} (called : fn.meaning core vals world = some res) :
     ∃ md : FnMeaningData, FnMeaningOk core fn vals world res md := by
@@ -2457,44 +2422,47 @@ public theorem fn_sim {width : Width} (c : FnSimCtx width) (simBody : ExpSim wid
   rw [mOk.resEq]
   let e : Entry width :=
     ⟨c.core, c.flat, c.fn, c.flatFn, c.dataAddr, c.free, conv, vals, world, words, mem⟩
+  obtain ⟨_, hBlock, hBlockEnd⟩ := premises.placed
   have ok : e.Ok :=
     { coreWidth := premises.sameWidth, conv := convOk, small, represents := view, free := freeOk,
-      block := premises.placed.2.1, blockEnd := premises.placed.2.2 }
+      block := hBlock, blockEnd := hBlockEnd }
   have g1 :=
-    grows_lowerParams width c.fn.body c.fn.sig.params conv.params _ _ _ l.params l.a1 lOk.paramsOk
-  have g2 := grows_tempFor width c.fn.sig.result l.a1 (l.dc, l.dest, l.src) l.a2 lOk.tempOk
-  have g3 := lowerExp_grows c.fn.body _ l.dest l.a2 l.bodyCode l.a3 lOk.bodyOk
-  have g4 := grows_emitReturn _ l.src l.a3 l.retCode l.a4 lOk.retOk
-  have fitsAt : ∀ a, Alloc.Grows a l.a4 → a.dataMax ≤ e.run.dataBytes := fun a g => by
+    grows_lowerParams width c.fn.body c.fn.sig.params conv.params _ _ _ l.params l.afterParams
+      lOk.paramsOk
+  have g2 := grows_tempFor width c.fn.sig.result l.afterParams _ l.afterTemp lOk.tempOk
+  have g3 := simGrows_lowerExp lOk.bodyOk
+  have g4 := grows_emitReturn _ l.src l.afterBody l.retCode l.afterRet lOk.retOk
+  have fitsAt : ∀ a, Alloc.Grows a l.afterRet → a.dataMax ≤ e.run.dataBytes := fun a g => by
     show _ ≤ c.flatFn.dataBytes
     have align := (g1.trans (g2.trans (g3.trans g4))).align
     simp only at align
     rw [← lOk.fnEq]
     exact Nat.le_trans g.size (Layout.roundUp_ge _ _ (by omega))
   obtain ⟨fstP, pOut⟩ :=
-    paramsInv_run (inp := ⟨width, e, l, md.cells⟩) ok mOk.hen lOk.paramsOk
+    paramsInv_run (inp := ⟨e, l, md.cells⟩) ok mOk.hen lOk.paramsOk
       (fitsAt _ (g2.trans (g3.trans g4)))
   obtain ⟨home, shape, srcIs⟩ := tempFor_shape lOk.tempOk
   obtain ⟨fstQ, reachQ, hTemp⟩ :=
     letHome pOut.inv (nv := ⟨c.fn.sig.result, home, true⟩) shape (fitsAt _ (g3.trans g4))
   obtain ⟨fst2, initOut⟩ :=
-    fn_init_dest (inp := ⟨width, e, l.params.vars.reverse, l.a1, l.a2, fstQ, home, l.dest, l.src⟩)
-      srcIs hTemp.home
+    fn_init_dest (inp :=
+      ⟨e, l.params.vars.reverse, l.afterParams, l.afterTemp, fstQ, home, l.dest, l.src⟩) srcIs
+      hTemp.home
   obtain ⟨tyB, hChk⟩ := fn_checked_body convOk premises.checked
   have before :=
-    fn_sim_before (c := ⟨width, e, l, md.cells, tyB, fst2⟩)
+    fn_sim_before (c := ⟨e, l, md.cells, tyB, fst2⟩)
       ⟨premises, convOk, view, lOk, mOk.hen, hChk, pOut.paramTys, pOut.paramW, fitsAt _ g4, g4,
         ((hTemp.fresh.trans initOut.fresh).inv pOut.inv).realloc (pOut.inv.allocated.grow g2),
         hTemp.home.dest.reframe initOut.kept⟩
   obtain ⟨fuel, finish⟩ := simBody e.run _ _ _ fst2 md.out before mOk.evalBody
   obtain ⟨retData, retOut⟩ :=
-    fn_body_return (c := ⟨width, e, l, tyB, md.out, md.result, fst2, fuel⟩)
+    fn_body_return (c := ⟨e, l, tyB, md.out, md.result, fst2, fuel⟩)
       ⟨lOk, finish, hChk.tyIs, mOk.sigResult, hTemp.home.dest.reframe initOut.kept, srcIs, fun h =>
         by
         have hShape := shape
         rw [h] at hShape
-        generalize l.dc = dc at hShape
-        generalize l.a2 = a2 at hShape
+        generalize l.tempCode = tc at hShape
+        generalize l.afterTemp = at_ at hShape
         cases hShape
         assumption, (ofSig_parts convOk).2, fitsAt _ (g3.trans g4), g3.slots⟩
   obtain ⟨-, fuelAll, ran⟩ :

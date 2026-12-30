@@ -17,52 +17,6 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
-/-- A successful monadic bind in `M` yields an intermediate value, allocator state, and proofs for
-both steps. -/
-private theorem switchBind_ok {α β : Type} {step : M α} {cont : α → M β} {before after : Alloc}
-    {result : β} (h : (step >>= cont) before = .ok (result, after)) :
-    ∃ value mid, step before = .ok (value, mid) ∧ cont value mid = .ok (result, after) :=
-  M.bind_ok.1 h
-
-/-- A successful `freshSlot` bind passes `before.nextSlot` and the incremented allocator to the
-continuation. -/
-private theorem switchFresh_bind_ok {α : Type} {cont : Nat → M α} {before after : Alloc}
-    {result : α} (h : (freshSlot >>= cont) before = .ok (result, after)) :
-    cont before.nextSlot { before with nextSlot := before.nextSlot + 1 } = .ok (result, after) := by
-  obtain ⟨slot, mid, hstep⟩ := M.bind_ok.1 h
-  obtain ⟨rfl, rfl⟩ := freshSlot_ok.1 hstep.1
-  exact hstep.2
-
-/-- A successful `Except.bind` yields an intermediate value and proofs for both steps. -/
-private theorem switchExBind_ok {ε α β : Type} {step : Except ε α} {cont : α → Except ε β}
-    {result : β} (h : (step >>= cont) = .ok result) :
-    ∃ value, step = .ok value ∧ cont value = .ok result :=
-  except_bind_ok.1 h
-
-/-- Lowering an expression grows the allocator monotonically. -/
-private theorem switchLowerExp_grows {scope : Scope} {exp : Exp} {dest : Dest}
-    {before after : Alloc} {code : Flat.Stmt}
-    (h : lowerExp scope exp dest before = .ok (code, after)) : Alloc.Grows before after :=
-  lowerExp_grows exp scope dest before code after h
-
-/-- Lowering `atomSrc` grows the allocator monotonically. -/
-private theorem switchAtomSrc_grows {scope : Scope} {atom : Atom} {before after : Alloc}
-    {res : Flat.Stmt × Src × Ty} (h : atomSrc scope atom before = .ok (res, after)) :
-    Alloc.Grows before after :=
-  grows_atomSrc scope atom before res after h
-
-/-- Lowering `atomOperand` grows the allocator monotonically. -/
-private theorem switchAtomOperand_grows {scope : Scope} {atom : Atom} {before after : Alloc}
-    {res : Flat.Stmt × Flat.Operand} (h : atomOperand scope atom before = .ok (res, after)) :
-    Alloc.Grows before after :=
-  grows_atomOperand scope atom before res after h
-
-/-- Lowering `atomWide` grows the allocator monotonically. -/
-private theorem switchAtomWide_grows {scope : Scope} {atom : Atom} {before after : Alloc}
-    {res : Flat.Stmt × Flat.Operand × Flat.Operand}
-    (h : atomWide scope atom before = .ok (res, after)) : Alloc.Grows before after :=
-  grows_atomWide scope atom before res after h
-
 /-- Arm `k` of a list of arms. -/
 @[expose]
 public def armAt : ExpList → Nat → Option Exp
@@ -250,13 +204,13 @@ private theorem lowerCases_cons_parts {w : Nat} (env : CasesEnv w) (inp : CasesC
       CasesConsOk env.scope inp.caseVal inp.cases inp.arm inp.rest env.dflt env.op env.dest
         inp.before inp.after inp.code parts := by
   simp only [lowerCases_cons_cons, testEq] at lowered
-  obtain ⟨testRes, midTest, hTest⟩ := switchBind_ok lowered
-  have hPureTest := switchFresh_bind_ok hTest.1
+  obtain ⟨testRes, midTest, hTest⟩ := simBind_ok lowered
+  have hPureTest := simFresh_bind_ok hTest.1
   obtain ⟨testEqRes, midTestEq⟩ := M.pure_ok.1 hPureTest
   subst testEqRes
   subst midTestEq
-  obtain ⟨armCode, afterArm, hArm⟩ := switchBind_ok hTest.2
-  obtain ⟨othersCode, afterOthers, hOthers⟩ := switchBind_ok hArm.2
+  obtain ⟨armCode, afterArm, hArm⟩ := simBind_ok hTest.2
+  obtain ⟨othersCode, afterOthers, hOthers⟩ := simBind_ok hArm.2
   obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hOthers.2
   subst afterEq
   exact ⟨⟨armCode, afterArm, othersCode⟩, hArm.1, hOthers.1, codeEq.symm⟩
@@ -283,7 +237,7 @@ private theorem cases_ends {w : Nat} (env : CasesEnv w) :
     exact dfltOk rfl fst (OnlyFresh.refl _ _)
   | c :: cs, .cons arm rest, m, m', code, fst, lowered, ready, dfltOk, armOk => by
     obtain ⟨parts, hParts⟩ := lowerCases_cons_parts env ⟨c, cs, arm, rest, m, m', code⟩ lowered
-    have gArm := switchLowerExp_grows hParts.armOk
+    have gArm := simGrows_lowerExp hParts.armOk
     have gOthers := switchCases_grows (env := env) (cl := ⟨cs, rest⟩) hParts.othersOk
     have growsArm : Alloc.Grows m parts.afterArm := (Alloc.Grows.bump m 1).trans gArm
     have hCode :
@@ -527,19 +481,19 @@ private theorem lowerCasesWide_cons_parts (env : CasesWideEnv) (inp : CasesConsI
       CasesWideConsOk env inp.caseVal inp.cases inp.arm inp.rest inp.before inp.after inp.code
         parts := by
   simp only [lowerCasesWide, testEq] at lowered
-  obtain ⟨loRes, midLo, hLo⟩ := switchBind_ok lowered
-  have hLoPure := switchFresh_bind_ok hLo.1
+  obtain ⟨loRes, midLo, hLo⟩ := simBind_ok lowered
+  have hLoPure := simFresh_bind_ok hLo.1
   obtain ⟨loEq, midLoEq⟩ := M.pure_ok.1 hLoPure
   subst loEq
   subst midLoEq
-  obtain ⟨hiRes, midHi, hHi⟩ := switchBind_ok hLo.2
-  have hHiPure := switchFresh_bind_ok hHi.1
+  obtain ⟨hiRes, midHi, hHi⟩ := simBind_ok hLo.2
+  have hHiPure := simFresh_bind_ok hHi.1
   obtain ⟨hiEq, midHiEq⟩ := M.pure_ok.1 hHiPure
   subst hiEq
   subst midHiEq
-  have hAfterBoth := switchFresh_bind_ok hHi.2
-  obtain ⟨armCode, afterArm, hArm⟩ := switchBind_ok hAfterBoth
-  obtain ⟨othersCode, afterOthers, hOthers⟩ := switchBind_ok hArm.2
+  have hAfterBoth := simFresh_bind_ok hHi.2
+  obtain ⟨armCode, afterArm, hArm⟩ := simBind_ok hAfterBoth
+  obtain ⟨othersCode, afterOthers, hOthers⟩ := simBind_ok hArm.2
   obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hOthers.2
   subst afterEq
   have hArm3 :
@@ -568,7 +522,7 @@ private theorem casesWide_ends (env : CasesWideEnv) :
     exact dfltOk rfl fst (OnlyFresh.refl _ _)
   | c :: cs, .cons arm rest, m, m', code, fst, lowered, ready, dfltOk, armOk => by
     obtain ⟨parts, hParts⟩ := lowerCasesWide_cons_parts env ⟨c, cs, arm, rest, m, m', code⟩ lowered
-    have gArm := switchLowerExp_grows hParts.armOk
+    have gArm := simGrows_lowerExp hParts.armOk
     have gOthers := switchCasesWide_grows (env := env) hParts.othersOk
     have growsArm : Alloc.Grows m parts.afterArm := (Alloc.Grows.bump m 3).trans gArm
     have hCode :
@@ -649,8 +603,8 @@ public theorem casesTy_at {ctx : Check.Ctx} :
         ∃ tk, Check.typeOf ctx arm = .ok tk ∧ ∀ t, tk = some t → ty = some t
   | n + 1, .cons a rest, ty, k, arm, h, at_ => by
     simp only [Check.casesTy] at h
-    obtain ⟨ta, ha, hAfterHead⟩ := switchExBind_ok h
-    obtain ⟨trest, hrest, joined⟩ := switchExBind_ok hAfterHead
+    obtain ⟨ta, ha, hAfterHead⟩ := simExBind_ok h
+    obtain ⟨trest, hrest, joined⟩ := simExBind_ok hAfterHead
     have both := join_some joined
     cases k with
     | zero =>
@@ -670,8 +624,8 @@ private theorem borrowCases_at {ctx : Check.Ctx} {loans : List Borrow.Loan} {liv
         armAt arms k = some arm → ∃ r', Borrow.borrowExp ctx loans live arm = .ok r'
   | .cons a rest, k, arm, r, h, at_ => by
     simp only [Borrow.borrowCases] at h
-    obtain ⟨ra, ha, hAfterHead⟩ := switchExBind_ok h
-    obtain ⟨rrest, hrest, _⟩ := switchExBind_ok hAfterHead
+    obtain ⟨ra, ha, hAfterHead⟩ := simExBind_ok h
+    obtain ⟨rrest, hrest, _⟩ := simExBind_ok hAfterHead
     cases k with
     | zero =>
       simp only [armAt, Option.some.injEq] at at_
@@ -730,14 +684,14 @@ private theorem typed_switch_pack {ctx : Check.Ctx} {term : SwitchTerm} {ty : Op
     ∃ w : SwitchTypedWitness,
       TypedSwitch ctx term.scrut term.cases term.arms term.dflt ty w.scalar w.armsTy w.dfltTy := by
   simp only [SwitchTerm.exp, Check.typeOf] at h
-  obtain ⟨t, typed, rest⟩ := switchExBind_ok h
+  obtain ⟨t, typed, rest⟩ := simExBind_ok h
   cases t <;> simp only [throw, throwThe, MonadExceptOf.throw, reduceCtorEq] at rest
   split at rest
   · next
       hcond =>
       simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, List.all_eq_true, decide_eq_true_eq] at hcond
-      obtain ⟨armsTy, hArms, hAfterArms⟩ := switchExBind_ok rest
-      obtain ⟨dfltTy, hDflt, hJoin⟩ := switchExBind_ok hAfterArms
+      obtain ⟨armsTy, hArms, hAfterArms⟩ := simExBind_ok rest
+      obtain ⟨dfltTy, hDflt, hJoin⟩ := simExBind_ok hAfterArms
       exact ⟨⟨_, armsTy, dfltTy⟩, typed, hcond.1, hcond.2, hArms, hDflt, hJoin⟩
   · cases rest
 
@@ -763,16 +717,8 @@ is wide. This is data. -/
 private structure SwitchStart (width : Width) where
   /-- the switch term being simulated -/
   term : SwitchTerm
-  /-- the enclosing function run -/
-  run : Run width
-  /-- the lowered switch expression -/
-  low : Lowered
-  /-- the checked switch expression -/
-  chk : Checked
-  /-- the Core state before the switch -/
-  st : State
-  /-- the Flat state before the switch -/
-  fst : Flat.State width.bits
+  /-- shared expression simulation context -/
+  base : ExpSimCtx width
   /-- the Core outcome of the switch -/
   out : Core.Outcome
   /-- the lowered scrutinee type reported by `atomSrc` -/
@@ -791,88 +737,42 @@ private structure SwitchStart (width : Width) where
 /-- Proof obligations unpacked at the start of `switch_sim`. This is proof-only evidence. -/
 private structure SwitchStartOk {width : Width} (s : SwitchStart width) : Prop where
   /-- pre-state invariant for the switch expression -/
-  before : Before s.run s.low s.chk s.term.exp s.st s.fst
+  before : Before s.base.run s.base.low s.base.chk s.term.exp s.base.state s.base.flatState
   /-- allocator grows across `atomSrc` -/
-  growsSrc : Alloc.Grows s.low.before s.midSrc
+  growsSrc : Alloc.Grows s.base.low.before s.midSrc
   /-- simulation invariant at `s.midSrc` after the switch's tick -/
-  invMid : Inv s.run s.low.scope s.midSrc s.st.tick { s.fst with cost := s.fst.cost + 1 }
+  invMid :
+    Inv s.base.run s.base.low.scope s.midSrc s.base.state.tick
+      { s.base.flatState with cost := s.base.flatState.cost + 1 }
   /-- lowered scrutinee type equals `.scalar s.scalar` -/
   scrutTyEq : s.scrutTyL = .scalar s.scalar
   /-- typed-switch evidence -/
   typed :
-    TypedSwitch s.chk.ctx s.term.scrut s.term.cases s.term.arms s.term.dflt s.chk.ty s.scalar
-      s.armsTy s.dfltTy
+    TypedSwitch s.base.chk.ctx s.term.scrut s.term.cases s.term.arms s.term.dflt s.base.chk.ty
+      s.scalar s.armsTy s.dfltTy
   /-- borrow-checker pass for the arms -/
-  borrowArms : ∃ r, Borrow.borrowCases s.chk.ctx s.chk.loans s.chk.liveAfter s.term.arms = .ok r
+  borrowArms :
+    ∃ r, Borrow.borrowCases s.base.chk.ctx s.base.chk.loans s.base.chk.liveAfter s.term.arms = .ok r
   /-- borrow-checker pass for the default branch -/
-  borrowDflt : ∃ r, Borrow.borrowExp s.chk.ctx s.chk.loans s.chk.liveAfter s.term.dflt = .ok r
+  borrowDflt :
+    ∃ r, Borrow.borrowExp s.base.chk.ctx s.base.chk.loans s.base.chk.liveAfter s.term.dflt = .ok r
   /-- scrutinee evaluates to `.scalar s.scalar s.scrutVal` -/
-  scrutEval : s.term.scrut.eval width s.st.cells = some (.scalar s.scalar s.scrutVal)
+  scrutEval : s.term.scrut.eval width s.base.state.cells = some (.scalar s.scalar s.scrutVal)
   /-- arm-or-default Core evaluation matches `s.out` -/
   evalBranch :
     (match firstCase s.term.cases s.scrutVal with
-      | some k => s.term.arms.evalArm s.run.core k s.st.tick
-      | none => s.term.dflt.eval s.run.core s.st.tick) =
+      | some k => s.term.arms.evalArm s.base.run.core k s.base.state.tick
+      | none => s.term.dflt.eval s.base.run.core s.base.state.tick) =
       some s.out
   /-- every visit inside the chosen branch is sound -/
   soundBranch :
     ∀ visit,
       visit ∈
-          { exp := s.term.exp, state := s.st } ::
+          { exp := s.term.exp, state := s.base.state } ::
             (match firstCase s.term.cases s.scrutVal with
-            | some k => Borrow.NoAlias.visitArm s.run.core s.term.arms k s.st.tick
-            | none => Borrow.NoAlias.visits s.run.core s.term.dflt s.st.tick) →
-        VisitOk width s.run.core visit
-
-/-- Outcome of evaluating a wide scrutinee atom in `switch_wide_sim`. This is proof-only
-evidence. -/
-private structure SwitchWideAtom (run : Run .w32) (alloc : Alloc) (code : Flat.Stmt)
-    (lo hi : Flat.Operand) (n : Nat) (fst fst' : Flat.State 32) : Prop where
-  /-- the wide atom code reaches `fst'` -/
-  reach : Reaches run.flat code fst fst'
-  /-- only temporaries above `alloc` changed -/
-  fresh : OnlyFresh alloc fst fst'
-  /-- the low operand holds the low 32 bits -/
-  loWord : lo.eval fst'.frame = BitVec.ofNat 32 (n % 2 ^ 32)
-  /-- the high operand holds the high 32 bits -/
-  hiWord : hi.eval fst'.frame = BitVec.ofNat 32 (n / 2 ^ 32)
-
-/-- `atomWide_word` yields `SwitchWideAtom` for a wide scrutinee atom. -/
-private theorem switch_atomWide_word {s : SwitchStart .w32}
-    {res : Flat.Stmt × Flat.Operand × Flat.Operand} {after : Alloc} (ok : SwitchStartOk s)
-    (hWide : atomWide s.low.scope s.term.scrut s.midSrc = .ok (res, after))
-    (wide : Width.w32.bytes < s.scalar.bytes .w32) :
-    ∃ fst',
-      SwitchWideAtom s.run s.midSrc res.1 res.2.1 res.2.2 s.scrutVal
-        { s.fst with cost := s.fst.cost + 1 } fst' := by
-  obtain ⟨fst', hWideOut⟩ := atomWide_word ok.invMid hWide ok.scrutEval wide
-  revert hWideOut
-  simp only [and_imp]
-  intro reach fresh loW hiW
-  exact ⟨fst', reach, fresh, loW, hiW⟩
-
-/-- Outcome of evaluating a word-sized scrutinee atom in `switch_narrow_sim`. This is proof-only
-evidence. -/
-private structure SwitchNarrowAtom {width : Width} (run : Run width) (alloc : Alloc)
-    (code : Flat.Stmt) (op : Flat.Operand) (n : Nat) (fst fst' : Flat.State width.bits) : Prop where
-  /-- the operand code reaches `fst'` -/
-  reach : Reaches run.flat code fst fst'
-  /-- only temporaries above `alloc` changed -/
-  fresh : OnlyFresh alloc fst fst'
-  /-- the operand holds the scrutinee's number -/
-  word : op.eval fst'.frame = BitVec.ofNat width.bits n
-
-/-- `atomOperand_word` produces `SwitchNarrowAtom` when the scalar is not signed 32-bit. -/
-private theorem switch_atomOperand_word {width : Width} {s : SwitchStart width}
-    {res : Flat.Stmt × Flat.Operand} {after : Alloc} (ok : SwitchStartOk s)
-    (hOp : atomOperand s.low.scope s.term.scrut s.midSrc = .ok (res, after)) :
-    ∃ fst',
-      SwitchNarrowAtom s.run s.midSrc res.1 res.2 s.scrutVal { s.fst with cost := s.fst.cost + 1 }
-        fst' := by
-  obtain ⟨fuel, fst', rest⟩ := atomOperand_word ok.invMid hOp ok.scrutEval
-  obtain ⟨exec, fresh, word⟩ := rest
-  rw [Scalar.word_of_ne width ok.typed.notI32] at word
-  exact ⟨fst', ⟨fuel, exec⟩, fresh, word⟩
+            | some k => Borrow.NoAlias.visitArm s.base.run.core s.term.arms k s.base.state.tick
+            | none => Borrow.NoAlias.visits s.base.run.core s.term.dflt s.base.state.tick) →
+        VisitOk width s.base.run.core visit
 
 /-- Allocator milestones surrounding the default branch and case chain in `switch_sim`. This is
 data. -/
@@ -894,11 +794,13 @@ private structure SwitchBranchReady {width : Width} {s : SwitchStart width}
   growsScrut : Alloc.Grows s.midSrc bs.afterScrut
   /-- lowering the default branch succeeds -/
   dfltOk :
-    lowerExp s.low.scope s.term.dflt s.low.dest bs.afterScrut = .ok (bs.dfltCode, bs.afterDflt)
+    lowerExp s.base.low.scope s.term.dflt s.base.low.dest bs.afterScrut =
+      .ok (bs.dfltCode, bs.afterDflt)
   /-- allocator grows across the case chain -/
-  growsChain : Alloc.Grows bs.afterDflt s.low.after
+  growsChain : Alloc.Grows bs.afterDflt s.base.low.after
   /-- evaluating the scrutinee modifies only temporaries above `s.midSrc` -/
-  freshScrut : OnlyFresh s.midSrc { s.fst with cost := s.fst.cost + 1 } bs.fstScrut
+  freshScrut :
+    OnlyFresh s.midSrc { s.base.flatState with cost := s.base.flatState.cost + 1 } bs.fstScrut
 
 /-- When no case numeral matches, the default branch ends with the switch's `Finish`. -/
 private theorem switch_dflt_ends {width : Width} {s : SwitchStart width} {bs : SwitchBranchState s}
@@ -907,19 +809,21 @@ private theorem switch_dflt_ends {width : Width} {s : SwitchStart width} {bs : S
       ∀ fst',
         OnlyFresh bs.afterDflt bs.fstScrut fst' →
           ∃ o,
-            Ends s.run.flat bs.dfltCode fst' o ∧
-              Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out o := by
+            Ends s.base.run.flat bs.dfltCode fst' o ∧
+              Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+                s.base.flatState s.out o := by
   intro hNone fst' fresh
-  have gDflt := switchLowerExp_grows ready.dfltOk
-  have freshAll : OnlyFresh s.low.before { s.fst with cost := s.fst.cost + 1 } fst' :=
+  have gDflt := simGrows_lowerExp ready.dfltOk
+  have freshAll :
+    OnlyFresh s.base.low.before { s.base.flatState with cost := s.base.flatState.cost + 1 } fst' :=
     (ready.freshScrut.mono ok.growsSrc.slots).trans
       (fresh.mono (ok.growsSrc.trans (ready.growsScrut.trans gDflt)).slots)
   have evalDflt := ok.evalBranch
   have soundDflt := ok.soundBranch
   simp only [hNone] at evalDflt soundDflt
   have part :
-    IteBranch s.low s.chk s.term.exp s.term.dflt
-      ⟨s.low.scope, s.low.dest, bs.afterScrut, bs.afterDflt, bs.dfltCode⟩ s.dfltTy :=
+    IteBranch s.base.low s.base.chk s.term.exp s.term.dflt
+      ⟨s.base.low.scope, s.base.low.dest, bs.afterScrut, bs.afterDflt, bs.dfltCode⟩ s.dfltTy :=
     ⟨ready.dfltOk, ok.growsSrc.trans ready.growsScrut, ready.growsChain, ok.typed.dfltTyped,
       (join_some ok.typed.joined).2, ok.borrowDflt,
       ⟨fun x h => by simp [SwitchTerm.exp, callSites, h], fun x h => by
@@ -927,9 +831,9 @@ private theorem switch_dflt_ends {width : Width} {s : SwitchStart width} {bs : S
         simp [SwitchTerm.exp, syscallSites, h]⟩⟩
   exact
     branch_ends
-      ⟨s.run, s.low, s.chk, s.term.exp, s.term.dflt,
-        ⟨s.low.scope, s.low.dest, bs.afterScrut, bs.afterDflt, bs.dfltCode⟩, s.dfltTy, s.st, s.fst,
-        fst', s.out⟩
+      ⟨s.base.run, s.base.low, s.base.chk, s.term.exp, s.term.dflt,
+        ⟨s.base.low.scope, s.base.low.dest, bs.afterScrut, bs.afterDflt, bs.dfltCode⟩, s.dfltTy,
+        s.base.state, s.base.flatState, fst', s.out⟩
       simDflt
       ⟨part, ok.before, freshAll, fun v m => soundDflt v (List.mem_cons_of_mem _ m), evalDflt⟩
 
@@ -939,17 +843,19 @@ private theorem switch_arm_ends {width : Width} {s : SwitchStart width} {bs : Sw
     ∀ k arm m₀ m₀' armCode,
       firstCase s.term.cases s.scrutVal = some k →
         armAt s.term.arms k = some arm →
-        lowerExp s.low.scope arm s.low.dest m₀ = .ok (armCode, m₀') →
+        lowerExp s.base.low.scope arm s.base.low.dest m₀ = .ok (armCode, m₀') →
         Alloc.Grows bs.afterDflt m₀ →
-        Alloc.Grows m₀' s.low.after →
+        Alloc.Grows m₀' s.base.low.after →
         ∀ fst',
           OnlyFresh bs.afterDflt bs.fstScrut fst' →
             ∃ o,
-              Ends s.run.flat armCode fst' o ∧
-                Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out o := by
+              Ends s.base.run.flat armCode fst' o ∧
+                Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+                  s.base.flatState s.out o := by
   intro k arm m₀ m₀' armCode first at_ lowArm g g' fst' fresh
-  have gDflt := switchLowerExp_grows ready.dfltOk
-  have freshAll : OnlyFresh s.low.before { s.fst with cost := s.fst.cost + 1 } fst' :=
+  have gDflt := simGrows_lowerExp ready.dfltOk
+  have freshAll :
+    OnlyFresh s.base.low.before { s.base.flatState with cost := s.base.flatState.cost + 1 } fst' :=
     (ready.freshScrut.mono ok.growsSrc.slots).trans
       (fresh.mono (ok.growsSrc.trans (ready.growsScrut.trans gDflt)).slots)
   have ar := armAt_some at_
@@ -958,7 +864,9 @@ private theorem switch_arm_ends {width : Width} {s : SwitchStart width} {bs : Sw
   simp only [first, ar.eval, ar.visit] at evalArm soundArm
   obtain ⟨tk, armTyped, same⟩ := casesTy_at ok.typed.armsTyped at_
   obtain ⟨_, borrowArms⟩ := ok.borrowArms
-  have part : IteBranch s.low s.chk s.term.exp arm ⟨s.low.scope, s.low.dest, m₀, m₀', armCode⟩ tk :=
+  have part :
+    IteBranch s.base.low s.base.chk s.term.exp arm
+      ⟨s.base.low.scope, s.base.low.dest, m₀, m₀', armCode⟩ tk :=
     ⟨lowArm, ok.growsSrc.trans (ready.growsScrut.trans (gDflt.trans g)), g', armTyped, fun t ht =>
       (join_some ok.typed.joined).1 t (same t ht), borrowCases_at borrowArms at_,
       ⟨fun x h => by simp [SwitchTerm.exp, callSites, ar.calls x h], fun x h => by
@@ -966,8 +874,9 @@ private theorem switch_arm_ends {width : Width} {s : SwitchStart width} {bs : Sw
         simp [SwitchTerm.exp, syscallSites, ar.syscalls x h]⟩⟩
   exact
     branch_ends
-      ⟨s.run, s.low, s.chk, s.term.exp, arm, ⟨s.low.scope, s.low.dest, m₀, m₀', armCode⟩, tk, s.st,
-        s.fst, fst', s.out⟩
+      ⟨s.base.run, s.base.low, s.base.chk, s.term.exp, arm,
+        ⟨s.base.low.scope, s.base.low.dest, m₀, m₀', armCode⟩, tk, s.base.state, s.base.flatState,
+        fst', s.out⟩
       (ar.sim width simArms)
       ⟨part, ok.before, freshAll, fun v m => soundArm v (List.mem_cons_of_mem _ m), evalArm⟩
 
@@ -976,27 +885,34 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
     (sims : SwitchSims .w32 s.term) (hw32s : s.scalar = .u64 ∨ s.scalar = .i64)
     (rest :
       (do
-            let (c, alo, ahi) ← atomWide s.low.scope s.term.scrut
-            let dfltCode ← lowerExp s.low.scope s.term.dflt s.low.dest
+            let (c, alo, ahi) ← atomWide s.base.low.scope s.term.scrut
+            let dfltCode ← lowerExp s.base.low.scope s.term.dflt s.base.low.dest
             let chain ←
-              lowerCasesWide s.low.scope s.term.cases s.term.arms dfltCode alo ahi s.low.dest
+              lowerCasesWide s.base.low.scope s.term.cases s.term.arms dfltCode alo ahi
+                  s.base.low.dest
             pure (seqs [.tick 1, c, chain]))
           s.midSrc =
-        .ok (s.low.code, s.low.after)) :
+        .ok (s.base.low.code, s.base.low.after)) :
     ∃ fuel,
-      Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out
-        (Flat.exec s.run.flat fuel s.low.code s.fst) := by
-  obtain ⟨wideRes, m₁, hWide⟩ := switchBind_ok rest
-  obtain ⟨dfltCode, m₂, hDflt⟩ := switchBind_ok hWide.2
-  obtain ⟨chain, m₃, hChain⟩ := switchBind_ok hDflt.2
+      Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+        s.base.flatState s.out
+        (Flat.exec s.base.run.flat fuel s.base.low.code s.base.flatState) := by
+  obtain ⟨wideRes, m₁, hWide⟩ := simBind_ok rest
+  obtain ⟨dfltCode, m₂, hDflt⟩ := simBind_ok hWide.2
+  obtain ⟨chain, m₃, hChain⟩ := simBind_ok hDflt.2
   obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hChain.2
   subst afterEq
   simp only [seqs] at codeEq
   have hwLt : Width.w32.bytes < s.scalar.bytes .w32 := by
     rcases hw32s with h | h <;> simp [h, Scalar.bytes, Width.bytes, Width.w32]
-  have g₁ := switchAtomWide_grows hWide.1
-  have g₂ := switchLowerExp_grows hDflt.1
-  obtain ⟨fst₁, wideAtom⟩ := switch_atomWide_word ok hWide.1 hwLt
+  have g₁ := simGrows_atomWide hWide.1
+  have g₂ := simGrows_lowerExp hDflt.1
+  obtain ⟨fst₁, wideAtom⟩ :=
+    atomWide_word_out (query :=
+      ⟨⟨s.base.run, s.base.low.scope, s.midSrc, s.base.state.tick,
+          { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩,
+        m₁, s.term.scrut, s.scalar, s.scrutVal⟩)
+      ok.invMid hWide.1 ok.scrutEval hwLt
   have hsmall : s.scrutVal < 2 ^ 64 := by
     have hlt := ok.before.inv.tick.atom_lt ok.scrutEval
     rcases hw32s with h | h <;> simpa [h, Scalar.size] using hlt
@@ -1006,14 +922,16 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
     rcases hw32s with h | h <;> simpa [h, Scalar.size] using hfit
   have hbelow := atomWide_below ok.invMid ok.scrutEval hWide.1
   let env : CasesWideEnv :=
-    ⟨s.run.flat, s.low.scope, dfltCode, wideRes.2.1, wideRes.2.2, s.low.dest,
-      Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out, s.scrutVal⟩
+    ⟨s.base.run.flat, s.base.low.scope, dfltCode, wideRes.2.1, wideRes.2.2, s.base.low.dest,
+      Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+        s.base.flatState s.out,
+      s.scrutVal⟩
   let bs : SwitchBranchState s := ⟨m₁, m₂, dfltCode, fst₁⟩
   have branchReady : SwitchBranchReady bs :=
     ⟨g₁, hDflt.1, switchCasesWide_grows (env := env) hChain.1, wideAtom.fresh⟩
   obtain ⟨o, ends, finish⟩ :=
-    casesWide_ends env s.term.cases s.term.arms m₂ s.low.after chain fst₁ hChain.1
-      { loWord := wideAtom.loWord, hiWord := wideAtom.hiWord
+    casesWide_ends env s.term.cases s.term.arms m₂ s.base.low.after chain fst₁ hChain.1
+      { loWord := wideAtom.lo, hiWord := wideAtom.hi
         below := fun j hj => by
           dsimp only [env] at hj
           exact
@@ -1022,7 +940,8 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
         small := hsmall, casesSmall := hcasesSmall } (switch_dflt_ends ok branchReady sims.dflt)
       (switch_arm_ends ok branchReady sims.arms)
   obtain ⟨_, fuel, ran⟩ :=
-    Ends.seq_normal (Reaches.tick (ctx := s.run.flat) s.fst 1) (Ends.seq_normal wideAtom.reach ends)
+    Ends.seq_normal (Reaches.tick (ctx := s.base.run.flat) s.base.flatState 1)
+      (Ends.seq_normal wideAtom.reach ends)
   refine ⟨fuel, ?_⟩
   rw [← codeEq, ran]
   exact finish
@@ -1032,24 +951,33 @@ private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : 
     (sims : SwitchSims width s.term) (hNarrow : Ty.isWide width (.scalar s.scalar) = false)
     (rest :
       (do
-            let (c, op) ← atomOperand s.low.scope s.term.scrut
-            let dfltCode ← lowerExp s.low.scope s.term.dflt s.low.dest
-            let chain ← lowerCases s.low.scope s.term.cases s.term.arms dfltCode op s.low.dest
+            let (c, op) ← atomOperand s.base.low.scope s.term.scrut
+            let dfltCode ← lowerExp s.base.low.scope s.term.dflt s.base.low.dest
+            let chain ←
+              lowerCases s.base.low.scope s.term.cases s.term.arms dfltCode op s.base.low.dest
             pure (seqs [.tick 1, c, chain]))
           s.midSrc =
-        .ok (s.low.code, s.low.after)) :
+        .ok (s.base.low.code, s.base.low.after)) :
     ∃ fuel,
-      Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out
-        (Flat.exec s.run.flat fuel s.low.code s.fst) := by
-  obtain ⟨opRes, m₁, hOp⟩ := switchBind_ok rest
-  obtain ⟨dfltCode, m₂, hDflt⟩ := switchBind_ok hOp.2
-  obtain ⟨chain, m₃, hChain⟩ := switchBind_ok hDflt.2
+      Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+        s.base.flatState s.out
+        (Flat.exec s.base.run.flat fuel s.base.low.code s.base.flatState) := by
+  obtain ⟨opRes, m₁, hOp⟩ := simBind_ok rest
+  obtain ⟨dfltCode, m₂, hDflt⟩ := simBind_ok hOp.2
+  obtain ⟨chain, m₃, hChain⟩ := simBind_ok hDflt.2
   obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hChain.2
   subst afterEq
   simp only [seqs] at codeEq
-  have g₁ := switchAtomOperand_grows hOp.1
-  have g₂ := switchLowerExp_grows hDflt.1
-  obtain ⟨fst₁, opAtom⟩ := switch_atomOperand_word ok hOp.1
+  have g₁ := simGrows_atomOperand hOp.1
+  have g₂ := simGrows_lowerExp hDflt.1
+  obtain ⟨fst₁, opAtom⟩ :=
+    atomOperand_word_view (query :=
+      ⟨⟨s.base.run, s.base.low.scope, s.midSrc, s.base.state.tick,
+          { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩,
+        m₁, s.term.scrut, opRes.1, opRes.2, s.scalar, s.scrutVal⟩)
+      ok.invMid hOp.1 ok.scrutEval
+  have opWord := opAtom.word
+  rw [Scalar.word_of_ne width ok.typed.notI32] at opWord
   have hle : s.scalar.size width ≤ 2 ^ width.bits := by
     have hnb : s.scalar.bytes width ≤ width.bytes :=
       Nat.le_of_not_lt fun hlt => by simp [Ty.isWide, hlt] at hNarrow
@@ -1059,13 +987,15 @@ private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : 
   have hbelow : ∀ j, opRes.2 = .slot j → j < m₂.nextSlot := by
     intro j hj
     have hOpSlot :
-      atomOperand s.low.scope s.term.scrut s.midSrc = .ok ((opRes.1, .slot j), m₁) := by
+      atomOperand s.base.low.scope s.term.scrut s.midSrc = .ok ((opRes.1, .slot j), m₁) := by
       rw [← hj]
       exact hOp.1
     exact Nat.lt_of_lt_of_le (atomOperand_below ok.invMid hOpSlot) g₂.slots
   let env : CasesEnv width.bits :=
-    ⟨s.run.flat, s.low.scope, dfltCode, opRes.2, s.low.dest,
-      Finish s.run s.low.scope s.low.before s.chk.ty s.low.dest s.fst s.out, s.scrutVal⟩
+    ⟨s.base.run.flat, s.base.low.scope, dfltCode, opRes.2, s.base.low.dest,
+      Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
+        s.base.flatState s.out,
+      s.scrutVal⟩
   let bs : SwitchBranchState s := ⟨m₁, m₂, dfltCode, fst₁⟩
   have branchReady : SwitchBranchReady bs :=
     ⟨g₁, hDflt.1, switchCases_grows (env := env) (cl := ⟨s.term.cases, s.term.arms⟩) hChain.1,
@@ -1076,14 +1006,15 @@ private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : 
     rw [ok.before.agrees.width, ok.before.inv.scopeWidth]
     exact hle
   obtain ⟨o, ends, finish⟩ :=
-    cases_ends env s.term.cases s.term.arms m₂ s.low.after chain fst₁ hChain.1
+    cases_ends env s.term.cases s.term.arms m₂ s.base.low.after chain fst₁ hChain.1
       { w_pos := by rcases width.valid with h | h <;> simp [h]
-        word := opAtom.word, below := hbelow
+        word := opWord, below := hbelow
         small := Nat.lt_of_lt_of_le (ok.before.inv.tick.atom_lt ok.scrutEval) hle
         casesSmall } (switch_dflt_ends ok branchReady sims.dflt)
       (switch_arm_ends ok branchReady sims.arms)
   obtain ⟨_, fuel, ran⟩ :=
-    Ends.seq_normal (Reaches.tick (ctx := s.run.flat) s.fst 1) (Ends.seq_normal opAtom.reach ends)
+    Ends.seq_normal (Reaches.tick (ctx := s.base.run.flat) s.base.flatState 1)
+      (Ends.seq_normal opAtom.reach ends)
   refine ⟨fuel, ?_⟩
   rw [← codeEq, ran]
   exact finish
@@ -1120,13 +1051,13 @@ public theorem switch_sim (width : Width) (term : SwitchTerm) (simArms : ArmsSim
   intro run low chk st fst out before eval
   have lowered := before.lowered
   simp only [SwitchTerm.exp, lowerExp_switch] at lowered
-  obtain ⟨srcRes, midSrc, hSrc⟩ := switchBind_ok lowered
+  obtain ⟨srcRes, midSrc, hSrc⟩ := simBind_ok lowered
   obtain ⟨w, hTyped⟩ := typed_switch_pack before.typed
   obtain ⟨_, borrowed⟩ := before.borrowed
   simp only [SwitchTerm.exp, Borrow.borrowExp] at borrowed
-  obtain ⟨_, _, hAfterScrut⟩ := switchExBind_ok borrowed
-  obtain ⟨rArms, hBorrowArms, hAfterArms⟩ := switchExBind_ok hAfterScrut
-  obtain ⟨rDflt, hBorrowDflt, _⟩ := switchExBind_ok hAfterArms
+  obtain ⟨_, _, hAfterScrut⟩ := simExBind_ok borrowed
+  obtain ⟨rArms, hBorrowArms, hAfterArms⟩ := simExBind_ok hAfterScrut
+  obtain ⟨rDflt, hBorrowDflt, _⟩ := simExBind_ok hAfterArms
   have soundAll := before.sound
   rw [Borrow.NoAlias.visits.eq_def] at soundAll
   simp only [SwitchTerm.exp, Exp.eval, before.inv.runOk.coreWidth] at eval soundAll
@@ -1136,7 +1067,7 @@ public theorem switch_sim (width : Width) (term : SwitchTerm) (simArms : ArmsSim
     simp only [hn] at eval soundAll
     obtain ⟨scalar', scrutEval⟩ := evalNat_some_eval hn
     have inv₀ := before.inv.tick
-    have g₀ := switchAtomSrc_grows hSrc.1
+    have g₀ := simGrows_atomSrc hSrc.1
     have invMid : Inv run low.scope midSrc st.tick { fst with cost := fst.cost + 1 } :=
       inv₀.realloc (inv₀.allocated.grow g₀)
     have hScEq : scalar' = w.scalar := inv₀.atom_scalar before.agrees hTyped.scrutTy scrutEval
@@ -1146,7 +1077,7 @@ public theorem switch_sim (width : Width) (term : SwitchTerm) (simArms : ArmsSim
     have hWideEq : Ty.isWide low.scope.width srcRes.2.2 = Ty.isWide width (.scalar w.scalar) := by
       rw [scrutTyEq, before.inv.scopeWidth]
     let start : SwitchStart width :=
-      ⟨term, run, low, chk, st, fst, out, srcRes.2.2, midSrc, w.scalar, w.armsTy, w.dfltTy, n⟩
+      ⟨term, ⟨run, low, chk, st, fst⟩, out, srcRes.2.2, midSrc, w.scalar, w.armsTy, w.dfltTy, n⟩
     have startOk : SwitchStartOk start :=
       ⟨before, g₀, invMid, scrutTyEq, hTyped, ⟨rArms, hBorrowArms⟩, ⟨rDflt, hBorrowDflt⟩, scrutEval,
         eval, soundAll⟩
