@@ -423,22 +423,31 @@ private theorem winStep_of_atPc {c : StubCtx} {pc : Nat} {s t : MachState} {i : 
   simp [StubCtx.step, windowsStep, atS.running, atS.rip,
     c.noImport _ (c.offset_lt hstep.1 hstep.2.1), hstep.2.2]
 
+/-- Preconditions for stepping one plain instruction at `pc` to `next`. This is proof-only
+evidence. -/
+private structure PlainStepOk (c : StubCtx) (pc : Nat) (s next : MachState) (i : Instr) : Prop where
+  /-- instruction `i` sits at index `pc` -/
+  instrAt : c.instrs[pc]? = some i
+  /-- `i` is a plain non-control instruction -/
+  isPlain : ctlOf i = .plain
+  /-- `execPlain` produces `next` -/
+  execEq : execPlain s (c.pcAddr (pc + 1)) i = some next
+  /-- `next.rip` advances to instruction `pc + 1` -/
+  ripNext : next.rip = c.pcAddr (pc + 1)
+  /-- `next` keeps `rsp` inside `c.spWin` -/
+  spNext : c.spWin next
+
 /-- Executes one plain instruction from `AtPc c pc s`, producing a 1-step `BoundedRun` and
 `AtPc c (pc + 1) next`. -/
 private theorem step_plain {c : StubCtx} {pc : Nat} {s next : MachState} {i : Instr}
-    (atS : AtPc c pc s)
-    (hplain :
-      c.instrs[pc]? = some i ∧
-        ctlOf i = .plain ∧
-        execPlain s (c.pcAddr (pc + 1)) i = some next ∧
-        next.rip = c.pcAddr (pc + 1) ∧ c.spWin next) :
+    (atS : AtPc c pc s) (hplain : PlainStepOk c pc s next i) :
     BoundedRun c.model 1 s next ∧ AtPc c (pc + 1) next := by
-  have hctl := hplain.2.1
+  have hctl := hplain.isPlain
   have hnl : ∀ l, i ≠ .label l := by cases i <;> simp_all [ctlOf]
   have hstep :=
     step_at { env := c.env, state := s, code := c.code, pc, instr := i, expected := .plain i }
       { valid := c.valid, placed := atS.placed, running := atS.running, rip := atS.rip
-        instrAt := hplain.1, notLabel := hnl
+        instrAt := hplain.instrAt, notLabel := hnl
         noReloc := by cases i <;> simp_all [ctlOf, relocAt]
         expectedAt := by cases i <;> simp_all [ctlOf, expectedAt] }
   dsimp only at hstep
@@ -448,15 +457,15 @@ private theorem step_plain {c : StubCtx} {pc : Nat} {s next : MachState} {i : In
       | rfl
       | ( exfalso
           cases hctl)
-  rw [hex1, hplain.2.2.1] at hstep
-  have hk := MemKept.of_execPlain hplain.2.2.1
+  rw [hex1, hplain.execEq] at hstep
+  have hk := MemKept.of_execPlain hplain.execEq
   exact
-    ⟨BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hplain.1, hnl, hstep⟩) hplain.2.2.2.2,
-      ⟨hk.2.1.trans atS.running, codePlaced_of_kept atS.placed hk.1, hplain.2.2.2.1, hplain.2.2.2.2,
+    ⟨BoundedRun.single atS.spOk (winStep_of_atPc atS ⟨hplain.instrAt, hnl, hstep⟩) hplain.spNext,
+      ⟨hk.2.1.trans atS.running, codePlaced_of_kept atS.placed hk.1, hplain.ripNext, hplain.spNext,
         hk.1.regions.trans atS.regions⟩⟩
 
 /-- Generic 1-step `StubHoare` rule for any plain instruction that writes only register `dst ≠ .rsp`
-(and flags). -/
+and flags. -/
 private theorem hoare_reg {c : StubCtx} {pc : Nat} {dst : Reg} {val : BitVec 64}
     {P : MachState → Prop}
     (hspec :
@@ -844,56 +853,91 @@ private theorem runtimeFns_spec {n : Nat} {sym : String} {instrs : List Instr}
         simp_all)
   cases hsvc
 
+/-- Thunk entry preconditions for evaluating `kernel32Call` on `"GetStdHandle"`. This is
+proof-only evidence. -/
+private structure K32GetStdReady (hs : List Nat) (s s1 : MachState)
+    (rsp nextRsp ret arg h : BitVec 64) (idx : Nat) : Prop where
+  /-- `rsp` holds `rsp` at thunk entry -/
+  rspEq : s.regs .rsp = some rsp
+  /-- `rsp` is 8 bytes above a 16-byte boundary -/
+  aligned : rsp.toNat % 16 = 8
+  /-- 32-byte Win64 shadow space above the return address is writable -/
+  shadowWritable : s.mem.writable (rsp.toNat + 8) 32 = true
+  /-- popping the return address produces `ret` and `s1` -/
+  popEq : s.pop = some ⟨some ret, s1⟩
+  /-- `rcx` holds the standard-stream selector `arg` -/
+  rcxEq : s.regs .rcx = some arg
+  /-- `stdStream` maps `arg` to descriptor index `idx` -/
+  streamEq : stdStream arg = some idx
+  /-- `hs[idx]?` yields `h.toNat` -/
+  handleEq : hs[idx]? = some h.toNat
+  /-- popping advances `rsp` to `nextRsp` -/
+  nextRspEq : rsp + 8 = nextRsp
+
 /-- Evaluates `kernel32Call` on `"GetStdHandle"` from a ready thunk state. -/
 private theorem k32_getStd {env : MachEnv} {hs : List Nat} {s s1 : MachState}
     {rsp nextRsp ret arg h : BitVec 64} {idx : Nat}
-    (hready :
-      s.regs .rsp = some rsp ∧
-        rsp.toNat % 16 = 8 ∧
-        s.mem.writable (rsp.toNat + 8) 32 = true ∧
-        s.pop = some ⟨some ret, s1⟩ ∧
-        s.regs .rcx = some arg ∧
-        stdStream arg = some idx ∧ hs[idx]? = some h.toNat ∧ rsp + 8 = nextRsp) :
+    (hready : K32GetStdReady hs s s1 rsp nextRsp ret arg h idx) :
     kernel32Call env hs "GetStdHandle" s = some (callS s h nextRsp ret rsp.toNat) := by
   have hguard : (decide (rsp.toNat % 16 ≠ 8) || !s.mem.writable (rsp.toNat + 8) 32) = false := by
-    simp [hready.2.1, hready.2.2.1]
-  simp only [kernel32Call, bind, pure, hready.1, hguard, Bool.false_eq_true, ↓reduceIte,
-    hready.2.2.2.1, Option.bind_some, hready.2.2.2.2.1, hready.2.2.2.2.2.1, hready.2.2.2.2.2.2.1,
-    (by simp : BitVec.ofNat 64 h.toNat = h), hready.2.2.2.2.2.2.2, callS]
+    simp [hready.aligned, hready.shadowWritable]
+  simp only [kernel32Call, bind, pure, hready.rspEq, hguard, Bool.false_eq_true, ↓reduceIte,
+    hready.popEq, Option.bind_some, hready.rcxEq, hready.streamEq, hready.handleEq,
+    (by simp : BitVec.ofNat 64 h.toNat = h), hready.nextRspEq, callS]
 
-/-- Evaluates `kernel32Call` on `"ReadFile"` (`isRead = true`) or `"WriteFile"` (`isRead = false`)
-from a ready thunk state. -/
+/-- Thunk entry preconditions for evaluating `kernel32Call` on `"ReadFile"` or `"WriteFile"`. This
+is proof-only evidence. -/
+private structure K32XferReady (env : MachEnv) (hs : List Nat) (isRead : Bool)
+    (s s1 called counted : MachState) (rsp nextRsp ret h buf len ptr fd : BitVec 64) : Prop where
+  /-- `rsp` holds `rsp` at thunk entry -/
+  rspEq : s.regs .rsp = some rsp
+  /-- `rsp` is 8 bytes above a 16-byte boundary -/
+  aligned : rsp.toNat % 16 = 8
+  /-- 32-byte Win64 shadow space above the return address is writable -/
+  shadowWritable : s.mem.writable (rsp.toNat + 8) 32 = true
+  /-- popping the return address produces `ret` and `s1` -/
+  popEq : s.pop = some ⟨some ret, s1⟩
+  /-- `rcx` holds the standard handle word `h` -/
+  rcxEq : s.regs .rcx = some h
+  /-- `hs.idxOf? h.toNat` recovers stream descriptor `fd.toNat` -/
+  idxEq : hs.idxOf? h.toNat = some fd.toNat
+  /-- `rdx` holds the buffer address `buf` -/
+  rdxEq : s.regs .rdx = some buf
+  /-- `r8` holds the transfer length `len` -/
+  r8Eq : s.regs .r8 = some len
+  /-- `len` fits in 32 bits -/
+  lenLt : len.toNat < 2 ^ 32
+  /-- `r9` holds the byte-count output pointer `ptr` -/
+  r9Eq : s.regs .r9 = some ptr
+  /-- fifth stack argument `lpOverlapped` is zero -/
+  overlappedZero : s.loadAt 8 (rsp.toNat + 40) = some (some 0)
+  /-- `systemCall` produces `called` for `read` when `isRead` is true and `write` otherwise -/
+  sysEq : systemCall env s (if isRead then 0 else 1) [fd, buf, len] = some called
+  /-- storing the low 32 bits of `called.regs .rax` at `ptr` produces `counted` -/
+  storeCountEq : called.storeAt 4 ptr.toNat (called.regs .rax) = some counted
+  /-- popping advances `rsp` to `nextRsp` -/
+  nextRspEq : rsp + 8 = nextRsp
+
+/-- Evaluates `kernel32Call` on `"ReadFile"` or `"WriteFile"` from a ready thunk state, selected by
+`isRead`. -/
 private theorem k32_transfer {env : MachEnv} {hs : List Nat} {isRead : Bool}
     {s s1 called counted : MachState} {rsp nextRsp ret h buf len ptr fd : BitVec 64}
-    (hready :
-      (s.regs .rsp = some rsp ∧
-          rsp.toNat % 16 = 8 ∧
-          s.mem.writable (rsp.toNat + 8) 32 = true ∧
-          s.pop = some ⟨some ret, s1⟩ ∧
-          s.regs .rcx = some h ∧ hs.idxOf? h.toNat = some fd.toNat ∧ rsp + 8 = nextRsp) ∧
-        s.regs .rdx = some buf ∧
-        s.regs .r8 = some len ∧
-        len.toNat < 2 ^ 32 ∧
-        s.regs .r9 = some ptr ∧
-        s.loadAt 8 (rsp.toNat + 40) = some (some 0) ∧
-        systemCall env s (if isRead then 0 else 1) [fd, buf, len] = some called ∧
-        called.storeAt 4 ptr.toNat (called.regs .rax) = some counted) :
+    (hready : K32XferReady env hs isRead s s1 called counted rsp nextRsp ret h buf len ptr fd) :
     kernel32Call env hs (if isRead then "ReadFile" else "WriteFile") s =
       some (callS counted 1 nextRsp ret rsp.toNat) := by
-  have hs1 := hready.1
-  have hs2 := hready.2
   have hguard : (decide (rsp.toNat % 16 ≠ 8) || !s.mem.writable (rsp.toNat + 8) 32) = false := by
-    simp [hs1.2.1, hs1.2.2.1]
+    simp [hready.aligned, hready.shadowWritable]
   have hlen : BitVec.ofNat 64 (len.toNat % 2 ^ 32) = len :=
-    BitVec.eq_of_toNat_eq (by simp [Nat.mod_eq_of_lt hs2.2.2.1])
+    BitVec.eq_of_toNat_eq (by simp [Nat.mod_eq_of_lt hready.lenLt])
   cases isRead <;>
-    ( have hsys := hs2.2.2.2.2.2.1
+    ( have hsys := hready.sysEq
       simp only [Bool.false_eq_true, ↓reduceIte] at hsys
-      simp only [Bool.false_eq_true, ↓reduceIte, kernel32Call, bind, pure, hs1.1, hguard,
-        hs1.2.2.2.1, Option.bind_some, hs1.2.2.2.2.1, hs1.2.2.2.2.2.1, hs2.2.1, hs2.2.2.2.2.1,
-        ne_eq, not_true_eq_false, hs2.1, hlen, (by simp : BitVec.ofNat 64 fd.toNat = fd),
-        show (if "WriteFile" = "ReadFile" then 0 else 1) = 1 from rfl, hsys, hs2.2.2.2.1,
-        hs2.2.2.2.2.2.2, hs1.2.2.2.2.2.2, callS])
+      simp only [Bool.false_eq_true, ↓reduceIte, kernel32Call, bind, pure, hready.rspEq, hguard,
+        hready.popEq, Option.bind_some, hready.rcxEq, hready.idxEq, hready.r8Eq,
+        hready.overlappedZero, ne_eq, not_true_eq_false, hready.rdxEq, hlen,
+        (by simp : BitVec.ofNat 64 fd.toNat = fd),
+        show (if "WriteFile" = "ReadFile" then 0 else 1) = 1 from rfl, hsys, hready.r9Eq,
+        hready.storeCountEq, hready.nextRspEq, callS])
 
 /-! ## Shared entry construction and `__mp_exit` soundness -/
 
@@ -962,8 +1006,8 @@ private theorem EntryBundle.ofReq {call : RuntimeCall} {cEntries : List CEntry}
 private abbrev exitFp (c : StubCtx) : Footprint Reg :=
   ⟨fun r => r = .rsp ∨ r = .rbp ∨ r = .rcx, c.frameSpan, fun _ => False⟩
 
-/-- Hoare triple for the 4 prologue instructions of `__mp_exit` (`push rbp; mov rbp, rsp;
-sub rsp, 32; mov rcx, rdi`). -/
+/-- Hoare triple for the 4 prologue instructions of `__mp_exit`: `push rbp`, `mov rbp, rsp`,
+`sub rsp, 32`, and `mov rcx, rdi`. -/
 private theorem exit_prologue {c : StubCtx} {rdi rbp0 : BitVec 64}
     (hinstrs : c.instrs = exitInstrs) :
     StubHoare c (exitFp c) 0 4 4
@@ -997,11 +1041,11 @@ private theorem exit_prologue {c : StubCtx} {rdi rbp0 : BitVec 64}
       s.regs .rsp = some (c.rsp0 - 40))
       ⟨Footprint.sub_reg (by simp), fun _ _ r h => (r.regs .rsp (by simp [Footprint.reg])).trans h⟩
   exact
-    ((((s01.pre fun _ ⟨a, hrsp, hrdi, hrbp⟩ => ⟨a, ⟨by simpa using hrsp, hrbp⟩, hrdi⟩).post
-                  fun _ ⟨a, ⟨hrsp, _⟩, hrdi⟩ => ⟨a, hrsp, hrsp, hrdi⟩).seq
-              (s12.post fun _ ⟨a, _, hrsp, hrdi⟩ => ⟨a, hrsp, hrdi⟩)).seq
-          (s23.post fun _ ⟨a, hrsp, hrdi⟩ => ⟨a, hrdi, hrsp⟩)).seq
-      (s34.post fun _ ⟨a, hrcx, hrsp⟩ => ⟨a, hrsp, hrcx⟩)
+    ((((s01.pre fun _ h => ⟨h.1, ⟨by simpa using h.2.1, h.2.2.2⟩, h.2.2.1⟩).post fun _ h =>
+                  ⟨h.1, h.2.1.1, h.2.1.1, h.2.2⟩).seq
+              (s12.post fun _ h => ⟨h.1, h.2.2.1, h.2.2.2⟩)).seq
+          (s23.post fun _ h => ⟨h.1, h.2.2, h.2.1⟩)).seq
+      (s34.post fun _ h => ⟨h.1, h.2.2, h.2.1⟩)
 
 /-- Outcome of executing `__mp_exit` through the `ExitProcess` kernel32 thunk. This is proof-only
 evidence. -/
@@ -1139,7 +1183,7 @@ private structure TransferCtx where
   buf : BitVec 64
   /-- transfer length from `rdx` -/
   len : BitVec 64
-  /-- entry `rbp`, `rbx`, `r12` values -/
+  /-- entry `rbp` value -/
   rbp0 : BitVec 64
   /-- entry `rbx` value -/
   rbx0 : BitVec 64
@@ -1232,7 +1276,7 @@ private structure TransferSysOut (t : TransferCtx) (s17 : MachState) (res : Tran
   /-- memory and undefinedness outside `[buf, buf + len)` match `s17` -/
   bufFrame : MemFrame t.ctx.model s17 res.called (InSpan t.buf.toNat (t.buf.toNat + t.len.toNat))
 
-/-- Evaluates `linuxSyscall` for `read` (`0`) or `write` (`1`) under `systemCall`'s register map. -/
+/-- Evaluates `linuxSyscall` for `read` or `write` under `systemCall`'s register map. -/
 private theorem sysCall_rw (t : TransferCtx) {s17 : MachState} {res : BitVec 64} {mem : Memory}
     {world : World}
     (hperf :
@@ -1432,7 +1476,7 @@ private abbrev prologueFp (c : StubCtx) : Footprint Reg :=
   ⟨fun r => r = .rsp ∨ r = .rbp ∨ r = .rbx ∨ r = .r12 ∨ r = .rcx,
     InSpan (c.rsp0.toNat - 24) c.rsp0.toNat, fun _ => False⟩
 
-/-- Postcondition of instructions 0..3 (`push rbp; mov rbp, rsp; push rbx; push r12`). This is
+/-- Postcondition of instructions 0..3 saving `rbp`, `rbx`, and `r12` onto the stack. This is
 proof-only evidence. -/
 private structure PushesPost (t : TransferCtx) (s4 : MachState) : Prop where
   /-- live invariants at instruction 4 -/
@@ -1558,14 +1602,14 @@ private theorem transfer_prologue (t : TransferCtx) :
         (memFrame_loadAt hm49 fun _ _ h => h).trans p4.saved.2.1,
         (memFrame_loadAt hm49 fun _ _ h => h).trans p4.saved.2.2⟩⟩
 
-/-- Footprint of calling `GetStdHandle` and preparing all 5 transfer arguments (instructions
-9..15), disjoint from `[rsp0 - 24, rsp0 + 8)` and from callee-saved registers. -/
+/-- Footprint of instructions 9..15, calling `GetStdHandle` and preparing all 5 transfer arguments,
+disjoint from `[rsp0 - 24, rsp0 + 8)` and from callee-saved registers. -/
 private abbrev argsFp (c : StubCtx) : Footprint Reg :=
   ⟨fun r => r ∈ win64Volatile ∨ r = .rax ∨ r = .rsp, InSpan (c.rsp0.toNat - 80) (c.rsp0.toNat - 32),
     c.shadowSpan⟩
 
-/-- Postcondition of instructions 9..15 (`GetStdHandle` + argument setup). This is proof-only
-evidence. -/
+/-- Postcondition of instructions 9..15 after calling `GetStdHandle` and setting up arguments. This
+is proof-only evidence. -/
 private structure ArgsPost (t : TransferCtx) (s16 : MachState) : Prop where
   /-- live invariants at instruction 16 -/
   at16 : AtPc t.ctx 16 s16
@@ -1578,7 +1622,7 @@ private structure ArgsPost (t : TransferCtx) (s16 : MachState) : Prop where
   /-- fifth stack argument `lpOverlapped` at `rsp0 - 40` is zero -/
   savedZero : s16.loadAt 8 (t.ctx.rsp0.toNat - 40) = some (some 0)
 
-/-- Executes `call GetStdHandle` (instruction 9, 2 Windows steps) under `argsFp`. -/
+/-- Executes instruction 9, `call GetStdHandle`, in 2 Windows steps under `argsFp`. -/
 private theorem transfer_call_getStd (t : TransferCtx) {s9 : MachState} (p9 : ProloguePost t s9) :
     ∃ s11,
       PureRun t.ctx.model (argsFp t.ctx) 2 s9 s11 ∧
@@ -1627,7 +1671,7 @@ private theorem transfer_call_getStd (t : TransferCtx) {s9 : MachState} (p9 : Pr
       omega
     exact callS_undefPres hnot (c10.pure.undefPres a (by simp) hdef)
 
-/-- Runs `call GetStdHandle` and the 6 argument-setup instructions (instructions 9..15). -/
+/-- Runs instructions 9..15 for `call GetStdHandle` and the 6 argument-setup instructions. -/
 private theorem transfer_getStd_and_args (t : TransferCtx) {s9 : MachState}
     (p9 : ProloguePost t s9) :
     ∃ s16, PureRun t.ctx.model (argsFp t.ctx) 8 s9 s16 ∧ ArgsPost t s16 := by
@@ -1696,7 +1740,7 @@ private structure TransferIoOut where
   /-- external event recorded in the world -/
   event : Event
 
-/-- Outcome of executing `call ReadFile` or `call WriteFile` (instruction 16, 2 Windows steps).
+/-- Outcome of executing instruction 16, `call ReadFile` or `call WriteFile`, in 2 Windows steps.
 This is proof-only evidence. -/
 private structure IoOut (t : TransferCtx) (s16 : MachState) (res : TransferIoOut) : Prop where
   /-- 2-step bounded run keeping `rsp` in window -/
@@ -1789,26 +1833,25 @@ private theorem transfer_io_k32 (t : TransferCtx) {s16 s17 : MachState} (p16 : A
   have hmod : (t.ctx.rsp0 - 80).toNat % 16 = 8 := by
     rw [h80]
     omega
+  let mkReady (isRead : Bool)
+    (hsys :
+      systemCall t.ctx.env s17 (if isRead then 0 else 1) [t.fd, t.buf, t.len] =
+        some sysRes.called) :
+    K32XferReady t.ctx.env t.ctx.loaded.stdHandles isRead s17 (s17.setReg .rsp (t.ctx.rsp0 - 72))
+      sysRes.called (ioCounted t sysRes) (t.ctx.rsp0 - 80) (t.ctx.rsp0 - 72) (t.ctx.pcAddr 17)
+      t.handleWord t.buf t.len (t.ctx.rsp0 - 32) t.fd :=
+    { rspEq := by simpa using c17.rspEq, aligned := hmod, shadowWritable := hwSh, popEq := c17.popEq
+      rcxEq := (c17.pure.regs .rcx (by simp)).trans p16.regs.2.1, idxEq := t.handleOk.2
+      rdxEq := (c17.pure.regs .rdx (by simp)).trans p16.regs.2.2.1
+      r8Eq := (c17.pure.regs .r8 (by simp)).trans p16.regs.2.2.2.1, lenLt := t.argsOk.2.2.2.2
+      r9Eq := hr917, overlappedZero := hz17, sysEq := hsys, storeCountEq := hst
+      nextRspEq := bv_sub_add t.ctx.rsp0 80 8 (by omega) (by omega) }
   refine ⟨hst, c17.stepKernel.trans ?_⟩
   rcases t.fnMatches with ⟨h0, hfn⟩ | ⟨h1, hfn⟩
   · rw [hfn]
-    exact
-      k32_transfer (isRead := true)
-        ⟨⟨by simpa using c17.rspEq, hmod, hwSh, c17.popEq,
-            (c17.pure.regs .rcx (by simp)).trans p16.regs.2.1, t.handleOk.2,
-            bv_sub_add t.ctx.rsp0 80 8 (by omega) (by omega)⟩,
-          (c17.pure.regs .rdx (by simp)).trans p16.regs.2.2.1,
-          (c17.pure.regs .r8 (by simp)).trans p16.regs.2.2.2.1, t.argsOk.2.2.2.2, hr917, hz17, by
-          simpa [h0] using sys.sysEq, hst⟩
+    exact k32_transfer (mkReady true (by simpa [h0] using sys.sysEq))
   · rw [hfn]
-    exact
-      k32_transfer (isRead := false)
-        ⟨⟨by simpa using c17.rspEq, hmod, hwSh, c17.popEq,
-            (c17.pure.regs .rcx (by simp)).trans p16.regs.2.1, t.handleOk.2,
-            bv_sub_add t.ctx.rsp0 80 8 (by omega) (by omega)⟩,
-          (c17.pure.regs .rdx (by simp)).trans p16.regs.2.2.1,
-          (c17.pure.regs .r8 (by simp)).trans p16.regs.2.2.2.1, t.argsOk.2.2.2.2, hr917, hz17, by
-          simpa [h1] using sys.sysEq, hst⟩
+    exact k32_transfer (mkReady false (by simpa [h1] using sys.sysEq))
 
 /-- Definedness outside `[rsp0 - 72, rsp0 - 40)` holds after the I/O kernel32 call when every
 entry byte is defined. -/
@@ -1950,7 +1993,7 @@ private theorem transfer_ioCall (t : TransferCtx) {s9 s16 : MachState}
     exact hr.2.2
   exact (callS_regs_frame hr).trans ((sys.otherRegs r hneRax).trans (c17.pure.regs r hneRsp))
 
-/-- Runs instructions 19..22 (4 shadow-space zero stores) via `Hoare.forRange`. -/
+/-- Runs instructions 19..22, the 4 shadow-space zero stores, via `Hoare.forRange`. -/
 private theorem transfer_scrub_loop (t : TransferCtx) :
     StubHoare t.ctx (Footprint.mem t.ctx.shadowSpan) 19 23 4
       (fun s => s.regs .rsp = some (t.ctx.rsp0 - 72) ∧ s.regs .rcx = some 0#64)
@@ -2000,8 +2043,8 @@ private theorem transfer_scrub_loop (t : TransferCtx) :
             simp only [StubCtx.shadowSpan, InSpan] at hx
             omega)⟩
 
-/-- Outcome of the 11-step epilogue of `transferInstrs` (instructions 17..27). This is proof-only
-evidence. -/
+/-- Outcome of the 11-step epilogue of `transferInstrs` across instructions 17..27. This is
+proof-only evidence. -/
 private structure EpilogueOut (t : TransferCtx) (s18 final : MachState) (ev : Event) : Prop where
   /-- 11-step bounded run reaching `final` -/
   run : BoundedRun t.ctx.model 11 s18 final
@@ -2027,39 +2070,46 @@ private structure EpilogueOut (t : TransferCtx) (s18 final : MachState) (ev : Ev
   /-- bytes defined in `s18` stay defined in `final` -/
   undefPres : ∀ x, s18.undef x = false → final.undef x = false
 
-/-- Footprint of instructions 23..26 (`add rsp, 48; pop r12; pop rbx; pop rbp`). -/
+/-- Footprint of instructions 23..26 restoring `rsp`, `r12`, `rbx`, and `rbp`. -/
 private abbrev popFp : Footprint Reg :=
   ⟨fun r => r = .rsp ∨ r = .r12 ∨ r = .rbx ∨ r = .rbp, fun _ => False, fun _ => False⟩
 
-/-- Runs instructions 23..26 (`add rsp, 48; pop r12; pop rbx; pop rbp`) under `popFp`. -/
+/-- Precondition of instructions 23..26 restoring saved callee-saved registers. This is proof-only
+evidence. -/
+private structure PopsPre (t : TransferCtx) (s : MachState) : Prop where
+  /-- `rsp` sits at `rsp0 - 72` -/
+  rspEq : s.regs .rsp = some (t.ctx.rsp0 - 72)
+  /-- saved `r12` reads back from `rsp0 - 24` -/
+  savedR12 : s.loadAt 8 (t.ctx.rsp0.toNat - 24) = some (some t.r120)
+  /-- saved `rbx` reads back from `rsp0 - 16` -/
+  savedRbx : s.loadAt 8 (t.ctx.rsp0.toNat - 16) = some (some t.rbx0)
+  /-- saved `rbp` reads back from `rsp0 - 8` -/
+  savedRbp : s.loadAt 8 (t.ctx.rsp0.toNat - 8) = some (some t.rbp0)
+
+/-- Runs instructions 23..26 restoring `rsp`, `r12`, `rbx`, and `rbp` under `popFp`. -/
 private theorem transfer_epilogue_pops (t : TransferCtx) :
-    StubHoare t.ctx popFp 23 27 4
-      (fun s =>
-        s.regs .rsp = some (t.ctx.rsp0 - 72) ∧
-          s.loadAt 8 (t.ctx.rsp0.toNat - 24) = some (some t.r120) ∧
-          s.loadAt 8 (t.ctx.rsp0.toNat - 16) = some (some t.rbx0) ∧
-          s.loadAt 8 (t.ctx.rsp0.toNat - 8) = some (some t.rbp0))
+    StubHoare t.ctx popFp 23 27 4 (PopsPre t)
       (fun s =>
         s.regs .rsp = some t.ctx.rsp0 ∧
           s.regs .rbp = some t.rbp0 ∧ s.regs .rbx = some t.rbx0 ∧ s.regs .r12 = some t.r120) := by
-  intro s23 ⟨at23, hrsp, h12, hbx, hbp⟩
+  intro s23 ⟨at23, pre⟩
   have hmin := t.ctx.minAddr
   obtain ⟨s24, r23, h24⟩ :=
     hoare_adjRsp (curOff := 72) (nextOff := 24)
       ⟨t.instrAt 23 rfl, congrArg some (bv_sub_add t.ctx.rsp0 72 48 (by decide) (by omega)), by
         decide⟩
-      s23 ⟨at23, hrsp⟩
+      s23 ⟨at23, pre.rspEq⟩
   obtain ⟨s25, r24, h25⟩ :=
     hoare_pop (k := 24) (t.instrAt 24 rfl) ⟨by decide, by decide, by decide⟩ s24
-      ⟨h24.1, h24.2, (memFrame_loadAt r23.mem fun _ _ h => h).trans h12⟩
+      ⟨h24.1, h24.2, (memFrame_loadAt r23.mem fun _ _ h => h).trans pre.savedR12⟩
   have hm2325 : MemFrame t.ctx.model s23 s25 (fun _ => False) := r23.mem.trans r24.mem
   obtain ⟨s26, r25, h26⟩ :=
     hoare_pop (k := 16) (t.instrAt 25 rfl) ⟨by decide, by decide, by decide⟩ s25
-      ⟨h25.1, h25.2.1, (memFrame_loadAt hm2325 fun _ _ h => h).trans hbx⟩
+      ⟨h25.1, h25.2.1, (memFrame_loadAt hm2325 fun _ _ h => h).trans pre.savedRbx⟩
   have hm2326 : MemFrame t.ctx.model s23 s26 (fun _ => False) := hm2325.trans r25.mem
   obtain ⟨s27, r26, h27⟩ :=
     hoare_pop (k := 8) (t.instrAt 26 rfl) ⟨by decide, by decide, by decide⟩ s26
-      ⟨h26.1, h26.2.1, (memFrame_loadAt hm2326 fun _ _ h => h).trans hbp⟩
+      ⟨h26.1, h26.2.1, (memFrame_loadAt hm2326 fun _ _ h => h).trans pre.savedRbp⟩
   have r2327 : PureRun t.ctx.model popFp 4 s23 s27 :=
     (((r23.weaken (fp₂ := popFp) (Footprint.sub_reg (by simp))).seqSame
               (r24.weaken
@@ -2073,11 +2123,11 @@ private theorem transfer_epilogue_pops (t : TransferCtx) :
       (r26.regs .rbx (by simp)).trans h26.2.2,
       (r26.regs .r12 (by simp)).trans ((r25.regs .r12 (by simp)).trans h25.2.2)⟩
 
-/-- Footprint of instructions 17..22 (`load32 rax, [rsp+40]; mov rcx, 0; 4 shadow-zero stores`). -/
+/-- Footprint of instructions 17..22 loading the byte count and zeroing the shadow space. -/
 private abbrev scrubFp (c : StubCtx) : Footprint Reg :=
   ⟨fun r => r = .rax ∨ r = .rcx, c.shadowSpan, fun _ => False⟩
 
-/-- Runs instructions 17..22 (`load32 rax, [rsp+40]; mov rcx, 0; 4 shadow-zero stores`). -/
+/-- Runs instructions 17..22 loading the byte count and zeroing the shadow space. -/
 private theorem transfer_epilogue_scrub (t : TransferCtx) {cnt : BitVec 64} :
     StubHoare t.ctx (scrubFp t.ctx) 17 23 6
       (fun s =>
@@ -2103,12 +2153,12 @@ private theorem transfer_epilogue_scrub (t : TransferCtx) {cnt : BitVec 64} :
         ⟨(r.regs .rsp (by simp [Footprint.mem])).trans h1,
           (r.regs .rax (by simp [Footprint.mem])).trans h2⟩⟩
   exact
-    (((s17.pre fun _ ⟨a, hrsp, hl⟩ => ⟨a, ⟨hrsp, hl⟩, hrsp⟩).post fun _ ⟨a, hrax, hrsp⟩ =>
-              ⟨a, trivial, hrsp, hrax⟩).seq
-          (s18.post fun _ ⟨a, hrcx, hrsp, hrax⟩ => ⟨a, ⟨hrsp, hrcx⟩, hrsp, hrax⟩)).seq
-      (s19.post fun _ ⟨a, hsc, hrsp, hrax⟩ => ⟨a, hrsp, hrax, hsc⟩)
+    (((s17.pre fun _ h => ⟨h.1, ⟨h.2.1, h.2.2⟩, h.2.1⟩).post fun _ h =>
+              ⟨h.1, trivial, h.2.2, h.2.1⟩).seq
+          (s18.post fun _ h => ⟨h.1, ⟨h.2.2.1, h.2.1⟩, h.2.2.1, h.2.2.2⟩)).seq
+      (s19.post fun _ h => ⟨h.1, h.2.2.1, h.2.2.2, h.2.1⟩)
 
-/-- Runs the 11-step epilogue of `transferInstrs` (instructions 17..27). -/
+/-- Runs the 11-step epilogue of `transferInstrs` across instructions 17..27. -/
 private theorem transfer_epilogue (t : TransferCtx) {s9 s16 : MachState} {ioRes : TransferIoOut}
     (hprev :
       PureRun t.ctx.model (prologueFp t.ctx) 9 t.ctx.base s9 ∧
@@ -2134,10 +2184,14 @@ private theorem transfer_epilogue (t : TransferCtx) {s9 s16 : MachState} {ioRes 
           omega)
   obtain ⟨s27, r2327, h27⟩ :=
     transfer_epilogue_pops t s23
-      ⟨h23.1, h23.2.1,
-        (hload9 (t.ctx.rsp0.toNat - 24) (by omega) (by omega)).trans hprev.2.1.saved.2.2,
-        (hload9 (t.ctx.rsp0.toNat - 16) (by omega) (by omega)).trans hprev.2.1.saved.2.1,
-        (hload9 (t.ctx.rsp0.toNat - 8) (by omega) (by omega)).trans hprev.2.1.saved.1⟩
+      ⟨h23.1,
+        { rspEq := h23.2.1
+          savedR12 :=
+            (hload9 (t.ctx.rsp0.toNat - 24) (by omega) (by omega)).trans hprev.2.1.saved.2.2
+          savedRbx :=
+            (hload9 (t.ctx.rsp0.toNat - 16) (by omega) (by omega)).trans hprev.2.1.saved.2.1
+          savedRbp :=
+            (hload9 (t.ctx.rsp0.toNat - 8) (by omega) (by omega)).trans hprev.2.1.saved.1 }⟩
   have hret27 : s27.loadAt 8 t.ctx.rsp0.toNat = some (some t.retAddr) :=
     (memFrame_loadAt r2327.mem fun _ _ h => h).trans <|
       (hload9 t.ctx.rsp0.toNat (by omega) (by omega)).trans <|

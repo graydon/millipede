@@ -260,8 +260,8 @@ public theorem PureRun.seqSame {m : MachModel} {fp : Footprint m.Reg} {n₁ n₂
     fun a ha hdef => h2.undefPres a ha (h1.undefPres a ha hdef), h2.world.trans h1.world,
     h2.exitStatus.trans h1.exitStatus⟩
 
-/-- Hoare triple for a pure machine segment: from any `src` satisfying `pre`, `m` executes `steps`
-steps inside `m.safe`, modifying only `fp`, and reaches a `dst` satisfying `post`. -/
+/-- Hoare triple stating that from any `src` satisfying `pre`, `m` executes `steps` steps inside
+`m.safe`, modifies only `fp`, and reaches a `dst` satisfying `post`. -/
 public abbrev Hoare (m : MachModel) (fp : Footprint m.Reg) (steps : Nat)
     (pre post : m.State → Prop) : Prop :=
   ∀ src, pre src → ∃ dst, PureRun m fp steps src dst ∧ post dst
@@ -293,7 +293,7 @@ public theorem Hoare.seq {m : MachModel} {fp : Footprint m.Reg} {n₁ n₂ : Nat
   let ⟨dst, r2, hpost⟩ := h2 mState hmid
   ⟨dst, r1.seqSame r2, hpost⟩
 
-/-- Frame rule for `Hoare`: conjoins any predicate preserved by `PureRun m fp steps`. -/
+/-- Conjoins any predicate preserved by `PureRun m fp steps` onto a `Hoare` triple. -/
 public theorem Hoare.frame {m : MachModel} {fp : Footprint m.Reg} {steps : Nat}
     {pre post frame : m.State → Prop} (h : Hoare m fp steps pre post)
     (hframe : ∀ src dst, PureRun m fp steps src dst → frame src → frame dst) :
