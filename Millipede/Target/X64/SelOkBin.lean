@@ -9,13 +9,13 @@ This module proves the straight-line binary-operation patterns `bin_alu`, `bin_l
 `bin_setcc`, `bin_shift`, and `bin_rol32`, targeting `SelTarget.BinDoneSite`. Three shared Hoare
 combinators factor the patterns on top of `StraightRun.of_straight`:
 
-- `inPlace_bin_runs` handles two-operand instructions computing in `inPlace dst rhs` (`bin_alu`
-  and `bin_mul`) via `CiscAluSpec`.
+- `inPlace_bin_runs` handles two-operand instructions computing in `inPlace dst rhs` for `bin_alu`
+  and `bin_mul` via `CiscAluSpec`.
 - `unary_result_runs` and `bin_imm_step` handle single-instruction operations targeting
-  `resultReg dst` (`bin_low32` and the immediate arms of `bin_shift` and `bin_rol32`) via
+  `resultReg dst` for `bin_low32` and the immediate arms of `bin_shift` and `bin_rol32` via
   `UnaryResultSpec`.
-- `binWithRcx_runs` handles `cl`-indexed operations (`bin_shift` and `bin_rol32` on non-immediate
-  counts) uniformly across both live and dead `rcx` via `hoare_condCopy`.
+- `binWithRcx_runs` handles `cl`-indexed operations in `bin_shift` and `bin_rol32` on non-immediate
+  counts uniformly across both live and dead `rcx` via `hoare_condCopy`.
 -/
 
 namespace Millipede.X64.Sel
@@ -101,7 +101,7 @@ private theorem bin_imm_step {site : PatSite} {src : Src} {x val : BitVec 64}
   obtain ⟨m1, r1, held1⟩ := hoare_moveTo_reg (resultReg site.dst) resNotRsp src site.state held
   exact unary_result_runs ready ⟨_, spec.instr, m1, r1, spec.writes, spec.step m1 held1⟩
 
-/-! ## In-place two-operand patterns (`bin_alu`, `bin_mul`) -/
+/-! ## In-place two-operand patterns -/
 
 /-- Properties of the working register chosen by `inPlace` at a binary pattern site. This is
 proof-only evidence. -/
@@ -154,7 +154,18 @@ private theorem binPat_inPlace {site : PatSite} {inputs : BinInputs}
         rfl
       exact ⟨by simp [hip], by simp [hip], by simpa [hip] using r11Ok, .inl hip⟩
 
-/-- Specification of an in-place CISC binary instruction (`aluInstr` or `imulRR`) executed after
+/-- Execution witness for preparing the right operand and running an in-place CISC binary
+instruction. This is proof-only evidence. -/
+private structure CiscAluStep (rhsCode : List Instr) (instr : Instr) (t : Reg) (val : BitVec 64)
+    (s mid dst : MachState) : Prop where
+  /-- preparing the right operand runs writing only `r10` -/
+  runRhs : StraightRun target rhsCode (.reg .r10) s mid
+  /-- executing `instr` steps `mid` to `dst` -/
+  exec : straightExec [instr] mid = some dst
+  /-- `t` holds `val` in `dst` -/
+  held : dst.regs t = some val
+
+/-- Specification of an in-place CISC binary instruction `aluInstr` or `imulRR` executed after
 loading `lhs` into `inPlace site.dst rhs`. This is a mix: `rhsCode` and `instr` are data, and
 `writes` and `step` are proofs. -/
 private structure CiscAluSpec (site : PatSite) (inputs : BinInputs) (val : BitVec 64) where
@@ -170,11 +181,9 @@ private structure CiscAluSpec (site : PatSite) (inputs : BinInputs) (val : BitVe
       target.srcValue s (site.ctx.src inputs.rhs) = some inputs.rhsVal →
         s.regs (inPlace site.dst (site.ctx.src inputs.rhs)) = some inputs.lhsVal →
         ∃ mid dst,
-          StraightRun target rhsCode (.reg .r10) s mid ∧
-            straightExec [instr] mid = some dst ∧
-            dst.regs (inPlace site.dst (site.ctx.src inputs.rhs)) = some val
+          CiscAluStep rhsCode instr (inPlace site.dst (site.ctx.src inputs.rhs)) val s mid dst
 
-/-- Shared Hoare skeleton for `bin_alu` and `bin_mul`: loads `lhs` into `inPlace dst rhs`, runs
+/-- Shared Hoare skeleton for `bin_alu` and `bin_mul` that loads `lhs` into `inPlace dst rhs`, runs
 `spec.rhsCode` writing only `r10`, executes `spec.instr` via `StraightRun.of_straight`, and
 finishes into `site.dst`. -/
 private theorem inPlace_bin_runs {site : PatSite} {inputs : BinInputs} {val : BitVec 64}
@@ -199,15 +208,16 @@ private theorem inPlace_bin_runs {site : PatSite} {inputs : BinInputs} {val : Bi
       (by
         rw [codeWrites_singleton]
         exact spec.writes)
-      hstep.2.1
+      hstep.exec
   obtain ⟨next, sb⟩ :=
     finish_scratch
-      ⟨([t] ++ [Reg.r10]) ++ [t], _, ready.siteOk, (r1.append hstep.1).append rStep, fun r hr => by
+      ⟨([t] ++ [Reg.r10]) ++ [t], _, ready.siteOk, (r1.append hstep.runRhs).append rStep,
+        fun r hr => by
         simp only [List.mem_append, List.mem_singleton] at hr
         rcases hr with (rfl | rfl) | rfl
         · exact ip.isR11OrDst.elim (.inr ∘ .inl) (.inr ∘ .inr)
         · exact .inl rfl
-        · exact ip.isR11OrDst.elim (.inr ∘ .inl) (.inr ∘ .inr), hstep.2.2, ip.isR11OrDst⟩
+        · exact ip.isR11OrDst.elim (.inr ∘ .inl) (.inr ∘ .inr), hstep.held, ip.isR11OrDst⟩
   exact ⟨next, BinOutcome.ofStraight sb⟩
 
 /-- The ALU pattern computes in the destination's register, or in `r11` when `rhs` reads it. -/
@@ -236,7 +246,7 @@ public theorem bin_alu {site : PatSite} {inputs : BinInputs} {op : BinOp} {aluOp
     ⟨m,
       { m.setReg t (op.eval x64 y64) with
         flags := (aluOp.eval x64 y64).flags, rip := m.rip },
-      r2, by simp [straightExec, hstep, hval], by simp [MachState.setReg, t, x64, y64]⟩
+      ⟨r2, by simp [straightExec, hstep, hval], by simp [MachState.setReg, t, x64, y64]⟩⟩
 
 /-- The multiplication pattern computes the product in `inPlace`'s register. -/
 public theorem bin_mul {site : PatSite} {inputs : BinInputs} (ready : PatBinReady site inputs) :
@@ -255,9 +265,10 @@ public theorem bin_mul {site : PatSite} {inputs : BinInputs} (ready : PatBinRead
   have ht' : m.regs t = some x64 := (keptReg r2 t ip.neR10).trans ht
   have hreg' : m.regs rreg = some y64 := hreg
   exact
-    ⟨m, _, r2, by
-      simp [straightExec, execPlain, ht', hreg']
-      rfl, by simp [MachState.setReg, BinOp.eval, t, x64, y64]⟩
+    ⟨m, _,
+      ⟨r2, by
+        simp [straightExec, execPlain, ht', hreg']
+        rfl, by simp [MachState.setReg, BinOp.eval, t, x64, y64]⟩⟩
 
 /-! ## Low-32 mask and comparisons (`bin_low32`, `bin_setcc`) -/
 
@@ -330,7 +341,8 @@ public theorem bin_setcc {site : PatSite} {inputs : BinInputs} {op : BinOp} {con
   let lr : Reg := (toReg .r11 (site.ctx.src inputs.lhs)).reg
   let ro : AluSrc := (toAluSrc .r10 (site.ctx.src inputs.rhs)).operand
   let res : Reg := resultReg site.dst
-  have hcmp := execPlain_aluInstr (op := .cmp) (dst := lr) (operand := ro) (s := mid) hvals
+  have hcmp :=
+    execPlain_aluInstr (op := .cmp) (dst := lr) (operand := ro) (s := mid) ⟨hvals.1, hvals.2⟩
   obtain ⟨dst, rPair, hRes⟩ :=
     StraightRun.of_straight_post (code := [aluInstr .cmp lr ro, .setcc cond res]) (rs := [res])
       (src := mid) (post := fun d => d.regs res = some (op.eval x64 y64))

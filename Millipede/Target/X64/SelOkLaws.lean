@@ -46,8 +46,10 @@ public theorem assembledAt {env : MachEnv} {placement : Placement} {instrs : Lis
     {asm : AsmOut} {mem : Memory} (placed : target.Placed env placement instrs asm mem) :
     ∃ bytes, AssembledAt env placement instrs asm bytes mem := by
   obtain ⟨bytes, hpatch, hmem⟩ := placed.placed
-  have p := placed.codeIn _ hmem
-  exact ⟨bytes, placed.assembled, hpatch, ⟨p.bytesAt, p.fetchable, p.readOnly, p.noWrap⟩, p.noWrap⟩
+  have piece := placed.codeIn _ hmem
+  exact
+    ⟨bytes, placed.assembled, hpatch,
+      ⟨piece.bytesAt, piece.fetchable, piece.readOnly, piece.noWrap⟩, piece.noWrap⟩
 
 /-- Inputs describing a non-relocated instruction step at `pc` inside a placed function. This is
 data. -/
@@ -240,6 +242,29 @@ public theorem call_symbol (code : PatchedCode) (ok : AssembledPatch code) {inde
   simp only [patchStep] at h
   cases ha : code.placement.symbolAddr sym <;> simp_all
 
+/-- Branch control flow does not depend on `rip`. -/
+private theorem branch_withPc_law {instr : target.Instr} {holds : target.State → Option Bool}
+    {l : Nat} {state : target.State} {addr : BitVec target.wordBits}
+    (h : target.ctl instr = .branch holds l) : holds (target.withPc state addr) = holds state := by
+  cases instr <;> simp [target, ctlOf] at h
+  obtain ⟨rfl, rfl⟩ := h
+  rfl
+
+/-- Distinct x86-64 registers have distinct numbers. -/
+private theorem regNum_inj_law (r r' : Reg) (h : r.num = r'.num) : r = r' := by
+  cases r <;> cases r' <;>
+    first
+    | rfl
+    | simp [Reg.num] at h
+
+/-- Every non-reserved, non-scratch x86-64 register is either caller-saved or callee-saved. -/
+private theorem saved_ok_law (r : Reg) :
+    r ∉ regConv.reserved →
+      r ∉ regConv.scratch →
+      (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
+        ¬(r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved) := by
+  cases r <;> decide
+
 /-- The laws of x86-64 that the proof of selection uses. -/
 public theorem laws : target.Laws where
   pc_withPc _ _ := rfl
@@ -256,10 +281,7 @@ public theorem laws : target.Laws where
   exec_withPc := exec_withPc
   retAt_withPc _ _ _ := Iff.rfl
   trapReady_withPc _ _ _ := Iff.rfl
-  branch_withPc instr holds l state addr h := by
-    cases instr <;> simp [target, ctlOf] at h
-    obtain ⟨rfl, rfl⟩ := h
-    rfl
+  branch_withPc := @branch_withPc_law
   exec_exitStatus _ _ _ h := (MemKept.of_execPlain h).2.1
   exec_kept _ _ _ h := (X64.MemKept.of_execPlain h).1
   step_kept _ _ _ h := X64.MemKept.of_step h
@@ -270,19 +292,9 @@ public theorem laws : target.Laws where
   call_symbol placement instrs asm bytes index sym assembled patched hget :=
     call_symbol ⟨placement, instrs, asm, bytes⟩ ⟨assembled, patched⟩ hget
   resultScratch_kept := .inr rfl
-  regNum_inj := fun (r r' : Reg) (h : r.num = r'.num) => by
-    cases r <;> cases r' <;>
-      first
-      | rfl
-      | simp [Reg.num] at h
+  regNum_inj := regNum_inj_law
   regNum_lt (r : Reg) := by cases r <;> decide
-  saved_ok := fun (r : Reg) => by
-    change
-      r ∉ regConv.reserved →
-        r ∉ regConv.scratch →
-        (r ∈ regConv.callerSaved ∨ r ∈ regConv.calleeSaved) ∧
-          ¬(r ∈ regConv.callerSaved ∧ r ∈ regConv.calleeSaved)
-    cases r <;> decide
+  saved_ok := saved_ok_law
   sp_reserved := by decide
   fp_reserved := by decide
   fp_ne_sp := by decide

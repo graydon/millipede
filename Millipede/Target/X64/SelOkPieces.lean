@@ -125,9 +125,18 @@ public def AluSrc.value (regs : Reg → Option (BitVec 64)) : AluSrc → Option 
   | .reg r => regs r
   | .imm value => some (BitVec.ofInt 64 value)
 
+/-- Evidence that destination register `dst` and ALU operand `operand` hold `lhs` and `rhs` in
+machine state `s`. This is proof-only evidence. -/
+public structure AluOperandsHeld (dst : Reg) (operand : AluSrc) (s : MachState)
+    (lhs rhs : BitVec 64) : Prop where
+  /-- destination register `dst` holds `lhs` -/
+  lhsHeld : s.regs dst = some lhs
+  /-- ALU source `operand` evaluates to `rhs` -/
+  rhsHeld : operand.value s.regs = some rhs
+
 /-- `execPlain` on `aluInstr op dst operand` evaluates `op.eval lhs rhs`. -/
 public theorem execPlain_aluInstr {op : AluOp} {dst : Reg} {operand : AluSrc} {s : MachState}
-    {lhs rhs : BitVec 64} (held : s.regs dst = some lhs ∧ operand.value s.regs = some rhs) :
+    {lhs rhs : BitVec 64} (held : AluOperandsHeld dst operand s lhs rhs) :
     execPlain s s.rip (aluInstr op dst operand) =
       some
         {
@@ -135,7 +144,8 @@ public theorem execPlain_aluInstr {op : AluOp} {dst : Reg} {operand : AluSrc} {s
           | some v => s.setReg dst v
           | none => s) with
           flags := (op.eval lhs rhs).flags, rip := s.rip } := by
-  obtain ⟨hl, hr⟩ := held
+  have hl := held.lhsHeld
+  have hr := held.rhsHeld
   cases operand <;> simp only [AluSrc.value, Option.some.injEq] at hr <;> (try subst hr) <;>
     simp only [aluInstr, execPlain, Option.bind_eq_bind, Option.bind_some, Option.pure_def, *] <;>
     rfl
@@ -607,9 +617,16 @@ public structure StoreOp where
   /-- memory after the store -/
   mem : Memory
 
+/-- Preconditions for a base-plus-offset store pattern at `site`. This is proof-only evidence. -/
+public structure StoreReady (site : PatSite) (inputs : BinInputs) : Prop where
+  /-- no byte in `site.state` is undefined -/
+  defined : ∀ a, site.state.undef a = false
+  /-- base address and value operands are valid and hold their words -/
+  operands : BinOperands site inputs
+
 /-- A store writes the memory as Lin's store does, and changes only scratch registers. -/
 public theorem store_runs {site : PatSite} {inputs : BinInputs} {op : StoreOp}
-    (ready : (∀ a, site.state.undef a = false) ∧ BinOperands site inputs)
+    (ready : StoreReady site inputs)
     (selected :
       selectStore site.ctx op.width (site.ctx.src inputs.lhs) op.offset (site.ctx.src inputs.rhs) =
         .ok op.code)
@@ -620,7 +637,7 @@ public theorem store_runs {site : PatSite} {inputs : BinInputs} {op : StoreOp}
     ∃ next, StorePatOut op.code site.state op.mem next := by
   have hok := disp_bind_ok selected
   simp only [pure, Except.pure, Except.ok.injEq] at hok
-  obtain ⟨m2, r12, hvals⟩ := hoare_regPair ready.1 ready.2
+  obtain ⟨m2, r12, hvals⟩ := hoare_regPair ready.defined ready.operands
   let x64 : BitVec 64 := inputs.lhsVal
   have hlhs : m2.regs (toReg .r11 (site.ctx.src inputs.lhs)).reg = some x64 := hvals.1
   rw [← hok]
@@ -628,7 +645,7 @@ public theorem store_runs {site : PatSite} {inputs : BinInputs} {op : StoreOp}
     finish_store (acc :=
       ⟨op.width, { base := (toReg .r11 (site.ctx.src inputs.lhs)).reg, disp := op.offset },
         effectiveAddr x64 op.offset, inputs.rhsVal⟩)
-      ⟨m2, ready.1, r12, by
+      ⟨m2, ready.defined, r12, by
         simp [MachState.addr, hlhs, effectiveAddr, BitVec.toNat_add, Nat.add_mod_mod], hvals.2,
         stored⟩
 
@@ -699,7 +716,8 @@ public theorem jcmp_runs {site : PatSite} {inputs : BinInputs} {cmp : Lin.Cmp} {
   obtain ⟨mid, rOps, hvals⟩ := hoare_operands defined ops
   let lr := (toReg .r11 (site.ctx.src inputs.lhs)).reg
   let ro := (toAluSrc .r10 (site.ctx.src inputs.rhs)).operand
-  have hstep := execPlain_aluInstr (op := .cmp) (dst := lr) (operand := ro) (s := mid) hvals
+  have hstep :=
+    execPlain_aluInstr (op := .cmp) (dst := lr) (operand := ro) (s := mid) ⟨hvals.1, hvals.2⟩
   have rCmp :=
     StraightRun.of_straight (code := [aluInstr .cmp lr ro]) (rs := []) (src := mid) (dst :=
       { mid with flags := (AluOp.eval .cmp inputs.lhsVal inputs.rhsVal).flags })

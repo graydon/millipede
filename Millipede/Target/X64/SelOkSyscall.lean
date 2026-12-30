@@ -139,12 +139,19 @@ public theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Ins
           simp only [hmv, Except.ok.injEq] at h
           exact ⟨⟨number, argCode, hhead, by simpa using harity, hmv, h.symm⟩⟩
 
+/-- Properties of each move in `regMoves syscallStageRegs srcs`. This is proof-only evidence. -/
+private structure StageMoveProps (srcs : List Src) (m : Backend.Move Spot) : Prop where
+  /-- destination is a saveable or scratch register -/
+  dstReg : ∃ r, m.dst = .reg r ∧ (r ∈ saveOrder ∨ r ∈ scratchRegs)
+  /-- source comes from `srcs` -/
+  srcMem : m.src ∈ srcs
+  /-- destination is never the parallel-move temporary `r11` -/
+  neR11 : m.dst ≠ .reg .r11
+
 /-- Every move in `regMoves syscallStageRegs srcs` targets a staging register, reads from `srcs`,
 and never targets `r11`. -/
 private theorem regMoves_props {srcs : List Src} {m : Backend.Move Spot}
-    (hm : m ∈ regMoves syscallStageRegs srcs) :
-    (∃ r, m.dst = .reg r ∧ (r ∈ saveOrder ∨ r ∈ scratchRegs)) ∧
-      m.src ∈ srcs ∧ m.dst ≠ .reg .r11 := by
+    (hm : m ∈ regMoves syscallStageRegs srcs) : StageMoveProps srcs m := by
   obtain ⟨pair, hp, rfl⟩ := List.mem_map.mp hm
   have hok : ∀ r ∈ syscallStageRegs, (r ∈ saveOrder ∨ r ∈ scratchRegs) ∧ r ≠ .r11 := by decide
   have hpair := hok pair.1 (List.of_mem_zip hp).1
@@ -187,23 +194,24 @@ private theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List
   have done :=
     parallelMoveGo_correct (.reg .r11) _ kept seq store
       (distinct.sublist (List.filter_sublist.map _))
-      (fun m hm => (regMoves_props (List.mem_filter.mp hm).1).2.2) hgo
+      (fun m hm => (regMoves_props (List.mem_filter.mp hm).1).neR11) hgo
   obtain ⟨knownSeq, dstsSeq, writtenSeq⟩ :=
     parallelMoveGo_reads (.reg .r11) _ kept seq known hgo fun m hm s hs =>
       (hknown s).mpr
         (by
           rw [← hs]
-          exact (regMoves_props (List.mem_filter.mp hm).1).2.1)
+          exact (regMoves_props (List.mem_filter.mp hm).1).srcMem)
   have seqRegs : ∀ m ∈ seq, ∃ d, m.dst = .reg d ∧ (d ∈ saveOrder ∨ d ∈ scratchRegs) := fun m hm =>
     (dstsSeq m hm).elim
       (fun h => by
         obtain ⟨m', hm', e⟩ := List.mem_map.mp h
-        obtain ⟨r, hdst, hok⟩ := (regMoves_props (List.mem_filter.mp hm').1).1
+        obtain ⟨r, hdst, hok⟩ := (regMoves_props (List.mem_filter.mp hm').1).dstReg
         exact ⟨r, e.symm.trans hdst, hok⟩)
       fun h => ⟨.r11, h, .inr (by decide)⟩
   obtain ⟨final, outRuns, outHolds⟩ :=
     run_regMoves ⟨seqRegs, knownSeq, fun s hs => values (.loc s) ((hknown s).mp hs), defined⟩
-  refine ⟨final, outRuns, fun m hm => (Eq.trans · (values m.src (regMoves_props hm).2.1).symm) ?_⟩
+  refine
+    ⟨final, outRuns, fun m hm => (Eq.trans · (values m.src (regMoves_props hm).srcMem).symm) ?_⟩
   by_cases self : m.src.reads m.dst = true
   · have srcIs := (Src.reads_iff _ _).mp self
     have notKept : m.dst ∉ kept.map (·.dst) := fun h => by
@@ -214,8 +222,9 @@ private theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List
       (hknown _).mpr
         (by
           rw [← srcIs]
-          exact (regMoves_props hm).2.1)
-    erw [outHolds m.dst (by simp [hmem]), done.others m.dst notKept (regMoves_props hm).2.2, srcIs]
+          exact (regMoves_props hm).srcMem)
+    erw [outHolds m.dst (by simp [hmem]), done.others m.dst notKept (regMoves_props hm).neR11,
+      srcIs]
     rfl
   · have hk : m ∈ kept := List.mem_filter.mpr ⟨hm, by simpa using self⟩
     exact (outHolds m.dst (by simp [writtenSeq m hk])).trans (by erw [done.dsts m hk])

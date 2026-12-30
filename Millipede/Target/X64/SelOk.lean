@@ -17,6 +17,7 @@ and the label-hygiene theorems showing that only a division's pattern defines a 
 namespace Millipede.X64.Sel
 
 open Millipede.Backend
+open Millipede.Backend.SelTarget (StraightBin codeAddr)
 open Millipede.Lin (Loc)
 open Millipede.Flat (BinOp)
 
@@ -230,7 +231,8 @@ private def notLabel (instr : Instr) : Bool :=
 
 /-- Code with no `label` instruction defines no label. -/
 private theorem noLabels_of {code : List Instr} (h : code.all notLabel = true) :
-    target.NoLabels code := fun instr hi l e => by
+    target.NoLabels code := by
+  intro instr hi l e
   have hall := List.all_eq_true.mp h instr hi
   change ctlOf instr = .label l at e
   cases instr <;> simp [notLabel, ctlOf] at hall e
@@ -378,84 +380,137 @@ private theorem idx_noLabels (ctx : SelCtx) :
 
 /-! ## Assembly into `target.Patterns` -/
 
+/-- Unpacks `StraightBin` into the postcondition expected by `target.Patterns`. -/
+private theorem straightBin_toPost {site : PatSite} {code : List Instr} {val : BitVec 64}
+    {next : MachState} (o : StraightBin site code val next) :
+    target.Straight code site.state next ∧
+      target.spotValue next site.dst = some val ∧
+      target.PatDone site.ctx site.pc site.base site.dst site.state next :=
+  ⟨o.run, o.valueHeld, o.patDone⟩
+
+/-- Unpacks `StorePatOut` into the postcondition expected by `target.Patterns`. -/
+private theorem store_toPost {code : List Instr} {state next : MachState} {mem : Memory}
+    (o : StorePatOut code state mem next) :
+    target.Straight code state next ∧
+      next.mem = mem ∧
+      (∀ a, next.undef a = false) ∧
+      ∃ regs, target.RegWrites regs state next ∧ ∀ r ∈ regs, r ∈ scratchRegs :=
+  ⟨o.straight, o.memEq, o.defined, o.regWrites⟩
+
+/-- Unpacks `BranchPatOut` into the postcondition expected by `target.Patterns`. -/
+private theorem branch_toPost {code : List Instr} {label : Nat} {state : MachState} {taken : Bool}
+    (o : BranchPatOut code label state taken) :
+    code = o.pre ++ [o.branch] ∧
+      ctlOf o.branch = .branch o.holds label ∧
+      target.Straight o.pre state o.next ∧
+      o.holds o.next = some taken ∧
+      ∃ regs, target.Writes regs [] state o.next ∧ ∀ r ∈ regs, r ∈ scratchRegs :=
+  ⟨o.codeEq, o.ctl, o.straight, o.holdsNext, o.scratchWrites⟩
+
+/-- Unpacks `RetOut` into the postcondition expected by `target.Patterns`. -/
+private theorem ret_toPost {site : StepAt} {retAddr sp : BitVec 64} {next : MachState}
+    (o : RetOut site retAddr sp next) :
+    step site.env site.state = some next ∧
+      next.rip = retAddr ∧
+      next.regs .rsp = some (sp + BitVec.ofNat 64 8) ∧
+      (∀ r, r ≠ .rsp → next.regs r = site.state.regs r) ∧
+      next.mem = site.state.mem ∧
+      next.undef = site.state.undef ∧ next.world = site.state.world ∧ next.exitStatus = none :=
+  ⟨o.stepped, o.rip, o.rsp, o.regs, o.mem, o.undef, o.world, o.running⟩
+
+/-- Unpacks `CallOut` into the postcondition expected by `target.Patterns`. -/
+private theorem call_toPost {site : StepAt} {addr : Nat} {sp : BitVec 64} {next : MachState}
+    (o : CallOut site addr sp next) :
+    step site.env site.state = some next ∧
+      next.rip = BitVec.ofNat 64 addr ∧
+      next.regs .rsp = some (sp - BitVec.ofNat 64 8) ∧
+      next.load 8 (Sel.slotMem 0) = some (codeAddr site.placement site.asm (site.pc + 1)) ∧
+      (∀ hiddenResult r,
+        r ∈ target.kit.conv.argRegs hiddenResult ∨ r ∈ Reg.rbp :: calleeSaved →
+          next.regs r = site.state.regs r) ∧
+      (∀ a, inRange (sp.toNat - 8) 8 a = false → next.mem.bytes a = site.state.mem.bytes a) ∧
+      next.mem.regions = site.state.mem.regions ∧
+      (∀ a, next.undef a = false) ∧ next.world = site.state.world ∧ next.exitStatus = none :=
+  ⟨o.stepped, o.rip, o.rsp, o.retLoad, o.keptRegs, o.bytes, o.regions, o.defined, o.world,
+    o.running⟩
+
+/-- Unpacks `TrapReturnOut` into the post-trap copy postcondition expected by `target.Patterns`. -/
+private theorem trapReturn_toPost {site : StepAt} {out : CallOutcome 64} {next : MachState}
+    (r : TrapReturnOut site out next) :
+    target.Straight [.movRR .r11 .rax] next r.final ∧
+      r.final.regs .r11 = out.results.head? ∧
+      (∀ reg, reg ∉ saveOrder → reg ∉ scratchRegs → r.final.regs reg = site.state.regs reg) ∧
+      (∀ reg, (site.state.regs reg).isSome → (r.final.regs reg).isSome) ∧
+      r.final.mem = out.mem ∧
+      (∀ a, r.final.undef a = false) ∧ r.final.world = out.world ∧ r.final.exitStatus = none :=
+  ⟨r.straight, r.r11, r.keptRegs, r.defRegs, r.mem, r.defined, r.world, r.finalRunning⟩
+
+/-- Builds a `PatSite` from a Lin destination location. -/
+private abbrev patSite (ctx : SelCtx) (pc : Nat) (base : BitVec 64) (dst : Loc Reg)
+    (state : MachState) : PatSite :=
+  ⟨ctx, pc, base, ctx.spot dst, state⟩
+
+/-- Builds a dummy-destination `PatSite` for stores and conditional branches. -/
+private abbrev scratchSite (ctx : SelCtx) (base : BitVec 64) (state : MachState) : PatSite :=
+  ⟨ctx, 0, base, .reg .r11, state⟩
+
 /-- The pieces of x86-64's selector run on the machine as generic selection asks. -/
 public theorem patterns : target.Patterns where
   moveTo_runs := moveTo_runs
   moveTo_noLabels dst src := noLabels_of (helper_notLabel.1 dst src)
-  bin_runs ctx pc base state dst op lhs rhs x y body ok lhsOk rhsOk lhsHeld rhsHeld kept saves hwb :=
-    (binQuick_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (inputs := ⟨lhs, rhs, x, y⟩)
-        ⟨hwb, ⟨⟨PatReady.ofLoc rfl body ok, ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩⟩, kept⟩,
-          saves⟩).toBinRuns
+  bin_runs ctx pc base st dst op lhs rhs x y body ok lOk rOk lH rH kept saves hwb :=
+    (binQuick_runs (site := patSite ctx pc base dst st) (inputs := ⟨lhs, rhs, x, y⟩)
+        ⟨hwb, ⟨⟨PatReady.ofLoc rfl body ok, ⟨lOk, rOk, lH, rH⟩⟩, kept⟩, saves⟩).toBinRuns
   bin_labels ctx pc dst op lhs rhs := binQuick_labels ⟨ctx, pc, dst, op, lhs, rhs⟩
-  frameAddr_runs ctx pc base state dst total code selected body ok :=
-    let ⟨n, o⟩ :=
-      frameAddr_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (PatReady.ofLoc rfl body ok)
-        selected
-    ⟨n, o.run, o.valueHeld, o.patDone⟩
-  load_runs ctx pc base state dst width addr offset code a value selected body ok _ addrHeld loaded :=
-    let ⟨n, o⟩ :=
-      load_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (op :=
-        ⟨width, addr, offset, a, value, code⟩) (PatReady.ofLoc rfl body ok) selected addrHeld loaded
-    ⟨n, o.run, o.valueHeld, o.patDone⟩
-  store_runs ctx base state width addr offset src code a value mem selected body addrOk srcOk
-    addrHeld srcHeld
-    stored :=
-    let ⟨n, o⟩ :=
-      store_runs (site := ⟨ctx, 0, base, .reg .r11, state⟩) (inputs := ⟨addr, src, a, value⟩) (op :=
-        ⟨width, offset, code, mem⟩) ⟨body.defined, ⟨addrOk, srcOk, addrHeld, srcHeld⟩⟩ selected
-        stored
-    ⟨n, o.straight, o.memEq, o.defined, o.regWrites⟩
-  loadIdx_runs ctx pc base state dst width b i scale offset code x y value selected body ok bOk iOk
-    bHeld iHeld
-    loaded :=
-    let ⟨n, o⟩ :=
-      loadIdx_runs (site := ⟨ctx, pc, base, ctx.spot dst, state⟩) (inputs := ⟨b, i, x, y⟩) (op :=
-        ⟨width, scale, offset, value, code⟩) ⟨PatReady.ofLoc rfl body ok, ⟨bOk, iOk, bHeld, iHeld⟩⟩
-        selected loaded
-    ⟨n, o.run, o.valueHeld, o.patDone⟩
-  storeIdx_runs ctx base state width b i scale offset src code x y value mem selected body bOk iOk
-    srcOk bHeld iHeld srcHeld
-    stored :=
-    let ⟨n, o⟩ :=
-      storeIdx_runs (site := ⟨ctx, 0, base, .reg .r11, state⟩) (inputs := ⟨b, i, x, y⟩) (op :=
-        ⟨width, scale, offset, src, value, code, mem⟩)
-        ⟨body.defined, ⟨bOk, iOk, bHeld, iHeld⟩, srcOk, srcHeld, stored⟩ selected
-    ⟨n, o.straight, o.memEq, o.defined, o.regWrites⟩
+  frameAddr_runs ctx pc base st dst total code sel body ok :=
+    Exists.imp (fun _ => straightBin_toPost)
+      (frameAddr_runs (site := patSite ctx pc base dst st) (PatReady.ofLoc rfl body ok) sel)
+  load_runs ctx pc base st dst w addr off code a val sel body ok _ aH ld :=
+    Exists.imp (fun _ => straightBin_toPost)
+      (load_runs (site := patSite ctx pc base dst st) (op := ⟨w, addr, off, a, val, code⟩)
+        (PatReady.ofLoc rfl body ok) sel aH ld)
+  store_runs ctx base st w addr off src code a val mem sel body aOk sOk aH sH stW :=
+    Exists.imp (fun _ => store_toPost)
+      (store_runs (site := scratchSite ctx base st) (inputs := ⟨addr, src, a, val⟩) (op :=
+        ⟨w, off, code, mem⟩) ⟨body.defined, ⟨aOk, sOk, aH, sH⟩⟩ sel stW)
+  loadIdx_runs ctx pc base st dst w b i sc off code x y val sel body ok bOk iOk bH iH ld :=
+    Exists.imp (fun _ => straightBin_toPost)
+      (loadIdx_runs (site := patSite ctx pc base dst st) (inputs := ⟨b, i, x, y⟩) (op :=
+        ⟨w, sc, off, val, code⟩) ⟨PatReady.ofLoc rfl body ok, ⟨bOk, iOk, bH, iH⟩⟩ sel ld)
+  storeIdx_runs ctx base st w b i sc off src code x y val mem sel body bOk iOk sOk bH iH sH stW :=
+    Exists.imp (fun _ => store_toPost)
+      (storeIdx_runs (site := scratchSite ctx base st) (inputs := ⟨b, i, x, y⟩) (op :=
+        ⟨w, sc, off, src, val, code, mem⟩) ⟨body.defined, ⟨bOk, iOk, bH, iH⟩, sOk, sH, stW⟩ sel)
   idx_noLabels := idx_noLabels
-  jnz_runs ctx _ state loc l value _ _ held :=
+  jnz_runs ctx _ st loc l val _ _ held :=
     let ⟨o⟩ := jnz_runs (ctx := ctx) (label := l) held
-    ⟨o.pre, o.branch, o.holds, o.next, o.codeEq, o.ctl, o.straight, o.holdsNext, o.scratchWrites⟩
-  jcmp_runs ctx _ state cmp lhs rhs l x y body lhsOk rhsOk lhsHeld rhsHeld :=
+    ⟨o.pre, o.branch, o.holds, o.next, branch_toPost o⟩
+  jcmp_runs ctx _ st cmp lhs rhs l x y body lOk rOk lH rH :=
     let ⟨o⟩ :=
-      jcmp_runs (site := ⟨ctx, 0, 0, .reg .r11, state⟩) (inputs := ⟨lhs, rhs, x, y⟩) (cmp := cmp)
-        (label := l) body.defined ⟨lhsOk, rhsOk, lhsHeld, rhsHeld⟩
-    ⟨o.pre, o.branch, o.holds, o.next, o.codeEq, o.ctl, o.straight, o.holdsNext, o.scratchWrites⟩
+      jcmp_runs (site := scratchSite ctx 0 st) (inputs := ⟨lhs, rhs, x, y⟩) (cmp := cmp) (label :=
+        l) body.defined ⟨lOk, rOk, lH, rH⟩
+    ⟨o.pre, o.branch, o.holds, o.next, branch_toPost o⟩
   pieces_noLabels := pieces_noLabels
   enter_runs := enter_runs
   leave_runs := leave_runs
-  ret_step env pl ins asm st i ra sp placed get rip run retLoad spHeld :=
-    let ⟨n, o⟩ :=
-      ret_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨placed, get, rip, run⟩ ⟨retLoad, spHeld⟩
-    ⟨n, o.stepped, o.rip, o.rsp, o.regs, o.mem, o.undef, o.world, o.running⟩
-  call_step env pl ins asm st i sym tgt sp placed get rip run symA notC spHeld _ room wr def_ :=
-    let ⟨n, o⟩ :=
-      call_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨placed, get, rip, run⟩
-        ⟨symA, notC, spHeld, room, wr, def_⟩
-    ⟨n, o.stepped, o.rip, o.rsp, o.retLoad, o.keptRegs, o.bytes, o.regions, o.defined, o.world,
-      o.running⟩
-  ccall_step env pl ins asm st i sym tgt sp m args lm hid out placed get rip run symA cC _ spH al
-    room wr def_ _ argsAt view
+  ret_step env pl ins asm st i ra sp pl' g rip run retL spH :=
+    Exists.imp (fun _ => ret_toPost)
+      (ret_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨pl', g, rip, run⟩ ⟨retL, spH⟩)
+  call_step env pl ins asm st i sym tgt sp pl' g rip run sA notC spH _ rm wr df :=
+    Exists.imp (fun _ => call_toPost)
+      (call_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨pl', g, rip, run⟩
+        ⟨sA, notC, spH, rm, wr, df⟩)
+  ccall_step env pl ins asm st i sym tgt sp m args lm hid out pl' g rip run sA cC _ spH al rm wr df
+    _ aAt vw
     mOk :=
     ccall_step (site := ⟨env, pl, ins, asm, st, i⟩) (c := ⟨sym, tgt, sp, m, args, lm, hid, out⟩)
-      ⟨placed, get, rip, run⟩ ⟨symA, cC, spH, al, room, wr, def_, argsAt, view, mOk⟩
+      ⟨pl', g, rip, run⟩ ⟨sA, cC, spH, al, rm, wr, df, aAt, vw, mOk⟩
   hccall_step env pl ins asm st i sym tgt sp m args lm hid out isSome := absurd isSome (by decide)
   setup_runs := setup_runs
-  trap_step env pl ins asm st i vals out placed get rip run ready def_ perf :=
-    let ⟨n, o⟩ :=
-      trap_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨placed, get, rip, run⟩ ⟨ready, def_, perf⟩
+  trap_step env pl ins asm st i vals out pl' g rip run rdy df perf :=
+    let ⟨n, o⟩ := trap_step (site := ⟨env, pl, ins, asm, st, i⟩) ⟨pl', g, rip, run⟩ ⟨rdy, df, perf⟩
     ⟨n, o.stepped, o.rsp, o.world, o.onExit, fun ex =>
       let ⟨r⟩ := o.onReturn ex
-      ⟨r.running, r.rip, r.final, r.straight, r.r11, r.keptRegs, r.defRegs, r.mem, r.defined,
-        r.world, r.finalRunning⟩⟩
+      ⟨r.running, r.rip, r.final, trapReturn_toPost r⟩⟩
 
 end Millipede.X64.Sel

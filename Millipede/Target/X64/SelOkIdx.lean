@@ -24,7 +24,8 @@ private theorem idx_addr {state : MachState} {b i : Reg} {x y : BitVec 64} {scal
   simpa [MachState.IndexAccess.toMem, Lin.indexedAddr, effectiveAddr] using
     MachState.addr_index (state := state) ⟨b, i, scale, (offset : Int)⟩ hb hi
 
-/-- Parameters of an indexed load (`width`, `scale`, `offset`, `value`, `code`). This is data. -/
+/-- Parameters of an indexed load, holding the access width, scale, offset, value, and code. This
+is data. -/
 public structure IdxLoadOp where
   /-- byte width of the load -/
   width : Width
@@ -62,7 +63,7 @@ public theorem loadIdx_runs {site : PatSite} {inputs : BinInputs} {op : IdxLoadO
       ⟨mid, ready.siteOk, r12, by
         simpa [idxMem] using idx_addr (x := x64) (y := y64) hvals.1 hvals.2, loaded⟩
 
-/-- Parameters of an indexed store (`width`, `scale`, `offset`, `src`, `value`, `code`, `mem`).
+/-- Parameters of an indexed store, holding width, scale, offset, source, value, code, and memory.
 This is data. -/
 public structure IdxStoreOp where
   /-- byte width of the store -/
@@ -97,7 +98,7 @@ public structure IdxStoreReady (site : PatSite) (inputs : BinInputs) (op : IdxSt
         (Lin.indexedAddr inputs.lhsVal inputs.rhsVal op.scale op.offset) op.value =
       some op.mem
 
-/-- Non-register arm of `storeIdx_runs`: computes `[base + index * 2^scale]` into `r11`, loads
+/-- The non-register arm of `storeIdx_runs` computes `[base + index * 2^scale]` into `r11`, loads
 `op.src` into `r10`, and stores through `[r11 + offset]`. -/
 private theorem storeIdx_nonReg {site : PatSite} {inputs : BinInputs} {op : IdxStoreOp}
     (ready : IdxStoreReady site inputs op) :

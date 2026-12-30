@@ -7,8 +7,8 @@ public import Millipede.Target.X64.SelOkBin
 
 This module proves that the x86-64 wide-register binary patterns `selectDiv` and `selectMulHi`,
 which clobber `rax` and `rdx`, compute Lin's semantics while preserving live values in `rax` and
-`rdx` across their save slots. Conditional save/restore combinators (`save_wide_cond` and
-`restore_wide_cond`) run the live subset of `{rax, rdx}`, and `StraightRun.of_straight` discharges
+`rdx` across their save slots. Conditional save/restore combinators `save_wide_cond` and
+`restore_wide_cond` run the live subset of `{rax, rdx}`, and `StraightRun.of_straight` discharges
 `signFix`, `mulR`, `div`/`idiv`, and `testRR`.
 -/
 
@@ -79,12 +79,21 @@ private theorem wideKept_map {α : Type} (ctx : SelCtx) (pc : Nat) (dst : Spot) 
   rw [wideKept_eq, List.map_append]
   cases ctx.keeps pc dst .rax <;> cases ctx.keeps pc dst .rdx <;> simp
 
+/-- Preconditions for conditionally saving wide register `r` to its save slot. This is proof-only
+evidence. -/
+private structure SaveWideReady (site : PatSite) (r : Reg) (s : MachState) : Prop where
+  /-- wide-operation preconditions at `site` -/
+  wide : WideReady site
+  /-- stack body invariant holds in `s` -/
+  body : target.InBody site.base site.ctx.frame.stackBytes s
+  /-- `r` is either `rax` or `rdx` -/
+  isWide : r = .rax ∨ r = .rdx
+  /-- when `r` is live, `s` still holds its entry value -/
+  keptEq : site.ctx.keeps site.pc site.dst r = true → s.regs r = site.state.regs r
+
 /-- Conditionally saves wide register `r ∈ {.rax, .rdx}` to its save slot when live. -/
-private theorem save_wide_cond {site : PatSite} {s : MachState} (r : Reg) (ready : WideReady site)
-    (hb : target.InBody site.base site.ctx.frame.stackBytes s)
-    (hr :
-      (r = .rax ∨ r = .rdx) ∧
-        (site.ctx.keeps site.pc site.dst r = true → s.regs r = site.state.regs r)) :
+private theorem save_wide_cond {site : PatSite} {s : MachState} (r : Reg)
+    (ready : SaveWideReady site r s) :
     ∃ s',
       StraightRun target
           (if site.ctx.keeps site.pc site.dst r then [.store64 (slotMem (saveOffset site.ctx r)) r]
@@ -99,19 +108,20 @@ private theorem save_wide_cond {site : PatSite} {s : MachState} (r : Reg) (ready
   · exact ⟨s, StraightRun.refl target s, fun h => absurd h (by simp)⟩
   · let base : BitVec 64 := site.base
     let ctx : SelCtx := site.ctx
-    obtain ⟨hrax, hrdx, hfits⟩ := saveOffset_ok ctx ready.wordBytes ready.saveSlots
-    have hf : saveOffset ctx r + 8 ≤ ctx.frame.stackBytes := by rcases hr.1 with rfl | rfl <;> omega
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (ready.kept r hk)
-    have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := hb.noWrap
-    have hsp : s.regs .rsp = some base := hb.sp
-    have hwr0 : s.mem.writable base.toNat ctx.frame.stackBytes = true := hb.writable
+    obtain ⟨hrax, hrdx, hfits⟩ := saveOffset_ok ctx ready.wide.wordBytes ready.wide.saveSlots
+    have hf : saveOffset ctx r + 8 ≤ ctx.frame.stackBytes := by
+      rcases ready.isWide with rfl | rfl <;> omega
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (ready.wide.kept r hk)
+    have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := ready.body.noWrap
+    have hsp : s.regs .rsp = some base := ready.body.sp
+    have hwr0 : s.mem.writable base.toNat ctx.frame.stackBytes = true := ready.body.writable
     obtain ⟨s', r1, hs1⟩ :=
       hoare_storeSlot (offset := saveOffset ctx r) (addr := base.toNat + saveOffset ctx r) s
         ⟨addr_rsp hsp (by omega), SelTarget.writable_sub hwr0 (by omega) (by omega),
-          (hr.2 hk).trans hv⟩
+          (ready.keptEq hk).trans hv⟩
     exact ⟨s', r1, fun _ => hs1.trans hv.symm⟩
 
-/-- Storing `wideKept` (the live subset of `{rax, rdx}`) to their save slots runs straight, writes
+/-- Storing `wideKept`, the live subset of `{rax, rdx}`, to their save slots runs straight, writes
 only their save slots, and leaves each live register's word in its slot. -/
 private theorem run_saves {site : PatSite} {state : MachState}
     (hbody : target.InBody site.base site.ctx.frame.stackBytes state) (ready : WideReady site)
@@ -132,11 +142,11 @@ private theorem run_saves {site : PatSite} {state : MachState}
   obtain ⟨hrax, hrdx, hfits⟩ := saveOffset_ok ctx ready.wordBytes ready.saveSlots
   have hnoWrap : base.toNat + ctx.frame.stackBytes < 2 ^ 64 := hbody.noWrap
   obtain ⟨s1, r1, h1⟩ :=
-    save_wide_cond .rax ready hbody
-      ⟨.inl rfl, fun hk => hregs .rax (List.mem_filter.mpr ⟨by simp, hk⟩)⟩
+    save_wide_cond .rax
+      ⟨ready, hbody, .inl rfl, fun hk => hregs .rax (List.mem_filter.mpr ⟨by simp, hk⟩)⟩
   obtain ⟨s2, r2, h2⟩ :=
-    save_wide_cond .rdx ready (r1.inBody hbody)
-      ⟨.inr rfl, fun hk =>
+    save_wide_cond .rdx
+      ⟨ready, r1.inBody hbody, .inr rfl, fun hk =>
         (r1.kept .rdx List.not_mem_nil).trans (hregs .rdx (List.mem_filter.mpr ⟨by simp, hk⟩))⟩
   have rAll : StraightRun target _ ⟨[], _⟩ state s2 := r1.append r2
   refine ⟨s2, ?_, fun r hr => ?_⟩

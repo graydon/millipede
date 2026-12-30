@@ -94,54 +94,66 @@ public def straightExec : List Instr → MachState → Option MachState
   | [], state => some state
   | instr :: rest, state => (execPlain state state.rip instr).bind (straightExec rest)
 
+/-- Machine state reached by applying an ALU operation to `lhs` and `rhs` into `dst`. -/
+private def aluNext (state : MachState) (op : AluOp) (dst : Reg) (lhs rhs : BitVec 64) :
+    MachState :=
+  let res := op.eval lhs rhs
+  {
+    (match res.value with
+    | some v => state.setReg dst v
+    | none => state) with
+    flags := res.flags, rip := state.rip }
+
+/-- Preservation of `rsp` and register-only writes for one pure instruction step. This is
+proof-only evidence. -/
+private structure PureRegsWritten (rs : List Reg) (state next : MachState) : Prop where
+  /-- `rsp` is preserved across the step -/
+  sp : next.regs .rsp = state.regs .rsp
+  /-- only the registers in `rs` and no memory words are written -/
+  writes : target.Writes rs [] state next
+
 /-- One ALU instruction accepted by `pureWrites` preserves `rsp` and writes only its listed
 registers. -/
 private theorem alu_pureWrites {state : MachState} {op : AluOp} {dst : Reg} {lhs rhs : BitVec 64}
     (ne : dst ≠ .rsp) :
-    let res := op.eval lhs rhs
-    let next : MachState :=
-      {
-        (match res.value with
-        | some v => state.setReg dst v
-        | none => state) with
-        flags := res.flags, rip := state.rip }
-    next.regs .rsp = state.regs .rsp ∧
-      target.Writes (if op == .cmp then [] else [dst]) [] state next := by
-  cases op <;> simp [AluOp.eval, MachState.setReg, Ne.symm ne]
-  case cmp => exact writes_ripFlags (Writes.refl (t := target) state) state.rip _
-  all_goals exact writes_ripFlags (writes_setReg state dst _) state.rip _
+    PureRegsWritten (if op == .cmp then [] else [dst]) state (aluNext state op dst lhs rhs) := by
+  cases op
+  case cmp => exact ⟨rfl, writes_ripFlags (Writes.refl (t := target) state) state.rip _⟩
+  all_goals
+    exact
+      ⟨by simp [aluNext, AluOp.eval, MachState.setReg, Ne.symm ne],
+        writes_ripFlags (writes_setReg state dst _) state.rip _⟩
 
-/-- Helper for `execPlain_pureWrites`: setting a single non-`rsp` register writes only `[d]`. -/
+/-- Setting a single non-`rsp` register writes only `[d]` and preserves `rsp`. -/
 private theorem singleReg_writes {state : MachState} {d : Reg} (ne : d ≠ .rsp) (v : BitVec 64)
     (f : Flags) :
-    ({ state.setReg d v with
-                rip := state.rip, flags := f } :
-              MachState).regs
-          .rsp =
-        state.regs .rsp ∧
-      target.Writes [d] [] state
-        { state.setReg d v with
-          rip := state.rip, flags := f } :=
+    PureRegsWritten [d] state
+      { state.setReg d v with
+        rip := state.rip, flags := f } :=
   ⟨by simp [MachState.setReg, Ne.symm ne], writes_ripFlags (writes_setReg ..) ..⟩
 
-/-- Helper for `execPlain_pureWrites`: setting `rax` and `rdx` writes only `[rax, rdx]`. -/
+/-- Setting `rax` and `rdx` writes only `[rax, rdx]` and preserves `rsp`. -/
 private theorem raxRdx_writes {state : MachState} (a b : BitVec 64) (f : Flags) :
-    ({ (state.setReg .rax a).setReg .rdx b with
-                rip := state.rip, flags := f } :
-              MachState).regs
-          .rsp =
-        state.regs .rsp ∧
-      target.Writes [.rax, .rdx] [] state
-        { (state.setReg .rax a).setReg .rdx b with
-          rip := state.rip, flags := f } :=
+    PureRegsWritten [.rax, .rdx] state
+      { (state.setReg .rax a).setReg .rdx b with
+        rip := state.rip, flags := f } :=
   ⟨by simp [MachState.setReg],
     writes_ripFlags ((writes_setReg state .rax a).trans (writes_setReg _ .rdx b)) ..⟩
+
+/-- Outcome of stepping a single non-store plain instruction accepted by `pureWrites`. This is
+proof-only evidence. -/
+private structure PureWriteStep (instr : Instr) (rs : List Reg) (state next : MachState) :
+    Prop where
+  /-- the instruction has plain control flow -/
+  plain : ctlOf instr = .plain
+  /-- `rsp` is preserved and only `rs` is written -/
+  written : PureRegsWritten rs state next
 
 /-- Any single instruction accepted by `pureWrites` is plain, preserves `rsp`, and writes only
 its listed registers and no memory. -/
 private theorem execPlain_pureWrites {state next : MachState} {instr : Instr} {rs : List Reg}
     (hw : pureWrites instr = some rs) (ran : execPlain state state.rip instr = some next) :
-    ctlOf instr = .plain ∧ next.regs .rsp = state.regs .rsp ∧ target.Writes rs [] state next := by
+    PureWriteStep instr rs state next := by
   cases instr <;> simp only [pureWrites, bne_iff_ne, Option.some.injEq, reduceCtorEq] at hw <;>
     simp only [execPlain, Option.bind_eq_bind, Option.pure_def, Option.bind_eq_some_iff,
       Option.some.injEq] at ran
@@ -173,23 +185,23 @@ private theorem execPlain_pureWrites {state next : MachState} {instr : Instr} {r
     subst hw
     obtain ⟨_, _, h1⟩ := ran
     obtain ⟨_, _, rfl⟩ := h1
-    exact ⟨rfl, rfl, writes_ripFlags (Writes.refl (t := target) state) ..⟩
+    exact ⟨rfl, ⟨rfl, writes_ripFlags (Writes.refl (t := target) state) ..⟩⟩
   case div =>
     subst hw
     split at ran <;> simp only [Option.bind_eq_some_iff] at ran <;>
       · obtain ⟨_, _, h1⟩ := ran
         obtain ⟨_, _, hif⟩ := h1
         split at hif <;> cases hif
-        exact ⟨rfl, raxRdx_writes ..⟩
+        exact ⟨rfl, raxRdx_writes _ _ _⟩
   case idiv =>
     subst hw
     obtain ⟨_, _, rfl⟩ := ran
-    exact ⟨rfl, raxRdx_writes ..⟩
+    exact ⟨rfl, raxRdx_writes _ _ _⟩
   case mulR =>
     subst hw
     obtain ⟨_, _, h1⟩ := ran
     obtain ⟨_, _, rfl⟩ := h1
-    exact ⟨rfl, raxRdx_writes ..⟩
+    exact ⟨rfl, raxRdx_writes _ _ _⟩
 
 /-! ## `StraightRun` and `StraightHoare` constructors -/
 
@@ -217,12 +229,13 @@ public theorem StraightRun.of_straight :
     obtain ⟨r1, hw1, hrest1⟩ := hmap
     obtain ⟨restMap, hrest, rfl⟩ := hrest1
     obtain ⟨mid, h1, hran⟩ := Option.bind_eq_some_iff.mp ran
-    obtain ⟨hctl, hrsp, hwr⟩ := execPlain_pureWrites hw1 h1
+    have hstep := execPlain_pureWrites hw1 h1
     have rTail :=
       StraightRun.of_straight (code := rest) (rs := restMap.flatten) (by simp [codeWrites, hrest])
         hran
     exact
-      ⟨.cons (t := target) i rest src mid dst hctl h1 hrsp rTail.straight, hwr.trans rTail.writes⟩
+      ⟨.cons (t := target) i rest src mid dst hstep.plain h1 hstep.written.sp rTail.straight,
+        hstep.written.writes.trans rTail.writes⟩
 
 /-- Lifts an existential `straightExec` evaluation into a `StraightRun` and its postcondition. -/
 public theorem StraightRun.of_straight_post {code : List Instr} {rs : List Reg} {src : MachState}
