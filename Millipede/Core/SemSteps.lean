@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.Sem
+import Millipede.Core.SemProofs
 
 /-!
 # Evaluation and the counted steps
@@ -66,27 +67,17 @@ public theorem addSteps_passArgs {st : State} {d : Nat} :
     simp only [passArgs, addSteps_passArgs tys vs]
     rfl
 
-public theorem addSteps_writeBack {d : Nat} :
-    ∀ (st : State) (tys : List Ty) (vs finals : List Val),
-      (st.addSteps d).writeBack tys vs finals = (st.writeBack tys vs finals).map (·.addSteps d)
-  | _, [], [], [] | _, [], [], _ :: _ | _, [], _ :: _, _ | _, _ :: _, [], _ => rfl
-  | st, ty :: tys, v :: vs, finals => by
-    simp only [writeBack]
-    split <;> (try split) <;> try rfl
-    · rename_i final _
-      have arg : (st.addSteps d).writeArg v final = (st.writeArg v final).map (·.addSteps d) := by
-        unfold writeArg
-        simp only [addSteps_get]
-        (repeat' split) <;>
-          first
-          | rfl
-          | exact addSteps_set _ _
-      rw [arg]
-      cases st.writeArg v final <;>
+public theorem addSteps_writeBack {d : Nat} (st : State) (tys : List Ty) (vs finals : List Val) :
+    (st.addSteps d).writeBack tys vs finals = (st.writeBack tys vs finals).map (·.addSteps d) :=
+  State.writeBack_map (·.addSteps d)
+    (fun s v final => by
+      unfold writeArg
+      simp only [addSteps_get]
+      (repeat' split) <;>
         first
         | rfl
-        | exact addSteps_writeBack _ tys vs _
-    · exact addSteps_writeBack st tys vs finals
+        | exact addSteps_set _ _)
+    st tys vs finals
 
 end State
 
@@ -96,24 +87,6 @@ public theorem Place.resolve_addSteps (width : Width) (st : State) (d : Nat) :
   | .field base _ | .index base _ | .deref base => by
     simp only [Place.resolve, Place.resolve_addSteps width st d base, State.addSteps_get,
       State.addSteps_cells]
-
-/-- Iterating a loop body that commutes with counting more steps commutes with it too. -/
-private theorem Exp.iterate_addSteps {body : Nat → State → Option Outcome} (d : Nat)
-    (shift : ∀ i st, body i (st.addSteps d) = (body i st).map (·.addSteps d)) :
-    ∀ (count counter : Nat) (st : State),
-      Exp.iterate body count counter (st.addSteps d) =
-        (Exp.iterate body count counter st).map (·.addSteps d)
-  | 0, _, _ => rfl
-  | count + 1, counter, st => by
-    simp only [Exp.iterate, shift]
-    cases body counter st with
-    | none => rfl
-    | some o =>
-      obtain ⟨signal, st'⟩ := o
-      cases signal <;> simp only [Option.map_some] <;>
-        first
-        | rfl
-        | exact Exp.iterate_addSteps d shift count (counter + 1) st'
 
 /-- Evaluating a call does not read the count of steps. -/
 private theorem Exp.eval_addSteps_call (ctx : Ctx) (d : Nat) (call : CallArgs) (st : State) :
@@ -214,7 +187,7 @@ private theorem Exp.eval_addSteps (ctx : Ctx) (d : Nat) :
   | .loop ty lo hi limit body, st => by
     simp only [Exp.eval, State.addSteps_cells, State.addSteps_tick]
     (repeat' split) <;> try rfl
-    refine Exp.iterate_addSteps d (fun i s => ?_) _ _ _
+    refine Exp.iterate_map (·.addSteps d) (fun i s => ?_) _ _ _
     rw [State.addSteps_push, Exp.eval_addSteps ctx d body, Option.map_map, Option.map_map]
     rfl
 /-- Evaluating an arm does not read the count of steps, as `Exp.eval_addSteps` says. -/
@@ -273,48 +246,6 @@ public theorem State.set_length {st st' : State} {path : Path} {v : Val}
   (repeat' split at h) <;> cases h
   simp
 
-/-- Writing back a call's final values keeps the number of cells. -/
-private theorem State.writeBack_length :
-    ∀ {st st' : State} {tys : List Ty} {vals finals : List Val},
-      st.writeBack tys vals finals = some st' → st'.cells.length = st.cells.length
-  | st, st', [], [], [], h => by
-    cases h
-    rfl
-  | _, _, [], [], _ :: _, h | _, _, [], _ :: _, _, h | _, _, _ :: _, [], _, h => by
-    simp [State.writeBack] at h
-  | st, st', ty :: tys, v :: vals, finals, h => by
-    simp only [State.writeBack] at h
-    (repeat' split at h) <;> try contradiction
-    all_goals
-      refine (State.writeBack_length h).trans ?_
-      try rfl
-    rename_i written
-    unfold State.writeArg at written
-    (repeat' split at written) <;>
-      first
-      | contradiction
-      | exact State.set_length written
-
-/-- Iterating a loop body that keeps the number of cells keeps it. -/
-private theorem Exp.iterate_length {body : Nat → State → Option Outcome}
-    (keeps : ∀ i st out, body i st = some out → out.state.cells.length = st.cells.length) :
-    ∀ (count counter : Nat) (st : State) (out : Outcome),
-      Exp.iterate body count counter st = some out → out.state.cells.length = st.cells.length
-  | 0, _, st, out, h => by
-    cases h
-    rfl
-  | count + 1, counter, st, out, h => by
-    simp only [Exp.iterate] at h
-    split at h <;> try contradiction
-    all_goals
-      rename_i hs
-      have first := keeps _ _ _ hs
-    all_goals
-      first
-      | ( cases h
-          exact first)
-      | exact (Exp.iterate_length keeps count (counter + 1) _ out h).trans first
-
 /-- Popping an outcome whose state has one more cell than `st` restores `st.cells.length`. -/
 private theorem Outcome.pop_cells_length {o : Outcome} {st : State} {v : Val}
     (h : o.state.cells.length = (st.push v).cells.length) :
@@ -322,92 +253,54 @@ private theorem Outcome.pop_cells_length {o : Outcome} {st : State} {v : Val}
   simp only [Outcome.pop, State.pop, List.length_tail, State.push, List.length_cons] at h ⊢
   omega
 
-/-- Evaluating a call keeps the number of cells unchanged. -/
-private theorem Exp.eval_length_call (ctx : Ctx) {call : CallArgs} {st : State} {out : Outcome}
-    (h : (Exp.call call.callee call.sig call.args).eval ctx st = some out) :
-    out.state.cells.length = st.cells.length := by
-  simp only [Exp.eval] at h
-  (repeat' split at h) <;> try contradiction
-  obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp h
-  simpa [Outcome.value] using State.writeBack_length written
-
-/-- Evaluating a loop keeps the number of cells unchanged when every body run does. -/
-private theorem Exp.eval_length_loop (ctx : Ctx) {lp : LoopArgs} {st : State} {out : Outcome}
-    (ih : ∀ s o, lp.body.eval ctx s = some o → o.state.cells.length = s.cells.length)
-    (h : (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval ctx st = some out) :
-    out.state.cells.length = st.cells.length := by
-  simp only [Exp.eval] at h
-  (repeat' split at h) <;> try contradiction
-  refine Exp.iterate_length (fun i s o ran => ?_) _ _ st.tick _ h
-  simp only [Option.map_eq_some_iff] at ran
-  obtain ⟨o', ran, rfl⟩ := ran
-  exact Outcome.pop_cells_length (ih _ _ ran)
-
-mutual
 /-- A term ends with as many cells as it started with, because a binding's cell is removed when
 its scope ends and an assignment or a write-back only changes cells. -/
 public theorem Exp.eval_length (ctx : Ctx) :
     ∀ (e : Exp) (st : State) (out : Outcome),
-      e.eval ctx st = some out → out.state.cells.length = st.cells.length
-  | .atom _, st, out, h | .bin .., st, out, h | .checked .., st, out, h | .un .., st, out, h |
-    .read _, st, out, h | .borrow .., st, out, h | .borrow2 .., st, out, h | .slice .., st, out, h |
-    .len _, st, out, h | .mk .., st, out, h | .ctor .., st, out, h | .brk, st, out, h | .cont, st,
-    out, h | .ret _, st, out, h => by rw [(Exp.eval_leaf (by trivial) h).1]
-  | .call callee sig args, _, _, h => Exp.eval_length_call ctx (call := ⟨callee, sig, args⟩) h
-  | .letIn _ bound body, st, out, h => by
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    · rename_i hb
-      have first := Exp.eval_length ctx bound _ _ hb
-      obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact (Outcome.pop_cells_length (Exp.eval_length ctx body _ _ ran)).trans first
-    · rename_i hb
-      cases h
-      exact Exp.eval_length ctx bound st.tick _ hb
-  | .assign p rhs, st, out, h => by
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    · rename_i hb
-      have first := Exp.eval_length ctx rhs _ _ hb
-      split at h <;> try contradiction
-      obtain ⟨st'', written, rfl⟩ := Option.map_eq_some_iff.mp h
-      exact (State.set_length written).trans first
-    · rename_i hb
-      cases h
-      exact Exp.eval_length ctx rhs st.tick _ hb
-  | .seq first second, st, out, h => by
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    · rename_i hb
-      exact (Exp.eval_length ctx second _ _ h).trans (Exp.eval_length ctx first _ _ hb)
-    · rename_i hb
-      cases h
-      exact Exp.eval_length ctx first st.tick _ hb
-  | .ite cond a b, st, out, h => by
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    · exact Exp.eval_length ctx a st.tick _ h
-    · exact Exp.eval_length ctx b st.tick _ h
-  | .matchEnum scrut arms, st, out, h => by
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    obtain ⟨o', ran, rfl⟩ := Option.map_eq_some_iff.mp h
-    exact Outcome.pop_cells_length (ExpList.evalArm_length ctx arms _ (st.tick.push _) _ ran)
-  | .switch scrut cases arms dflt, st, out, h => by
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    · exact ExpList.evalArm_length ctx arms _ st.tick _ h
-    · exact Exp.eval_length ctx dflt st.tick _ h
-  | .loop ty lo hi limit body, st, out, h =>
-    Exp.eval_length_loop ctx (lp := ⟨ty, lo, hi, limit, body⟩)
-      (fun s o ran => Exp.eval_length ctx body s o ran) h
+      e.eval ctx st = some out → out.state.cells.length = st.cells.length :=
+  Exp.eval_hoare (ctx := ctx) (P := fun _ st out => out.state.cells.length = st.cells.length)
+    { leaf := fun hLeaf h => by rw [(Exp.eval_leaf hLeaf h).1]
+      call := by
+        intro callee sig args st vals passed r st' hv hp hc hw
+        have hlen : st'.cells.length = st.cells.length := by
+          refine
+            State.writeBack_fold_inv (P := fun s => s.cells.length = st.cells.length) (ArgOk :=
+              fun _ _ _ => True) ?_ rfl (fun _ _ _ => trivial) hw
+          intro s s' ty v final _ hlen _ hwa
+          refine ⟨?_, fun _ _ _ => trivial⟩
+          unfold State.writeArg at hwa
+          (repeat' split at hwa) <;>
+            first
+            | contradiction
+            | exact (State.set_length hwa).trans hlen
+        exact hlen
+      letIn := fun ihB ihBody hB hBody =>
+        (Outcome.pop_cells_length (ihBody hBody :)).trans (ihB hB :)
+      letInEarly := fun ihB hB _ => (ihB hB :)
+      assign := fun ihR hR _ hSet => (State.set_length hSet).trans (ihR hR :)
+      assignEarly := fun ihR hR _ => (ihR hR :)
+      seq := fun ih1 ih2 h1 h2 => (ih2 h2 :).trans (ih1 h1 :)
+      seqEarly := fun ih1 h1 _ => (ih1 h1 :)
+      iteTrue := fun ih _ hA => (ih hA :)
+      iteFalse := fun ih _ hB => (ih hB :)
+      matchEnum := fun ih _ _ _ hArm => (Outcome.pop_cells_length (ih hArm :) :)
+      switchCase := fun ih _ _ _ hArm => (ih hArm :)
+      switchDefault := fun ih _ _ hD => (ih hD :)
+      loop := by
+        intro ty lo hi limit body st loVal hiVal out ih hLo hHi hFits hIter
+        refine
+          Exp.iterate_inv (IterateSpec.ofState (P := fun s => s.cells.length = st.cells.length) ?_)
+            (st := st.tick) rfl hIter
+        intro i s o hlen ran
+        obtain ⟨o', ran', rfl⟩ := Option.map_eq_some_iff.mp ran
+        exact (Outcome.pop_cells_length (ih ran')).trans hlen }
+
 /-- Evaluating an arm keeps the number of cells, as `Exp.eval_length` says of a term. -/
 public theorem ExpList.evalArm_length (ctx : Ctx) :
     ∀ (arms : ExpList) (k : Nat) (st : State) (out : Outcome),
-      arms.evalArm ctx k st = some out → out.state.cells.length = st.cells.length
-  | .nil, _, _, _, h => by simp [ExpList.evalArm] at h
-  | .cons arm _, 0, st, out, h => Exp.eval_length ctx arm _ _ h
-  | .cons _ rest, k + 1, st, out, h => ExpList.evalArm_length ctx rest k _ _ h
-end
+      arms.evalArm ctx k st = some out → out.state.cells.length = st.cells.length := by
+  intro arms k st out h
+  obtain ⟨arm, _, ran⟩ := ExpList.evalArm_eq_some_iff.mp h
+  exact Exp.eval_length ctx arm st out ran
 
 end Millipede.Core

@@ -192,199 +192,91 @@ private theorem Ctx.call_count_le (budget : EventBudgetCtx) {step : CallStep} {r
     have hres := extern (.syscall number) (by simp [hcal, Callee.extern?]) called
     simpa [hcal] using hres
 
-/-- A loop raises the counted events by at most `limit` times its body bound when every iteration
-raises them by at most its body bound. -/
-private theorem Exp.eval_count_le_loop (budget : EventBudgetCtx) {lp : LoopArgs} {st : State}
-    {out : Outcome}
-    (ih :
-      ∀ s o,
-        lp.body.eval budget.ctx s = some o →
-          World.count budget.counted o.state.world ≤
-            World.count budget.counted s.world + lp.body.eventBound budget.weight)
-    (h : (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eval budget.ctx st = some out) :
-    World.count budget.counted out.state.world ≤
-      World.count budget.counted st.world +
-        (Exp.loop lp.ty lp.lo lp.hi lp.limit lp.body).eventBound budget.weight := by
-  simp only [Exp.eval] at h
-  (repeat' split at h) <;> try contradiction
-  rename_i loVal hiVal _ _ hle
-  have h1 :=
-    Exp.iterate_le (fun s => World.count budget.counted s.world) (perIteration :=
-      lp.body.eventBound budget.weight)
-      (fun i s o ho => by
-        obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
-        simpa [Outcome.pop, State.pop, State.push] using ih _ _ hbody)
-      (hiVal - loVal) loVal st.tick out h
-  have h2 := Nat.mul_le_mul_right (lp.body.eventBound budget.weight) hle
-  simp [Exp.eventBound, State.tick] at h1 h2 ⊢
-  omega
+/-- Any indexed arm's event bound is at most the arm list's event bound. -/
+private theorem ExpList.eventBound_le_of_armAt (weight : Callee → Nat) :
+    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
+      arms.armAt k = some arm → arm.eventBound weight ≤ arms.eventBound weight
+  | .nil, _, _, hat => by cases hat
+  | .cons arm rest, 0, _, hat => by
+    cases hat
+    exact Nat.le_max_left _ _
+  | .cons arm rest, k + 1, _, hat =>
+    Nat.le_trans (ExpList.eventBound_le_of_armAt weight (arms := rest) hat) (Nat.le_max_right _ _)
 
-/-- An assignment raises the counted events by at most its right-hand side's bound. -/
-private theorem Exp.eval_count_le_assign (budget : EventBudgetCtx) {node : AssignArgs}
-    {ev : EvalRun}
-    (ih :
-      ∀ o,
-        node.rhs.eval budget.ctx ev.st.tick = some o →
-          World.count budget.counted o.state.world ≤
-            World.count budget.counted ev.st.tick.world + node.rhs.eventBound budget.weight)
-    (h : (Exp.assign node.place node.rhs).eval budget.ctx ev.st = some ev.out) :
-    World.count budget.counted ev.out.state.world ≤
-      World.count budget.counted ev.st.world +
-        (Exp.assign node.place node.rhs).eventBound budget.weight := by
-  obtain ⟨st, out⟩ := ev
-  simp only [Exp.eval] at h
-  split at h <;> try contradiction
-  · have h1 := ih _ (by assumption)
-    split at h <;> try contradiction
-    obtain ⟨st'', hset, rfl⟩ := Option.map_eq_some_iff.mp h
-    have hw := State.set_world hset
-    simp [Exp.eventBound, State.tick, Outcome.value, hw] at h1 ⊢
-    omega
-  · have h1 := ih _ (by assumption)
-    cases h
-    simp [Exp.eventBound, State.tick] at h1 ⊢
-    omega
-
-/-- A `letIn` expression raises the counted events by at most the sum of its bound and body
-bounds. -/
-private theorem Exp.eval_count_le_letIn (budget : EventBudgetCtx) {node : LetArgs} {ev : EvalRun}
-    (ihBound :
-      ∀ o,
-        node.bound.eval budget.ctx ev.st.tick = some o →
-          World.count budget.counted o.state.world ≤
-            World.count budget.counted ev.st.tick.world + node.bound.eventBound budget.weight)
-    (ihBody :
-      ∀ s o,
-        node.body.eval budget.ctx s = some o →
-          World.count budget.counted o.state.world ≤
-            World.count budget.counted s.world + node.body.eventBound budget.weight)
-    (h : (Exp.letIn node.ty node.bound node.body).eval budget.ctx ev.st = some ev.out) :
-    World.count budget.counted ev.out.state.world ≤
-      World.count budget.counted ev.st.world +
-        (Exp.letIn node.ty node.bound node.body).eventBound budget.weight := by
-  obtain ⟨st, out⟩ := ev
-  simp only [Exp.eval] at h
-  split at h <;> try contradiction
-  · have h1 := ihBound _ (by assumption)
-    obtain ⟨o, hbody, rfl⟩ := Option.map_eq_some_iff.mp h
-    have h2 := ihBody _ _ hbody
-    simp [Exp.eventBound, Outcome.pop, State.pop, State.push, State.tick] at h1 h2 ⊢
-    omega
-  · have h1 := ihBound _ (by assumption)
-    cases h
-    simp [Exp.eventBound, State.tick] at h1 ⊢
-    omega
-
-/-- A sequence expression raises the counted events by at most the sum of its sub-term bounds. -/
-private theorem Exp.eval_count_le_seq (budget : EventBudgetCtx) {first second : Exp} {ev : EvalRun}
-    (ihFirst :
-      ∀ o,
-        first.eval budget.ctx ev.st.tick = some o →
-          World.count budget.counted o.state.world ≤
-            World.count budget.counted ev.st.tick.world + first.eventBound budget.weight)
-    (ihSecond :
-      ∀ s o,
-        second.eval budget.ctx s = some o →
-          World.count budget.counted o.state.world ≤
-            World.count budget.counted s.world + second.eventBound budget.weight)
-    (h : (Exp.seq first second).eval budget.ctx ev.st = some ev.out) :
-    World.count budget.counted ev.out.state.world ≤
-      World.count budget.counted ev.st.world + (Exp.seq first second).eventBound budget.weight := by
-  obtain ⟨st, out⟩ := ev
-  simp only [Exp.eval] at h
-  split at h <;> try contradiction
-  · have h1 := ihFirst _ (by assumption)
-    have h2 := ihSecond _ _ h
-    simp [Exp.eventBound, State.tick] at h1 h2 ⊢
-    omega
-  · have h1 := ihFirst _ (by assumption)
-    cases h
-    simp [Exp.eventBound, State.tick] at h1 ⊢
-    omega
+/-- Lift `Weighs` from an `ExpList` to any indexed arm. -/
+private theorem Weighs.atArm {counted : ExternName → Bool} {weight : Callee → Nat} {env : Env} :
+    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
+      Weighs counted weight env arms.callees arms.externs →
+        arms.armAt k = some arm → Weighs counted weight env arm.callees arm.externs :=
+  fun w hat =>
+  ⟨fun s hs => w.fns s (ExpList.mem_of_armAt (fs := ExpList.callees) (fun _ _ => rfl) hat hs),
+    fun callee name named hn =>
+    w.externs callee name named
+      (ExpList.mem_of_armAt (fs := ExpList.externs) (fun _ _ => rfl) hat hn)⟩
 
 attribute [local simp] Outcome.pop State.pop State.push State.tick Outcome.value in
-mutual
 /-- A run of a term raises the counted events by at most its event bound. -/
 private theorem Exp.eval_count_le_aux (budget : EventBudgetCtx) (e : Exp) {st : State}
     (weighs : Weighs budget.counted budget.weight budget.ctx.env e.callees e.externs) :
     ∀ out ∈ e.eval budget.ctx st,
       World.count budget.counted out.state.world ≤
         World.count budget.counted st.world + e.eventBound budget.weight := by
-  intro out (h : e.eval budget.ctx st = some out)
-  cases e with
-  | call callee sig args =>
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    rename_i r called
-    obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp h
-    simpa [Exp.eventBound] using
-      Ctx.call_count_le budget (step := ⟨callee, sig, args, _, st.world⟩) weighs called
-  | letIn ty bound body =>
-    exact
-      Exp.eval_count_le_letIn budget (node := ⟨ty, bound, body⟩) (ev := ⟨st, out⟩)
-        (fun o ho => Exp.eval_count_le_aux budget bound weighs.left o ho)
-        (fun s o ho => Exp.eval_count_le_aux budget body weighs.right o ho) h
-  | assign p rhs =>
-    exact
-      Exp.eval_count_le_assign budget (node := ⟨p, rhs⟩) (ev := ⟨st, out⟩)
-        (fun o ho => Exp.eval_count_le_aux budget rhs weighs o ho) h
-  | seq first second =>
-    exact
-      Exp.eval_count_le_seq budget (ev := ⟨st, out⟩)
-        (fun o ho => Exp.eval_count_le_aux budget first weighs.left o ho)
-        (fun s o ho => Exp.eval_count_le_aux budget second weighs.right o ho) h
-  | ite cond thenBranch elseBranch =>
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    · have h1 := Exp.eval_count_le_aux budget thenBranch weighs.left _ h
-      simp [Exp.eventBound] at h1 ⊢
-      omega
-    · have h1 := Exp.eval_count_le_aux budget elseBranch weighs.right _ h
-      simp [Exp.eventBound] at h1 ⊢
-      omega
-  | matchEnum scrut arms =>
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    obtain ⟨o, harm, rfl⟩ := Option.map_eq_some_iff.mp h
-    have h1 := ExpList.evalArm_count_le budget arms weighs _ harm
-    simp [Exp.eventBound] at h1 ⊢
-    omega
-  | switch scrut cases arms dflt =>
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    · have h1 := ExpList.evalArm_count_le budget arms weighs.left _ h
-      simp [Exp.eventBound] at h1 ⊢
-      omega
-    · have h1 := Exp.eval_count_le_aux budget dflt weighs.right _ h
-      simp [Exp.eventBound] at h1 ⊢
-      omega
-  | loop ty lo hi limit body =>
-    exact
-      Exp.eval_count_le_loop budget (lp := ⟨ty, lo, hi, limit, body⟩)
-        (fun s o ran => Exp.eval_count_le_aux budget body weighs o ran) h
-  | _ =>
-    rw [(Exp.eval_leaf (by trivial) h).2.1]
-    exact Nat.le_add_right _ _
-/-- A run of arm `k` raises the count of the world by at most the largest bound of the arms. -/
-private theorem ExpList.evalArm_count_le (budget : EventBudgetCtx) (arms : ExpList) {k : Nat}
-    {st : State}
-    (weighs : Weighs budget.counted budget.weight budget.ctx.env arms.callees arms.externs) :
-    ∀ out ∈ arms.evalArm budget.ctx k st,
-      World.count budget.counted out.state.world ≤
-        World.count budget.counted st.world + arms.eventBound budget.weight := by
-  intro out (h : arms.evalArm budget.ctx k st = some out)
-  cases arms with
-  | nil => cases h
-  | cons arm rest =>
-    simp only [ExpList.evalArm] at h
-    split at h
-    · have h1 := Exp.eval_count_le_aux budget arm weighs.left _ h
-      simp [ExpList.eventBound] at *
-      omega
-    · have h1 := ExpList.evalArm_count_le budget rest weighs.right _ h
-      simp [ExpList.eventBound] at *
-      omega
-end
+  intro out (ran : e.eval budget.ctx st = some out)
+  refine
+    Exp.eval_hoare (ctx := budget.ctx) (P := fun e st out =>
+      Weighs budget.counted budget.weight budget.ctx.env e.callees e.externs →
+        World.count budget.counted out.state.world ≤
+          World.count budget.counted st.world + e.eventBound budget.weight)
+      { leaf := fun hLeaf h _ => by
+          rw [(Exp.eval_leaf hLeaf h).2.1]
+          exact Nat.le_add_right _ _
+        call := by
+          intro callee sig args st vals passed r st' hv hp hc hw w
+          simpa [Exp.eventBound] using
+            Ctx.call_count_le budget (step := ⟨callee, sig, args, passed, st.world⟩) w hc
+        letIn := fun ihB ihBody hB hBody w =>
+          Nat.le_trans (ihBody hBody w.right :)
+            (Nat.le_trans (Nat.add_le_add_right (ihB hB w.left :) _)
+              (Nat.le_of_eq (Nat.add_assoc ..)))
+        letInEarly := fun ihB hB _ w =>
+          Nat.le_trans (ihB hB w.left) (Nat.add_le_add_left (Nat.le_add_right _ _) _)
+        assign := fun ihR hR _ hSet w => by
+          simpa [Exp.eventBound, Outcome.value, State.set_world hSet] using ihR hR w
+        assignEarly := fun ihR hR _ w => (ihR hR w :)
+        seq := fun ih1 ih2 h1 h2 w =>
+          Nat.le_trans (ih2 h2 w.right)
+            (Nat.le_trans (Nat.add_le_add_right (ih1 h1 w.left) _)
+              (Nat.le_of_eq (Nat.add_assoc ..)))
+        seqEarly := fun ih1 h1 _ w =>
+          Nat.le_trans (ih1 h1 w.left) (Nat.add_le_add_left (Nat.le_add_right _ _) _)
+        iteTrue := fun ih _ hA w =>
+          Nat.le_trans (ih hA w.left) (Nat.add_le_add_left (Nat.le_max_left _ _) _)
+        iteFalse := fun ih _ hB w =>
+          Nat.le_trans (ih hB w.right) (Nat.add_le_add_left (Nat.le_max_right _ _) _)
+        matchEnum := fun ih _ _ hat hArm w =>
+          Nat.le_trans (ih hArm (w.atArm hat) :)
+            (Nat.add_le_add_left (ExpList.eventBound_le_of_armAt budget.weight hat) _)
+        switchCase := fun ih _ _ hat hArm w =>
+          Nat.le_trans (ih hArm (w.left.atArm hat))
+            (Nat.add_le_add_left
+              (Nat.le_trans (ExpList.eventBound_le_of_armAt budget.weight hat)
+                (Nat.le_max_left _ _))
+              _)
+        switchDefault := fun ih _ _ hD w =>
+          Nat.le_trans (ih hD w.right) (Nat.add_le_add_left (Nat.le_max_right _ _) _)
+        loop := by
+          intro ty lo hi limit body st loVal hiVal out ih hLo hHi hFits hIter w
+          have h1 :=
+            Exp.iterate_le (fun s => World.count budget.counted s.world) (perIteration :=
+              body.eventBound budget.weight)
+              (fun i s o ho => by
+                obtain ⟨o', hbody, rfl⟩ := Option.map_eq_some_iff.mp ho
+                simpa [Outcome.pop, State.pop, State.push] using ih hbody w)
+              (hiVal - loVal) loVal st.tick out hIter
+          have h2 := Nat.mul_le_mul_right (body.eventBound budget.weight) hFits
+          simp only [Exp.eventBound, State.tick] at h1 h2 ⊢
+          omega }
+      e st out ran weighs
 
 /-- A run raises the count of the world by at most the term's event bound. A term that evaluates
 in a context whose callees keep their weights as budgets and whose counted externs weigh at least

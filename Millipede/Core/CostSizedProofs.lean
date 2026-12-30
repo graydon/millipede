@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Core.CostSized
+import Millipede.Core.SemProofs
 
 /-!
 # The steps of a run stay within the bound in the sizes of the arguments
@@ -863,24 +864,6 @@ private theorem placeKeepsField_resolve (ps : PlaceRefState) {p : Place} {path :
     | var _
     | deref _ => cases he
 
-/-- Iterating a loop body that keeps an invariant of the state keeps it. -/
-private theorem Exp.iterate_invariant {body : Nat → State → Option Outcome} {P : State → Prop}
-    (keeps : ∀ i st out, P st → body i st = some out → P out.state) :
-    ∀ (count counter : Nat) (st : State) (out : Outcome),
-      P st → Exp.iterate body count counter st = some out → P out.state
-  | 0, _, _, _, holds, h => by
-    cases h
-    exact holds
-  | count + 1, counter, st, out, holds, h => by
-    simp only [Exp.iterate] at h
-    split at h <;> try contradiction
-    all_goals have first := keeps _ _ _ holds ‹_›
-    all_goals
-      first
-      | ( cases h
-          exact first)
-      | exact Exp.iterate_invariant keeps count (counter + 1) _ out first h
-
 /-- An evaluation context, tracking environment, state, and `RefInfoHold` witness. This is a mix:
 `ctx`, `env`, and `st` are data, and `rHolds` is proof. -/
 private structure RefEvalState where
@@ -1001,276 +984,112 @@ private theorem letRefInfo_holds (rs : RefEvalState) {bound : Exp} {res : Normal
     | _ => trivial
   | _ => trivial
 
-private def SafeArgs (info : RefInfos) (ff : FieldFacts) (n : Nat) : List Ty → List Val → Prop
-  | [], [] => True
-  | ty :: tys, v :: vs =>
-    (ty.isExclusive = true → RefInfoOk info ff n .safeRef v) ∧ SafeArgs info ff n tys vs
-  | _, _ => False
-
-private theorem passArgs_length {st : State} :
-    ∀ {tys : List Ty} {vals passed : List Val},
-      st.passArgs tys vals = some passed → vals.length = tys.length
-  | [], [], _, _ => rfl
-  | [], _ :: _, _, h | _ :: _, [], _, h => by simp [State.passArgs] at h
-  | ty :: tys, v :: vs, _, h => by
-    simp only [State.passArgs] at h
-    split at h <;> try contradiction
-    simp only [List.length_cons, passArgs_length ‹_›]
-
 private theorem safeArgs_of_callKeeps {width : Width} {info : RefInfos} {ff : FieldFacts}
     {cells : List Val} (rHolds : RefInfoHold info ff cells) :
     ∀ {tys : List Ty} {args : List Atom} {vals : List Val},
       callKeeps info tys args = true →
         args.mapM (Atom.eval width cells) = some vals →
-        vals.length = tys.length → SafeArgs info ff cells.length tys vals
-  | [], [], [], _, _, _ | [], _ :: _, [], _, _, _ => trivial
-  | _ :: _, [], [], _, _, hlen | [], _ :: _, _ :: _, _, _, hlen => by cases hlen
-  | _ :: _, [], _ :: _, _, h, _ | [], [], _ :: _, _, h, _ => by simp at h
-  | ty :: tys, a :: as, v :: vs, ck, hmap, hlen => by
+        vals.length = tys.length →
+        ∀ ty v,
+          (ty, v) ∈ tys.zip vals → ty.isExclusive = true → RefInfoOk info ff cells.length .safeRef v
+  | [], _, _, _, _, _, _, _, hmem, _ | _, _, [], _, _, _, _, _, hmem, _ => by simp at hmem
+  | _ :: _, [], _ :: _, _, hmap, _, _, _, _, _ => by simp at hmap
+  | ty0 :: tys, a :: as, v0 :: vs, ck, hmap, hlen, ty, v, hmem, hexcl => by
     simp only [callKeeps, Bool.and_eq_true] at ck
-    simp only [List.mapM_cons, bind, Option.bind] at hmap
-    cases hv' : a.eval width cells with
-    | none => simp [hv'] at hmap
-    | some v' =>
-      simp only [hv'] at hmap
-      cases hvs' : as.mapM (Atom.eval width cells) with
-      | none => simp [hvs'] at hmap
-      | some vs' =>
-        simp only [hvs', pure, Option.some.injEq, List.cons.injEq] at hmap
-        obtain ⟨rfl, rfl⟩ := hmap
-        refine
-          ⟨fun hexcl => ?_,
-            safeArgs_of_callKeeps rHolds ck.2 hvs'
-              (by
-                simp at hlen
-                exact hlen)⟩
-        have hck := ck.1
-        simp only [hexcl, Bool.not_true, Bool.false_or] at hck
-        cases a with
-        | var j =>
-          simp only [beq_iff_eq] at hck
-          have hr := rHolds j v' hv'
-          rw [hck] at hr
-          exact hr
-        | lit _ _
-        | unit => cases hck
+    obtain ⟨hv0, hvs⟩ := mapM_option_cons_inv.mp hmap
+    simp only [List.zip_cons_cons, List.mem_cons, Prod.mk.injEq] at hmem
+    rcases hmem with ⟨rfl, rfl⟩ | hrest
+    · have hck := ck.1
+      simp only [hexcl, Bool.not_true, Bool.false_or] at hck
+      cases a with
+      | var j =>
+        simp only [beq_iff_eq] at hck
+        have hr := rHolds j v hv0
+        rw [hck] at hr
+        exact hr
+      | lit _ _
+      | unit => cases hck
+    · exact safeArgs_of_callKeeps rHolds ck.2 hvs (Nat.succ.inj hlen) ty v hrest hexcl
 
-/-- Writing back the finals of a call whose exclusive arguments satisfy `SafeArgs` preserves
-`FieldFactsHold`, `cells.length`, `RefInfoHold`, and `.safeRef` cells. -/
+/-- Writing back the finals of a call whose exclusive arguments satisfy `RefInfoOk .safeRef`
+preserves `FieldFactsHold`, `cells.length`, `RefInfoHold`, and `.safeRef` cells. -/
 private theorem State.writeBack_safe {ok : SizeLin → Val → Prop} (okSet : PartsKeep ok)
     {info : RefInfos} {ff : FieldFacts} :
     ∀ {tys : List Ty} {vals finals : List Val} {st st' : State},
-      SafeArgs info ff st.cells.length tys vals →
+      (∀ ty v,
+          (ty, v) ∈ tys.zip vals →
+            ty.isExclusive = true → RefInfoOk info ff st.cells.length .safeRef v) →
         FieldFactsHold ok ff st.cells →
         RefInfoHold info ff st.cells →
-        st.writeBack tys vals finals = some st' → StatePreserved ok info ff st st'
-  | [], [], [], _, _, _, holds, rHolds, h => by
-    cases h
-    exact .refl holds rHolds
-  | [], [], _ :: _, _, _, _, _, _, h | [], _ :: _, _, _, _, _, _, _, h | _ :: _, [], _, _, _, _, _,
-    _, h => by cases h
-  | ty :: tys, v :: vs, finals, st, st', ⟨hsa, hsaRest⟩, holds, rHolds, h => by
-    simp only [State.writeBack] at h
-    split at h
-    · rename_i hexcl
-      cases finals with
-      | nil => cases h
-      | cons final rest =>
-        dsimp only at h
-        split at h <;> try contradiction
-        rename_i st1 hwa
-        have p1 : StatePreserved ok info ff st st1 := by
-          unfold State.writeArg at hwa
-          rcases hsa hexcl with ⟨path, rfl, hp⟩ | ⟨array, start, len, rfl, ha⟩
-          · exact
-              FieldFactsHold.set (fe := ⟨ok, ⟨info, ff⟩⟩) okSet
-                ⟨holds, rHolds, hwa, .inl ⟨true, hp, by simp⟩⟩
-          · cases final <;> simp only [reduceCtorEq] at hwa
-            (repeat' split at hwa) <;> try contradiction
-            exact
-              FieldFactsHold.set (fe := ⟨ok, ⟨info, ff⟩⟩) okSet
-                ⟨holds, rHolds, hwa, .inl ⟨false, ha, fun _ => ⟨_, rfl⟩⟩⟩
-        exact
-          p1.trans (State.writeBack_safe okSet (by simpa [p1.len] using hsaRest) p1.facts p1.refs h)
-    · exact State.writeBack_safe okSet hsaRest holds rHolds h
+        st.writeBack tys vals finals = some st' → StatePreserved ok info ff st st' := by
+  intro tys vals finals st st' hsa holds rHolds hw
+  refine
+    State.writeBack_fold_inv (P := fun s => StatePreserved ok info ff st s) (ArgOk := fun ty v s =>
+      ty.isExclusive = true → RefInfoOk info ff s.cells.length .safeRef v) ?_ (.refl holds rHolds)
+      hsa hw
+  intro s s' ty v final hexcl pres harg hwa
+  have p1 : StatePreserved ok info ff s s' := by
+    unfold State.writeArg at hwa
+    rcases harg hexcl with ⟨path, rfl, hp⟩ | ⟨array, start, len, rfl, ha⟩
+    · exact
+        FieldFactsHold.set (fe := ⟨ok, ⟨info, ff⟩⟩) okSet
+          ⟨pres.facts, pres.refs, hwa, .inl ⟨true, hp, by simp⟩⟩
+    · cases final <;> simp only [reduceCtorEq] at hwa
+      (repeat' split at hwa) <;> try contradiction
+      exact
+        FieldFactsHold.set (fe := ⟨ok, ⟨info, ff⟩⟩) okSet
+          ⟨pres.facts, pres.refs, hwa, .inl ⟨false, ha, fun _ => ⟨_, rfl⟩⟩⟩
+  exact ⟨pres.trans p1, fun _ _ h hEx => by simpa [p1.len] using h hEx⟩
 
-/-- A tracking state for `Exp.eval_keepsField_facts` helper lemmas. This is a mix: `ctx`, `fe`,
-and `st` are data, and the remaining fields are proof. -/
-private structure FieldKeepState where
-  /-- evaluation context -/
-  ctx : Ctx
-  /-- value predicate and static tracking environment -/
-  fe : FieldEnv
-  /-- part-write preservation for `fe.ok` -/
-  okSet : PartsKeep fe.ok
-  /-- runtime state before evaluation -/
-  st : State
-  /-- field facts hold of `st.cells` -/
-  holds : FieldFactsHold fe.ok fe.env.ff st.cells
-  /-- reference tags hold of `st.cells` -/
-  rHolds : RefInfoHold fe.env.info fe.env.ff st.cells
+/-- Helper for popping a temporary cell after evaluating a sub-term that preserves the extended
+tracking environment. -/
+private theorem StatePreserved.popWith {ok : SizeLin → Val → Prop} {info : RefInfos}
+    {ff : FieldFacts} :
+    ∀ {r₀ : RefInfo} {st : State} {o : Outcome} {v : Val},
+      StatePreserved ok (r₀ :: info) (.leaf none :: ff) (st.push v) o.state →
+        RefInfoHold info ff st.cells → StatePreserved ok info ff st o.pop.state :=
+  fun pres rHolds => StatePreserved.pop (fe := ⟨ok, ⟨info, ff⟩⟩) (ev := ⟨_, _⟩) rHolds pres
 
-/-- Evidence that an expression `e` passes `keepsField` and evaluates from `ks.st` to `out`. This
-is proof-only evidence. -/
-private structure KeepsRun (ks : FieldKeepState) (e : Exp) (out : Outcome) : Prop where
-  /-- `e` passes `keepsField` in `ks.fe.env` -/
-  keeps : e.keepsField ks.fe.env.info ks.fe.env.ff = true
-  /-- evaluating `e` from `ks.st` produces `out` -/
-  ran : e.eval ks.ctx ks.st = some out
+/-- Loop iteration preserves `StatePreserved` across a `keepsField` loop body. -/
+private theorem eval_keepsField_loop {ctx : Ctx} {ok : SizeLin → Val → Prop} {info : RefInfos}
+    {ff : FieldFacts} :
+    ∀ {ty : Scalar} {body : Exp} {count counter : Nat} {st : State} {out : Outcome},
+      body.keepsField (.unknown :: info) (.leaf none :: ff) = true →
+        FieldFactsHold ok ff st.cells →
+        RefInfoHold info ff st.cells →
+        (∀ {s o},
+          body.eval ctx s = some o →
+            body.keepsField (.unknown :: info) (.leaf none :: ff) = true →
+            FieldFactsHold ok (.leaf none :: ff) s.cells →
+            RefInfoHold (.unknown :: info) (.leaf none :: ff) s.cells →
+            StatePreserved ok (.unknown :: info) (.leaf none :: ff) s o.state) →
+        Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop) count
+            counter st.tick =
+          some out →
+        StatePreserved ok info ff st out.state := by
+  intro ty body count counter st out keeps holds rHolds ih hIter
+  refine
+    (Exp.iterate_inv (IterateSpec.ofState (P := fun s => StatePreserved ok info ff st.tick s) ?_)
+        (st := st.tick) (.refl holds rHolds) hIter).tick
+  intro i s o inv ranIter
+  obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranIter
+  exact inv.trans ((ih ranBody keeps (inv.facts.push_none _) inv.refs.push_none).popWith inv.refs)
 
-/-- A `letIn` expression that passes `keepsField` preserves field facts and reference tags. -/
-private theorem Exp.eval_keepsField_letIn (ks : FieldKeepState) {node : LetArgs} {out : Outcome}
-    (ihBound :
-      ∀ o,
-        node.bound.keepsField ks.fe.env.info ks.fe.env.ff = true →
-          node.bound.eval ks.ctx ks.st.tick = some o →
-          StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st.tick o.state)
-    (ihBody :
-      ∀ (info' : RefInfos) (ff' : FieldFacts) (s : State) (o : Outcome),
-        node.body.keepsField info' ff' = true →
-          FieldFactsHold ks.fe.ok ff' s.cells →
-          RefInfoHold info' ff' s.cells →
-          node.body.eval ks.ctx s = some o → StatePreserved ks.fe.ok info' ff' s o.state)
-    (step : KeepsRun ks (.letIn node.ty node.bound node.body) out) :
-    StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st out.state := by
-  have keeps := step.keeps
-  have ran := step.ran
-  simp only [Exp.keepsField, Bool.and_eq_true] at keeps
-  simp only [Exp.eval] at ran
-  split at ran <;> try contradiction
-  · rename_i v st1 ranB
-    obtain ⟨o, ranBody, rfl⟩ := Option.map_eq_some_iff.mp ran
-    have p1 := (ihBound _ keeps.1 ranB).tick
-    have hR0 :=
-      letRefInfo_holds ⟨ks.ctx, ks.fe.env, ks.st.tick, ks.rHolds⟩ (res := ⟨v, st1⟩) p1.len ranB
-    have p2 :=
-      ihBody (letRefInfo ks.fe.env.info ks.fe.env.ff node.bound :: ks.fe.env.info)
-        (.leaf none :: ks.fe.env.ff) (st1.push v) o keeps.2 (p1.facts.push_none v)
-        (RefInfoHold.push (env := ks.fe.env)
-          ⟨letRefInfo ks.fe.env.info ks.fe.env.ff node.bound, .leaf none⟩ p1.refs hR0)
-        ranBody
-    exact p1.trans (StatePreserved.pop (fe := ks.fe) (ev := ⟨st1, o⟩) p1.refs p2)
-  · cases ran
-    exact (ihBound _ keeps.1 ‹_›).tick
-
-/-- An assignment that passes `keepsField` preserves field facts and reference tags. -/
-private theorem Exp.eval_keepsField_assign (ks : FieldKeepState) {node : AssignArgs} {out : Outcome}
-    (ihRhs :
-      ∀ o,
-        node.rhs.keepsField ks.fe.env.info ks.fe.env.ff = true →
-          node.rhs.eval ks.ctx ks.st.tick = some o →
-          StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st.tick o.state)
-    (step : KeepsRun ks (.assign node.place node.rhs) out) :
-    StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st out.state := by
-  have keeps := step.keeps
-  have ran := step.ran
-  simp only [Exp.keepsField, Bool.and_eq_true] at keeps
-  simp only [Exp.eval] at ran
-  split at ran <;> try contradiction
-  · rename_i v st' ranRhs
-    have p1 := (ihRhs _ keeps.2 ranRhs).tick
-    split at ran <;> try contradiction
-    rename_i resolved
-    obtain ⟨_, written, rfl⟩ := Option.map_eq_some_iff.mp ran
-    exact
-      p1.trans
-        (FieldFactsHold.set (fe := ks.fe) ks.okSet
-          ⟨p1.facts, p1.refs, written,
-            placeKeepsField_resolve ⟨ks.ctx.width, st', ks.fe.env, p1.refs⟩ keeps.1 resolved v⟩)
-  · cases ran
-    exact (ihRhs _ keeps.2 ‹_›).tick
-
-/-- A loop expression that passes `keepsField` preserves field facts and reference tags. -/
-private theorem Exp.eval_keepsField_loop (ks : FieldKeepState) {lp : LoopArgs} {out : Outcome}
-    (ihBody :
-      ∀ (s : State) (o : Outcome),
-        lp.body.keepsField (.unknown :: ks.fe.env.info) (.leaf none :: ks.fe.env.ff) = true →
-          FieldFactsHold ks.fe.ok (.leaf none :: ks.fe.env.ff) s.cells →
-          RefInfoHold (.unknown :: ks.fe.env.info) (.leaf none :: ks.fe.env.ff) s.cells →
-          lp.body.eval ks.ctx s = some o →
-          StatePreserved ks.fe.ok (.unknown :: ks.fe.env.info) (.leaf none :: ks.fe.env.ff) s
-            o.state)
-    (step : KeepsRun ks (.loop lp.ty lp.lo lp.hi lp.limit lp.body) out) :
-    StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st out.state := by
-  have keeps := step.keeps
-  have ran := step.ran
-  simp only [Exp.keepsField] at keeps
-  simp only [Exp.eval] at ran
-  (repeat' split at ran) <;> try contradiction
+/-- Helper for `assign` in `Exp.eval_keepsField_facts`. -/
+private theorem eval_keepsField_assign {ctx : Ctx} {ok : SizeLin → Val → Prop}
+    (okSet : PartsKeep ok) {info : RefInfos} {ff : FieldFacts} :
+    ∀ {place : Place} {st st1 st2 : State} {v : Val} {path : Path},
+      placeKeepsField info ff place = true →
+        StatePreserved ok info ff st st1 →
+        place.resolve ctx.width st1 = some path →
+        st1.set path v = some st2 → StatePreserved ok info ff st st2 := by
+  intro place st st1 st2 v path hpk p1 hRes hSet
   exact
-    (Exp.iterate_invariant (P := fun s =>
-        StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st.tick s)
-        (fun i s o inv ranIter => by
-          obtain ⟨o', ranBody, rfl⟩ := Option.map_eq_some_iff.mp ranIter
-          have pBody :=
-            ihBody (s.push (.scalar lp.ty i)) o' keeps (inv.facts.push_none _) inv.refs.push_none
-              ranBody
-          exact inv.trans (StatePreserved.pop (fe := ks.fe) (ev := ⟨s, o'⟩) inv.refs pBody))
-        _ _ ks.st.tick out (.refl ks.holds ks.rHolds) ran).tick
+    p1.trans
+      (FieldFactsHold.set (fe := ⟨ok, ⟨info, ff⟩⟩) okSet
+        ⟨p1.facts, p1.refs, hSet,
+          placeKeepsField_resolve ⟨ctx.width, st1, ⟨info, ff⟩, p1.refs⟩ hpk hRes v⟩)
 
-/-- A call expression that passes `keepsField` preserves field facts and reference tags. -/
-private theorem Exp.eval_keepsField_call (ks : FieldKeepState) {call : CallArgs} {out : Outcome}
-    (keeps :
-      (Exp.call call.callee call.sig call.args).keepsField ks.fe.env.info ks.fe.env.ff = true)
-    (ran : (Exp.call call.callee call.sig call.args).eval ks.ctx ks.st = some out) :
-    StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st out.state := by
-  simp only [Exp.keepsField] at keeps
-  simp only [Exp.eval] at ran
-  (repeat' split at ran) <;> try contradiction
-  obtain ⟨st', written, rfl⟩ := Option.map_eq_some_iff.mp ran
-  have p :=
-    State.writeBack_safe ks.okSet (safeArgs_of_callKeeps ks.rHolds keeps ‹_› (passArgs_length ‹_›))
-      ks.holds ks.rHolds written
-  exact ⟨p.facts, p.len, p.refs, p.safeEq⟩
-
-/-- A sequence expression that passes `keepsField` preserves field facts and reference tags. -/
-private theorem Exp.eval_keepsField_seq (ks : FieldKeepState) {node : SeqArgs} {out : Outcome}
-    (ihFirst :
-      ∀ o,
-        node.first.keepsField ks.fe.env.info ks.fe.env.ff = true →
-          node.first.eval ks.ctx ks.st.tick = some o →
-          StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st.tick o.state)
-    (ihSecond :
-      ∀ s o,
-        node.second.keepsField ks.fe.env.info ks.fe.env.ff = true →
-          FieldFactsHold ks.fe.ok ks.fe.env.ff s.cells →
-          RefInfoHold ks.fe.env.info ks.fe.env.ff s.cells →
-          node.second.eval ks.ctx s = some o →
-          StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff s o.state)
-    (step : KeepsRun ks (.seq node.first node.second) out) :
-    StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st out.state := by
-  have keeps := step.keeps
-  have ran := step.ran
-  simp only [Exp.keepsField, Bool.and_eq_true] at keeps
-  simp only [Exp.eval] at ran
-  split at ran <;> try contradiction
-  · rename_i v st' ranFirst
-    have p1 := (ihFirst _ keeps.1 ranFirst).tick
-    exact p1.trans (ihSecond _ _ keeps.2 p1.facts p1.refs ran)
-  · cases ran
-    exact (ihFirst _ keeps.1 ‹_›).tick
-
-/-- A `matchEnum` expression that passes `keepsField` preserves field facts and reference tags. -/
-private theorem Exp.eval_keepsField_matchEnum (ks : FieldKeepState) {scrut : Place} {arms : ExpList}
-    {out : Outcome}
-    (ihArms :
-      ∀ k payload o,
-        arms.keepsField (.unknown :: ks.fe.env.info) (.leaf none :: ks.fe.env.ff) = true →
-          arms.evalArm ks.ctx k (ks.st.tick.push payload) = some o →
-          StatePreserved ks.fe.ok (.unknown :: ks.fe.env.info) (.leaf none :: ks.fe.env.ff)
-            (ks.st.tick.push payload) o.state)
-    (step : KeepsRun ks (.matchEnum scrut arms) out) :
-    StatePreserved ks.fe.ok ks.fe.env.info ks.fe.env.ff ks.st out.state := by
-  have keeps := step.keeps
-  have ran := step.ran
-  simp only [Exp.keepsField] at keeps
-  simp only [Exp.eval] at ran
-  (repeat' split at ran) <;> try contradiction
-  obtain ⟨o', ranArm, rfl⟩ := Option.map_eq_some_iff.mp ran
-  have pArm := ihArms _ _ o' keeps ranArm
-  exact (StatePreserved.pop (fe := ks.fe) (ev := ⟨ks.st.tick, o'⟩) ks.rHolds pArm).tick
-
-mutual
 /-- A term that keeps the field facts keeps them: the cells it leaves satisfy `ff`, keep their
 length, satisfy `info`, and leave every `.safeRef` cell unchanged. -/
 private theorem Exp.eval_keepsField_facts (ctx : Ctx) {ok : SizeLin → Val → Prop}
@@ -1279,82 +1098,62 @@ private theorem Exp.eval_keepsField_facts (ctx : Ctx) {ok : SizeLin → Val → 
       e.keepsField info ff = true →
         FieldFactsHold ok ff st.cells →
         RefInfoHold info ff st.cells →
-        e.eval ctx st = some out → StatePreserved ok info ff st out.state
-  | .call callee sig args, info, ff, st, out, keeps, holds, rHolds, h =>
-    Exp.eval_keepsField_call ⟨ctx, ⟨ok, ⟨info, ff⟩⟩, okSet, st, holds, rHolds⟩ (call :=
-      ⟨callee, sig, args⟩) keeps h
-  | .letIn ty bound body, info, ff, st, out, keeps, holds, rHolds, h =>
-    Exp.eval_keepsField_letIn ⟨ctx, ⟨ok, ⟨info, ff⟩⟩, okSet, st, holds, rHolds⟩ (node :=
-      ⟨ty, bound, body⟩)
-      (fun o hk ranB =>
-        Exp.eval_keepsField_facts ctx okSet bound info ff st.tick o hk holds rHolds ranB)
-      (fun info' ff' s o hk hH hR ranBody =>
-        Exp.eval_keepsField_facts ctx okSet body info' ff' s o hk hH hR ranBody)
-      ⟨keeps, h⟩
-  | .assign p rhs, info, ff, st, out, keeps, holds, rHolds, h =>
-    Exp.eval_keepsField_assign ⟨ctx, ⟨ok, ⟨info, ff⟩⟩, okSet, st, holds, rHolds⟩ (node := ⟨p, rhs⟩)
-      (fun o hk ranRhs =>
-        Exp.eval_keepsField_facts ctx okSet rhs info ff st.tick o hk holds rHolds ranRhs)
-      ⟨keeps, h⟩
-  | .seq a b, info, ff, st, out, keeps, holds, rHolds, h =>
-    Exp.eval_keepsField_seq ⟨ctx, ⟨ok, ⟨info, ff⟩⟩, okSet, st, holds, rHolds⟩ (node := ⟨a, b⟩)
-      (fun o hk ranA =>
-        Exp.eval_keepsField_facts ctx okSet a info ff st.tick o hk holds rHolds ranA)
-      (fun s o hk hH hR ranB => Exp.eval_keepsField_facts ctx okSet b info ff s o hk hH hR ranB)
-      ⟨keeps, h⟩
-  | .ite _ a b, info, ff, st, out, keeps, holds, rHolds, h => by
-    simp only [Exp.keepsField, Bool.and_eq_true] at keeps
-    simp only [Exp.eval] at h
-    split at h <;> try contradiction
-    · exact (Exp.eval_keepsField_facts ctx okSet a info ff st.tick _ keeps.1 holds rHolds h).tick
-    · exact (Exp.eval_keepsField_facts ctx okSet b info ff st.tick _ keeps.2 holds rHolds h).tick
-  | .matchEnum _ arms, info, ff, st, out, keeps, holds, rHolds, h =>
-    Exp.eval_keepsField_matchEnum ⟨ctx, ⟨ok, ⟨info, ff⟩⟩, okSet, st, holds, rHolds⟩
-      (fun k payload o hk ranArm =>
-        ExpList.evalArm_keepsField_facts ctx okSet arms (.unknown :: info) (.leaf none :: ff) k
-          (st.tick.push payload) o hk (holds.push_none _) rHolds.push_none ranArm)
-      ⟨keeps, h⟩
-  | .switch _ _ arms dflt, info, ff, st, out, keeps, holds, rHolds, h => by
-    simp only [Exp.keepsField, Bool.and_eq_true] at keeps
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    · exact
-        (ExpList.evalArm_keepsField_facts ctx okSet arms info ff _ st.tick _ keeps.1 holds rHolds
-            h).tick
-    · exact (Exp.eval_keepsField_facts ctx okSet dflt info ff st.tick _ keeps.2 holds rHolds h).tick
-  | .loop ty lo hi limit body, info, ff, st, out, keeps, holds, rHolds, h =>
-    Exp.eval_keepsField_loop ⟨ctx, ⟨ok, ⟨info, ff⟩⟩, okSet, st, holds, rHolds⟩ (lp :=
-      ⟨ty, lo, hi, limit, body⟩)
-      (fun s o hk hH hR ranBody =>
-        Exp.eval_keepsField_facts ctx okSet body (.unknown :: info) (.leaf none :: ff) s o hk hH hR
-          ranBody)
-      ⟨keeps, h⟩
-  | .atom _, info, ff, st, out, _, holds, rHolds, h | .bin .., info, ff, st, out, _, holds, rHolds,
-    h | .checked .., info, ff, st, out, _, holds, rHolds, h | .un .., info, ff, st, out, _, holds,
-    rHolds, h | .read _, info, ff, st, out, _, holds, rHolds, h | .borrow .., info, ff, st, out, _,
-    holds, rHolds, h | .borrow2 .., info, ff, st, out, _, holds, rHolds, h | .slice .., info, ff,
-    st, out, _, holds, rHolds, h | .len _, info, ff, st, out, _, holds, rHolds, h | .mk .., info,
-    ff, st, out, _, holds, rHolds, h | .ctor .., info, ff, st, out, _, holds, rHolds, h | .brk,
-    info, ff, st, out, _, holds, rHolds, h | .cont, info, ff, st, out, _, holds, rHolds, h | .ret _,
-    info, ff, st, out, _, holds, rHolds, h => by
-    have heq := (Exp.eval_leaf (by trivial) h).1
-    exact ⟨by rwa [heq], by rw [heq], by rwa [heq], fun _ _ => by rw [heq]⟩
-/-- Evaluating an arm keeps the field facts. -/
-private theorem ExpList.evalArm_keepsField_facts (ctx : Ctx) {ok : SizeLin → Val → Prop}
-    (okSet : PartsKeep ok) :
-    ∀ (arms : ExpList) (info : RefInfos) (ff : FieldFacts) (k : Nat) (st : State) (out : Outcome),
-      arms.keepsField info ff = true →
-        FieldFactsHold ok ff st.cells →
-        RefInfoHold info ff st.cells →
-        arms.evalArm ctx k st = some out → StatePreserved ok info ff st out.state
-  | .nil, _, _, _, _, _, _, _, _, h => by cases h
-  | .cons arm _, info, ff, 0, st, out, keeps, holds, rHolds, h =>
-    Exp.eval_keepsField_facts ctx okSet arm info ff st out (Bool.and_eq_true _ _ |>.mp keeps).1
-      holds rHolds h
-  | .cons _ rest, info, ff, k + 1, st, out, keeps, holds, rHolds, h =>
-    ExpList.evalArm_keepsField_facts ctx okSet rest info ff k st out
-      (Bool.and_eq_true _ _ |>.mp keeps).2 holds rHolds h
-end
+        e.eval ctx st = some out → StatePreserved ok info ff st out.state := by
+  intro e info ff st out keeps holds rHolds ran
+  refine
+    Exp.eval_hoare (ctx := ctx) (P := fun e st out =>
+      ∀ info ff,
+        e.keepsField info ff = true →
+          FieldFactsHold ok ff st.cells →
+          RefInfoHold info ff st.cells → StatePreserved ok info ff st out.state)
+      { leaf := fun hLeaf h info ff _ holds rHolds => by
+          have heq := (Exp.eval_leaf hLeaf h).1
+          exact ⟨by rwa [heq], by rw [heq], by rwa [heq], fun _ _ => by rw [heq]⟩
+        call := fun hv hp _ hw info ff keeps holds rHolds =>
+          let p :=
+            State.writeBack_safe okSet
+              (safeArgs_of_callKeeps rHolds keeps hv (State.passArgs_length hp).1) holds rHolds hw
+          ⟨p.facts, p.len, p.refs, p.safeEq⟩
+        letIn := by
+          intro ty bound body st v st1 o ihB ihBody hB hBody info ff keeps holds rHolds
+          have hk := Bool.and_eq_true _ _ |>.mp keeps
+          have p1 := (ihB hB info ff hk.1 holds rHolds).tick
+          have hR0 :=
+            letRefInfo_holds ⟨ctx, ⟨info, ff⟩, st.tick, rHolds⟩ (res := ⟨v, st1⟩) p1.len hB
+          have p2 :=
+            ihBody hBody _ _ hk.2 (p1.facts.push_none v)
+              (RefInfoHold.push (env := ⟨info, ff⟩) ⟨_, .leaf none⟩ p1.refs hR0)
+          exact p1.trans (p2.popWith p1.refs)
+        letInEarly := fun ihB hB _ info ff keeps holds rHolds =>
+          (ihB hB info ff (Bool.and_eq_true _ _ |>.mp keeps).1 holds rHolds).tick
+        assign := fun ihR hR hRes hSet info ff keeps holds rHolds =>
+          have hk := Bool.and_eq_true _ _ |>.mp keeps
+          eval_keepsField_assign okSet hk.1 (ihR hR info ff hk.2 holds rHolds).tick hRes hSet
+        assignEarly := fun ihR hR _ info ff keeps holds rHolds =>
+          (ihR hR info ff (Bool.and_eq_true _ _ |>.mp keeps).2 holds rHolds).tick
+        seq := fun ih1 ih2 h1 h2 info ff keeps holds rHolds =>
+          have hk := Bool.and_eq_true _ _ |>.mp keeps
+          have p1 := (ih1 h1 info ff hk.1 holds rHolds).tick
+          p1.trans (ih2 h2 info ff hk.2 p1.facts p1.refs)
+        seqEarly := fun ih1 h1 _ info ff keeps holds rHolds =>
+          (ih1 h1 info ff (Bool.and_eq_true _ _ |>.mp keeps).1 holds rHolds).tick
+        iteTrue := fun ih _ hA info ff keeps holds rHolds =>
+          (ih hA info ff (Bool.and_eq_true _ _ |>.mp keeps).1 holds rHolds).tick
+        iteFalse := fun ih _ hB info ff keeps holds rHolds =>
+          (ih hB info ff (Bool.and_eq_true _ _ |>.mp keeps).2 holds rHolds).tick
+        matchEnum := fun ih _ _ hat hArm info ff keeps holds rHolds => by
+          have hk := ExpList.all_of_armAt (fs := ExpList.keepsField _ _) (fun _ _ => rfl) hat keeps
+          exact ((ih hArm _ _ hk (holds.push_none _) rHolds.push_none).popWith rHolds).tick
+        switchCase := fun ih _ _ hat hArm info ff keeps holds rHolds =>
+          have hk :=
+            ExpList.all_of_armAt (fs := ExpList.keepsField info ff) (fun _ _ => rfl) hat
+              (Bool.and_eq_true _ _ |>.mp keeps).1
+          (ih hArm info ff hk holds rHolds).tick
+        switchDefault := fun ih _ _ hD info ff keeps holds rHolds =>
+          (ih hD info ff (Bool.and_eq_true _ _ |>.mp keeps).2 holds rHolds).tick
+        loop := fun ih _ _ _ hIter info ff keeps holds rHolds =>
+          eval_keepsField_loop keeps holds rHolds (fun ran hk hH hR => ih ran _ _ hk hH hR) hIter }
+      e st out ran info ff keeps holds rHolds
 
 /-- A term that keeps the facts keeps them: the cells it leaves are those it started with, each
 either unchanged, changed in a part, which keeps its size, or unknown. -/
@@ -1460,6 +1259,18 @@ private theorem afterPair_eval {ctx : Ctx} (fs : FieldState) (okSet : PartsKeep 
 
 /-! ## The steps of a run -/
 
+/-- Loop-invariant state maintained by `Exp.iterate_steps_le`. This is proof-only evidence. -/
+private structure IterStepInv (P : State → Prop) (per stop counter count budget rem c : Nat)
+    (s : State) : Prop where
+  /-- current counter is at least the initial counter -/
+  geStart : counter ≤ c
+  /-- remaining iterations stay within the initial range -/
+  inRange : c + rem ≤ counter + count
+  /-- the user loop invariant holds of `s` -/
+  holds : P s
+  /-- a remaining step budget `k` covers either `rem` iterations or reaching `stop + 1` -/
+  budget : ∃ k, (rem ≤ k ∨ (stop + 1 ≤ c + k ∧ 0 < k)) ∧ s.steps + k * per ≤ budget
+
 /-- A loop runs at most `n` iterations when it has at most `n` to run, or when every iteration
 that goes on to the next has a counter below `stop` and `n` reaches one past it. Each iteration
 from a state of which `P` holds takes at most `per` steps, and one that goes on leaves `P`
@@ -1475,35 +1286,39 @@ private theorem Exp.iterate_steps_le {body : Nat → State → Option Outcome} {
             o.state.steps ≤ s.steps + per ∧
               (o.signal = .cont ∨ (∃ v, o.signal = .normal v) → P o.state ∧ i < stop)) →
         (count ≤ n ∨ (stop + 1 ≤ counter + n ∧ 0 < n)) →
-        P st → Exp.iterate body count counter st = some out → out.state.steps ≤ st.steps + n * per
-  | 0, _, n, st, out, _, _, _, h => by
-    cases h
-    exact Nat.le_add_right _ _
-  | count + 1, counter, n, st, out, step, enough, holds, h => by
-    have one : 0 < n := by omega
-    have perLe : per ≤ n * per := Nat.le_mul_of_pos_left per one
-    have : (n - 1) * per + per = n * per := by
-      rw [← Nat.succ_mul, Nat.succ_eq_add_one, Nat.sub_add_cancel one]
-    simp only [Exp.iterate] at h
-    split at h <;> try contradiction
-    all_goals
-      first
-      | ( have le := (step counter st _ (by omega) (by omega) holds ‹_›).1
-          cases h
-          dsimp only at le ⊢
-          omega)
-      | ( obtain ⟨le, going⟩ := step counter st _ (by omega) (by omega) holds ‹_›
-          obtain ⟨holds', _⟩ :=
-            going
-              (by
-                first
-                | exact .inr ⟨_, rfl⟩
-                | exact .inl rfl)
-          have restLe :=
-            Exp.iterate_steps_le count (counter + 1) (n - 1) _ out
-              (fun i s o lo hi => step i s o (by omega) (by omega)) (by omega) holds' h
-          dsimp only at le restLe
-          omega)
+        P st →
+        Exp.iterate body count counter st = some out → out.state.steps ≤ st.steps + n * per := by
+  intro count counter n st out step enough holds ran
+  have stepBound {rem c s o}
+    (hi : IterStepInv P per stop counter count (st.steps + n * per) (rem + 1) c s)
+    (hb : body c s = some o) : o.state.steps ≤ st.steps + n * per := by
+    obtain ⟨k, hk, hsteps⟩ := hi.budget
+    have hge := hi.geStart
+    have hlt := hi.inRange
+    have hpos : 0 < k := by omega
+    have hle := (step c s o hge (by omega) hi.holds hb).1
+    have hmul : per ≤ k * per := Nat.le_mul_of_pos_left per hpos
+    omega
+  refine
+    Exp.iterate_inv (inv := IterStepInv P per stop counter count (st.steps + n * per)) (post :=
+      fun o => o.state.steps ≤ st.steps + n * per)
+      { done := fun hi => by
+          obtain ⟨k, _, hsteps⟩ := hi.budget
+          dsimp only
+          omega
+        cont := fun {rem c s o} hi hb hgo => by
+          obtain ⟨k, hk, hsteps⟩ := hi.budget
+          have hge := hi.geStart
+          have hlt := hi.inRange
+          obtain ⟨hle, hgoing⟩ := step c s o hge (by omega) hi.holds hb
+          obtain ⟨hP', hltStop⟩ := hgoing hgo
+          have hpos : 0 < k := by omega
+          have hkmul : (k - 1) * per + per = k * per := by
+            rw [← Nat.succ_mul, Nat.succ_eq_add_one, Nat.sub_add_cancel hpos]
+          exact ⟨by omega, by omega, hP', k - 1, by omega, by omega⟩
+        brk := fun hi hb => (stepBound hi hb :)
+        ret := fun hi hb => (stepBound hi hb :) }
+      ⟨Nat.le_refl _, by omega, holds, n, enough, Nat.le_refl _⟩ ran
 
 /-- A variable is a scalar of a type exactly when its cell holds a scalar of that type. -/
 private theorem Atom.evalScalar_var {width : Width} {cells : List Val} {ty : Scalar} {i n : Nat} :
@@ -1600,50 +1415,6 @@ public theorem Facts.getD_some {facts : Facts} {j : Nat} {k : SizeLin}
     simp only [found, Option.getD_some] at h
     exact congrArg some h
 
-/-- An atom's value is no larger than what `atomFact` says of it. -/
-public theorem atomFact_sound (sc : SizedCells) {a : Atom} {v : Val} {b : SizeLin}
-    (known : atomFact sc.facts a = some b) (found : a.eval sc.width sc.cells = some v) :
-    v.size ≤ b.eval sc.sizes := by
-  cases a with
-  | var j => exact sc.holds j b v (Facts.getD_some known) found
-  | lit _ _ =>
-    cases known
-    simp only [Atom.eval] at found
-    split at found <;> cases found
-    simp only [Val.size, SizeLin.eval_ofNat, Nat.le_refl]
-  | unit => cases known
-
-/-- Resolving a variable `j` with a fact in `facts` reads its cell and bounds its size. -/
-private theorem resolve_var_size (run : SizedRun) {j : Nat} {k : SizeLin} {path : Path}
-    (fact : run.facts[j]? = some (some k))
-    (resolved : (Place.var j).resolve run.ctx.width run.state = some path) :
-    ∃ cell, run.state.get path = some cell ∧ cell.size ≤ k.eval run.sizes := by
-  simp only [Place.resolve] at resolved
-  split at resolved <;> cases resolved
-  have found := List.getElem?_eq_getElem ‹_›
-  refine ⟨run.state.cells[j], ?_, run.holds j k run.state.cells[j] fact found⟩
-  simp only [State.get, State.cellAt, Val.get,
-    show run.state.cells.length - 1 - j < run.state.cells.length by omega, ↓reduceIte,
-    show run.state.cells.length - 1 - (run.state.cells.length - 1 - j) = j by omega, found]
-
-private theorem length_mapM_eq {α β : Type} {f : α → Option β} :
-    ∀ {xs : List α} {ys : List β}, xs.mapM f = some ys → ys.length = xs.length
-  | [], _, h => by
-    cases h
-    rfl
-  | x :: xs, _, h => by
-    simp only [List.mapM_cons, bind, Option.bind] at h
-    cases hx : f x with
-    | none => simp [hx] at h
-    | some y =>
-      simp only [hx] at h
-      cases hys : xs.mapM f with
-      | none => simp [hys] at h
-      | some ys' =>
-        simp only [hys, pure, Option.some.injEq] at h
-        subst h
-        simp [length_mapM_eq hys]
-
 /-- A scalar atom, its expected scalar type, and the numeric value read from it. This is data. -/
 private structure ScalarAtomEval where
   /-- atom being evaluated -/
@@ -1652,17 +1423,6 @@ private structure ScalarAtomEval where
   ty : Scalar
   /-- numeric value read from the atom -/
   num : Nat
-
-/-- A scalar atom evaluation respects any bound given by `atomFact`. -/
-private theorem atomFact_evalScalar (sc : SizedCells) {ev : ScalarAtomEval} {k : SizeLin}
-    (known : atomFact sc.facts ev.atom = some k)
-    (found : ev.atom.evalScalar sc.width sc.cells ev.ty = some ev.num) :
-    ev.num ≤ k.eval sc.sizes := by
-  simp only [Atom.evalScalar] at found
-  split at found <;> (try split at found) <;> cases found
-  have hsz := atomFact_sound sc (v := .scalar _ ev.num) known ‹_›
-  simp only [Val.size] at hsz
-  exact hsz
 
 /-- Inputs to `sliceBoundOf_sound`. This is data. -/
 private structure SliceStep where
@@ -1742,172 +1502,6 @@ private theorem sliceBoundOf_sound {s : SliceStep} {aBound bBound : Option SizeL
     first
     | exact placeOk _ hb
     | exact atomOk _ ha
-
-/-- Evidence that `e` has static fact `k` in `run.facts` and evaluates normally to `res`. This is
-proof-only evidence. -/
-private structure BoundRun (run : SizedRun) (e : Exp) (res : NormalResult) (k : SizeLin) :
-    Prop where
-  /-- `factOf` assigns size bound `k` to `e` -/
-  known : factOf run.facts e = some k
-  /-- evaluating `e` from `run.state` produces `res` -/
-  ran : e.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩
-
-/-- A `letIn` expression evaluates to a value within the size bound given by `factOf`. -/
-private theorem factOf_sound_letIn (run : SizedRun) {node : LetArgs} {res : NormalResult}
-    {k : SizeLin}
-    (ih :
-      ∀ (run' : SizedRun) (e : Exp) (res' : NormalResult) (k' : SizeLin),
-        (e = node.bound ∨ e = node.body) →
-          factOf run'.facts e = some k' →
-          e.eval run'.ctx run'.state = some ⟨.normal res'.val, res'.after⟩ →
-          res'.val.size ≤ k'.eval run'.sizes)
-    (br : BoundRun run (.letIn node.ty node.bound node.body) res k) :
-    res.val.size ≤ k.eval run.sizes := by
-  obtain ⟨v, st'⟩ := res
-  have known := br.known
-  have ran := br.ran
-  simp only [factOf] at known
-  simp only [Exp.eval] at ran
-  split at ran <;> try contradiction
-  · rename_i v₁ st1 hb
-    obtain ⟨o2, ranBody, popEq⟩ := Option.map_eq_some_iff.mp ran
-    obtain ⟨sig2, st2⟩ := o2
-    simp only [Outcome.pop, Outcome.mk.injEq] at popEq
-    cases popEq.1
-    have hAfter :=
-      FactsHold.after_eval
-        ⟨run.ctx, SizeOk run.sizes, sizeOk_set, run.facts, run.state.tick, run.holds⟩ hb
-    have hPush :=
-      hAfter.push (cell := ⟨letFact run.facts node.bound node.body, v₁⟩)
-        (fun b (hbFact : letFact run.facts node.bound node.body = some b) =>
-          ih ⟨run.ctx, run.sizes, run.facts, run.state.tick, run.holds⟩ node.bound ⟨v₁, st1⟩ b
-            (.inl rfl)
-            (by
-              unfold letFact at hbFact
-              split at hbFact <;>
-                first
-                | exact hbFact
-                | cases hbFact)
-            hb)
-    exact
-      ih ⟨run.ctx, run.sizes, _, st1.push v₁, hPush⟩ node.body ⟨v, st2⟩ k (.inr rfl) known ranBody
-  · rename_i notNorm _
-    cases ran
-    exact absurd rfl (notNorm _)
-
-/-- A conditional expression evaluates to a value within the joined size bound of its branches. -/
-private theorem factOf_sound_ite (run : SizedRun) {node : IteArgs} {res : NormalResult}
-    {k : SizeLin}
-    (ih :
-      ∀ (e : Exp) (k' : SizeLin),
-        (e = node.thenBranch ∨ e = node.elseBranch) →
-          factOf run.facts e = some k' →
-          e.eval run.ctx run.state.tick = some ⟨.normal res.val, res.after⟩ →
-          res.val.size ≤ k'.eval run.sizes)
-    (br : BoundRun run (.ite node.cond node.thenBranch node.elseBranch) res k) :
-    res.val.size ≤ k.eval run.sizes := by
-  have known := br.known
-  have ran := br.ran
-  simp only [factOf] at known
-  cases hth : factOf run.facts node.thenBranch <;> cases hel : factOf run.facts node.elseBranch <;>
-    simp only [hth, hel, Option.some.injEq, reduceCtorEq] at known
-  subst known
-  rename_i a b
-  have joinLe := SizeLin.le_eval_join a b run.sizes
-  simp only [Exp.eval] at ran
-  split at ran <;> try cases ran
-  · have := ih node.thenBranch a (.inl rfl) hth ran
-    omega
-  · have := ih node.elseBranch b (.inr rfl) hel ran
-    omega
-
-/-- A slice expression evaluates to a slice within the size bound given by `factOf`. -/
-private theorem factOf_sound_slice (run : SizedRun) {node : SliceArgs} {res : NormalResult}
-    {k : SizeLin} (known : factOf run.facts (.slice node.excl node.place node.lo node.hi) = some k)
-    (ran :
-      (Exp.slice node.excl node.place node.lo node.hi).eval run.ctx run.state =
-        some ⟨.normal res.val, res.after⟩) :
-    res.val.size ≤ k.eval run.sizes := by
-  let sc : SizedCells := ⟨run.ctx.width, run.sizes, run.facts, run.state.cells, run.holds⟩
-  simp only [factOf, sliceFact] at known
-  simp only [Exp.eval] at ran
-  split at ran <;> try contradiction
-  rename_i path l hiVal hres _ hiIs
-  exact
-    sliceBoundOf_sound (s := ⟨run.sizes, run.state, path, l, hiVal, res⟩)
-      ⟨fun _ ha => atomFact_evalScalar sc (ev := ⟨node.hi, .usize, hiVal⟩) ha hiIs, fun b hb => by
-        cases hp : node.place with
-        | var _ =>
-          rw [hp] at hb hres
-          exact resolve_var_size run (Facts.getD_some hb) hres
-        | _ =>
-          rw [hp] at hb
-          simp [placeFact] at hb,
-        ran, known⟩
-
-/-- The value a variable is bound to is no larger than what `factOf` says of it. -/
-public theorem factOf_sound (run : SizedRun) {bound : Exp} {res : NormalResult} {k : SizeLin}
-    (known : factOf run.facts bound = some k)
-    (ran : bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩) :
-    res.val.size ≤ k.eval run.sizes := by
-  obtain ⟨v, st'⟩ := res
-  let sc : SizedCells := ⟨run.ctx.width, run.sizes, run.facts, run.state.cells, run.holds⟩
-  cases bound with
-  | atom a =>
-    obtain ⟨w, found, same⟩ := Option.map_eq_some_iff.mp ran
-    cases same
-    exact atomFact_sound sc known found
-  | len p =>
-    cases p with
-    | var _ =>
-      simp only [Exp.eval] at ran
-      split at ran <;> try contradiction
-      obtain ⟨cell, get, sizeLe⟩ := resolve_var_size run (Facts.getD_some known) ‹_›
-      simp only [get] at ran
-      cases cell <;> simp only [reduceCtorEq] at ran
-      all_goals
-        cases ran
-        simp only [Val.size] at sizeLe ⊢
-        exact sizeLe
-    | _ => simp only [factOf, reduceCtorEq] at known
-  | slice excl p lo hi =>
-    exact factOf_sound_slice run (node := ⟨excl, p, lo, hi⟩) (res := ⟨v, st'⟩) known ran
-  | mk ty args =>
-    cases ty with
-    | arr _ _ =>
-      cases known
-      obtain ⟨_, hmap, same⟩ := Option.map_eq_some_iff.mp ran
-      cases same
-      simp only [Val.size, SizeLin.eval_ofNat, length_mapM_eq hmap, Nat.le_refl]
-    | _ => cases known
-  | letIn ty bound body =>
-    exact
-      factOf_sound_letIn run (node := ⟨ty, bound, body⟩)
-        (fun run' e res' k' he hk hr => by
-          rcases he with rfl | rfl
-          · exact factOf_sound run' hk hr
-          · exact factOf_sound run' hk hr)
-        ⟨known, ran⟩
-  | seq first second =>
-    simp only [factOf] at known
-    simp only [Exp.eval] at ran
-    split at ran <;> try contradiction
-    · have hAfter :=
-        FactsHold.after_eval
-          ⟨run.ctx, SizeOk run.sizes, sizeOk_set, run.facts, run.state.tick, run.holds⟩ ‹_›
-      exact factOf_sound ⟨run.ctx, run.sizes, _, _, hAfter⟩ (res := ⟨v, st'⟩) known ran
-    · rename_i notNorm _
-      cases ran
-      exact absurd rfl (notNorm _)
-  | ite c th el =>
-    exact
-      factOf_sound_ite run (node := ⟨c, th, el⟩) (res := ⟨v, st'⟩)
-        (fun e k' he hk hr => by
-          rcases he with rfl | rfl
-          · exact factOf_sound { run with state := run.state.tick } hk hr
-          · exact factOf_sound { run with state := run.state.tick } hk hr)
-        ⟨known, ran⟩
-  | _ => simp only [factOf, reduceCtorEq] at known
 
 private theorem joinList_at :
     ∀ {as bs : List FieldFact} {k : Nat} (hk : k < (FieldFact.joinList as bs).length),
@@ -2114,30 +1708,6 @@ private theorem letRefInfo_afterPair (run : SizedFieldRun) {bound : Exp} {res : 
       Exp.eval_keepsField_facts run.ctx sizeOk_set bound run.env.info run.env.ff run.st.tick _ hleaf
         run.holds run.rHolds ran
     exact letRefInfo_holds ⟨run.ctx, run.env, run.st.tick, run.rHolds⟩ p.len ran
-
-private theorem mapM_getElem? {α β : Type} {f : α → Option β} {w : β} :
-    ∀ {xs : List α} {vs : List β} {k : Nat},
-      xs.mapM f = some vs → vs[k]? = some w → ∃ a, xs[k]? = some a ∧ f a = some w
-  | [], _, _, hm, hw => by
-    simp at hm
-    cases hm
-    cases hw
-  | a :: as, _, k, hm, hw => by
-    simp only [List.mapM_cons, bind, Option.bind] at hm
-    cases hv0 : f a with
-    | none => simp [hv0] at hm
-    | some v0 =>
-      simp only [hv0] at hm
-      cases hvs' : as.mapM f with
-      | none => simp [hvs'] at hm
-      | some vs' =>
-        simp only [hvs', pure, Option.some.injEq] at hm
-        subst hm
-        cases k with
-        | zero =>
-          cases hw
-          exact ⟨a, rfl, hv0⟩
-        | succ k => exact mapM_getElem? (xs := as) hvs' hw
 
 private theorem sliceBoundOf_nat_ok {sizes : List Nat} {ty : Scalar} {val : Nat}
     {lBound rBound : Option SizeLin} (hL : ∀ lb, lBound = some lb → val ≤ lb.eval sizes)
@@ -2380,7 +1950,7 @@ private theorem fieldFactOf_sound_mk (run : SizedFieldRun) {ty : Ty} {args : Lis
   | arr _ _ =>
     obtain ⟨_, hmap, same⟩ := Option.map_eq_some_iff.mp ran
     cases same
-    simp only [fieldFactOf, FieldOk, SizeOk, Val.size, SizeLin.eval_ofNat, length_mapM_eq hmap,
+    simp only [fieldFactOf, FieldOk, SizeOk, Val.size, SizeLin.eval_ofNat, mapM_option_length hmap,
       Nat.le_refl]
   | struct _ _ =>
     obtain ⟨vs, hmap, same⟩ := Option.map_eq_some_iff.mp ran
@@ -2388,7 +1958,7 @@ private theorem fieldFactOf_sound_mk (run : SizedFieldRun) {ty : Ty} {args : Lis
     simp only [fieldFactOf, FieldOk]
     intro k hk w hw
     simp only [List.length_map] at hk
-    obtain ⟨a, ha, hwa⟩ := mapM_getElem? hmap hw
+    obtain ⟨a, ha, hwa⟩ := mapM_option_getElem? hmap hw
     have hakeq : args[k] = a := by simpa [List.getElem?_eq_getElem hk] using ha
     simp only [List.getElem_map, hakeq]
     exact atomFieldFact_sound sc hwa
@@ -2415,52 +1985,29 @@ private theorem fieldFactOf_sound_len (run : SizedFieldRun) {p : Place} {res : N
         | none => simp
         | some b => simpa [FieldOk, SizeOk, Val.size] using FieldOk.of_bound? hok hb
 
-/-- A `letIn` expression evaluates to a value satisfying its `fieldFactOf` fact. -/
-private theorem fieldFactOf_sound_letIn (run : SizedFieldRun) {node : LetArgs} {res : NormalResult}
-    (ih :
-      ∀ (run' : SizedFieldRun) (e : Exp) (res' : NormalResult),
-        (e = node.bound ∨ e = node.body) →
-          e.eval run'.ctx run'.st = some ⟨.normal res'.val, res'.after⟩ →
-          FieldOk (SizeOk run'.sizes) (fieldFactOf run'.env.info run'.env.ff e) res'.val)
-    (ran :
-      (Exp.letIn node.ty node.bound node.body).eval run.ctx run.st =
-        some ⟨.normal res.val, res.after⟩) :
-    FieldOk (SizeOk run.sizes)
-      (fieldFactOf run.env.info run.env.ff (.letIn node.ty node.bound node.body)) res.val := by
-  obtain ⟨v, st'⟩ := res
+/-- Pushing a normally evaluated `bound` value that satisfies `fieldFactOf` preserves both
+`FieldFactsHold` and `RefInfoHold` for the body of a `letIn` expression. -/
+private theorem holds_letInField_of (run : SizedFieldRun) {bound body : Exp} {res : NormalResult}
+    (ran : bound.eval run.ctx run.st.tick = some ⟨.normal res.val, res.after⟩)
+    (hbf : FieldOk (SizeOk run.sizes) (fieldFactOf run.env.info run.env.ff bound) res.val) :
+    FieldFactsHold (SizeOk run.sizes)
+        (letFieldFact run.env.info run.env.ff bound body ::
+          (afterPair run.env.info run.env.ff bound).2)
+        (res.after.push res.val).cells ∧
+      RefInfoHold
+        (letRefInfo run.env.info run.env.ff bound :: (afterPair run.env.info run.env.ff bound).1)
+        (letFieldFact run.env.info run.env.ff bound body ::
+          (afterPair run.env.info run.env.ff bound).2)
+        (res.after.push res.val).cells := by
   let fsTick : FieldState := ⟨⟨SizeOk run.sizes, run.env⟩, run.st.tick, run.holds, run.rHolds⟩
-  simp only [fieldFactOf]
-  simp only [Exp.eval] at ran
-  split at ran <;> try contradiction
-  · rename_i v₁ st1 hb
-    obtain ⟨o2, ranBody, popEq⟩ := Option.map_eq_some_iff.mp ran
-    obtain ⟨sig2, st2⟩ := o2
-    simp only [Outcome.pop, Outcome.mk.injEq] at popEq
-    cases popEq.1
-    have ⟨hff1, hri1⟩ := afterPair_eval fsTick sizeOk_set hb
-    have hbf := ih { run with st := run.st.tick } node.bound ⟨v₁, st1⟩ (.inl rfl) hb
-    let boundFact :=
-      keepBoundFact
-        (letRefInfo run.env.info run.env.ff node.bound ::
-          (afterPair run.env.info run.env.ff node.bound).1)
-        node.body (fieldFactOf run.env.info run.env.ff node.bound)
-    have hff' :=
-      hff1.push (cell := ⟨boundFact, v₁⟩)
-        (keepBoundFact_sound (s1 :=
-          letRefInfo run.env.info run.env.ff node.bound ::
-            (afterPair run.env.info run.env.ff node.bound).1)
-          (body := node.body) hbf)
-    have hri' :=
+  have ⟨hff1, hri1⟩ := afterPair_eval fsTick sizeOk_set ran
+  exact
+    ⟨hff1.push (cell := ⟨letFieldFact run.env.info run.env.ff bound body, res.val⟩)
+        (keepBoundFact_sound hbf),
       RefInfoHold.push (env :=
-        ⟨(afterPair run.env.info run.env.ff node.bound).1,
-          (afterPair run.env.info run.env.ff node.bound).2⟩)
-        ⟨letRefInfo run.env.info run.env.ff node.bound, boundFact⟩ hri1
-        (letRefInfo_afterPair run (res := ⟨v₁, st1⟩) hb)
-    exact
-      ih ⟨run.ctx, run.sizes, ⟨_, _⟩, st1.push v₁, hff', hri'⟩ node.body ⟨v, st2⟩ (.inr rfl) ranBody
-  · rename_i notNorm _
-    cases ran
-    exact absurd rfl (notNorm _)
+        ⟨(afterPair run.env.info run.env.ff bound).1, (afterPair run.env.info run.env.ff bound).2⟩)
+        ⟨letRefInfo run.env.info run.env.ff bound, letFieldFact run.env.info run.env.ff bound body⟩
+        hri1 (letRefInfo_afterPair run ran)⟩
 
 /-- A binary operation expression evaluates to a value satisfying its `fieldFactOf` fact. -/
 private theorem fieldFactOf_sound_bin (run : SizedFieldRun) {node : BinArgs} {res : NormalResult}
@@ -2522,13 +2069,22 @@ private theorem fieldFactOf_sound (run : SizedFieldRun) {bound : Exp} {res : Nor
   | slice excl p lo hi => exact fieldFactOf_sound_slice run ran
   | mk ty args => exact fieldFactOf_sound_mk run ran
   | letIn ty bound body =>
-    exact
-      fieldFactOf_sound_letIn run (node := ⟨ty, bound, body⟩)
-        (fun run' e res' he hr => by
-          rcases he with rfl | rfl
-          · exact fieldFactOf_sound run' hr
-          · exact fieldFactOf_sound run' hr)
-        ran
+    simp only [Exp.eval] at ran
+    split at ran <;> try contradiction
+    · rename_i v₁ st1 hb
+      obtain ⟨o2, ranBody, popEq⟩ := Option.map_eq_some_iff.mp ran
+      cases o2 with
+      | mk sig2 st2 =>
+        simp only [Outcome.pop, Outcome.mk.injEq] at popEq
+        cases popEq.1
+        have hbf := fieldFactOf_sound { run with st := run.st.tick } (res := ⟨v₁, st1⟩) hb
+        have ⟨hff', hri'⟩ := holds_letInField_of run (body := body) (res := ⟨v₁, st1⟩) hb hbf
+        exact
+          fieldFactOf_sound ⟨run.ctx, run.sizes, ⟨_, _⟩, st1.push v₁, hff', hri'⟩ (res := ⟨v, st2⟩)
+            ranBody
+    · rename_i notNorm _
+      cases ran
+      exact absurd rfl (notNorm _)
   | seq first second =>
     simp only [fieldFactOf]
     simp only [Exp.eval] at ran
@@ -2563,16 +2119,166 @@ private theorem holds_letInField (run : SizedFieldRun) {bound body : Exp} {res :
         (letRefInfo run.env.info run.env.ff bound :: (afterPair run.env.info run.env.ff bound).1)
         (letFieldFact run.env.info run.env.ff bound body ::
           (afterPair run.env.info run.env.ff bound).2)
-        (res.after.push res.val).cells := by
-  let fsTick : FieldState := ⟨⟨SizeOk run.sizes, run.env⟩, run.st.tick, run.holds, run.rHolds⟩
-  have ⟨hff1, hri1⟩ := afterPair_eval fsTick sizeOk_set ran
-  exact
-    ⟨hff1.push (cell := ⟨letFieldFact run.env.info run.env.ff bound body, res.val⟩)
-        (keepBoundFact_sound (fieldFactOf_sound { run with st := run.st.tick } ran)),
-      RefInfoHold.push (env :=
-        ⟨(afterPair run.env.info run.env.ff bound).1, (afterPair run.env.info run.env.ff bound).2⟩)
-        ⟨letRefInfo run.env.info run.env.ff bound, letFieldFact run.env.info run.env.ff bound body⟩
-        hri1 (letRefInfo_afterPair run ran)⟩
+        (res.after.push res.val).cells :=
+  holds_letInField_of run ran (fieldFactOf_sound { run with st := run.st.tick } ran)
+
+/-- Embedding flat `Facts` into `FieldFacts` preserves `atomFact`. -/
+private theorem atomFieldFact_map_leaf (facts : Facts) :
+    ∀ a : Atom, atomFieldFact (facts.map FieldFact.leaf) a = .leaf (atomFact facts a)
+  | .var j => by
+    simp only [atomFieldFact, atomFact, List.getD_eq_getElem?_getD, List.getElem?_map]
+    cases facts[j]? <;> rfl
+  | .lit _ _ => rfl
+  | .unit => rfl
+
+/-- Every place lookup in a leaf-embedded `FieldFacts` produces a leaf `FieldFact`. -/
+private theorem placeFieldFact_map_leaf_isLeaf (facts : Facts) :
+    ∀ p : Place, (placeFieldFact (facts.map FieldFact.leaf) p).isLeaf = true
+  | .var i => by
+    simp only [placeFieldFact, List.getD_eq_getElem?_getD, List.getElem?_map]
+    cases facts[i]? <;> rfl
+  | .field base _ => by
+    have ih := placeFieldFact_map_leaf_isLeaf facts base
+    cases hb : placeFieldFact (facts.map FieldFact.leaf) base with
+    | leaf _ => simp [placeFieldFact, hb, FieldFact.proj, FieldFact.isLeaf]
+    | fields _ =>
+      rw [hb] at ih
+      cases ih
+  | .index _ _ | .deref _ => rfl
+
+/-- Embedding flat `Facts` into `FieldFacts` preserves `placeFact` at the root bound. -/
+private theorem placeFieldFact_map_leaf (facts : Facts) :
+    ∀ p : Place, (placeFieldFact (facts.map FieldFact.leaf) p).bound? = placeFact facts p
+  | .var j => by
+    simp only [placeFieldFact, placeFact, List.getD_eq_getElem?_getD, List.getElem?_map]
+    cases facts[j]? <;> rfl
+  | .field base k => by
+    have hleaf := placeFieldFact_map_leaf_isLeaf facts base
+    cases hb : placeFieldFact (facts.map FieldFact.leaf) base with
+    | leaf _ => simp [placeFieldFact, hb, FieldFact.proj, FieldFact.bound?, placeFact]
+    | fields _ =>
+      rw [hb] at hleaf
+      cases hleaf
+  | .index _ _ | .deref _ => rfl
+
+/-- An atom's value is no larger than what `atomFact` says of it. -/
+public theorem atomFact_sound (sc : SizedCells) {a : Atom} {v : Val} {b : SizeLin}
+    (known : atomFact sc.facts a = some b) (found : a.eval sc.width sc.cells = some v) :
+    v.size ≤ b.eval sc.sizes := by
+  have hok :=
+    atomFieldFact_sound
+      ⟨sc.width, sc.sizes, sc.facts.map FieldFact.leaf, sc.cells, sc.holds.toField⟩ found
+  rw [atomFieldFact_map_leaf, known] at hok
+  simpa [FieldOk, SizeOk] using hok
+
+/-- Leaf-level cases of `factOf_sound` delegated directly to `fieldFactOf_sound` via the leaf
+embedding `facts.map FieldFact.leaf`. -/
+private theorem factOf_sound_leaf (run : SizedRun) :
+    ∀ {bound : Exp} {res : NormalResult} {k : SizeLin},
+      (match bound with
+        | .atom _ | .len (.var _) | .slice .. | .mk (.arr _ _) _ => True
+        | _ => False) →
+        factOf run.facts bound = some k →
+        bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩ →
+        res.val.size ≤ k.eval run.sizes := by
+  intro bound res k isLeaf known ran
+  let runF : SizedFieldRun :=
+    ⟨run.ctx, run.sizes, ⟨[], run.facts.map FieldFact.leaf⟩, run.state, run.holds.toField,
+      fun _ _ _ => trivial⟩
+  have hok := fieldFactOf_sound runF ran
+  cases bound with
+  | atom _ =>
+    simp only [fieldFactOf, runF, atomFieldFact_map_leaf] at hok
+    exact FieldOk.of_bound? hok known
+  | len p =>
+    cases p with
+    | var _ =>
+      simp only [fieldFactOf, runF, placeFieldFact_map_leaf] at hok
+      exact FieldOk.of_bound? hok known
+    | _ => exact False.elim isLeaf
+  | slice _ p _
+    hi =>
+    simp only [fieldFactOf, runF, atomFieldFact_map_leaf, placeFieldFact_map_leaf] at hok
+    exact FieldOk.of_bound? hok known
+  | mk ty _ =>
+    cases ty with
+    | arr _ _ =>
+      cases known
+      exact FieldOk.of_bound? hok rfl
+    | _ => exact False.elim isLeaf
+  | _ => exact False.elim isLeaf
+
+/-- Any fact kept by `letFact` comes from `factOf`. -/
+private theorem letFact_eq_some {facts : Facts} {bound body : Exp} {k : SizeLin}
+    (h : letFact facts bound body = some k) : factOf facts bound = some k := by
+  unfold letFact at h
+  split at h <;>
+    first
+    | exact h
+    | cases h
+
+/-- The value a variable is bound to is no larger than what `factOf` says of it, proved via the
+leaf embedding into `fieldFactOf_sound`. -/
+public theorem factOf_sound (run : SizedRun) {bound : Exp} {res : NormalResult} {k : SizeLin}
+    (known : factOf run.facts bound = some k)
+    (ran : bound.eval run.ctx run.state = some ⟨.normal res.val, res.after⟩) :
+    res.val.size ≤ k.eval run.sizes := by
+  match bound with
+  | .atom _ | .len (.var _) | .slice .. | .mk (.arr _ _) _ =>
+    exact factOf_sound_leaf run trivial known ran
+  | .letIn _ b body =>
+    simp only [factOf] at known
+    simp only [Exp.eval] at ran
+    split at ran <;> try contradiction
+    · rename_i v₁ st1 hb
+      obtain ⟨o2, ranBody, popEq⟩ := Option.map_eq_some_iff.mp ran
+      cases o2 with
+      | mk sig2 st2 =>
+        simp only [Outcome.pop, Outcome.mk.injEq] at popEq
+        cases popEq.1
+        have hAfter :=
+          FactsHold.after_eval
+            ⟨run.ctx, SizeOk run.sizes, sizeOk_set, run.facts, run.state.tick, run.holds⟩ hb
+        have hPush :=
+          hAfter.push (cell := ⟨letFact run.facts b body, v₁⟩) fun _ hbFact =>
+            factOf_sound { run with state := run.state.tick } (res := ⟨v₁, st1⟩)
+              (letFact_eq_some hbFact) hb
+        exact
+          factOf_sound ⟨run.ctx, run.sizes, _, st1.push v₁, hPush⟩ (res := ⟨res.val, st2⟩) known
+            ranBody
+    · rename_i notNorm _
+      cases ran
+      exact absurd rfl (notNorm _)
+  | .seq first second =>
+    simp only [factOf] at known
+    simp only [Exp.eval] at ran
+    split at ran <;> try contradiction
+    · have hAfter :=
+        FactsHold.after_eval
+          ⟨run.ctx, SizeOk run.sizes, sizeOk_set, run.facts, run.state.tick, run.holds⟩ ‹_›
+      exact factOf_sound ⟨run.ctx, run.sizes, _, _, hAfter⟩ known ran
+    · rename_i notNorm _
+      cases ran
+      exact absurd rfl (notNorm _)
+  | .ite _ th el =>
+    simp only [factOf] at known
+    cases hth : factOf run.facts th <;> cases hel : factOf run.facts el <;>
+      simp only [hth, hel, Option.some.injEq, reduceCtorEq] at known
+    subst known
+    rename_i a b
+    have joinLe := SizeLin.le_eval_join a b run.sizes
+    simp only [Exp.eval] at ran
+    split at ran <;> try cases ran
+    · have hbr := factOf_sound { run with state := run.state.tick } hth ran
+      dsimp only at hbr
+      omega
+    · have hbr := factOf_sound { run with state := run.state.tick } hel ran
+      dsimp only at hbr
+      omega
+  | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .len (.field ..) |
+    .len (.index ..) | .len (.deref _) | .mk .unit _ | .mk (.scalar _) _ | .mk (.struct ..) _ |
+    .mk (.enum ..) _ | .mk (.ref ..) _ | .mk (.slice ..) _ | .ctor .. | .call .. | .assign .. |
+    .matchEnum .. | .switch .. | .loop .. | .brk | .cont | .ret _ => simp [factOf] at known
 
 private theorem FieldFact.bound?_eq_some {ff : FieldFacts} {j : Nat} {b : SizeLin}
     (h : (ff.getD j (.leaf none)).bound? = some b) : ff[j]? = some (.leaf (some b)) := by
@@ -3011,292 +2717,122 @@ private theorem loop_steps_sizedField (inp : SizedLoopInput) {p : RefInfos × Fi
             cases known),
         fun k guarded => loop_guarded_steps inp ⟨initP, once, guarded, pre.ran⟩, pre.fits⟩
 
-/-- A `letIn` expression advances steps by at most its `sizedField` bound. -/
-private theorem Exp.eval_steps_sizedField_letIn (run : SizedFieldRun) {node : LetArgs}
-    {out : Outcome}
-    (ihBound :
-      ∀ o,
-        node.bound.eval run.ctx run.st.tick = some o →
-          o.state.steps ≤
-            run.st.tick.steps + (node.bound.sizedField run.env.info run.env.ff).eval run.sizes)
-    (ihBody :
-      ∀ (info' : RefInfos) (ff' : FieldFacts) (s : State) (o : Outcome),
-        FieldFactsHold (SizeOk run.sizes) ff' s.cells →
-          RefInfoHold info' ff' s.cells →
-          node.body.eval run.ctx s = some o →
-          o.state.steps ≤ s.steps + (node.body.sizedField info' ff').eval run.sizes)
-    (h : (Exp.letIn node.ty node.bound node.body).eval run.ctx run.st = some out) :
-    out.state.steps ≤
-      run.st.steps +
-        ((Exp.letIn node.ty node.bound node.body).sizedField run.env.info run.env.ff).eval
-          run.sizes := by
-  simp only [Exp.sizedField, SizeLin.eval_plus, SizeLin.eval_add]
-  simp only [Exp.eval] at h
-  split at h <;> try contradiction
-  · rename_i v st' ran
-    have first := ihBound _ ran
-    obtain ⟨o, ranBody, rfl⟩ := Option.map_eq_some_iff.mp h
-    have ⟨hH, hR⟩ := holds_letInField run (body := node.body) (res := ⟨v, st'⟩) ran
-    have second := ihBody _ _ (st'.push v) o hH hR ranBody
-    simp only [Outcome.pop, State.pop, State.push, State.tick] at first second ⊢
-    omega
-  · have first := ihBound _ ‹_›
-    cases h
-    simp only [State.tick] at first ⊢
-    omega
+/-- Any indexed arm's `sizedField` bound is bounded by the arm list's joined `sizedField`
+bound. -/
+private theorem ExpList.sizedField_le_of_armAt {info : RefInfos} {ff : FieldFacts}
+    {sizes : List Nat} :
+    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
+      arms.armAt k = some arm →
+        (arm.sizedField info ff).eval sizes ≤ (arms.sizedField info ff).eval sizes
+  | .nil, _, _, hat => by cases hat
+  | .cons arm rest, 0, _, hat => by
+    cases hat
+    exact (SizeLin.le_eval_join (arm.sizedField info ff) (rest.sizedField info ff) sizes).1
+  | .cons arm rest, k + 1, _, hat =>
+    Nat.le_trans (ExpList.sizedField_le_of_armAt (arms := rest) hat)
+      (SizeLin.le_eval_join (arm.sizedField info ff) (rest.sizedField info ff) sizes).2
 
-/-- An assignment expression advances steps by at most its `sizedField` bound. -/
-private theorem Exp.eval_steps_sizedField_assign (run : SizedFieldRun) {node : AssignArgs}
-    {out : Outcome}
-    (ihRhs :
-      ∀ o,
-        node.rhs.eval run.ctx run.st.tick = some o →
-          o.state.steps ≤
-            run.st.tick.steps + (node.rhs.sizedField run.env.info run.env.ff).eval run.sizes)
-    (h : (Exp.assign node.place node.rhs).eval run.ctx run.st = some out) :
-    out.state.steps ≤
-      run.st.steps +
-        ((Exp.assign node.place node.rhs).sizedField run.env.info run.env.ff).eval run.sizes := by
-  simp only [Exp.sizedField, SizeLin.eval_plus]
-  simp only [Exp.eval] at h
-  split at h <;> try contradiction
-  · rename_i v st' ran
-    have first := ihRhs _ ran
-    split at h <;> try contradiction
-    obtain ⟨st'', written, rfl⟩ := Option.map_eq_some_iff.mp h
-    have same := State.set_steps written
-    simp [State.tick, Outcome.value] at first ⊢
-    omega
-  · have first := ihRhs _ ‹_›
-    cases h
-    simp [State.tick] at first ⊢
-    omega
+/-- Combine two sequential step bounds under `SizeLin.plus 1 (.add a b)`. -/
+private theorem steps_add_le {sizes : List Nat} {a b : SizeLin} {s0 s1 s2 : Nat}
+    (h1 : s1 ≤ s0 + 1 + a.eval sizes) (h2 : s2 ≤ s1 + b.eval sizes) :
+    s2 ≤ s0 + (SizeLin.plus 1 (.add a b)).eval sizes := by
+  simp only [SizeLin.eval_plus, SizeLin.eval_add]
+  omega
 
-/-- A sequence expression advances steps by at most its `sizedField` bound. -/
-private theorem Exp.eval_steps_sizedField_seq (run : SizedFieldRun) {first second : Exp}
-    {out : Outcome}
-    (ihFirst :
-      ∀ o,
-        first.eval run.ctx run.st.tick = some o →
-          o.state.steps ≤
-            run.st.tick.steps + (first.sizedField run.env.info run.env.ff).eval run.sizes)
-    (ihSecond :
-      ∀ (info' : RefInfos) (ff' : FieldFacts) (s : State) (o : Outcome),
-        FieldFactsHold (SizeOk run.sizes) ff' s.cells →
-          RefInfoHold info' ff' s.cells →
-          second.eval run.ctx s = some o →
-          o.state.steps ≤ s.steps + (second.sizedField info' ff').eval run.sizes)
-    (h : (Exp.seq first second).eval run.ctx run.st = some out) :
-    out.state.steps ≤
-      run.st.steps +
-        ((Exp.seq first second).sizedField run.env.info run.env.ff).eval run.sizes := by
-  simp only [Exp.sizedField, SizeLin.eval_plus, SizeLin.eval_add]
-  simp only [Exp.eval] at h
-  split at h <;> try contradiction
-  · rename_i v1 st1 hf
-    have one := ihFirst _ hf
-    have ⟨hff1, hri1⟩ :=
-      afterPair_eval ⟨⟨SizeOk run.sizes, run.env⟩, run.st.tick, run.holds, run.rHolds⟩ sizeOk_set hf
-    have two := ihSecond _ _ st1 out hff1 hri1 h
-    simp [State.tick] at one two ⊢
-    omega
-  · have one := ihFirst _ ‹_›
-    cases h
-    simp [State.tick] at one ⊢
-    omega
+/-- Lift a single ticked step bound to `SizeLin.plus 1 (.add a b)` on early exit. -/
+private theorem steps_add_early {sizes : List Nat} {a b : SizeLin} {s0 s1 : Nat}
+    (h1 : s1 ≤ s0 + 1 + a.eval sizes) : s1 ≤ s0 + (SizeLin.plus 1 (.add a b)).eval sizes := by
+  simp only [SizeLin.eval_plus, SizeLin.eval_add]
+  omega
 
-/-- A conditional expression advances steps by at most its `sizedField` bound. -/
-private theorem Exp.eval_steps_sizedField_ite (run : SizedFieldRun) {node : IteArgs} {out : Outcome}
-    (ih :
-      ∀ e o,
-        (e = node.thenBranch ∨ e = node.elseBranch) →
-          e.eval run.ctx run.st.tick = some o →
-          o.state.steps ≤ run.st.tick.steps + (e.sizedField run.env.info run.env.ff).eval run.sizes)
-    (h : (Exp.ite node.cond node.thenBranch node.elseBranch).eval run.ctx run.st = some out) :
-    out.state.steps ≤
-      run.st.steps +
-        ((Exp.ite node.cond node.thenBranch node.elseBranch).sizedField run.env.info
-              run.env.ff).eval
-          run.sizes := by
-  simp only [Exp.sizedField, SizeLin.eval_plus]
-  have :=
-    SizeLin.le_eval_join (node.thenBranch.sizedField run.env.info run.env.ff)
-      (node.elseBranch.sizedField run.env.info run.env.ff) run.sizes
-  simp only [Exp.eval] at h
-  split at h <;> try contradiction
-  · have ha := ih node.thenBranch out (.inl rfl) h
-    simp [State.tick] at ha ⊢
-    omega
-  · have hb := ih node.elseBranch out (.inr rfl) h
-    simp [State.tick] at hb ⊢
-    omega
+/-- Lift a ticked branch step bound to `SizeLin.plus 1 (.join a b)` for the left or right branch. -/
+private theorem steps_join_le {sizes : List Nat} {a b : SizeLin} {s0 s1 : Nat} (left : Bool)
+    (h : s1 ≤ s0 + 1 + (if left then a else b).eval sizes) :
+    s1 ≤ s0 + (SizeLin.plus 1 (.join a b)).eval sizes := by
+  have hJoin := SizeLin.le_eval_join a b sizes
+  simp only [SizeLin.eval_plus]
+  cases left <;> simp only [Bool.false_eq_true, ↓reduceIte] at h <;> omega
 
-/-- A `matchEnum` expression advances steps by at most its `sizedField` bound. -/
-private theorem Exp.eval_steps_sizedField_matchEnum (run : SizedFieldRun) {scrut : Place}
-    {arms : ExpList} {out : Outcome}
-    (ih :
-      ∀ tag payload o,
-        arms.evalArm run.ctx tag (run.st.tick.push payload) = some o →
-          o.state.steps ≤
-            (run.st.tick.push payload).steps +
-              (arms.sizedField (.unknown :: run.env.info) (.leaf none :: run.env.ff)).eval
-                run.sizes)
-    (h : (Exp.matchEnum scrut arms).eval run.ctx run.st = some out) :
-    out.state.steps ≤
-      run.st.steps +
-        ((Exp.matchEnum scrut arms).sizedField run.env.info run.env.ff).eval run.sizes := by
-  simp only [Exp.sizedField, SizeLin.eval_plus]
-  simp only [Exp.eval] at h
-  cases hres : scrut.resolve run.ctx.width run.st with
-  | none => simp [hres] at h
-  | some path =>
-    simp only [hres] at h
-    cases hget : run.st.get path with
-    | none => simp [hget] at h
-    | some v =>
-      cases v with
-      | enum tag payload =>
-        simp only [hget] at h
-        obtain ⟨o, ran, rfl⟩ := Option.map_eq_some_iff.mp h
-        have ha := ih tag payload o ran
-        simp [Outcome.pop, State.pop, State.push, State.tick] at ha ⊢
-        omega
-      | _ => simp [hget] at h
-
-/-- A switch expression advances steps by at most its `sizedField` bound. -/
-private theorem Exp.eval_steps_sizedField_switch (run : SizedFieldRun) {node : SwitchArgs}
-    {out : Outcome}
-    (ihArms :
-      ∀ k o,
-        node.arms.evalArm run.ctx k run.st.tick = some o →
-          o.state.steps ≤
-            run.st.tick.steps + (node.arms.sizedField run.env.info run.env.ff).eval run.sizes)
-    (ihDflt :
-      ∀ o,
-        node.dflt.eval run.ctx run.st.tick = some o →
-          o.state.steps ≤
-            run.st.tick.steps + (node.dflt.sizedField run.env.info run.env.ff).eval run.sizes)
-    (h : (Exp.switch node.scrut node.cases node.arms node.dflt).eval run.ctx run.st = some out) :
-    out.state.steps ≤
-      run.st.steps +
-        ((Exp.switch node.scrut node.cases node.arms node.dflt).sizedField run.env.info
-              run.env.ff).eval
-          run.sizes := by
-  simp only [Exp.sizedField, SizeLin.eval_plus]
-  have :=
-    SizeLin.le_eval_join (node.arms.sizedField run.env.info run.env.ff)
-      (node.dflt.sizedField run.env.info run.env.ff) run.sizes
-  simp only [Exp.eval] at h
-  (repeat' split at h) <;> try contradiction
-  · have ha := ihArms _ out h
-    simp [State.tick] at ha ⊢
-    omega
-  · have hd := ihDflt out h
-    simp [State.tick] at hd ⊢
-    omega
-
-/-- A call expression advances steps by at most its `sizedField` bound. -/
-private theorem Exp.eval_steps_sizedField_call (run : SizedFieldRun) {callee : Callee} {sig : Sig}
-    {args : List Atom} {out : Outcome}
-    (h : (Exp.call callee sig args).eval run.ctx run.st = some out) :
-    out.state.steps ≤
-      run.st.steps +
-        ((Exp.call callee sig args).sizedField run.env.info run.env.ff).eval run.sizes := by
-  simp only [Exp.sizedField, SizeLin.eval_ofNat]
-  simp only [Exp.eval] at h
-  repeat' split at h
-  all_goals
-    first
-    | ( obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp h
-        simp [Outcome.value])
-    | ( cases h
-        simp [Outcome.value])
-    | cases h
+/-- Lift a ticked sub-expression bound to `SizeLin.plus 1 a`. -/
+private theorem steps_plus_le {sizes : List Nat} {a : SizeLin} {s0 s1 : Nat}
+    (h : s1 ≤ s0 + 1 + a.eval sizes) : s1 ≤ s0 + (SizeLin.plus 1 a).eval sizes := by
+  simp only [SizeLin.eval_plus]
+  omega
 
 attribute [local simp] Outcome.pop State.pop State.push State.tick Outcome.value in
-mutual
 /-- The steps of a run stay within `Exp.sizedField`. -/
 private theorem Exp.eval_steps_sizedField (ctx : Ctx) (sizes : List Nat) :
     ∀ (e : Exp) (info : RefInfos) (ff : FieldFacts) (st : State) (out : Outcome),
       FieldFactsHold (SizeOk sizes) ff st.cells →
         RefInfoHold info ff st.cells →
-        e.eval ctx st = some out → out.state.steps ≤ st.steps + (e.sizedField info ff).eval sizes
-  | .letIn ty bound body, info, ff, st, out, holds, rHolds, h =>
-    Exp.eval_steps_sizedField_letIn ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩ (node :=
-      ⟨ty, bound, body⟩)
-      (fun o ran => Exp.eval_steps_sizedField ctx sizes bound info ff st.tick o holds rHolds ran)
-      (fun info' ff' s o hH hR ran =>
-        Exp.eval_steps_sizedField ctx sizes body info' ff' s o hH hR ran)
-      h
-  | .assign p rhs, info, ff, st, out, holds, rHolds, h =>
-    Exp.eval_steps_sizedField_assign ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩ (node := ⟨p, rhs⟩)
-      (fun o ran => Exp.eval_steps_sizedField ctx sizes rhs info ff st.tick o holds rHolds ran) h
-  | .seq first second, info, ff, st, out, holds, rHolds, h =>
-    Exp.eval_steps_sizedField_seq ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩
-      (fun o ran => Exp.eval_steps_sizedField ctx sizes first info ff st.tick o holds rHolds ran)
-      (fun info' ff' s o hH hR ran =>
-        Exp.eval_steps_sizedField ctx sizes second info' ff' s o hH hR ran)
-      h
-  | .ite cond a b, info, ff, st, out, holds, rHolds, h =>
-    Exp.eval_steps_sizedField_ite ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩ (node := ⟨cond, a, b⟩)
-      (fun _ o he ran => by
-        rcases he with rfl | rfl
-        · exact Exp.eval_steps_sizedField ctx sizes _ info ff st.tick o holds rHolds ran
-        · exact Exp.eval_steps_sizedField ctx sizes _ info ff st.tick o holds rHolds ran)
-      h
-  | .matchEnum scrut arms, info, ff, st, out, holds, rHolds, h =>
-    Exp.eval_steps_sizedField_matchEnum ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩
-      (fun tag payload o ran =>
-        ExpList.evalArm_steps_sizedField ctx sizes arms (.unknown :: info) (.leaf none :: ff) tag
-          (st.tick.push payload) o (holds.push_none _) rHolds.push_none ran)
-      h
-  | .switch scrut cases arms dflt, info, ff, st, out, holds, rHolds, h =>
-    Exp.eval_steps_sizedField_switch ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩ (node :=
-      ⟨scrut, cases, arms, dflt⟩)
-      (fun k o ran =>
-        ExpList.evalArm_steps_sizedField ctx sizes arms info ff k st.tick o holds rHolds ran)
-      (fun o ran => Exp.eval_steps_sizedField ctx sizes dflt info ff st.tick o holds rHolds ran) h
-  | .loop ty lo hi limit body, info, ff, st, out, holds, rHolds, h => by
-    simp only [Exp.sizedField]
-    simp only [Exp.eval] at h
-    (repeat' split at h) <;> try contradiction
-    rename_i loVal hiVal _ hiIs fits
-    exact
-      loop_steps_sizedField
-        ⟨⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩, ty, hi, limit, body, out, loVal, hiVal⟩
-        ⟨rfl, hiIs, fits, fun s o inv rInv ran =>
-          Exp.eval_steps_sizedField ctx sizes body _ _ s o inv rInv ran, h⟩
-  | .call _ _ _, info, ff, st, out, holds, rHolds, h =>
-    Exp.eval_steps_sizedField_call ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩ h
-  | .atom _, info, ff, st, out, _, _, h | .bin .., info, ff, st, out, _, _, h | .checked .., info,
-    ff, st, out, _, _, h | .un .., info, ff, st, out, _, _, h | .read _, info, ff, st, out, _, _,
-    h | .borrow .., info, ff, st, out, _, _, h | .borrow2 .., info, ff, st, out, _, _, h |
-    .slice .., info, ff, st, out, _, _, h | .len _, info, ff, st, out, _, _, h | .mk .., info, ff,
-    st, out, _, _, h | .ctor .., info, ff, st, out, _, _, h | .brk, info, ff, st, out, _, _, h |
-    .cont, info, ff, st, out, _, _, h | .ret _, info, ff, st, out, _, _, h => by
-    simp only [Exp.sizedField, SizeLin.eval_ofNat]
-    exact (Exp.eval_leaf (by trivial) h).2.2
-/-- The steps of a run of an arm stay within the largest bound of the arms. -/
-private theorem ExpList.evalArm_steps_sizedField (ctx : Ctx) (sizes : List Nat) :
-    ∀ (arms : ExpList) (info : RefInfos) (ff : FieldFacts) (k : Nat) (st : State) (out : Outcome),
-      FieldFactsHold (SizeOk sizes) ff st.cells →
-        RefInfoHold info ff st.cells →
-        arms.evalArm ctx k st = some out →
-        out.state.steps ≤ st.steps + (arms.sizedField info ff).eval sizes
-  | .nil, _, _, _, _, _, _, _, h => by cases h
-  | .cons arm rest, info, ff, 0, st, out, holds, rHolds, h => by
-    have := SizeLin.le_eval_join (arm.sizedField info ff) (rest.sizedField info ff) sizes
-    have := Exp.eval_steps_sizedField ctx sizes arm info ff st out holds rHolds h
-    simp only [ExpList.sizedField]
-    omega
-  | .cons arm rest, info, ff, k + 1, st, out, holds, rHolds, h => by
-    have := SizeLin.le_eval_join (arm.sizedField info ff) (rest.sizedField info ff) sizes
-    have := ExpList.evalArm_steps_sizedField ctx sizes rest info ff k st out holds rHolds h
-    simp only [ExpList.sizedField]
-    omega
-end
+        e.eval ctx st = some out →
+        out.state.steps ≤ st.steps + (e.sizedField info ff).eval sizes := by
+  intro e info ff st out holds rHolds ran
+  refine
+    Exp.eval_hoare (ctx := ctx) (P := fun e st out =>
+      ∀ info ff,
+        FieldFactsHold (SizeOk sizes) ff st.cells →
+          RefInfoHold info ff st.cells →
+          out.state.steps ≤ st.steps + (e.sizedField info ff).eval sizes)
+      { leaf := by
+          intro e st out hLeaf h info ff holds rHolds
+          have hStep := (Exp.eval_leaf hLeaf h).2.2
+          cases e <;>
+            first
+            | exact False.elim hLeaf
+            | simpa [Exp.sizedField] using hStep
+        call := by
+          intro callee sig args st vals passed r st' hv hp hc hw info ff holds rHolds
+          simp [Exp.sizedField, SizeLin.eval_ofNat, Outcome.value]
+        letIn := by
+          intro ty bound body st v st1 o ihB ihBody hB hBody info ff holds rHolds
+          have ⟨hH, hR⟩ :=
+            holds_letInField ⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩ (body := body) (res :=
+              ⟨v, st1⟩) hB
+          exact steps_add_le (ihB hB info ff holds rHolds) (ihBody hBody _ _ hH hR)
+        letInEarly := fun ihB hB _ info ff holds rHolds =>
+          steps_add_early (ihB hB info ff holds rHolds)
+        assign := fun ihR hR _ hSet info ff holds rHolds => by
+          simpa [Exp.sizedField, Outcome.value, State.set_steps hSet] using
+            steps_plus_le (ihR hR info ff holds rHolds)
+        assignEarly := fun ihR hR _ info ff holds rHolds =>
+          steps_plus_le (ihR hR info ff holds rHolds)
+        seq := by
+          intro first second st v st1 out ih1 ih2 h1 h2 info ff holds rHolds
+          have ⟨hff1, hri1⟩ :=
+            afterPair_eval ⟨⟨SizeOk sizes, ⟨info, ff⟩⟩, st.tick, holds, rHolds⟩ sizeOk_set h1
+          exact steps_add_le (ih1 h1 info ff holds rHolds) (ih2 h2 _ _ hff1 hri1)
+        seqEarly := fun ih1 h1 _ info ff holds rHolds =>
+          steps_add_early (ih1 h1 info ff holds rHolds)
+        iteTrue := fun ih _ hA info ff holds rHolds =>
+          steps_join_le true (ih hA info ff holds rHolds)
+        iteFalse := fun ih _ hB info ff holds rHolds =>
+          steps_join_le false (ih hB info ff holds rHolds)
+        matchEnum := fun ih _ _ hat hArm info ff holds rHolds =>
+          steps_plus_le
+            (Nat.le_trans (ih hArm _ _ (holds.push_none _) rHolds.push_none)
+              (Nat.add_le_add_left (ExpList.sizedField_le_of_armAt hat) _))
+        switchCase := fun ih _ _ hat hArm info ff holds rHolds =>
+          steps_join_le true
+            (Nat.le_trans (ih hArm info ff holds rHolds)
+              (Nat.add_le_add_left (ExpList.sizedField_le_of_armAt hat) _))
+        switchDefault := fun ih _ _ hD info ff holds rHolds =>
+          steps_join_le false (ih hD info ff holds rHolds)
+        loop := by
+          intro ty lo hi limit body st loVal hiVal out ih hLo hHi hFits hIter info ff holds rHolds
+          exact
+            loop_steps_sizedField
+              ⟨⟨ctx, sizes, ⟨info, ff⟩, st, holds, rHolds⟩, ty, hi, limit, body, out, loVal, hiVal⟩
+              ⟨rfl, hHi, hFits, fun s o inv rInv ran => ih ran _ _ inv rInv, hIter⟩ }
+      e st out ran info ff holds rHolds
 
 /-! ## A function's body from its entry cells -/
+
+/-- A call's entry cells exist only for as many arguments as parameters. -/
+public theorem entryCells_length :
+    ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),
+      entryCells tys vals next = some en → tys.length = vals.length :=
+  fun _tys _vals _next _en h => (entryCells_spec h).valsLen.symm
 
 /-- The cell of each parameter at a call's entry is no larger than its argument: a slice
 parameter's cell is a slice of the whole array passed, and any other parameter's cell is a
@@ -3305,58 +2841,30 @@ public theorem entryCells_params :
     ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),
       entryCells tys vals next = some en →
         en.params.length = vals.length ∧
-          ∀ (k : Nat) (p v : Val), en.params[k]? = some p → vals[k]? = some v → p.size ≤ v.size
-  | [], [], _, _, h => by
-    cases h
-    exact ⟨rfl, fun _ _ _ hp => by cases hp⟩
-  | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by cases h
-  | _ :: tys, v :: vals, _, en, h => by
-    have mk {n : Nat} {p : Val} (tg : List Val → List Val) (hp : p.size ≤ v.size)
-      (hm :
-        (entryCells tys vals n).map
-            (fun l => { params := p :: l.params, targets := tg l.targets }) =
-          some en) :
-      en.params.length = (v :: vals).length ∧
-        ∀ (k : Nat) (p' v' : Val),
-          en.params[k]? = some p' → (v :: vals)[k]? = some v' → p'.size ≤ v'.size := by
-      obtain ⟨rest, found, rfl⟩ := Option.map_eq_some_iff.mp hm
-      obtain ⟨len, sizes⟩ := entryCells_params tys vals n rest found
-      refine ⟨by simp only [List.length_cons, len], fun k p' v' atP atV => ?_⟩
-      cases k with
-      | zero =>
-        cases atP
-        cases atV
-        exact hp
-      | succ k =>
-        simp only [List.getElem?_cons_succ] at atP atV
-        exact sizes k p' v' atP atV
-    simp only [entryCells] at h
-    split at h <;> try cases h
-    · exact
-        mk (v :: ·)
-          (by
-            simp only [Val.size]
-            omega)
-          h
-    · exact
-        mk (.agg _ :: ·)
-          (by
-            simp only [Val.size]
-            omega)
-          h
-    · exact mk id (Nat.le_refl _) h
-
-/-- A call's entry cells exist only for as many arguments as parameters. -/
-public theorem entryCells_length :
-    ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),
-      entryCells tys vals next = some en → tys.length = vals.length
-  | [], [], _, _, _ => rfl
-  | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by cases h
-  | _ :: tys, _ :: vals, _, _, h => by
-    simp only [entryCells] at h
-    split at h <;> try contradiction
-    all_goals obtain ⟨_, found, -⟩ := Option.map_eq_some_iff.mp h
-    all_goals simp only [List.length_cons, entryCells_length tys vals _ _ found]
+          ∀ (k : Nat) (p v : Val),
+            en.params[k]? = some p → vals[k]? = some v → p.size ≤ v.size := by
+  intro tys vals next en h
+  have spec := entryCells_spec h
+  refine ⟨spec.paramsLen.trans spec.valsLen.symm, fun k p v hp hv => ?_⟩
+  have hlt : k < tys.length := by
+    have hltV := (List.getElem?_eq_some_iff.mp hv).1
+    have hlen := spec.valsLen
+    omega
+  have hty : tys[k]? = some tys[k] := List.getElem?_eq_getElem hlt
+  cases hty0 : tys[k] with
+  | ref e t =>
+    rw [hty0] at hty
+    obtain ⟨_, rfl, _⟩ := spec.atRef hty hv hp
+    simp [Val.size]
+  | slice e elem =>
+    rw [hty0] at hty
+    obtain ⟨_, hs⟩ := spec.atSlice hty hv hp
+    obtain ⟨_, rfl, rfl⟩ := hs.shape
+    simp [Val.size]
+  | _ =>
+    have hnb : tys[k].isByRef = false := by simp [hty0, Ty.isByRef]
+    rw [spec.atVal hty hnb hv hp]
+    exact Nat.le_refl _
 
 /-- The facts of `entryFacts` hold of a call's entry cells. -/
 private theorem entryFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
@@ -3387,55 +2895,50 @@ private theorem entryFacts_hold {tys : List Ty} {vals : List Val} {en : EntryCel
         exact found)
       atV
 
-/-- A by-reference parameter's entry cell points to a target cell root in `[next, next + targetLen)`
-as either a reference or a slice. This is proof-only evidence. -/
-private structure EntryRefTarget (next targetLen : Nat) (p : Val) (root : Nat) : Prop where
-  /-- the target root is at least `next` -/
-  geNext : next ≤ root
-  /-- the target root lies below `next + targetLen` -/
-  ltEnd : root < next + targetLen
-  /-- the entry cell value is a reference or slice pointing at `root` -/
-  shape : p = .ref ⟨root, []⟩ ∨ ∃ len, p = .slice ⟨root, []⟩ 0 len
-
-private theorem entryCells_byRef :
-    ∀ (tys : List Ty) (vals : List Val) (next : Nat) (en : EntryCells),
-      entryCells tys vals next = some en →
-        ∀ (k : Nat) (ty : Ty) (p : Val),
-          tys[k]? = some ty →
-            ty.isByRef = true →
-            en.params[k]? = some p → ∃ root, EntryRefTarget next en.targets.length p root
-  | [], [], _, _, _, _, _, _, hty, _, _ => by cases hty
-  | [], _ :: _, _, _, h, _, _, _, _, _, _ | _ :: _, [], _, _, h, _, _, _, _, _, _ => by cases h
-  | ty0 :: tys, v0 :: vals, next, en, h, k, ty, p, hty, hbr, hp => by
-    simp only [entryCells] at h
-    split at h <;> try contradiction
-    all_goals
-      obtain ⟨rest, hrest, rfl⟩ := Option.map_eq_some_iff.mp h
-      cases k with
-      | zero =>
-        cases hty
-        cases hp
-        first
-        | exact ⟨next, Nat.le_refl _, by simp, .inl rfl⟩
-        | exact ⟨next, Nat.le_refl _, by simp, .inr ⟨_, rfl⟩⟩
-        | (cases ty0 <;> simp_all [Ty.isByRef])
-      | succ k =>
-        first
-        | exact entryCells_byRef tys vals next rest hrest k ty p hty hbr hp
-        | ( obtain ⟨root, hit⟩ := entryCells_byRef tys vals (next + 1) rest hrest k ty p hty hbr hp
-            have hlo := hit.geNext
-            have hhi := hit.ltEnd
-            exact
-              ⟨root, by omega, by
-                simp
-                omega, hit.shape⟩)
+/-- Any target-cell root in `en.targets` is a `SafePath` relative to `entryRefInfos` and
+`entryFacts`. -/
+private theorem entryTarget_safePath {tys : List Ty} {vals : List Val} {en : EntryCells}
+    (hlen : en.params.length = vals.length) (htlen : tys.length = vals.length) :
+    ∀ (anyVal : Bool) {root : Nat},
+      root < en.targets.length →
+        SafePath anyVal (entryRefInfos tys) ((entryFacts vals.length).map FieldFact.leaf)
+          (en.params.reverse ++ en.targets.reverse).length ⟨root, []⟩ := by
+  intro anyVal root hhi
+  have hnoneF :
+    ((entryFacts vals.length).map
+          FieldFact.leaf)[(en.params.reverse ++ en.targets.reverse).length - 1 - root]? =
+      none :=
+    List.getElem?_eq_none
+      (by
+        simp [entryFacts, hlen]
+        omega)
+  have hnoneR :
+    (entryRefInfos tys)[(en.params.reverse ++ en.targets.reverse).length - 1 - root]? = none :=
+    List.getElem?_eq_none
+      (by
+        simp [entryRefInfos, hlen, htlen]
+        omega)
+  exact
+    ⟨by
+      simp
+      omega, by
+      dsimp
+      rw [List.getD_eq_getElem?_getD, hnoneF]
+      rfl, fun _ _ => by
+      dsimp
+      rw [List.getD_eq_getElem?_getD, hnoneR]
+      rfl, by
+      dsimp
+      rw [List.getD_eq_getElem?_getD, hnoneR]
+      decide⟩
 
 private theorem entryRefInfos_hold {tys : List Ty} {vals : List Val} {en : EntryCells}
     (entry : entryCells tys vals 0 = some en) :
     RefInfoHold (entryRefInfos tys) ((entryFacts vals.length).map FieldFact.leaf)
       (en.params.reverse ++ en.targets.reverse) := by
-  have hlen := (entryCells_params tys vals 0 en entry).1
-  have htlen := entryCells_length tys vals 0 en entry
+  have spec := entryCells_spec entry
+  have hlen : en.params.length = vals.length := spec.paramsLen.trans spec.valsLen.symm
+  have htlen : tys.length = vals.length := spec.valsLen.symm
   intro j v hv
   simp only [entryRefInfos, List.getD_eq_getElem?_getD]
   cases hjt : (tys.reverse.map fun ty => if ty.isByRef then RefInfo.safeRef else .unknown)[j]? with
@@ -3456,42 +2959,22 @@ private theorem entryRefInfos_hold {tys : List Ty} {vals : List Val} {en : Entry
             simp [hlen]
             omega)] at hv
       simp only [hlen, ← htlen] at hv
-      obtain ⟨root, hit⟩ :=
-        entryCells_byRef tys vals 0 en entry (tys.length - 1 - j) _ v
-          (List.getElem?_eq_getElem (by omega)) hbr hv
-      have hhi := hit.ltEnd
-      have hnoneF :
-        ((entryFacts vals.length).map
-              FieldFact.leaf)[(en.params.reverse ++ en.targets.reverse).length - 1 - root]? =
-          none :=
-        List.getElem?_eq_none
-          (by
-            simp [entryFacts, hlen]
-            omega)
-      have hnoneR :
-        (entryRefInfos tys)[(en.params.reverse ++ en.targets.reverse).length - 1 - root]? = none :=
-        List.getElem?_eq_none
-          (by
-            simp [entryRefInfos, hlen, htlen]
-            omega)
-      have hs (anyVal : Bool) :
-        SafePath anyVal (entryRefInfos tys) ((entryFacts vals.length).map FieldFact.leaf)
-          (en.params.reverse ++ en.targets.reverse).length ⟨root, []⟩ :=
-        ⟨by
-          simp
-          omega, by
-          dsimp
-          rw [List.getD_eq_getElem?_getD, hnoneF]
-          rfl, fun _ _ => by
-          dsimp
-          rw [List.getD_eq_getElem?_getD, hnoneR]
-          rfl, by
-          dsimp
-          rw [List.getD_eq_getElem?_getD, hnoneR]
-          decide⟩
-      rcases hit.shape with rfl | ⟨len, rfl⟩
-      · exact .inl ⟨⟨root, []⟩, rfl, hs true⟩
-      · exact .inr ⟨⟨root, []⟩, 0, len, rfl, hs false⟩
+      have hty := List.getElem?_eq_getElem (l := tys) (i := tys.length - 1 - j) (by omega)
+      have hvVal := List.getElem?_eq_getElem (l := vals) (i := tys.length - 1 - j) (by omega)
+      cases htk : tys[tys.length - 1 - j] with
+      | ref e t =>
+        rw [htk] at hty
+        obtain ⟨root, rfl, ht⟩ := spec.atRef hty hvVal hv
+        exact .inl ⟨⟨root, []⟩, rfl, entryTarget_safePath hlen htlen true (by simpa using ht.ltEnd)⟩
+      | slice e elem =>
+        rw [htk] at hty
+        obtain ⟨root, hs⟩ := spec.atSlice hty hvVal hv
+        obtain ⟨_, _, rfl⟩ := hs.shape
+        exact
+          .inr
+            ⟨⟨root, []⟩, 0, _, rfl,
+              entryTarget_safePath hlen htlen false (by simpa using hs.target.ltEnd)⟩
+      | _ => simp [htk, Ty.isByRef] at hbr
     · subst hjty
       trivial
 
