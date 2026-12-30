@@ -2,6 +2,7 @@ module
 
 public import Millipede.Compile.LabelSoundLock
 public import Millipede.Core.LayoutProofs
+import Millipede.Core.SemProofs
 
 /-!
 # Functions the label check accepts noninterfere
@@ -11,7 +12,7 @@ checks accept noninterferes at every instantiation of its label variables. `exte
 proves that each extern call noninterferes for the labels the check gives it.
 
 The entry-store proofs (`start_rel` and `start_rel_lens`) share a single `EntryStep` inversion of
-`Core.entryCells`, `Pair`-based two-run entry lemmas, and `LensInv` from `LabelSoundState`.
+`Core.entryCells` and `Pair`-based two-run entry lemmas.
 -/
 
 namespace Millipede.LabelSound
@@ -113,6 +114,17 @@ private theorem targetCells_byVal {ty : Ty} {tys : List Ty} {t : LabelTree} {ts 
     (h : ty.isByRef = false) : targetCells (ty :: tys) (t :: ts) = targetCells tys ts := by
   simp [targetCells, h]
 
+/-- Evidence describing the target cell at offset `j` pointed to by a by-reference parameter cell
+at index `k`. This is proof-only evidence. -/
+private structure ParamRefTarget (next : Nat) (tys : List Ty) (trees : List LabelTree) (k : Nat)
+    (c : Cell) (v : Val) (j : Nat) : Prop where
+  /-- `v` targets level `next + j` with empty selector -/
+  points : v.target = some ⟨next + j, []⟩
+  /-- target cell `j` holds `c.label` as a non-reference cell -/
+  targetCell : (targetCells tys trees)[j]? = some ⟨c.label, false⟩
+  /-- filtered by-reference parameter `j` matches parameter `k` -/
+  paramTy : (tys.filter Ty.isByRef)[j]? = tys[k]?
+
 /-- What the entry cells of one run hold with target cells numbered from level `next`. This is
 proof-only evidence. -/
 private structure EntryOk (next : Nat) (tys : List Ty) (trees : List LabelTree) (vals : List Val)
@@ -128,12 +140,7 @@ private structure EntryOk (next : Nat) (tys : List Ty) (trees : List LabelTree) 
     ∀ (k : Nat) (c : Cell) (v : Val),
       (paramCells tys trees)[k]? = some c →
         e.params[k]? = some v →
-        (c.ref = false → v ∈ vals) ∧
-          (c.ref = true →
-            ∃ j,
-              v.target = some ⟨next + j, []⟩ ∧
-                (targetCells tys trees)[j]? = some ⟨c.label, false⟩ ∧
-                (tys.filter Ty.isByRef)[j]? = tys[k]?)
+        (c.ref = false → v ∈ vals) ∧ (c.ref = true → ∃ j, ParamRefTarget next tys trees k c v j)
 
 /-- Extending `EntryOk` with a by-reference parameter preserves `EntryOk`. -/
 private theorem EntryOk.byRef {next : Nat} {tys : List Ty} {trees : List LabelTree}
@@ -148,21 +155,23 @@ private theorem EntryOk.byRef {next : Nat} {tys : List Ty} {trees : List LabelTr
       rcases List.mem_cons.mp hw with rfl | h
       · exact .head _
       · exact .tail _ (ok.target w h), by simpa [paramCells] using ok.params, fun k c w hc hw => ?_⟩
-  rw [targetCells_byRef byRef]
   cases k with
   | zero =>
     simp only [paramCells, List.zip_cons_cons, List.map_cons, List.getElem?_cons_zero,
       Option.some.injEq] at hc hw
     subst hc hw
-    exact ⟨by simp [byRef], fun _ => ⟨0, points, rfl, by simp [byRef]⟩⟩
+    exact
+      ⟨by simp [byRef], fun _ => ⟨0, ⟨points, by simp [targetCells_byRef byRef], by simp [byRef]⟩⟩⟩
   | succ
     k =>
     obtain ⟨byVal, ref⟩ := ok.param k c w (by simpa [paramCells] using hc) (by simpa using hw)
     exact
       ⟨fun r => .tail _ (byVal r), fun r =>
-        let ⟨j, pt, hj, hty⟩ := ref r
-        ⟨j + 1, by rw [pt, show next + 1 + j = next + (j + 1) by omega], by simpa using hj, by
-          simpa [byRef] using hty⟩⟩
+        let ⟨j, rt⟩ := ref r
+        ⟨j + 1,
+          ⟨by rw [rt.points, show next + 1 + j = next + (j + 1) by omega], by
+            simpa [targetCells_byRef byRef] using rt.targetCell, by
+            simpa [byRef] using rt.paramTy⟩⟩⟩
 
 /-- Extending `EntryOk` with a by-value parameter preserves `EntryOk`. -/
 private theorem EntryOk.byVal {next : Nat} {tys : List Ty} {trees : List LabelTree}
@@ -176,7 +185,6 @@ private theorem EntryOk.byVal {next : Nat} {tys : List Ty} {trees : List LabelTr
       rw [targetCells_byVal byVal]
       exact ok.targets, fun _ hw => .tail _ (ok.target _ hw), by simpa [paramCells] using ok.params,
       fun k c w hc hw => ?_⟩
-  rw [targetCells_byVal byVal]
   cases k with
   | zero =>
     simp only [paramCells, List.zip_cons_cons, List.map_cons, List.getElem?_cons_zero,
@@ -188,8 +196,10 @@ private theorem EntryOk.byVal {next : Nat} {tys : List Ty} {trees : List LabelTr
     obtain ⟨bv, ref⟩ := ok.param k c w (by simpa [paramCells] using hc) (by simpa using hw)
     exact
       ⟨fun r => .tail _ (bv r), fun r =>
-        let ⟨j, pt, hj, hty⟩ := ref r
-        ⟨j, pt, hj, by simpa [byVal] using hty⟩⟩
+        let ⟨j, rt⟩ := ref r
+        ⟨j,
+          ⟨rt.points, by simpa [targetCells_byVal byVal] using rt.targetCell, by
+            simpa [byVal] using rt.paramTy⟩⟩⟩
 
 /-- Pointwise agreement on target cells is preserved by consing an agreeing cell pair. -/
 private theorem agree_cons {cs : List Cell} {xs ys : List Val} {c₀ : Cell} {vp : Pair Val}
@@ -305,32 +315,43 @@ private structure EntryRelOk (next : Nat) (tys : List Ty) (trees : List LabelTre
       ep.left.params[k]? = some (.slice a₁ s₁ n₁) →
         ep.right.params[k]? = some (.slice a₂ s₂ n₂) → n₁ = n₂
 
+/-- Premises for `entry_rel_byRef`. This is proof-only evidence. -/
+private structure EntryByRefOk (ty : Ty) (t : LabelTree) (vp : Pair Val) : Prop where
+  /-- parameter `ty` is passed by reference -/
+  isByRef : ty.isByRef = true
+  /-- the two argument values agree at `t` -/
+  same : ValAgree t vp.left vp.right
+  /-- slice arguments in the first run are aggregates -/
+  agg₁ : Inline.isSlice ty = true → ∃ elems, vp.left = .agg elems
+  /-- slice arguments in the second run are aggregates -/
+  agg₂ : Inline.isSlice ty = true → ∃ elems, vp.right = .agg elems
+  /-- slice arguments have equal length across the two runs -/
+  shapeHead :
+    Inline.isSlice ty = true →
+      ∀ e₁ e₂, vp.left = .agg e₁ → vp.right = .agg e₂ → e₁.length = e₂.length
+
 /-- By-reference step of `entry_rel`. -/
 private theorem entry_rel_byRef {next : Nat} {tys : List Ty} {trees : List LabelTree}
     {vsp : Pair (List Val)} {ep : Pair EntryCells} (ih : EntryRelOk (next + 1) tys trees vsp ep) :
     ∀ {ty : Ty} {t : LabelTree} {vp : Pair Val},
-      ty.isByRef = true →
-        ValAgree t vp.left vp.right →
-        (Inline.isSlice ty = true → ∃ elems, vp.left = .agg elems) →
-        (Inline.isSlice ty = true → ∃ elems, vp.right = .agg elems) →
-        (Inline.isSlice ty = true →
-          ∀ e₁ e₂, vp.left = .agg e₁ → vp.right = .agg e₂ → e₁.length = e₂.length) →
+      EntryByRefOk ty t vp →
         EntryRelOk next (ty :: tys) (t :: trees) ⟨vp.left :: vsp.left, vp.right :: vsp.right⟩
           ⟨⟨entryParam ty next vp.left :: ep.left.params, vp.left :: ep.left.targets⟩,
             ⟨entryParam ty next vp.right :: ep.right.params, vp.right :: ep.right.targets⟩⟩ := by
-  intro ty t vp br same agg₁ agg₂ shapeHead
+  intro ty t vp ok
+  have br := ok.isByRef
   have paramSame : entryParam ty next vp.left = entryParam ty next vp.right := by
     cases ty <;> simp only [entryParam]
     case slice =>
-      obtain ⟨e₁, he₁⟩ := agg₁ rfl
-      obtain ⟨e₂, he₂⟩ := agg₂ rfl
+      obtain ⟨e₁, he₁⟩ := ok.agg₁ rfl
+      obtain ⟨e₂, he₂⟩ := ok.agg₂ rfl
       rw [he₁, he₂]
-      simp [shapeHead rfl e₁ e₂ he₁ he₂]
+      simp [ok.shapeHead rfl e₁ e₂ he₁ he₂]
     all_goals rfl
   refine
     ⟨ih.ok₁.byRef br (entryParam_target ..), ih.ok₂.byRef br (entryParam_target ..), by
       rw [targetCells_byRef br]
-      exact agree_cons (vp := vp) same ih.targetsAgree, fun k c hc => by
+      exact agree_cons (vp := vp) ok.same ih.targetsAgree, fun k c hc => by
       cases k with
       | zero =>
         simp only [paramCells, List.zip_cons_cons, List.map_cons, List.getElem?_cons_zero,
@@ -380,28 +401,48 @@ private theorem entry_rel_byVal {next : Nat} {tys : List Ty} {trees : List Label
     simp [Borrow.NoAlias.pointsBelow] at free₁
   | succ k => exact tail.sliceLen k a₁ a₂ s₁ s₂ n₁ n₂ (by simpa using g₁) (by simpa using g₂)
 
+/-- Premises for `entry_rel`. This is proof-only evidence. -/
+private structure EntryArgsOk (tys : List Ty) (trees : List LabelTree) (vsp : Pair (List Val))
+    (next : Nat) (ep : Pair EntryCells) : Prop where
+  /-- parameter label tree count matches `tys.length` -/
+  len : trees.length = tys.length
+  /-- arguments agree at `trees` -/
+  agree : PublicAgree trees vsp.left vsp.right
+  /-- slice arguments have equal lengths -/
+  shape : ShapeAgree (tys.map Inline.isSlice) vsp.left vsp.right
+  /-- first run's arguments hold no reference -/
+  free₁ : ∀ v ∈ vsp.left, refFree v = true
+  /-- second run's arguments hold no reference -/
+  free₂ : ∀ v ∈ vsp.right, refFree v = true
+  /-- `Core.entryCells` builds `ep.left` from `vsp.left` -/
+  entry₁ : Core.entryCells tys vsp.left next = some ep.left
+  /-- `Core.entryCells` builds `ep.right` from `vsp.right` -/
+  entry₂ : Core.entryCells tys vsp.right next = some ep.right
+
 /-- Two runs' entry cells from agreeing arguments satisfy `EntryRelOk`. -/
 private theorem entry_rel {tys : List Ty} :
     ∀ {trees : List LabelTree} {vsp : Pair (List Val)} {next : Nat} {ep : Pair EntryCells},
-      trees.length = tys.length →
-        PublicAgree trees vsp.left vsp.right →
-        ShapeAgree (tys.map Inline.isSlice) vsp.left vsp.right →
-        (∀ v ∈ vsp.left, refFree v = true) →
-        (∀ v ∈ vsp.right, refFree v = true) →
-        Core.entryCells tys vsp.left next = some ep.left →
-        Core.entryCells tys vsp.right next = some ep.right → EntryRelOk next tys trees vsp ep := by
+      EntryArgsOk tys trees vsp next ep → EntryRelOk next tys trees vsp ep := by
   induction tys with
   | nil =>
-    intro trees ⟨vals₁, vals₂⟩ next ⟨e₁, e₂⟩ len agree _ _ _ h₁ h₂
+    intro trees ⟨vals₁, vals₂⟩ next ⟨e₁, e₂⟩ p
+    have h₁ := p.entry₁
+    have h₂ := p.entry₂
     cases vals₁ <;> cases vals₂ <;> simp [Core.entryCells] at h₁ h₂
     subst h₁ h₂
-    obtain rfl : trees = [] := List.eq_nil_of_length_eq_zero len
+    obtain rfl : trees = [] := List.eq_nil_of_length_eq_zero p.len
     exact
       ⟨⟨rfl, by simp, rfl, by simp [paramCells]⟩, ⟨rfl, by simp, rfl, by simp [paramCells]⟩, by
         simp [targetCells], by simp [paramCells], by simp⟩
-  | cons ty tys
-    ih =>
-    intro trees ⟨vals₁, vals₂⟩ next ⟨e₁, e₂⟩ len agree shape free₁ free₂ h₁ h₂
+  | cons ty tys ih =>
+    intro trees ⟨vals₁, vals₂⟩ next ⟨e₁, e₂⟩ p
+    have len := p.len
+    have agree := p.agree
+    have shape := p.shape
+    have free₁ := p.free₁
+    have free₂ := p.free₂
+    have h₁ := p.entry₁
+    have h₂ := p.entry₂
     dsimp only at h₁ h₂
     rcases trees with _ | ⟨t, ts⟩
     · cases len
@@ -413,18 +454,33 @@ private theorem entry_rel {tys : List Ty} :
     have same := PublicAgree.head agree
     have ih' {nxt l₁ l₂} (hl₁ : Core.entryCells tys vs₁ nxt = some l₁)
       (hl₂ : Core.entryCells tys vs₂ nxt = some l₂) :=
-      ih (vsp := ⟨vs₁, vs₂⟩) (ep := ⟨l₁, l₂⟩) (by simpa using len) (PublicAgree.tail agree)
-        (ShapeAgree.tail (vp := ⟨v₁, v₂⟩) (vsp := ⟨vs₁, vs₂⟩) shape)
-        (fun v hv => free₁ v (.tail _ hv)) (fun v hv => free₂ v (.tail _ hv)) hl₁ hl₂
+      ih (vsp := ⟨vs₁, vs₂⟩) (ep := ⟨l₁, l₂⟩)
+        ⟨by simpa using len, PublicAgree.tail agree,
+          ShapeAgree.tail (vp := ⟨v₁, v₂⟩) (vsp := ⟨vs₁, vs₂⟩) shape, fun v hv =>
+          free₁ v (.tail _ hv), fun v hv => free₂ v (.tail _ hv), hl₁, hl₂⟩
     cases entryCells_cons h₁ <;> cases entryCells_cons h₂
     · rw [‹e₁ = _›, ‹e₂ = _›]
       exact
-        entry_rel_byRef (vp := ⟨v₁, v₂⟩) (ih' ‹_› ‹_›) ‹_› same ‹_› ‹_› fun sl a b ha hb =>
-          shape 0 a b (by simp [sl]) (by simpa using ha) (by simpa using hb)
+        entry_rel_byRef (vp := ⟨v₁, v₂⟩) (ih' ‹_› ‹_›)
+          ⟨‹_›, same, ‹_›, ‹_›, fun sl a b ha hb =>
+            shape 0 a b (by simp [sl]) (by simpa using ha) (by simpa using hb)⟩
     · simp_all
     · simp_all
     · rw [‹e₁ = _›, ‹e₂ = _›]
       exact entry_rel_byVal (vp := ⟨v₁, v₂⟩) (ih' ‹_› ‹_›) ‹_› same (free₁ v₁ (.head _))
+
+/-- Evidence that a reference or slice value `v` at level `lvl` points along `path` to an older
+non-reference cell in `cs` with label `c.label`. This is proof-only evidence. -/
+private structure LevelRefTarget (cs : List Cell) (lvl : Nat) (c : Cell) (v : Val) (path : Path) :
+    Prop where
+  /-- `v` targets `path` -/
+  points : v.target = some path
+  /-- `path` selects the whole target cell -/
+  selNil : path.sel = []
+  /-- `path.root` is strictly older than `lvl` -/
+  below : path.root < lvl
+  /-- target cell at `path.root` is a non-reference cell with label `c.label` -/
+  cellEq : cs[path.root]? = some ⟨c.label, false⟩
 
 /-- Level-wise cell invariant from oldest to newest ensuring value cells are reference-free and
 reference or slice cells point to older non-reference cells with matching labels. This is a
@@ -433,11 +489,7 @@ private def LevelsOk (cs : List Cell) (vs : List Val) : Prop :=
   ∀ (lvl : Nat) (c : Cell) (v : Val),
     cs[lvl]? = some c →
       vs[lvl]? = some v →
-      (c.ref = false → refFree v = true) ∧
-        (c.ref = true →
-          ∃ path : Path,
-            v.target = some path ∧
-              path.sel = [] ∧ path.root < lvl ∧ cs[path.root]? = some ⟨c.label, false⟩)
+      (c.ref = false → refFree v = true) ∧ (c.ref = true → ∃ path, LevelRefTarget cs lvl c v path)
 
 /-- Reversing level-wise `LevelsOk` cells produces a store satisfying `Holds`. -/
 private theorem holds_levels {cs : List Cell} {vs : List Val} {w : World} {n : Nat}
@@ -448,56 +500,66 @@ private theorem holds_levels {cs : List Cell} {vs : List Val} {w : World} {n : N
   rw [List.getElem?_reverse (by simpa [len] using lt), len] at hv
   obtain ⟨free, ref⟩ := ok _ c v hc hv
   refine ⟨free, fun r => ?_⟩
-  obtain ⟨path, hpt, hrest⟩ := ref r
-  obtain ⟨hsel, hbelow, hcell⟩ := hrest
+  obtain ⟨path, rt⟩ := ref r
+  have hbelow := rt.below
   refine
     ⟨⟨path, ⟨c.label, false⟩⟩,
-      ⟨hpt, by
+      ⟨rt.points, by
         simp
-        omega, ?_, rfl, by simp [hsel, LabelTree.atPath]⟩⟩
+        omega, ?_, rfl, by simp [rt.selNil, LabelTree.atPath]⟩⟩
   rw [List.getElem?_reverse
       (by
         simp
         omega),
     List.length_reverse, show cs.length - 1 - (cs.length - 1 - path.root) = path.root by omega]
-  exact hcell
+  exact rt.cellEq
+
+/-- Premises for `rel_levels`. This is proof-only evidence. -/
+private structure RelLevelsOk (labels : Callee → Option FnLabels) (cs : List Cell)
+    (vsp : Pair (List Val)) (wp : Pair World) : Prop where
+  /-- first value list length matches `cs.length` -/
+  len₁ : vsp.left.length = cs.length
+  /-- second value list length matches `cs.length` -/
+  len₂ : vsp.right.length = cs.length
+  /-- first value list satisfies `LevelsOk` -/
+  ok₁ : LevelsOk cs vsp.left
+  /-- second value list satisfies `LevelsOk` -/
+  ok₂ : LevelsOk cs vsp.right
+  /-- corresponding cells agree level by level -/
+  same :
+    ∀ (lvl : Nat) (c : Cell),
+      cs[lvl]? = some c →
+        (c.ref = true → c.label.allSecret = false → vsp.left[lvl]? = vsp.right[lvl]?) ∧
+          (c.ref = false →
+            ∀ v₁ v₂, vsp.left[lvl]? = some v₁ → vsp.right[lvl]? = some v₂ → ValAgree c.label v₁ v₂)
+  /-- corresponding slice cells have equal slice length -/
+  slice :
+    ∀ (lvl : Nat) (a₁ a₂ : Path) (s₁ s₂ n₁ n₂ : Nat),
+      vsp.left[lvl]? = some (.slice a₁ s₁ n₁) → vsp.right[lvl]? = some (.slice a₂ s₂ n₂) → n₁ = n₂
+  /-- starting worlds agree on public extern events -/
+  world : publicTrace labels wp.left = publicTrace labels wp.right
 
 /-- Level-wise cell agreement establishes `Rel` on reversed stores. -/
 private theorem rel_levels {labels : Callee → Option FnLabels} {cs : List Cell}
-    {vsp : Pair (List Val)} {wp : Pair World} :
-    vsp.left.length = cs.length →
-      vsp.right.length = cs.length →
-      LevelsOk cs vsp.left →
-      LevelsOk cs vsp.right →
-      (∀ (lvl : Nat) (c : Cell),
-        cs[lvl]? = some c →
-          (c.ref = true → c.label.allSecret = false → vsp.left[lvl]? = vsp.right[lvl]?) ∧
-            (c.ref = false →
-              ∀ v₁ v₂,
-                vsp.left[lvl]? = some v₁ → vsp.right[lvl]? = some v₂ → ValAgree c.label v₁ v₂)) →
-      (∀ (lvl : Nat) (a₁ a₂ : Path) (s₁ s₂ n₁ n₂ : Nat),
-        vsp.left[lvl]? = some (.slice a₁ s₁ n₁) →
-          vsp.right[lvl]? = some (.slice a₂ s₂ n₂) → n₁ = n₂) →
-      publicTrace labels wp.left = publicTrace labels wp.right →
-      Rel ⟨labels, cs.reverse⟩ ⟨vsp.left.reverse, wp.left, 0⟩ ⟨vsp.right.reverse, wp.right, 0⟩ := by
-  intro len₁ len₂ ok₁ ok₂ same slice world
+    {vsp : Pair (List Val)} {wp : Pair World} (p : RelLevelsOk labels cs vsp wp) :
+    Rel ⟨labels, cs.reverse⟩ ⟨vsp.left.reverse, wp.left, 0⟩ ⟨vsp.right.reverse, wp.right, 0⟩ := by
   refine
-    ⟨holds_levels len₁ ok₁, holds_levels len₂ ok₂, fun idx c hc => ?_,
-      fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, world⟩
+    ⟨holds_levels p.len₁ p.ok₁, holds_levels p.len₂ p.ok₂, fun idx c hc => ?_,
+      fun idx a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, p.world⟩
   · have lt : idx < cs.length := by simpa using (List.getElem?_eq_some_iff.mp hc).1
     rw [List.getElem?_reverse (by simpa using lt)] at hc
     simp only
-    rw [List.getElem?_reverse (by simpa [len₁] using lt),
-      List.getElem?_reverse (by simpa [len₂] using lt), len₁, len₂]
-    exact same _ c hc
+    rw [List.getElem?_reverse (by simpa [p.len₁] using lt),
+      List.getElem?_reverse (by simpa [p.len₂] using lt), p.len₁, p.len₂]
+    exact p.same _ c hc
   · have lt : idx < cs.length := by
       have hlt := (List.getElem?_eq_some_iff.mp g₁).1
-      simp [len₁] at hlt
+      simp [p.len₁] at hlt
       exact hlt
     simp only at g₁ g₂
-    rw [List.getElem?_reverse (by simpa [len₁] using lt), len₁] at g₁
-    rw [List.getElem?_reverse (by simpa [len₂] using lt), len₂] at g₂
-    exact slice _ a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
+    rw [List.getElem?_reverse (by simpa [p.len₁] using lt), p.len₁] at g₁
+    rw [List.getElem?_reverse (by simpa [p.len₂] using lt), p.len₂] at g₂
+    exact p.slice _ a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂
 
 /-- `EntryOk` at level 0 with reference-free arguments implies `LevelsOk`. -/
 private theorem EntryOk.levels {tys : List Ty} {trees : List LabelTree} {vals : List Val}
@@ -515,13 +577,14 @@ private theorem EntryOk.levels {tys : List Ty} {trees : List LabelTree} {vals : 
     obtain ⟨byVal, ref⟩ := ok.param _ c v hc hv
     cases r : c.ref
     · exact ⟨fun _ => free v (byVal r), nofun⟩
-    obtain ⟨j, points, hj⟩ := ref r
-    have jlt := (List.getElem?_eq_some_iff.mp hj.1).1
+    obtain ⟨j, rt⟩ := ref r
+    have jlt := (List.getElem?_eq_some_iff.mp rt.targetCell).1
     exact
       ⟨nofun, fun _ =>
-        ⟨_, points, rfl, by
-          simp
-          omega, by simpa [List.getElem?_append_left jlt] using hj.1⟩⟩
+        ⟨⟨0 + j, []⟩,
+          ⟨rt.points, rfl, by
+            simp
+            omega, by simpa [List.getElem?_append_left jlt] using rt.targetCell⟩⟩⟩
 
 /-- Two-run entry data for `start_rel` and `start_rel_lens`. This is data. -/
 public structure StartRelSite where
@@ -571,16 +634,16 @@ public theorem start_rel {s : StartRelSite} (ok : StartRelOk s) :
       ⟨s.entry₁.params.reverse ++ s.entry₁.targets.reverse, s.world₁, 0⟩
       ⟨s.entry₂.params.reverse ++ s.entry₂.targets.reverse, s.world₂, 0⟩ := by
   have er :=
-    entry_rel (vsp := ⟨s.args₁, s.args₂⟩) (ep := ⟨s.entry₁, s.entry₂⟩) ok.len ok.agree ok.shape
-      ok.free₁ ok.free₂ ok.entry₁Eq ok.entry₂Eq
+    entry_rel (vsp := ⟨s.args₁, s.args₂⟩) (ep := ⟨s.entry₁, s.entry₂⟩)
+      ⟨ok.len, ok.agree, ok.shape, ok.free₁, ok.free₂, ok.entry₁Eq, ok.entry₂Eq⟩
   have ht₁ : s.entry₁.targets.length = (targetCells s.tys s.trees).length := er.ok₁.targets
   have ht₂ : s.entry₂.targets.length = (targetCells s.tys s.trees).length := er.ok₂.targets
   rw [entryCells_eq, ← List.reverse_append, ← List.reverse_append]
   refine
     rel_levels (vsp := ⟨s.entry₁.targets ++ s.entry₁.params, s.entry₂.targets ++ s.entry₂.params⟩)
-      (wp := ⟨s.world₁, s.world₂⟩) (by simp [ht₁, er.ok₁.params]) (by simp [ht₂, er.ok₂.params])
-      (er.ok₁.levels ok.free₁) (er.ok₂.levels ok.free₂) (fun lvl c hc => ?_)
-      (fun lvl a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_) ok.world
+      (wp := ⟨s.world₁, s.world₂⟩)
+      ⟨by simp [ht₁, er.ok₁.params], by simp [ht₂, er.ok₂.params], er.ok₁.levels ok.free₁,
+        er.ok₂.levels ok.free₂, fun lvl c hc => ?_, fun lvl a₁ a₂ s₁ s₂ n₁ n₂ g₁ g₂ => ?_, ok.world⟩
   · by_cases lt : lvl < (targetCells s.tys s.trees).length
     · rw [List.getElem?_append_left lt] at hc
       obtain ⟨_, -, rfl⟩ := List.mem_map.mp (List.mem_of_getElem? hc)
@@ -741,20 +804,31 @@ private theorem entryLens_split {s : StartRelSite} {idx : Nat} {c : Cell}
   · simp only [hlt, ite_false] at hc hl rev₁ rev₂
     exact .param _ hl hc rev₁ rev₂
 
+/-- Premises for a tracked non-reference entry cell holding aggregates on both runs. This is
+proof-only evidence. -/
+private structure EntryArrCellOk (s : StartRelSite) (idx : Nat) (c : Cell) (es₁ es₂ : List Val) :
+    Prop where
+  /-- classification of cell `idx` as target or parameter -/
+  loc : EntryCellLoc s idx c
+  /-- cell `idx` is not a reference -/
+  noRef : c.ref = false
+  /-- cell `idx` holds `.agg es₁` in the first entry store -/
+  get₁ : (s.entry₁.params.reverse ++ s.entry₁.targets.reverse)[idx]? = some (.agg es₁)
+  /-- cell `idx` holds `.agg es₂` in the second entry store -/
+  get₂ : (s.entry₂.params.reverse ++ s.entry₂.targets.reverse)[idx]? = some (.agg es₂)
+
 /-- Tracked non-reference entry cells hold aggregates of matching lengths across both runs. -/
 private theorem start_rel_lens_arr {s : StartRelSite} {width : Width}
-    (fit₁ : TypeSound.Each (TypeSound.PassedFits · · width) s.tys s.args₁)
-    (fit₂ : TypeSound.Each (TypeSound.PassedFits · · width) s.tys s.args₂) (ok : StartRelOk s) :
+    (fits :
+      TypeSound.Each (TypeSound.PassedFits · · width) s.tys s.args₁ ∧
+        TypeSound.Each (TypeSound.PassedFits · · width) s.tys s.args₂)
+    (ok : StartRelOk s) :
     ∀ {idx : Nat} {c : Cell} {es₁ es₂ : List Val},
-      EntryCellLoc s idx c →
-        c.ref = false →
-        (s.entry₁.params.reverse ++ s.entry₁.targets.reverse)[idx]? = some (.agg es₁) →
-        (s.entry₂.params.reverse ++ s.entry₂.targets.reverse)[idx]? = some (.agg es₂) →
-        es₁.length = es₂.length := by
-  intro idx c es₁ es₂ loc nr g₁ g₂
+      EntryArrCellOk s idx c es₁ es₂ → es₁.length = es₂.length := by
+  intro idx c es₁ es₂ cell
   have sp₁ := entryCells_spec ok.entry₁Eq
   have sp₂ := entryCells_spec ok.entry₂Eq
-  cases loc with
+  cases cell.loc with
   | target j _ hfl v₁
     v₂ =>
     simp only [targetLens, List.getElem?_map, Option.map_eq_some_iff] at hfl
@@ -762,22 +836,22 @@ private theorem start_rel_lens_arr {s : StartRelSite} {width : Width}
     match ty with
     | .ref _ (.arr _ _) =>
       exact
-        arr_len_eq_of_fits (entry_targets_fit fit₁ ok.entry₁Eq hty (v₁.symm.trans g₁))
-          (entry_targets_fit fit₂ ok.entry₂Eq hty (v₂.symm.trans g₂))
+        arr_len_eq_of_fits (entry_targets_fit fits.1 ok.entry₁Eq hty (v₁.symm.trans cell.get₁))
+          (entry_targets_fit fits.2 ok.entry₂Eq hty (v₂.symm.trans cell.get₂))
     | .ref _ .unit | .ref _ (.scalar _) | .ref _ (.struct ..) | .ref _ (.enum ..) |
       .ref _ (.ref ..) | .ref _ (.slice ..) | .ref _ (.slots ..) | .unit | .scalar _ | .arr .. |
       .struct .. | .enum .. | .slice .. | .slots .. => simp [Ty.targetHasFixedLen] at hfx
   | param k hfl hpc v₁ v₂ =>
     obtain ⟨ty, hty, hbr⟩ := paramCells_getElem? hpc
-    have hnb : ty.isByRef = false := hbr.trans nr
+    have hnb : ty.isByRef = false := hbr.trans cell.noRef
     have hfx : ty.hasFixedLen = true := by simpa [paramLens, hty] using hfl
     have klt := (List.getElem?_eq_some_iff.mp hty).1
     have h1 := List.getElem?_eq_getElem (Nat.lt_of_lt_of_eq klt sp₁.valsLen.symm)
     have h2 := List.getElem?_eq_getElem (Nat.lt_of_lt_of_eq klt sp₂.valsLen.symm)
-    have f₁ := each_getElem? fit₁ hty h1
-    have f₂ := each_getElem? fit₂ hty h2
-    rw [← sp₁.atVal hty hnb h1 (v₁.symm.trans g₁)] at f₁
-    rw [← sp₂.atVal hty hnb h2 (v₂.symm.trans g₂)] at f₂
+    have f₁ := each_getElem? fits.1 hty h1
+    have f₂ := each_getElem? fits.2 hty h2
+    rw [← sp₁.atVal hty hnb h1 (v₁.symm.trans cell.get₁)] at f₁
+    rw [← sp₂.atVal hty hnb h2 (v₂.symm.trans cell.get₂)] at f₂
     cases ty with
     | arr _ _ => exact arr_len_eq_of_fits f₁ f₂
     | _ => simp [Ty.hasFixedLen, Ty.isByRef] at hfx hnb
@@ -818,15 +892,10 @@ private theorem start_rel_lens_refTarget {s : StartRelSite} (ok : StartRelOk s)
           cases hEq
         exact gor.elim (noSlice ok.entry₁Eq) (noSlice ok.entry₂Eq)
       | _ => simp [Ty.hasFixedLen, Ty.isByRef, hr] at hfx hbr
-    obtain ⟨j, hpt, hflt⟩ :
-      ∃ j, Val.target (.ref p) = some ⟨0 + j, []⟩ ∧ (s.tys.filter Ty.isByRef)[j]? = s.tys[k]? :=
-      gor.elim
-        (fun g =>
-          let ⟨j, pt, ht⟩ := (er.ok₁.param k c _ hpc g).2 hr
-          ⟨j, pt, ht.2⟩)
-        fun g =>
-        let ⟨j, pt, ht⟩ := (er.ok₂.param k c _ hpc g).2 hr
-        ⟨j, pt, ht.2⟩
+    obtain ⟨j, rt⟩ : ∃ j, ParamRefTarget 0 s.tys s.trees k c (.ref p) j :=
+      gor.elim (fun g => (er.ok₁.param k c _ hpc g).2 hr) fun g => (er.ok₂.param k c _ hpc g).2 hr
+    have hpt := rt.points
+    have hflt := rt.paramTy
     simp only [Val.target, Option.some.injEq] at hpt
     subst hpt
     have hj : (targetLens s.tys)[j]? = some true := by simp [targetLens, hflt, hty, htfx]
@@ -861,12 +930,12 @@ private theorem start_rel_lens {s : StartRelSite} {width : Width} (ok : StartRel
       ⟨s.entry₁.params.reverse ++ s.entry₁.targets.reverse, s.world₁, 0⟩
       ⟨s.entry₂.params.reverse ++ s.entry₂.targets.reverse, s.world₂, 0⟩ := by
   have er :=
-    entry_rel (vsp := ⟨s.args₁, s.args₂⟩) (ep := ⟨s.entry₁, s.entry₂⟩) ok.len ok.agree ok.shape
-      ok.free₁ ok.free₂ ok.entry₁Eq ok.entry₂Eq
+    entry_rel (vsp := ⟨s.args₁, s.args₂⟩) (ep := ⟨s.entry₁, s.entry₂⟩)
+      ⟨ok.len, ok.agree, ok.shape, ok.free₁, ok.free₂, ok.entry₁Eq, ok.entry₂Eq⟩
   refine
     ⟨start_rel ok,
       ⟨fun idx c es₁ es₂ hc hl nr g₁ g₂ =>
-        start_rel_lens_arr fit₁ fit₂ ok (entryLens_split ok.len er.ok₁ er.ok₂ hc hl) nr g₁ g₂,
+        start_rel_lens_arr ⟨fit₁, fit₂⟩ ok ⟨entryLens_split ok.len er.ok₁ er.ok₂ hc hl, nr, g₁, g₂⟩,
         fun idx c p₁ p₂ hc hl hr g₁ g₂ => ?_, fun idx c p hc hl hr gor =>
         start_rel_lens_refTarget ok er (entryLens_split ok.len er.ok₁ er.ok₂ hc hl) hr gor⟩⟩
   cases entryLens_split ok.len er.ok₁ er.ok₂ hc hl with
@@ -1129,20 +1198,34 @@ private theorem externParam_agree {width : Width} {ty : Ty} {vp : Pair Val} {pp 
       rw [← Option.some.inj h₁, ← Option.some.inj h₂]
       exact ⟨rfl, rfl⟩
 
+/-- Premises for `externParams_agree`. This is proof-only evidence. -/
+private structure ExternParamsAgreeOk (width : Width) (tys : List Ty) (secret : List Bool)
+    (vsp : Pair (List Val)) (psp : Pair (List ExternParam)) : Prop where
+  /-- secrecy list length matches `tys.length` -/
+  len : secret.length = tys.length
+  /-- arguments agree at `secret.map .leaf` -/
+  agree : PublicAgree (secret.map .leaf) vsp.left vsp.right
+  /-- slice arguments have equal lengths -/
+  shape : ShapeAgree (tys.map Inline.isSlice) vsp.left vsp.right
+  /-- `externParams` encodes `vsp.left` to `psp.left` -/
+  params₁ : externParams width tys vsp.left = some psp.left
+  /-- `externParams` encodes `vsp.right` to `psp.right` -/
+  params₂ : externParams width tys vsp.right = some psp.right
+
 /-- Two runs that agree on public arguments and slice lengths cross an extern call with matching
 exclusive shapes and identical public parameters. -/
 private theorem externParams_agree {width : Width} :
-    ∀ {tys : List Ty} {secret : List Bool} {vs₁ vs₂ : List Val} {ps₁ ps₂ : List ExternParam},
-      secret.length = tys.length →
-        PublicAgree (secret.map .leaf) vs₁ vs₂ →
-        ShapeAgree (tys.map Inline.isSlice) vs₁ vs₂ →
-        externParams width tys vs₁ = some ps₁ →
-        externParams width tys vs₂ = some ps₂ → ExclAgree tys secret ps₁ ps₂
-  | [], [], [], [], _, _, _, _, _, h₁, h₂ => by
+    ∀ {tys : List Ty} {secret : List Bool} {vsp : Pair (List Val)} {psp : Pair (List ExternParam)},
+      ExternParamsAgreeOk width tys secret vsp psp → ExclAgree tys secret psp.left psp.right
+  | [], [], ⟨[], []⟩, ⟨_, _⟩, p => by
+    have h₁ := p.params₁
+    have h₂ := p.params₂
     simp only [externParams, Option.some.injEq] at h₁ h₂
     subst h₁ h₂
     trivial
-  | ty :: _, s :: _, v₁ :: _, v₂ :: _, _, _, len, agree, shape, h₁, h₂ => by
+  | ty :: _, s :: _, ⟨v₁ :: _, v₂ :: _⟩, ⟨_, _⟩, p => by
+    have h₁ := p.params₁
+    have h₂ := p.params₂
     simp only [externParams] at h₁ h₂
     split at h₁ <;> try cases h₁
     rename_i p₁ _ hh₁ hl₁
@@ -1151,21 +1234,26 @@ private theorem externParams_agree {width : Width} :
     obtain ⟨ex₁, some₁⟩ := externParam_shape hh₁
     obtain ⟨passes, bytes⟩ :=
       externParam_agree (vp := ⟨v₁, v₂⟩) (pp := ⟨p₁, p₂⟩)
-        (fun sl _ _ g₁ g₂ => shape 0 _ _ (by simp [sl]) (by simpa using g₁) (by simpa using g₂)) hh₁
-        hh₂
+        (fun sl _ _ g₁ g₂ => p.shape 0 _ _ (by simp [sl]) (by simpa using g₁) (by simpa using g₂))
+        hh₁ hh₂
     refine
       ⟨⟨ex₁, (externParam_shape hh₂).1, fun e => some₁ (ex₁.trans e), passes, bytes, fun pub => ?_⟩,
-        externParams_agree (by simpa using len) (PublicAgree.tail agree)
-          (ShapeAgree.tail (vp := ⟨v₁, v₂⟩) (vsp := ⟨_, _⟩) shape) hl₁ hl₂⟩
-    have hhead : ValAgree (.leaf s) v₁ v₂ := PublicAgree.head agree
+        externParams_agree (vsp := ⟨_, _⟩) (psp := ⟨_, _⟩)
+          ⟨by simpa using p.len, PublicAgree.tail p.agree,
+            ShapeAgree.tail (vp := ⟨v₁, v₂⟩) (vsp := ⟨_, _⟩) p.shape, hl₁, hl₂⟩⟩
+    have hhead : ValAgree (.leaf s) v₁ v₂ := PublicAgree.head p.agree
     simp only [pub, ValAgree] at hhead
     rw [hhead trivial, hh₂, Option.some.injEq] at hh₁
     exact hh₁.symm
-  | [], _, _ :: _, _, _, _, _, _, _, h₁, _ | _ :: _, _, [], _, _, _, _, _, _, h₁, _ | [], _, [],
-    _ :: _, _, _, _, _, _, _, h₂ | _ :: _, _, _ :: _, [], _, _, _, _, _, _, h₂ => by
-    simp [externParams] at *
-  | _ :: _, [], _ :: _, _ :: _, _, _, len, _, _, _, _ | [], _ :: _, [], [], _, _, len, _, _, _, _ =>
-    by simp at len
+  | [], _, ⟨_ :: _, _⟩, _, p | _ :: _, _, ⟨[], _⟩, _, p => by
+    have h₁ := p.params₁
+    simp [externParams] at h₁
+  | [], _, ⟨[], _ :: _⟩, _, p | _ :: _, _, ⟨_ :: _, []⟩, _, p => by
+    have h₂ := p.params₂
+    simp [externParams] at h₂
+  | _ :: _, [], ⟨_ :: _, _ :: _⟩, _, p | [], _ :: _, ⟨[], []⟩, _, p => by
+    have hlen := p.len
+    simp at hlen
 
 /-- Lists that agree where the labels are public, with only public labels, are equal. -/
 private theorem eq_of_public {secret : List Bool} {vs₁ vs₂ : List Val}
@@ -1297,26 +1385,38 @@ private theorem extern_final_labels {name : ExternName} {own : FnLabels} {sig : 
           simp [hp_sec, LabelTree.join]
   cases name <;> simp only [finalLabels, calleeOf] <;> rw [hjoin, ← exclusiveLabels_map]
 
+/-- Premises for `extern_publicCall_eq`. This is proof-only evidence. -/
+private structure ExternPublicCallOk (labels : Callee → Option FnLabels) (name : ExternName)
+    (sig : Sig) (width : Width) (own : FnLabels) (ap : Pair (List Val))
+    (pp : Pair (List ExternParam)) : Prop where
+  /-- `labels` binds `calleeOf name` to `own` -/
+  found : labels (calleeOf name) = some own
+  /-- arguments agree at `own`'s flat parameter secrecy labels -/
+  pub : PublicAgree ((own.params.map (·.secret)).map .leaf) ap.left ap.right
+  /-- parameter secrecy list length matches `sig.params.length` -/
+  plen : (own.params.map (·.secret)).length = sig.params.length
+  /-- `externParams` encodes `ap.left` to `pp.left` -/
+  params₁ : externParams width sig.params ap.left = some pp.left
+  /-- `externParams` encodes `ap.right` to `pp.right` -/
+  params₂ : externParams width sig.params ap.right = some pp.right
+
 /-- Two runs of an extern call with agreeing public arguments record the same public call. -/
 private theorem extern_publicCall_eq {labels : Callee → Option FnLabels} {name : ExternName}
     {sig : Sig} {width : Width} {own : FnLabels} :
     ∀ {ap : Pair (List Val)} {pp : Pair (List ExternParam)},
-      labels (calleeOf name) = some own →
-        PublicAgree ((own.params.map (·.secret)).map .leaf) ap.left ap.right →
-        (own.params.map (·.secret)).length = sig.params.length →
-        externParams width sig.params ap.left = some pp.left →
-        externParams width sig.params ap.right = some pp.right →
+      ExternPublicCallOk labels name sig width own ap pp →
         publicCall labels (externCall name pp.left) =
           publicCall labels (externCall name pp.right) := by
-  intro ap pp hown pub plen hp₁ hp₂
-  simp only [publicCall, externCall, hown]
+  intro ap pp ok
+  simp only [publicCall, externCall, ok.found]
   split
   · rfl
   · rename_i none
     have hpEq :=
-      eq_of_public pub (by rw [(externParams_shape hp₁).1, plen])
+      eq_of_public ok.pub (by rw [(externParams_shape ok.params₁).1, ok.plen])
         (by simpa [List.any_map] using none)
-    rw [← hpEq, hp₁, Option.some.injEq] at hp₂
+    have hp₂ := ok.params₂
+    rw [← hpEq, ok.params₁, Option.some.injEq] at hp₂
     rw [hp₂]
 
 /-- Secret-result extern calls produce trivially agreeing finals of matching length. -/
@@ -1349,7 +1449,8 @@ public theorem externs_noninterfere (width : Width) (labels : Callee → Option 
     simp [len] at hlen
     simpa using hlen.symm
   have pcall :=
-    extern_publicCall_eq (ap := ⟨a₁, a₂⟩) (pp := ⟨p₁, p₂⟩) hown pub plen ok₁.paramsEq ok₂.paramsEq
+    extern_publicCall_eq (ap := ⟨a₁, a₂⟩) (pp := ⟨p₁, p₂⟩)
+      ⟨hown, pub, plen, ok₁.paramsEq, ok₂.paramsEq⟩
   have answer :
     answerPublic labels name = true → o₁ w₁ (externCall name p₁) = o₂ w₂ (externCall name p₂) :=
     agree w₁ w₂ _ _ trace pcall
@@ -1360,7 +1461,9 @@ public theorem externs_noninterfere (width : Width) (labels : Callee → Option 
       o₁ w₁ (externCall name p₁) = o₂ w₂ (externCall name p₂) := by
     have hsame := answer (by simp [answerPublic, hown, quiet])
     have ag :=
-      externFinals_agree (externParams_agree plen pub shape ok₁.paramsEq ok₂.paramsEq)
+      externFinals_agree
+        (externParams_agree (vsp := ⟨a₁, a₂⟩) (psp := ⟨p₁, p₂⟩)
+          ⟨plen, pub, shape, ok₁.paramsEq, ok₂.paramsEq⟩)
         (by simpa [hsame] using ok₁.finalsEq) ok₂.finalsEq
     exact ⟨ag.1, ag.2, hsame⟩
   refine ⟨?_, ?_, ?_⟩
@@ -1387,55 +1490,98 @@ public theorem externs_noninterfere (width : Width) (labels : Callee → Option 
 
 /-! ## Functions -/
 
+/-- Shared type, borrow, and environment premises for `fn_visits_typed`. This is proof-only
+evidence. -/
+public structure FnTypedPremises (labels : Callee → Option FnLabels) (env : Oracle → Env) (f : Fn) :
+    Prop where
+  /-- `f` passes the Core type checker -/
+  checked : Check.fn .w64 (Lower.callSites f.body) f = .ok ()
+  /-- `f` passes the Core borrow checker -/
+  borrowed : Borrow.fn .w64 f = .ok ()
+  /-- every callee in `f.body` fits its signature -/
+  fits : ∀ sym sig, (sym, sig) ∈ Lower.callSites f.body → ∀ o, MeaningFits sig (env o sym)
+  /-- every Core function in `env` satisfies `EnvLabelled` -/
+  envOk : EnvLabelled labels env
+
 /-- Every visit of a type- and borrow-checked Core function from valid entry cells is well-typed.
 Shared by `LabelSoundFn.statement` and `CtSound.ctCheck_sound`. -/
 public theorem fn_visits_typed {labels : Callee → Option FnLabels} {env : Oracle → Env} {f : Fn}
-    (checked : Check.fn .w64 (Lower.callSites f.body) f = .ok ())
-    (borrowed : Borrow.fn .w64 f = .ok ())
-    (fits : ∀ sym sig, (sym, sig) ∈ Lower.callSites f.body → ∀ o, MeaningFits sig (env o sym)) :
-    EnvLabelled labels env →
-      ∀ (o : Oracle) {args : List Val} {w : World} {e : EntryCells},
-        Each (PassedFits · · .w64) f.sig.params args →
-          Core.entryCells f.sig.params args 0 = some e →
-          ∀
-            x ∈
-              Borrow.NoAlias.visits ⟨.w64, env o, o⟩ f.body
-                ⟨e.params.reverse ++ e.targets.reverse, w, 0⟩,
-            TypeSound.Typed ⟨.w64, env o, o⟩ x := by
-  intro envOk o args w e fit he
+    (prem : FnTypedPremises labels env f) (o : Oracle) :
+    ∀ {args : List Val} {w : World} {e : EntryCells},
+      Each (PassedFits · · .w64) f.sig.params args →
+        Core.entryCells f.sig.params args 0 = some e →
+        ∀
+          x ∈
+            Borrow.NoAlias.visits ⟨.w64, env o, o⟩ f.body
+              ⟨e.params.reverse ++ e.targets.reverse, w, 0⟩,
+          TypeSound.Typed ⟨.w64, env o, o⟩ x := by
+  intro args w e fit he
   simpa only [Borrow.NoAlias.fnVisits, he] using
     TypeSound.fn_typed (ctx := ⟨.w64, env o, o⟩)
-      ⟨checked, borrowed, fun sym sig m => fits sym sig m o, fun sym _ => envOk.refFree sym o⟩
+      ⟨prem.checked, prem.borrowed, fun sym sig m => prem.fits sym sig m o, fun sym _ =>
+        prem.envOk.refFree sym o⟩
       (world := w) fit
+
+/-- Premises for `fn_result_agree`. This is proof-only evidence. -/
+private structure FnResultOk (ce : CheckEnv) (body : Exp) (out : Out) (sp : Pair Signal)
+    (vp : Pair Val) : Prop where
+  /-- `body` checks to `out` under `ce` -/
+  bodyOk : ce.check body = .ok out
+  /-- `out.tree` flows into `ce.scope.result` -/
+  flows : LabelTree.le out.tree ce.scope.result = true
+  /-- when `out` is quiet, the final signals agree at `out.tree` -/
+  agree : out.exit = false → Agree ce.scope out.tree sp.left sp.right
+  /-- first signal returns `vp.left` -/
+  res₁ : sp.left.result = some vp.left
+  /-- second signal returns `vp.right` -/
+  res₂ : sp.right.result = some vp.right
 
 /-- Return values of two checked function runs agree at the function's declared result label. -/
 private theorem fn_result_agree {ce : CheckEnv} {body : Exp} {out : Out} {sp : Pair Signal}
-    {vp : Pair Val} :
-    ce.check body = .ok out →
-      LabelTree.le out.tree ce.scope.result = true →
-      (out.exit = false → Agree ce.scope out.tree sp.left sp.right) →
-      sp.left.result = some vp.left →
-      sp.right.result = some vp.right → ValAgree ce.scope.result vp.left vp.right := by
-  intro bodyOk flows agree res₁ res₂
+    {vp : Pair Val} (ok : FnResultOk ce body out sp vp) :
+    ValAgree ce.scope.result vp.left vp.right := by
+  have res₁ := ok.res₁
+  have res₂ := ok.res₂
   cases hsec : ce.scope.result.allSecret
   · have quiet : out.exit = false := by
       cases ex : out.exit
       · rfl
-      · exact absurd (exit_result bodyOk ex) (by simp [hsec])
-    have ag := agree quiet
+      · exact absurd (exit_result ok.bodyOk ex) (by simp [hsec])
+    have ag := ok.agree quiet
     cases hs₁ : sp.left <;> cases hs₂ : sp.right <;>
       simp only [Signal.result, Agree, hs₁, hs₂, Option.some.injEq] at res₁ res₂ ag
     all_goals try contradiction
     · subst res₁ res₂
-      exact ValAgree.mono flows ag
+      exact ValAgree.mono ok.flows ag
     · subst res₁ res₂
       exact ag
   · exact ValAgree.of_allSecret hsec
 
-/-- Every function Core's label, type, and borrow checks accept noninterferes at every instantiation
-of its label variables. -/
-private theorem statement : Statement := fun labels env f own prem inst => by
-  have ok := prem.labelled
+/-- Evidence unpacked from `fnOk labels f own = .ok ()` at a normalized instantiation `inst'` and
+checked body outcome `out`. This is proof-only evidence. -/
+private structure FnCheckedAt (labels : Callee → Option FnLabels) (f : Fn) (own : FnLabels)
+    (inst inst' : Nat → Bool) (out : Out) : Prop where
+  /-- `own.at inst = own.at inst'` -/
+  atEq : own.at inst = own.at inst'
+  /-- `f.body` passes `checkLens` at `inst'` -/
+  bodyOk :
+    checkLens ⟨labels, own.resTree.at inst'⟩
+        (LabelCheck.entryCells f.sig.params (own.paramTreesList.map (·.at inst')))
+        (LabelCheck.entryLens f.sig.params) false f.body =
+      .ok out
+  /-- parameter label tree count matches `f.sig.params.length` -/
+  paramLen : own.paramTreesList.length = f.sig.params.length
+  /-- final label trees match exclusive parameter label trees -/
+  finalsEq : own.finalTreesList = exclusiveLabels f.sig.params own.paramTreesList
+  /-- slice flags match `f.sig.params` -/
+  slices : slicesFit own.slices f.sig.params = true
+  /-- `out.tree` flows into `own.resTree.at inst'` -/
+  flows : LabelTree.le out.tree (own.resTree.at inst') = true
+
+/-- Unpacks `fnOk labels f own = .ok ()` at any instantiation `inst`. -/
+private theorem fnOk_at {labels : Callee → Option FnLabels} {f : Fn} {own : FnLabels}
+    (ok : fnOk labels f own = .ok ()) (inst : Nat → Bool) :
+    ∃ inst' out, FnCheckedAt labels f own inst inst' out := by
   dsimp only [fnOk] at ok
   split at ok
   · cases ok
@@ -1443,42 +1589,62 @@ private theorem statement : Statement := fun labels env f own prem inst => by
   have hat :=
     forM_ok ok ((List.range own.vars).map inst)
       (by simpa using mem_instantiations ((List.range own.vars).map inst))
-  rw [FnLabels.at_congr (j := fun v => ((List.range own.vars).map inst).getD v false)
-      (by simpa using closed) (fun v hv => by simp [hv])]
-  generalize (fun v => ((List.range own.vars).map inst).getD v false) = inst' at hat ⊢
+  have hEq :=
+    FnLabels.at_congr (i := inst) (j := fun v => ((List.range own.vars).map inst).getD v false)
+      (by simpa using closed) (fun v hv => by simp [hv])
   dsimp only [fnAt] at hat
   repeat' split at hat
   all_goals try cases hat
   obtain ⟨out, hbody, hret⟩ := bind_eq_ok hat
   split at hret
   · cases hret
-  have hparamLen : own.paramTreesList.length = f.sig.params.length := by simp_all
-  have hfinalsEq : own.finalTreesList = exclusiveLabels f.sig.params own.paramTreesList := by
-    simp_all
-  have hslices : slicesFit own.slices f.sig.params = true := by simp_all
-  have hflows : LabelTree.le out.tree (own.resTree.at inst') = true := by simp_all
+  exact ⟨_, out, ⟨hEq, hbody, by simp_all, by simp_all, by simp_all, by simp_all⟩⟩
+
+/-- Decomposition of a succeeding `Fn.meaning` evaluation into entry cells `entry` and body outcome
+`out`. This is proof-only evidence. -/
+private structure FnMeaningOk (env : Env) (o : Oracle) (f : Fn) (args : List Val) (w : World)
+    (r : CallResult) (entry : EntryCells) (out : Outcome) : Prop where
+  /-- `Core.entryCells` succeeds -/
+  entryEq : Core.entryCells f.sig.params args 0 = some entry
+  /-- `f.body` evaluates to `out` -/
+  bodyEq :
+    f.body.eval ⟨.w64, env, o⟩ ⟨entry.params.reverse ++ entry.targets.reverse, w, 0⟩ = some out
+  /-- `out.signal` yields `r.result` -/
+  resEq : out.signal.result = some r.result
+  /-- `finalValues` reads `r.finals` -/
+  finalsEq : finalValues out.state f.sig.params 0 = some r.finals
+  /-- `r.world` equals `out.state.world` -/
+  worldEq : r.world = out.state.world
+
+/-- Unpacks a succeeding `Fn.meaning` call into `FnMeaningOk`. -/
+private theorem fnMeaning_some {env : Env} {o : Oracle} {f : Fn} :
+    ∀ {args : List Val} {w : World} {r : CallResult},
+      Fn.meaning ⟨.w64, env, o⟩ f args w = some r →
+        ∃ entry out, FnMeaningOk env o f args w r entry out := by
+  intro args w r m
+  simp only [Fn.meaning] at m
+  split at m <;> try cases m
+  split at m <;> try cases m
+  split at m <;> try cases m
+  exact ⟨_, _, ⟨‹_›, ‹_›, ‹_›, ‹_›, rfl⟩⟩
+
+/-- Every function Core's label, type, and borrow checks accept noninterferes at every instantiation
+of its label variables. -/
+private theorem statement : Statement := by
+  intro labels env f own prem inst
+  obtain ⟨inst', out, chk⟩ := fnOk_at prem.labelled inst
+  rw [chk.atEq]
   intro o₁ o₂ args₁ args₂ w₁ w₂ r₁ r₂ agree trace pub shape fit₁ fit₂ m₁ m₂
-  simp only [Fn.meaning] at m₁ m₂
-  split at m₁ <;> try cases m₁
-  rename_i e₁ he₁
-  split at m₁ <;> try cases m₁
-  rename_i o₁' ho₁
-  split at m₁ <;> try cases m₁
-  rename_i _ _ hr₁ hf₁
-  split at m₂ <;> try cases m₂
-  rename_i e₂ he₂
-  split at m₂ <;> try cases m₂
-  rename_i o₂' ho₂
-  split at m₂ <;> try cases m₂
-  rename_i _ _ hr₂ hf₂
-  have mkVis := fn_visits_typed prem.checked prem.borrowed prem.fits prem.envOk
+  obtain ⟨e₁, o₁', ev₁⟩ := fnMeaning_some m₁
+  obtain ⟨e₂, o₂', ev₂⟩ := fnMeaning_some m₂
+  have tprem : FnTypedPremises labels env f := ⟨prem.checked, prem.borrowed, prem.fits, prem.envOk⟩
   let paramTrees := own.paramTreesList.map (·.at inst')
-  have len : paramTrees.length = f.sig.params.length := by simpa [paramTrees] using hparamLen
+  have len : paramTrees.length = f.sig.params.length := by simpa [paramTrees] using chk.paramLen
   have srel :=
     start_rel_lens (s := ⟨labels, f.sig.params, paramTrees, args₁, args₂, e₁, e₂, w₁, w₂⟩)
       ⟨len, by simpa [FnLabels.at, paramTrees] using pub,
-        ShapeAgree.congr (slicesFit_iff hslices) shape, fit₁.mem fun _ _ fits => fits.refFree,
-        fit₂.mem fun _ _ fits => fits.refFree, he₁, he₂, trace⟩
+        ShapeAgree.congr (slicesFit_iff chk.slices) shape, fit₁.mem fun _ _ fits => fits.refFree,
+        fit₂.mem fun _ _ fits => fits.refFree, ev₁.entryEq, ev₂.entryEq, trace⟩
       fit₁ fit₂
   have lk :=
     lockLens (s :=
@@ -1487,23 +1653,28 @@ private theorem statement : Statement := fun labels env f own prem inst => by
         ⟨e₁.params.reverse ++ e₁.targets.reverse, w₁, 0⟩,
         ⟨e₂.params.reverse ++ e₂.targets.reverse, w₂, 0⟩, o₁', o₂'⟩)
       (lens := LabelCheck.entryLens f.sig.params)
-      ⟨prem.envOk, externs_noninterfere .w64 labels, agree, mkVis o₁ fit₁ he₁, mkVis o₂ fit₂ he₂,
-        fun sym sig m own' inst'' hown => prem.callees sym sig m own' hown inst'', ho₁, ho₂⟩
-      ⟨hbody, srel⟩
+      ⟨prem.envOk, externs_noninterfere .w64 labels, agree,
+        fn_visits_typed tprem o₁ fit₁ ev₁.entryEq, fn_visits_typed tprem o₂ fit₂ ev₂.entryEq,
+        fun sym sig m own' inst'' hown => prem.callees sym sig m own' hown inst'', ev₁.bodyEq,
+        ev₂.bodyEq⟩
+      ⟨chk.bodyOk, srel⟩
   refine
-    ⟨lk.1.rel.world,
+    ⟨by
+      rw [ev₁.worldEq, ev₂.worldEq]
+      exact lk.1.rel.world,
       fn_result_agree (ce :=
         ⟨⟨labels, own.resTree.at inst'⟩, LabelCheck.entryCells f.sig.params paramTrees,
           some (LabelCheck.entryLens f.sig.params), false⟩)
-        (sp := ⟨o₁'.signal, o₂'.signal⟩) (vp := ⟨_, _⟩) hbody hflows lk.2 hr₁ hr₂,
+        (sp := ⟨o₁'.signal, o₂'.signal⟩) (vp := ⟨r₁.result, r₂.result⟩)
+        ⟨chk.bodyOk, chk.flows, lk.2, ev₁.resEq, ev₂.resEq⟩,
       ?_⟩
   show PublicAgree (own.finalTreesList.map (·.at inst')) _ _
-  rw [hfinalsEq, exclusiveLabels_map]
+  rw [chk.finalsEq, exclusiveLabels_map]
   exact
     finalValues_agree len
       (fun j c v₁ v₂ hc => by
         rw [Nat.zero_add]
         exact lk.1.rel.cellAt_same (sp := ⟨o₁'.state, o₂'.state⟩) hc v₁ v₂)
-      hf₁ hf₂
+      ev₁.finalsEq ev₂.finalsEq
 
 end Millipede.LabelSound

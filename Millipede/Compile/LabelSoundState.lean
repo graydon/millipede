@@ -3,7 +3,6 @@ module
 public import Millipede.Compile.LabelSound
 public import Millipede.Compile.BorrowSoundPlace
 public import Millipede.Core.SemSteps
-public import Millipede.Core.SemProofs
 
 /-!
 # Relational information-flow stores, product calculus, and place optics
@@ -47,10 +46,6 @@ public abbrev Pair.map {α β : Type} (f : α → β) (p : Pair α) : Pair β :=
 /-- Advances the step clock of both stores in a pair. -/
 public abbrev Pair.tick (p : Pair State) : Pair State :=
   p.map State.tick
-
-/-- Pops the top cell of both stores in a pair. -/
-public abbrev Pair.pop (p : Pair State) : Pair State :=
-  p.map State.pop
 
 /-- Pushes a pair of values onto a pair of stores. -/
 public abbrev Pair.push (sp : Pair State) (vp : Pair Val) : Pair State :=
@@ -272,7 +267,7 @@ public structure Keeps (cells : List Cell) (st st' : State) : Prop where
   world : st'.world = st.world
 
 /-- A confined transition keeps every reference cell unchanged. -/
-public theorem Keeps.refsKept {cells : List Cell} {st st' : State} (k : Keeps cells st st') :
+private theorem Keeps.refsKept {cells : List Cell} {st st' : State} (k : Keeps cells st st') :
     RefsKept cells st st' := fun idx c hc hr => (k.same idx c hc).1 hr
 
 /-- Evidence that a store transition keeps reference cells and aggregate lengths. This is proof-only
@@ -294,7 +289,7 @@ public structure ConfStep (cells : List Cell) (st st' : State) : Prop where
   agg : AggLenKept st st'
 
 /-- Any `LensInv` is preserved automatically by transitions satisfying `KeptStep` on both stores. -/
-public theorem LensInv.of_kept {cells : List Cell} {lens : List Bool} {sp sp' : Pair State}
+private theorem LensInv.of_kept {cells : List Cell} {lens : List Bool} {sp sp' : Pair State}
     (inv : LensInv cells lens sp.left sp.right) (k₁ : KeptStep cells sp.left sp'.left)
     (k₂ : KeptStep cells sp.right sp'.right) : LensInv cells lens sp'.left sp'.right := by
   refine ⟨?_, ?_, ?_⟩
@@ -314,7 +309,7 @@ public theorem LensInv.of_kept {cells : List Cell} {lens : List Bool} {sp sp' : 
           (fun h => .inr (by rwa [← k₂.refs idx c hc hr])))
 
 /-- `LensInvOpt` is preserved automatically by transitions satisfying `KeptStep` on both stores. -/
-public theorem LensInvOpt.of_kept {cells : List Cell} {mode : Option (List Bool)}
+private theorem LensInvOpt.of_kept {cells : List Cell} {mode : Option (List Bool)}
     {sp sp' : Pair State} (inv : LensInvOpt cells mode sp.left sp.right)
     (k₁ : KeptStep cells sp.left sp'.left) (k₂ : KeptStep cells sp.right sp'.right) :
     LensInvOpt cells mode sp'.left sp'.right := by
@@ -914,18 +909,22 @@ private theorem index_of_level {n root : Nat} (lt : root < n) : n - 1 - (n - 1 -
 
 /-! ## Ticks, pushes, pops, and `RelMode` product operations -/
 
+/-- Pushing a value prepends it to the store's cell list. -/
 @[simp]
 private theorem push_cells (st : State) (v : Val) : (st.push v).cells = v :: st.cells :=
   rfl
 
+/-- Pushing a value leaves the store's world unchanged. -/
 @[simp]
 private theorem push_world (st : State) (v : Val) : (st.push v).world = st.world :=
   rfl
 
+/-- Popping removes the head of the store's cell list. -/
 @[simp]
 private theorem pop_cells (st : State) : st.pop.cells = st.cells.tail :=
   rfl
 
+/-- Popping leaves the store's world unchanged. -/
 @[simp]
 private theorem pop_world (st : State) : st.pop.world = st.world :=
   rfl
@@ -1101,7 +1100,7 @@ public structure LensPushOk (cells : List Cell) (lens : List Bool) (p : CellPush
           q.root < cells.length ∧ q.sel = [] ∧ lens[cells.length - 1 - q.root]? = some true
 
 /-- Pushing a cell satisfying `LensPushOk` preserves `LensInv`. -/
-public theorem LensInv.push {cells : List Cell} {lens : List Bool} {sp : Pair State} {p : CellPush}
+private theorem LensInv.push {cells : List Cell} {lens : List Bool} {sp : Pair State} {p : CellPush}
     (inv : LensInv cells lens sp.left sp.right) :
     ∀ {b : Bool},
       LensPushOk cells lens p b →
@@ -1139,7 +1138,7 @@ public theorem LensInv.push {cells : List Cell} {lens : List Bool} {sp : Pair St
         exact hstep.2.2⟩
 
 /-- Popping the top cell preserves `LensInv` given `Holds` on both stores. -/
-public theorem LensInv.pop {cells : List Cell} {lens : List Bool} {sp : Pair State} :
+private theorem LensInv.pop {cells : List Cell} {lens : List Bool} {sp : Pair State} :
     ∀ {c : Cell} {b : Bool},
       LensInv (c :: cells) (b :: lens) sp.left sp.right →
         Holds (c :: cells) sp.left ∧ Holds (c :: cells) sp.right →
@@ -1872,17 +1871,34 @@ public theorem Rel.resolve_eq {env : RelEnv} {st₁ st₂ : State} {pc : PlaceCh
     pc.place.resolve pc.width st₁ = pc.place.resolve pc.width st₂ :=
   (rel.view_eq (viewPlace_of_placeLabel ok.checked) ok.notAllSecret ok.pubIndex).1
 
+/-- Premises for preserving `Rel` when writing agreeing values into two stores at `pt`. This is
+proof-only evidence. -/
+public structure SetAgreeOk (env : RelEnv) (sp sp' : Pair State) (pt : PathTree) (vp : Pair Val) :
+    Prop where
+  /-- `pt.path` lies in a non-reference cell of label `pt.tree` -/
+  lies : LiesIn env.cells pt.path pt.tree
+  /-- the two written values agree at `pt.tree` -/
+  agree : ValAgree pt.tree vp.left vp.right
+  /-- the first updated store satisfies `Holds` -/
+  holds₁ : Holds env.cells sp'.left
+  /-- the second updated store satisfies `Holds` -/
+  holds₂ : Holds env.cells sp'.right
+  /-- writing `vp.left` at `pt.path` produces `sp'.left` -/
+  set₁ : sp.left.set pt.path vp.left = some sp'.left
+  /-- writing `vp.right` at `pt.path` produces `sp'.right` -/
+  set₂ : sp.right.set pt.path vp.right = some sp'.right
+
 /-- Writing values that agree at `pt.tree` at `pt.path` into two related stores keeps them
 related. -/
 public theorem Rel.set_agree {env : RelEnv} {sp sp' : Pair State} {pt : PathTree} {vp : Pair Val}
-    (rel : Rel env sp.left sp.right) :
-    LiesIn env.cells pt.path pt.tree →
-      ValAgree pt.tree vp.left vp.right →
-      Holds env.cells sp'.left →
-      Holds env.cells sp'.right →
-      sp.left.set pt.path vp.left = some sp'.left →
-      sp.right.set pt.path vp.right = some sp'.right → Rel env sp'.left sp'.right := by
-  intro ⟨tc, at_⟩ agree holds₁ holds₂ s₁ s₂
+    (rel : Rel env sp.left sp.right) (ok : SetAgreeOk env sp sp' pt vp) :
+    Rel env sp'.left sp'.right := by
+  obtain ⟨tc, at_⟩ := ok.lies
+  have agree := ok.agree
+  have holds₁ := ok.holds₁
+  have holds₂ := ok.holds₂
+  have s₁ := ok.set₁
+  have s₂ := ok.set₂
   rcases sp' with ⟨st₁', st₂'⟩
   have l₁ := rel.holds₁.length
   have l₂ := rel.holds₂.length
