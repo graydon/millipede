@@ -121,7 +121,8 @@ mp program sshServer units [Millipede.Lib.Bytes, Millipede.Lib.Writer, Millipede
   Millipede.Examples.Ssh.UserAuthCrypto, Millipede.Examples.Ssh.Session,
   Millipede.Examples.Ssh.SshWire, Millipede.Examples.Ssh.ServerTypes,
   Millipede.Examples.Ssh.ServerArgs, Millipede.Examples.Ssh.ServerHandshake,
-  Millipede.Examples.Ssh.ServerSftp, Millipede.Examples.Ssh.ServerPty](root :
+  Millipede.Examples.Ssh.ServerSftpCodec, Millipede.Examples.Ssh.ServerSftp,
+  Millipede.Examples.Ssh.ServerPty](root :
   ServerRoot) init serverInit step serverStep invariant ServerRoot.Inv
 
 end Millipede.Examples.Ssh.Server

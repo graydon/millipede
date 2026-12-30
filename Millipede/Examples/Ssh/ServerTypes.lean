@@ -35,16 +35,24 @@ public abbrev ptyDefaultRows : UInt64 := 24
 /-- Poll timeout in milliseconds for PTY/socket multiplexing. -/
 public abbrev pollTimeoutMs : UInt64 := 50
 
+/-- Capacity in bytes of the incoming SFTP byte-stream reassembly buffer. -/
+public abbrev sftpRxBufCap : usize := 8192
+
 /-- Trace predicate excluding all filesystem externs (`mp_open`, `mp_open_beneath`, `mp_lstat_path`,
-`mp_mkdirat`, `mp_unlinkat`, `mp_renameat`, `mp_pread`, `mp_pwrite`, `mp_getdents64`). -/
+`mp_lstat_beneath`, `mp_mkdirat`, `mp_mkdir_beneath`, `mp_unlinkat`, `mp_unlink_beneath`,
+`mp_renameat`, `mp_rename_beneath`, `mp_pread`, `mp_pwrite`, `mp_getdents64`). -/
 @[expose]
 public def PreAuthFsSafe (e : Event) : Prop :=
   e.call.name ≠ .cfn "mp_open" ∧
   e.call.name ≠ .cfn "mp_open_beneath" ∧
   e.call.name ≠ .cfn "mp_lstat_path" ∧
+  e.call.name ≠ .cfn "mp_lstat_beneath" ∧
   e.call.name ≠ .cfn "mp_mkdirat" ∧
+  e.call.name ≠ .cfn "mp_mkdir_beneath" ∧
   e.call.name ≠ .cfn "mp_unlinkat" ∧
+  e.call.name ≠ .cfn "mp_unlink_beneath" ∧
   e.call.name ≠ .cfn "mp_renameat" ∧
+  e.call.name ≠ .cfn "mp_rename_beneath" ∧
   e.call.name ≠ .cfn "mp_pread" ∧
   e.call.name ≠ .cfn "mp_pwrite" ∧
   e.call.name ≠ .cfn "mp_getdents64"
@@ -222,6 +230,16 @@ public structure ServerSftpState where
   sftpBuf : Arr UInt8 1024
   /-- 1024-byte SFTP outgoing payload buffer. -/
   sftpOutBuf : Arr UInt8 1024
+  /-- 8192-byte incoming SFTP byte-stream reassembly buffer. -/
+  rxBuf : Arr UInt8 sftpRxBufCap
+  /-- Number of unread bytes buffered in `rxBuf[0..<rxLen]`. -/
+  rxLen : UInt64
+  /-- Received `SSH_MSG_CHANNEL_DATA` bytes since the last `WINDOW_ADJUST`. -/
+  winConsumed : UInt32
+  /-- Whether peer sent `SSH_MSG_CHANNEL_EOF` on the SFTP channel. -/
+  remoteEof : Bool
+  /-- Whether peer sent `SSH_MSG_CHANNEL_CLOSE` on the SFTP channel. -/
+  remoteClose : Bool
   deriving Data
 
 /-- Scalar PTY process and geometry state (no `usize` or array fields). This is data. -/

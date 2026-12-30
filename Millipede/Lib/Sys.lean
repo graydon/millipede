@@ -130,6 +130,22 @@ mp extern c "mp_unlinkat" unlinkAt (path : &[UInt8]) (fl : UInt64)
 /- `renameat(AT_FDCWD, oldPath, AT_FDCWD, newPath)`: 0, or a negated error number. -/
 mp extern c "mp_renameat" renameAt (oldPath : &[UInt8]) (newPath : &[UInt8])
   stack 576 cost 2048 : Int64
+/- `openat2(dirfd, path, O_PATH | O_NOFOLLOW, RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS)` followed by
+`newfstatat(fd, "", &st, AT_EMPTY_PATH)`, packing `(size:8, mode:4, mtime:4)` into `out16`. -/
+mp extern c "mp_lstat_beneath" lstatBeneath (dirfd : UInt64) (path : &[UInt8])
+  (out16 : &mut [UInt8]) stack 512 cost 1536 : Int64
+/- `mkdirat` on the parent directory resolved beneath `dirfd` with `RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS`: 0, or a negated error number. -/
+mp extern c "mp_mkdir_beneath" mkdirBeneath (dirfd : UInt64) (path : &[UInt8]) (mode : UInt64)
+  stack 640 cost 1536 : Int64
+/- `unlinkat` on the parent directory resolved beneath `dirfd` with `RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS`: 0, or a negated error number. -/
+mp extern c "mp_unlink_beneath" unlinkBeneath (dirfd : UInt64) (path : &[UInt8]) (fl : UInt64)
+  stack 640 cost 1536 : Int64
+/- `renameat` with both parent directories resolved beneath `dirfd` with `RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS`: 0, or a negated error number. -/
+mp extern c "mp_rename_beneath" renameBeneath (dirfd : UInt64) (oldPath : &[UInt8])
+  (newPath : &[UInt8]) stack 960 cost 2048 : Int64
 /- `fork()`: 0 in child, child PID in parent, or a negated error number. -/
 mp extern c "mp_fork" sysFork (unused : UInt64)
   stack 16 cost 64 : Int64
@@ -306,6 +322,26 @@ public def SysShimSpec (e : Event) : Prop :=
     (e.call.args.headD 0 > maxPathLen ∨ e.call.args.getD 1 0 > maxPathLen →
       e.answer.result % u64Mod = u64NegEnameTooLong) ∧
     (e.call.args.headD 0 ≤ maxPathLen → e.call.args.getD 1 0 ≤ maxPathLen →
+      (0 : UInt8) ∈ e.call.bytesIn → e.answer.result % u64Mod = u64NegEinval)
+  | .cfn "mp_lstat_beneath" =>
+    e.call.args.length = 3 ∧
+    e.call.bytesIn.length = e.call.args.getD 1 0 ∧
+    (e.call.args.getD 2 0 < statBufSize → e.answer.result % u64Mod = u64NegEinval) ∧
+    pathGuardSpec e (e.call.args.getD 1 0) (e.call.args.getD 2 0 ≥ statBufSize)
+  | .cfn "mp_mkdir_beneath" =>
+    e.call.args.length = 3 ∧
+    e.call.bytesIn.length = e.call.args.getD 1 0 ∧
+    pathGuardSpec e (e.call.args.getD 1 0)
+  | .cfn "mp_unlink_beneath" =>
+    e.call.args.length = 3 ∧
+    e.call.bytesIn.length = e.call.args.getD 1 0 ∧
+    pathGuardSpec e (e.call.args.getD 1 0)
+  | .cfn "mp_rename_beneath" =>
+    e.call.args.length = 3 ∧
+    e.call.bytesIn.length = e.call.args.getD 1 0 + e.call.args.getD 2 0 ∧
+    (e.call.args.getD 1 0 > maxPathLen ∨ e.call.args.getD 2 0 > maxPathLen →
+      e.answer.result % u64Mod = u64NegEnameTooLong) ∧
+    (e.call.args.getD 1 0 ≤ maxPathLen → e.call.args.getD 2 0 ≤ maxPathLen →
       (0 : UInt8) ∈ e.call.bytesIn → e.answer.result % u64Mod = u64NegEinval)
   | .cfn "mp_fork" => e.call.args.length = 1
   | .cfn "mp_setsid" => e.call.args.length = 1
@@ -1189,6 +1225,46 @@ public mp def isTty (fd : UInt64) ensures True : Bool := do
   let mut buf : Arr UInt8 64 := .replicate _ 0
   let r := fdIoctl fd tcgets (&mut buf[0...<64])
   return r == 0
+
+/- Lstat `path` strictly beneath `dirfd` (`openat2` `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`) into
+`out16` (`size:8, mode:4, mtime:4`). -/
+public mp def tryLstatBeneath (dirfd : UInt64) (path : &[UInt8]) (out16 : &mut Arr UInt8 16)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lstat_beneath" :
+    Result Int64 Unit := do
+  let r := lstatBeneath dirfd path (&mut out16[0...<16])
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Create directory `path` strictly beneath `dirfd` (`openat2` `RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS`) with `mode`. -/
+public mp def tryMkdirBeneath (dirfd : UInt64) (path : &[UInt8]) (mode : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_mkdir_beneath" ∧
+      e.call.bytesIn = path.toList : Result Int64 Unit := do
+  let r := mkdirBeneath dirfd path mode
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Unlink `path` strictly beneath `dirfd` (`openat2` `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`)
+with `fl`. -/
+public mp def tryUnlinkBeneath (dirfd : UInt64) (path : &[UInt8]) (fl : UInt64)
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_unlink_beneath" ∧
+      e.call.bytesIn = path.toList : Result Int64 Unit := do
+  let r := unlinkBeneath dirfd path fl
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
+
+/- Rename `oldPath` to `newPath` strictly beneath `dirfd` (`openat2` `RESOLVE_BENEATH |
+RESOLVE_NO_SYMLINKS`). -/
+public mp def tryRenameBeneath (dirfd : UInt64) (oldPath : &[UInt8]) (newPath : &[UInt8])
+    ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_rename_beneath" ∧
+      e.call.bytesIn = oldPath.toList ++ newPath.toList : Result Int64 Unit := do
+  let r := renameBeneath dirfd oldPath newPath
+  if r == 0 then
+    return ok ()
+  return err (if r < 0 then r else errInvalid)
 
 end Millipede.Lib.Sys
 
