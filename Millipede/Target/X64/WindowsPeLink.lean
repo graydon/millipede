@@ -9,9 +9,9 @@ import Millipede.Object.PeLoadProofs
 # PE linked executables, `windowsLink` facts, and runtime stub placement
 
 Defines `windowsLink : Link.LinkTarget`, proves `windowsLink_toolchain_eq`,
-`windowsLink_target_eq`, `windowsLink_facts`, and `windowsLink_cfacts`, verifies
-the precomputed runtime object assembly (`runtimeObject_eq`, `runtimeObject_ok`), builds
-`PeLoadedLink` from `ObjectFormat.pe.link` and `Pe.load`, and proves `windows_rtStub_placed`.
+`windowsLink_target_eq`, `windowsLink_facts`, and `windowsLink_cfacts`, verifies the precomputed
+runtime object assembly (`runtimeObject_eq`, `runtimeObject_ok`), builds `PeLoadedLink` from
+`ObjectFormat.pe.link` and `Pe.load`, and proves `windows_rtStub_placed`.
 -/
 
 namespace Millipede.X64
@@ -56,10 +56,8 @@ public theorem windowsLink_toolchain_eq : windowsLink.toolchain = X64.windowsToo
   unfold windowsReactorObject
   dsimp only [windowsLink, windowsTarget, X64.target, Os.windows]
   by_cases h : 2 ^ 31 ≤ rootReserve stub.rootBytes
-  · have hnot : ¬rootReserve stub.rootBytes < 2 ^ 31 := by omega
-    simp [h, hnot]
-  · have hlt : rootReserve stub.rootBytes < 2 ^ 31 := by omega
-    simp [h, hlt]
+  · simp [h, show ¬rootReserve stub.rootBytes < 2 ^ 31 by omega]
+  · simp [h, show rootReserve stub.rootBytes < 2 ^ 31 by omega]
 
 /-- `windowsLink.target` equals `X64.windows`. -/
 public theorem windowsLink_target_eq : windowsLink.target = X64.windows := by
@@ -75,7 +73,7 @@ public theorem windowsLink_facts : windowsLink.Facts where
   selectWithin := windows_select_within
   codeLength_ge := X64.link_facts.codeLength_ge
   retBytes_le := by decide
-  ended _ _ halted := windowsStep_ended halted
+  ended _env _state halted := windowsStep_ended halted
   stepEvents _oracle _loaded _state _next stepped := windowsStep_events rfl stepped
   codeKept _env steps _state _next _code ran codeIn :=
     codeIn.of_kept (SelTarget.MemKept.of_stepN windows_laws steps ran)
@@ -149,6 +147,11 @@ private def exitAsm : AsmOut :=
     labels := [{ label := 0, offset := 16 }]
     offsets := [0, 1, 4, 8, 11, 16, 16, 18] }
 
+/-- Precomputed runtime stub table `(symbol, AsmOut)`. -/
+private abbrev rtStubTable : List (String × AsmOut) :=
+  [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
+    ("__mp_exit", exitAsm)]
+
 /-- Pure list-based emission of assembler items, equivalent to the `forIn` loop in
 `assembleUnchecked`. -/
 private def emitList (labels : List LabelOffset) :
@@ -159,37 +162,25 @@ private def emitList (labels : List LabelOffset) :
     let (bs, rs) ← emitList labels rest
     return (emitted.bytes ++ bs, emitted.relocs ++ rs)
 
-/-- Evidence relating `emitList` to the `forIn` array accumulator in `assembleUnchecked`. This is
-proof-only evidence. -/
-private structure AssembleLoopOut (labels : List LabelOffset) (pairs : List (AsmItem × Nat))
-    (bs : Array UInt8) (rs : Array AsmReloc) (bsOut : List UInt8) (rsOut : List AsmReloc)
-    (b : Array UInt8) (r : Array AsmReloc) : Prop where
-  /-- the `forIn` loop terminates with `(b, r)` -/
-  forInEq :
-    (forIn pairs (bs, rs) fun x s =>
-          @Except.map.match_1 String Emitted
-            (fun _ => Except String (ForInStep (Array UInt8 × Array AsmReloc)))
-            (emitItem labels x.fst x.snd) (fun err => Except.error err)
-            (fun v =>
-              Except.ok (ForInStep.yield (s.fst ++ v.bytes.toArray, s.snd ++ v.relocs.toArray))) :
-        Except String (Array UInt8 × Array AsmReloc)) =
-      .ok (b, r)
-  /-- `b.toList` appends `bsOut` to `bs.toList` -/
-  bytesEq : b.toList = bs.toList ++ bsOut
-  /-- `r.toList` appends `rsOut` to `rs.toList` -/
-  relocsEq : r.toList = rs.toList ++ rsOut
-
 /-- The `forIn` emission loop in `assembleUnchecked` produces the same bytes and relocations as
 `emitList`. -/
 private theorem assembleLoop_eq (labels : List LabelOffset) :
     ∀ (pairs : List (AsmItem × Nat)) (bs : Array UInt8) (rs : Array AsmReloc) (bsOut : List UInt8)
       (rsOut : List AsmReloc),
       emitList labels pairs = .ok (bsOut, rsOut) →
-        ∃ b r, AssembleLoopOut labels pairs bs rs bsOut rsOut b r
+        (forIn pairs (bs, rs) fun x s =>
+              @Except.map.match_1 String Emitted
+                (fun _ => Except String (ForInStep (Array UInt8 × Array AsmReloc)))
+                (emitItem labels x.fst x.snd) (fun err => Except.error err)
+                (fun v =>
+                  Except.ok
+                    (ForInStep.yield (s.fst ++ v.bytes.toArray, s.snd ++ v.relocs.toArray))) :
+            Except String (Array UInt8 × Array AsmReloc)) =
+          .ok (bs ++ bsOut.toArray, rs ++ rsOut.toArray)
   | [], bs, rs, bsOut, rsOut, h => by
     simp only [emitList, Except.ok.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
-    exact ⟨bs, rs, rfl, by simp, by simp⟩
+    simp [pure, Except.pure]
   | (item, offset) :: rest, bs, rs, bsOut, rsOut, h => by
     simp only [emitList, bind, Except.bind, pure, Except.pure] at h
     cases he : emitItem labels item offset with
@@ -201,13 +192,9 @@ private theorem assembleLoop_eq (labels : List LabelOffset) :
       | ok p =>
         simp only [hl, Except.ok.injEq, Prod.mk.injEq] at h
         obtain ⟨rfl, rfl⟩ := h
-        obtain ⟨b, r, out⟩ :=
+        simp only [List.forIn_cons, he, bind, Except.bind]
+        simpa [Array.append_assoc] using
           assembleLoop_eq labels rest (bs ++ em.bytes.toArray) (rs ++ em.relocs.toArray) p.1 p.2 hl
-        exact
-          ⟨b, r, by
-            simp only [List.forIn_cons, he]
-            exact out.forInEq, by simp [out.bytesEq, List.append_assoc], by
-            simp [out.relocsEq, List.append_assoc]⟩
 
 /-- Decidable fast checker verifying that `assemble instrs` produces `out`. -/
 private def checkAssembleFast (instrs : List Instr) (out : AsmOut) : Bool :=
@@ -238,16 +225,13 @@ private theorem assemble_eq_of_fast {instrs : List Instr} {out : AsmOut}
   | error _ => simp [hm] at h
   | ok items0 =>
     simp only [hm, Bool.and_eq_true] at h
-    have ⟨hdist, hbody⟩ := h
+    obtain ⟨hdist, hbody⟩ := h
     split at hbody
     · cases hbody
     · rename_i bs rs he
       simp only [Bool.and_eq_true, decide_eq_true_eq] at hbody
-      have ⟨hfields, hholds⟩ := hbody
-      obtain ⟨b, r, loop⟩ := assembleLoop_eq _ _ #[] #[] bs rs he
-      have hb' : b.toList = bs := by simpa using loop.bytesEq
-      have hr' : r.toList = rs := by simpa using loop.relocsEq
-      have hsz : b.size = bs.length := by rw [← Array.length_toList, hb']
+      obtain ⟨hfields, hholds⟩ := hbody
+      have hloop := assembleLoop_eq _ _ #[] #[] bs rs he
       have hun : assembleUnchecked instrs = .ok out := by
         unfold assembleUnchecked
         simp only [bind, Except.bind, pure, Except.pure, hm]
@@ -255,17 +239,15 @@ private theorem assemble_eq_of_fast {instrs : List Instr} {out : AsmOut}
             | .jump .. => true
             | _ => false) (fun x _ => by cases x <;> rfl)]
         simp only [hdist, Bool.not_true, Bool.false_eq_true, ↓reduceIte]
-        rw [loop.forInEq]
-        dsimp only
+        rw [hloop]
         cases out
-        simp only [Except.ok.injEq, AsmOut.mk.injEq]
+        simp only [Except.ok.injEq, AsmOut.mk.injEq, Array.empty_append, List.toList_toArray,
+          List.size_toArray]
         dsimp only at hfields
         grind
       unfold assemble
       rw [hun]
-      dsimp only
-      rw [hholds]
-      rfl
+      simp [hholds]
 
 /-- Assembling `transferInstrs tf` produces `transferAsm tf` for `"ReadFile"` and `"WriteFile"`. -/
 private theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf = "WriteFile") :
@@ -276,37 +258,19 @@ private theorem assemble_transfer_eq (tf : String) (htf : tf = "ReadFile" ∨ tf
 private theorem assemble_exit_eq : assemble exitInstrs = .ok exitAsm :=
   assemble_eq_of_fast (by decide)
 
-/-- `runtimeObject` equals `Backend.placeObject` applied to the three precomputed runtime stubs. -/
+/-- `runtimeObject` equals `Backend.placeObject` applied to `rtStubTable`. -/
 private theorem runtimeObject_eq :
     runtimeObject =
-      Backend.placeObject textLayout
-        [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-          ("__mp_exit", exitAsm)]
-        (Pe.kernel32Imports.map (·.symbol)) := by
+      Backend.placeObject textLayout rtStubTable (Pe.kernel32Imports.map (·.symbol)) := by
   unfold runtimeObject runtimeFns
-  dsimp only [bind, Except.bind, pure, Except.pure]
-  rw [List.mapM_cons]
-  dsimp only
-  rw [assemble_transfer_eq "ReadFile" (.inl rfl)]
-  dsimp only
-  rw [List.mapM_cons]
-  dsimp only
-  rw [assemble_transfer_eq "WriteFile" (.inr rfl)]
-  dsimp only
-  rw [List.mapM_cons]
-  dsimp only
-  rw [assemble_exit_eq]
-  dsimp only
-  rw [List.mapM_nil]
-  rfl
+  simp [rtStubTable, bind, Except.bind, pure, Except.pure,
+    assemble_transfer_eq "ReadFile" (.inl rfl), assemble_transfer_eq "WriteFile" (.inr rfl),
+    assemble_exit_eq]
 
 /-- Assembling and placing `runtimeObject` succeeds. -/
 private theorem runtimeObject_ok : ∃ rtObj, runtimeObject = .ok rtObj := by
   have hplace :
-    (Backend.placeObject textLayout
-          [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-            ("__mp_exit", exitAsm)]
-          (Pe.kernel32Imports.map (·.symbol))).isOk =
+    (Backend.placeObject textLayout rtStubTable (Pe.kernel32Imports.map (·.symbol))).isOk =
       true := by
     decide
   rw [← runtimeObject_eq] at hplace
@@ -479,40 +443,6 @@ private theorem rtStub_thunks {spec : PeLinkSpec} (m : PeLoadedLink spec) :
           exact List.getElem_mem hiLoaded)
   · cases hImp
 
-/-- Precomputed assembly witness for one of the three Windows runtime service stubs. This is
-proof-only evidence. -/
-private structure RuntimeStubAsmOut (sym : String) (num : Nat) (instrs : List Instr)
-    (asm : AsmOut) : Prop where
-  /-- `sym` maps to `instrs` in `runtimeFns` -/
-  runtimeFn : runtimeFns.lookup sym = some instrs
-  /-- assembling `instrs` yields `asm` -/
-  assembled : assemble instrs = .ok asm
-  /-- `(sym, asm)` belongs to the three precomputed runtime stubs -/
-  inList :
-    (sym, asm) ∈
-      [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-        ("__mp_exit", exitAsm)]
-  /-- every relocation in `asm` targets a kernel32 import -/
-  relocK32 : ∀ r ∈ asm.relocs, Pe.kernel32Imports.any (·.symbol == r.symbol) = true
-  /-- `num` maps to `sym` in `Os.windows.serviceCalls` -/
-  service : (Os.windows.serviceCalls.getD []).lookup num = some sym
-
-/-- Every precomputed runtime service stub in the Windows runtime list assembles from some
-instruction sequence. -/
-private theorem rtStubs_assembled :
-    ∀
-      p ∈
-        [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-          ("__mp_exit", exitAsm)],
-      ∃ i, assemble i = .ok p.2 := by
-  intro p hp
-  rcases List.mem_cons.mp hp with rfl | hp
-  · exact ⟨_, assemble_transfer_eq "ReadFile" (.inl rfl)⟩
-  · rcases List.mem_cons.mp hp with rfl | hp
-    · exact ⟨_, assemble_transfer_eq "WriteFile" (.inr rfl)⟩
-    · rcases List.mem_singleton.mp hp with rfl
-      exact ⟨_, assemble_exit_eq⟩
-
 /-- Every precomputed Windows runtime service stub is placed in `m.base.userCode` with its kernel32
 thunks resolved in `spec.loaded.imports`. -/
 public theorem windows_rtStub_placed {spec : PeLinkSpec} (m : PeLoadedLink spec) {sym : String}
@@ -526,37 +456,42 @@ public theorem windows_rtStub_placed {spec : PeLinkSpec} (m : PeLoadedLink spec)
               symbolAddr := fun s =>
                 if Pe.kernel32Imports.any (·.symbol == s) then m.base.link.symbolAddr s else none
               symbolStack := fun _ => 0 } num) := by
-  have hUnfold := runtimeObject_eq.symm.trans m.rtObjOk
-  have hStub : ∃ instrs asm, RuntimeStubAsmOut sym num instrs asm := by
+  have hAsmAll : ∀ p ∈ rtStubTable, ∃ i, assemble i = .ok p.2 := by
+    intro p hp
+    rcases List.mem_cons.mp hp with rfl | hp
+    · exact ⟨_, assemble_transfer_eq "ReadFile" (.inl rfl)⟩
+    · rcases List.mem_cons.mp hp with rfl | hp
+      · exact ⟨_, assemble_transfer_eq "WriteFile" (.inr rfl)⟩
+      · rcases List.mem_singleton.mp hp with rfl
+        exact ⟨_, assemble_exit_eq⟩
+  have hStub :
+    ∃ instrs asm,
+      (runtimeFns.lookup sym = some instrs ∧ assemble instrs = .ok asm) ∧
+        ((sym, asm) ∈ rtStubTable ∧
+          (∀ r ∈ asm.relocs, Pe.kernel32Imports.any (·.symbol == r.symbol) = true) ∧
+          (Os.windows.serviceCalls.getD []).lookup num = some sym) := by
     rcases windowsService_cases hsvc with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
     · exact
-        ⟨_, _, rfl, assemble_transfer_eq "ReadFile" (.inl rfl), List.mem_cons_self, by decide, rfl⟩
+        ⟨_, _, ⟨rfl, assemble_transfer_eq "ReadFile" (.inl rfl)⟩,
+          ⟨List.mem_cons_self, by decide, rfl⟩⟩
     · exact
-        ⟨_, _, rfl, assemble_transfer_eq "WriteFile" (.inr rfl), .tail _ List.mem_cons_self, by
-          decide, rfl⟩
-    · exact ⟨_, _, rfl, assemble_exit_eq, .tail _ (.tail _ List.mem_cons_self), by decide, rfl⟩
-  obtain ⟨instrs, asm, stub⟩ := hStub
+        ⟨_, _, ⟨rfl, assemble_transfer_eq "WriteFile" (.inr rfl)⟩,
+          ⟨.tail _ List.mem_cons_self, by decide, rfl⟩⟩
+    · exact ⟨_, _, ⟨rfl, assemble_exit_eq⟩, ⟨.tail _ (.tail _ List.mem_cons_self), by decide, rfl⟩⟩
+  obtain ⟨instrs, asm, hPair⟩ := hStub
+  have hrtAsm := hPair.1
+  have hmeta := hPair.2
   obtain ⟨fn, hfn⟩ :=
     Link.placeObject_fn_of X64.link_facts
-      ⟨[("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-          ("__mp_exit", exitAsm)],
-        _, m.rtObj, hUnfold, rtStubs_assembled⟩
-      stub.inList
+      ⟨rtStubTable, _, m.rtObj, runtimeObject_eq.symm.trans m.rtObjOk, hAsmAll⟩ hmeta.1
   obtain ⟨addr, bytes, placed⟩ :=
     m.base.fn_placed_in
-      { layout := X64.link.textLayout
-        codeAlign := windowsTarget.codeAlign
-        idx := 0
-        obj := m.rtObj
-        fn := fn
-        atPos := rfl
-        placed := hfn.placed
+      { layout := X64.link.textLayout, codeAlign := windowsTarget.codeAlign, idx := 0
+        obj := m.rtObj, fn, atPos := rfl, placed := hfn.placed
         relocs := fun r hr => by
           rw [hfn.asmEq] at hr ⊢
-          exact X64.link_facts.relocs instrs asm stub.assembled r hr
-        fnAlignPos := by decide
-        fnAlignDvdPage := by decide
-        codeAlignDvd := by decide }
+          exact X64.link_facts.relocs instrs asm hrtAsm.2 r hr
+        fnAlignPos := by decide, fnAlignDvdPage := by decide, codeAlignDvd := by decide }
   let rtPl : Placement :=
     { code := m.base.userCode
       codeBase := addr
@@ -566,7 +501,7 @@ public theorem windows_rtStub_placed {spec : PeLinkSpec} (m : PeLoadedLink spec)
   have hpat : Backend.patchedBytes rtPl asm = some bytes := by
     rw [patchedBytes_congr (p1 := rtPl) (p2 :=
         Placement.mk addr m.base.link.symbolAddr (fun _ => 0) m.base.userCode) rfl
-        (fun r hr => by simp [rtPl, stub.relocK32 r hr]),
+        (fun r hr => by simp [rtPl, hmeta.2.1 r hr]),
       ← hfn.asmEq]
     exact
       placed.patched (Placement.mk addr m.base.link.symbolAddr (fun _ => 0) m.base.userCode) rfl rfl
@@ -574,7 +509,7 @@ public theorem windows_rtStub_placed {spec : PeLinkSpec} (m : PeLoadedLink spec)
     ⟨addr, by
       rw [← hfn.nameEq]
       exact placed.symbolAddr,
-      ⟨⟨sym, instrs, asm, bytes, stub.service, stub.runtimeFn, stub.assembled, hpat, placed.piece,
+      ⟨⟨sym, instrs, asm, bytes, hmeta.2.2, hrtAsm.1, hrtAsm.2, hpat, placed.piece,
           rtStub_thunks m⟩⟩⟩
 
 /-- On any non-service symbol, `windowsServiceCalls` delegates directly to `calls`. -/
@@ -592,10 +527,7 @@ public theorem windowsService_none_of_not_mem {sym : String}
 
 /-- Monadic bind of `Except` succeeds iff both steps succeed. -/
 private theorem except_bind_eq_ok {ε α β : Type} {x : Except ε α} {f : α → Except ε β} {y : β} :
-    (x >>= f) = .ok y ↔ ∃ a, x = .ok a ∧ f a = .ok y := by
-  cases x with
-  | error e => simp [bind, Except.bind]
-  | ok a => simp [bind, Except.bind]
+    (x >>= f) = .ok y ↔ ∃ a, x = .ok a ∧ f a = .ok y := by cases x <;> simp [bind, Except.bind]
 
 /-- A `forIn` loop that throws whenever `fails item = true`, and succeeds, meets no such item. -/
 private theorem forIn_check_ok {α : Type} {items : List α} {fails : α → Bool} {message : α → String}
@@ -624,35 +556,16 @@ private theorem forIn_check_ok {α : Type} {items : List α} {fails : α → Boo
       · exact forIn_check_ok ok item inRest
     · simp [firstFails, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at ok
 
-/-- An exported global symbol defined inside an object file. This is a mix of data and proof-only
-evidence. -/
-private structure ExportedSymbol where
-  /-- object defining the symbol -/
-  obj : Obj.Object
-  /-- exported symbol -/
-  sym : Obj.Symbol
-  /-- `sym` appears in `obj.symbols` -/
-  mem : sym ∈ obj.symbols
-  /-- `sym` is global -/
-  global : sym.global = true
-  /-- `sym` is defined in a section of `obj` -/
-  defined : sym.def?.isSome = true
-
-/-- No object in `rest` may export a symbol name already present in `exports` when `Linker.resolve`
-succeeds. -/
-private theorem resolve_no_dup_after {runs : List Linker.KindRun} (target : ExportedSymbol)
-    {rest : List Obj.Object} {object : Nat} {exports : List Linker.Export}
-    (ready :
-      (∃ res, Linker.resolve runs object exports rest = .ok res) ∧
-        (∃ pos : Nat, rest[pos]? = some target.obj) ∧ ∃ ex ∈ exports, ex.name = target.sym.name) :
-    False := by
-  obtain ⟨hResEx, hAtEx, hEarlier⟩ := ready
-  obtain ⟨res, hRes⟩ := hResEx
-  obtain ⟨pos, hAt⟩ := hAtEx
-  induction rest generalizing object exports res pos with
-  | nil => cases hAt
-  | cons first rest'
-    ih =>
+/-- Helper proving `Linker.resolve` rejects any object in `rest` re-exporting an already-exported
+symbol name. -/
+private theorem resolve_no_dup {runs : List Linker.KindRun} {obj : Obj.Object} {sym : Obj.Symbol}
+    (hsym : sym ∈ obj.symbols ∧ sym.global = true ∧ sym.def?.isSome = true) :
+    ∀ {rest : List Obj.Object} {object : Nat} {exports : List Linker.Export}
+      {res : Linker.Resolution},
+      Linker.resolve runs object exports rest = .ok res →
+        (∃ pos : Nat, rest[pos]? = some obj) → (∃ ex ∈ exports, ex.name = sym.name) → False
+  | [], _, _, _, _, ⟨_, hAt⟩, _ => by cases hAt
+  | first :: rest', object, exports, res, hRes, ⟨pos, hAt⟩, ⟨ex, hexMem, hexName⟩ => by
     simp only [Linker.resolve, except_bind_eq_ok, pure, Except.pure, Except.ok.injEq] at hRes
     obtain ⟨addrs, hAddrs, hStep⟩ := hRes
     obtain ⟨⟨⟩, hChecked, hStep⟩ := hStep
@@ -660,55 +573,27 @@ private theorem resolve_no_dup_after {runs : List Linker.KindRun} (target : Expo
     cases pos with
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hAt
-      subst hAt
-      obtain ⟨idx, hIdx⟩ := List.getElem?_of_mem target.mem
+      rw [← hAt] at hsym
+      obtain ⟨idx, hIdx⟩ := List.getElem?_of_mem hsym.1
       obtain ⟨addr, hAddr, _⟩ := Linker.mapM_ok_getElem? hAddrs hIdx
-      have hMine :
-        (⟨target.sym.name, addr⟩ : Linker.Export) ∈ Linker.exportsOf target.obj addrs := by
-        refine
-          List.mem_map.mpr
-            ⟨(target.sym, addr), List.mem_filter.mpr ⟨?_, by simp [target.global, target.defined]⟩,
-              rfl⟩
-        exact
-          List.mem_iff_getElem?.mpr
-            ⟨idx, by
-              rw [List.getElem?_zip_eq_some]
-              exact ⟨hIdx, hAddr⟩⟩
+      have hMine : (⟨sym.name, addr⟩ : Linker.Export) ∈ Linker.exportsOf first addrs :=
+        List.mem_map.mpr
+          ⟨(sym, addr),
+            List.mem_filter.mpr
+              ⟨List.mem_iff_getElem?.mpr
+                  ⟨idx, by
+                    rw [List.getElem?_zip_eq_some]
+                    exact ⟨hIdx, hAddr⟩⟩,
+                by simp [hsym.2.1, hsym.2.2]⟩,
+            rfl⟩
       have hFalse := forIn_check_ok hChecked _ hMine
       simp only [Bool.or_eq_false_iff] at hFalse
-      obtain ⟨ex, hexMem, hexName⟩ := hEarlier
-      have hAny : exports.any (fun earlier => decide (earlier.name = target.sym.name)) = true :=
+      have hAny : exports.any (fun earlier => decide (earlier.name = sym.name)) = true :=
         List.any_eq_true.mpr ⟨ex, hexMem, by simp [hexName]⟩
       rw [hAny] at hFalse
       cases hFalse.1
     | succ pos' =>
-      obtain ⟨ex, hexMem, hexName⟩ := hEarlier
-      exact ih (res := later) (pos := pos') ⟨ex, List.mem_append_left _ hexMem, hexName⟩ hLater hAt
-
-/-- Every Windows service symbol is exported by `runtimeObject`. -/
-private theorem rtObj_exports_service {rtObj : Obj.Object} (hrt : runtimeObject = .ok rtObj)
-    {sym : String} (hSvc : sym ∈ Link.serviceSymbols windowsLink.toolchain) :
-    ∃ s ∈ rtObj.symbols, s.name = sym ∧ (s.global && s.def?.isSome) = true := by
-  have hCheck :
-    ["__mp_read", "__mp_write", "__mp_exit"].all
-        (fun name =>
-          match
-            Backend.placeObject textLayout
-              [("__mp_read", transferAsm "ReadFile"), ("__mp_write", transferAsm "WriteFile"),
-                ("__mp_exit", exitAsm)]
-              (Pe.kernel32Imports.map (·.symbol)) with
-          | .ok obj => obj.symbols.any fun s => decide (s.name = name) && s.global && s.def?.isSome
-          | .error _ => false) =
-      true := by
-    decide
-  have hMem : sym ∈ ["__mp_read", "__mp_write", "__mp_exit"] := by
-    obtain ⟨_, hNum⟩ := windowsService_mem_iff.mp hSvc
-    rcases windowsService_cases hNum with ⟨_, rfl⟩ | ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp
-  have hObj := List.all_eq_true.mp hCheck sym hMem
-  rw [← runtimeObject_eq, hrt] at hObj
-  obtain ⟨s, hsMem, hsPred⟩ := List.any_eq_true.mp hObj
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hsPred
-  exact ⟨s, hsMem, hsPred.1.1, Bool.and_eq_true_iff.mpr ⟨hsPred.1.2, hsPred.2⟩⟩
+      exact resolve_no_dup hsym hLater ⟨pos', hAt⟩ ⟨ex, List.mem_append_left _ hexMem, hexName⟩
 
 /-- No function placed in a user object of a `PeLoadedLink` names a Windows runtime service symbol,
 because `m.rtObj` exports all three service symbols ahead of `spec.objects` and `Linker.resolve`
@@ -718,8 +603,21 @@ public theorem PeLoadedLink.user_not_service {spec : PeLinkSpec} (m : PeLoadedLi
     (ready : spec.objects[position]? = some obj ∧ FnPlaced textLayout obj fn) :
     fn.name ∉ Link.serviceSymbols windowsLink.toolchain := by
   intro hSvc
-  obtain ⟨rtSym, hrtMem, hrtInfo⟩ := rtObj_exports_service m.rtObjOk hSvc
-  obtain ⟨hrtGlob, hrtDef⟩ := Bool.and_eq_true_iff.mp hrtInfo.2
+  have hCheck :
+    ["__mp_read", "__mp_write", "__mp_exit"].all
+        (fun name =>
+          match Backend.placeObject textLayout rtStubTable (Pe.kernel32Imports.map (·.symbol)) with
+          | .ok obj => obj.symbols.any fun s => decide (s.name = name) && s.global && s.def?.isSome
+          | .error _ => false) =
+      true := by
+    decide
+  have hMem : fn.name ∈ ["__mp_read", "__mp_write", "__mp_exit"] := by
+    obtain ⟨_, hNum⟩ := windowsService_mem_iff.mp hSvc
+    rcases windowsService_cases hNum with ⟨_, hEq⟩ | ⟨_, hEq⟩ | ⟨_, hEq⟩ <;> simp [hEq]
+  have hObj := List.all_eq_true.mp hCheck fn.name hMem
+  rw [← runtimeObject_eq, m.rtObjOk] at hObj
+  obtain ⟨rtSym, hrtMem, hsPred⟩ := List.any_eq_true.mp hObj
+  simp only [Bool.and_eq_true, decide_eq_true_eq] at hsPred
   have hRes := m.base.link.resolved
   rw [m.base.objectsEq] at hRes
   dsimp only [PeLinkSpec.toImport, Pe.linkOptions] at hRes
@@ -733,17 +631,18 @@ public theorem PeLoadedLink.user_not_service {spec : PeLinkSpec} (m : PeLoadedLi
   obtain ⟨_, hRes2, _⟩ := hRes
   obtain ⟨rtIdx, hrtIdx⟩ := List.getElem?_of_mem hrtMem
   obtain ⟨rtAddr, hrtAddr, _⟩ := Linker.mapM_ok_getElem? hrtAddrs hrtIdx
-  have hExMem : (⟨rtSym.name, rtAddr⟩ : Linker.Export) ∈ Linker.exportsOf m.rtObj rtAddrs := by
-    refine
-      List.mem_map.mpr ⟨(rtSym, rtAddr), List.mem_filter.mpr ⟨?_, by simp [hrtGlob, hrtDef]⟩, rfl⟩
-    exact
-      List.mem_iff_getElem?.mpr
-        ⟨rtIdx, by
-          rw [List.getElem?_zip_eq_some]
-          exact ⟨hrtIdx, hrtAddr⟩⟩
+  have hExMem : (⟨rtSym.name, rtAddr⟩ : Linker.Export) ∈ Linker.exportsOf m.rtObj rtAddrs :=
+    List.mem_map.mpr
+      ⟨(rtSym, rtAddr),
+        List.mem_filter.mpr
+          ⟨List.mem_iff_getElem?.mpr
+              ⟨rtIdx, by
+                rw [List.getElem?_zip_eq_some]
+                exact ⟨hrtIdx, hrtAddr⟩⟩,
+            by simp [hsPred.1.2, hsPred.2]⟩,
+        rfl⟩
   exact
-    resolve_no_dup_after ⟨obj, _, ready.2.symbol, rfl, rfl⟩
-      ⟨⟨_, hRes2⟩, ⟨position, ready.1⟩,
-        ⟨⟨rtSym.name, rtAddr⟩, List.mem_append_right _ hExMem, hrtInfo.1⟩⟩
+    resolve_no_dup ⟨ready.2.symbol, rfl, rfl⟩ hRes2 ⟨position, ready.1⟩
+      ⟨⟨rtSym.name, rtAddr⟩, List.mem_append_right _ hExMem, hsPred.1.1⟩
 
 end Millipede.X64
