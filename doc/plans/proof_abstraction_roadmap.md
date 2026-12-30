@@ -71,3 +71,27 @@ second-order conceptual abstractions outside Waves 1–4:
 | `R2-8-SelStepAndSpotTransfer` | 3-class `SelStep` effect combinators + unified `SpotTransfer` Hoare triple for `SelEntry`/`SelReturn`/`SelCall` | `Backend/Sel{Step,Moves,Entry,Return,Call,Fixed}.lean` | Yes | 1,100–1,700 |
 | `R2-9-CoreJointCostHoare` | Writer-monoid joint `(FieldFacts, RefInfos, Δsteps)` Hoare schema in `CostSizedProofs` + `SemProofs` lift in `Interval` | `Core/{CostSizedProofs,Interval,CostCalls}.lean` | Yes | 1,000–1,500 |
 | `R2-10-SpanOverlayAndTypeSound` | Unify `CCallProof` (`Laid`) and `Link/Determined` (`SpanWrite`) onto `MemSpan`/`Bytes.overlay` + single-pass `TypeSound` | `Compile/CCallProof.lean`, `Link/Determined.lean`, `Compile/TypeSound*.lean` | Proof-only | 700–1,100 |
+
+## Round 3: Deep Lowering, Symbolic Evaluator, Loader, & Link Abstractions (est. -19,800 to -29,900 additional LOC)
+
+A post-`merge-b27` architectural survey (at `0e9f371b`, `186,431` breakdown / `186,566` total LOC,
+excluding in-flight `R2-6`/`R2-8`/`R2-9`) identified ten strictly file-disjoint tracks covering 71
+files (`92,318` raw LOC, `830` private boilerplate structures), 9 of 10 proof-only:
+
+| Track | Abstraction | Primary Files | `MillipedeElab`? | Est. LOC Saved |
+|---|---|---|:---:|---:|
+| `R3-1-LowerSimPlaceOptic` | Unified `FreshEval`/`PlaceStep` monadic phase + `LocAt` algebraic optic + shared `found_index_mem` across arrays/slices | `Compile/LowerSim{Place,Assign,Path}.lean` | Proof-only | 1,600–2,400 |
+| `R3-2-LowerSimAbiAlgebra` | Parametric `ParamZip`/`AbiListStep` lockstep functor over `ParamClass` + unified `ResultCodec` + canonical `CallBoundaryState` (replacing 244 priv structs) | `Compile/LowerSim{CallArgs,FnEntry,Fn,Call,Syscall,CallResult}.lean` | Proof-only | 3,500–5,200 |
+| `R3-3-LowerSimValueCalculus` | `ValueSpec`/`DestCommit` Hoare combinator + unified narrow/wide `CheckedArithSpec` + `SrcAt`/`CopyStored` normalization | `Compile/LowerSim{ValueProofs,Copy,Checked,WideBin,Build,Wide}.lean` | Proof-only | 2,500–3,800 |
+| `R3-4-LowerSimScopeAndTagChain` | `ScopeBracket` combinator (`letIn`/`matchEnum`/`loop`) + unified `TagChain` (`Switch`+`Match`) + clearing 11 legacy `readability-allow` escapes | `Compile/LowerSim{Loop,Let,Match,Switch,Scope,ControlProofs}.lean` | Proof-only | 1,800–2,700 |
+| `R3-5-LowerCtPairedFunctor` | `PairedBefore`/`CtPhase` symmetric functor lifting `Lower.Sim` to `PairRuns` + unified `CtTagChain` + compositional `SafeFlat` | `Compile/LowerCt{Expr,Base,Step,Atoms}.lean`, `Compile/LowerCt.lean` | Proof-only | 2,600–3,900 |
+| `R3-6-X64StubExecAndOverlay` | Total symbolic x86-64 straight-line stub evaluator `X64.StubExec` (collapsing `WindowsProofs` 28-instr hand-stepping) + `SelTarget.Overlay.reactorLift` | `Target/X64/Windows{Proofs,Target,PeLink,Headline,Program}.lean`, `Target/A64/MacosProofs.lean` | Proof-only | 1,800–2,600 |
+| `R3-7-X64SelOkStraightExec` | `X64.StraightExec` pure-reg/flags straight-line evaluator + `CiscAluSpec` + `RegStackLoop` + unified `CallArgSetup` | `Target/X64/SelOk*.lean` (10 files), `Target/X64/CallEntry.lean` | Proof-only | 1,300–2,000 |
+| `R3-8-PipelineDataflowAndLoopSim` | `Opt.ValidatedDataflow` (`CfgFactDomain`) for `ConstFold`/`StrengthSound`/`Peephole`/`AllocCheck` + `Opt.LoopTransformSim` (`LicmSound`/`Unroll*`) | `Backend/Pipeline/{Opt,LicmSound,Peephole,FrameMem,Unroll*,ConstFold,StrengthSound}.lean`, `Backend/AllocCheck.lean` | Yes | 1,400–2,200 |
+| `R3-9-ObjectLoaderKitAndDwarf` | `Elf.nonAllocAppend_load_eq` & `readRelocatable_eq` (collapsing 500L in `Dwarf.lean`) + `Dwarf.DieWire` + `Wire.LoaderProofKit` across ELF/Mach-O/PE | `Object/{Dwarf,ElfReadProofs,MachOLoadProofs,PeLoadProofs,WireProofs,ElfLoadProofs}.lean` | Proof-only | 1,300–2,000 |
+| `R3-10-LinkReactorAndMappedStage` | Generic `Link.ReactorRunSpec` (unifying `A64`/`X64`/`RV` `ReactorRun.lean`) + `Link.MappedStage` list-morphism + unified `MemAgree`/`WidthIso` | `Link/{Placed,Realise,Reactor,ReactorCall,UnitBuilt,CoreChain,Compiled,Steps,StepFacts}.lean`, `Target/{A64,X64,RV}/ReactorRun.lean` | Proof-only | 2,000–3,100 |
+
+Execution waves:
+- **Wave 3A (proof-only, file-disjoint):** `R3-2`, `R3-3`, `R3-6`, `R3-7`, `R3-9`
+- **Wave 3B:** `R3-1`, `R3-4`, `R3-10` (proof-only) + `R3-8` (`MillipedeElab`)
+- **Wave 3C (capstone):** `R3-5` (`LowerCt` `PairedBefore` + final `LowerSim` `readability-allow` sweep)
