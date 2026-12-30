@@ -1,22 +1,47 @@
 """Mechanical Lean readability linter for Millipede.
 
-Enforces the seven objective readability checks from Section 2 of
-`doc/plans/proof_readability_and_doc_hygiene.md`:
+Enforces objective readability checks from Section 2 of
+`doc/plans/proof_readability_and_doc_hygiene.md` and `doc/agents/STYLE.md` (Rules 8, 11, 13).
 
-  1. binders         - theorem/lemma binder groups: <= 6 total and <= 4 explicit `(...)`
-                       (escape hatch: `-- readability-allow: binders (<reason>)`)
-  2. length          - theorem/lemma proof body after `:= by` (or `| ... => by`): <= 60 code lines
-                       (escape hatch: `-- readability-allow: length (<reason>)`)
-  3. semicolon       - 0 semicolon-packed tactic lines (`; ` followed by a tactic) in proof bodies
-                       (no escape hatch; `<;>`, strings, char literals, comments, and non-proof
-                       `do`-blocks are excluded)
-  4. multi-exists    - no anonymous `∃ ..., A ∧ B ∧ C` (3+ conjuncts) in theorem/lemma statements
-                       (no escape hatch; use a named outcome structure)
-  5. destructure     - no `obtain ⟨...⟩` with 4 or more positional fields in proof bodies
-  6. wildcards       - no runs of 4 or more consecutive `_` arguments in proof bodies
-  7. transport       - no raw `▸` transport casts in proof bodies
-  8. undoc-structure - every `structure` and every declared field carries a `/-- ... -/` doc comment
-                       (no escape hatch)
+Always-on checks (run in `--enforced`, `--files`, `--staged`, and `--diff`):
+  1. binders            - theorem/lemma binder groups: <= 6 total and <= 4 explicit `(...)`
+                          (escape hatch: `-- readability-allow: binders (<reason>)`)
+  2. length             - tactic proof body <= 60 non-blank code lines across `theorem`/`lemma`
+                          (`:= by`, `| ... => by`, `:= fun ... => by`, local `where` helpers,
+                          and individual `by` fields in `theorem ... where`), tactic `def`
+                          (`:= by`, `:= fun ... => by`, and individual `by` fields in `def ... where`),
+                          and `mp prove` blocks
+                          (escape hatch: `-- readability-allow: length (<reason>)`)
+  3. semicolon          - 0 semicolon-packed tactic lines (`; ` followed by a tactic) in proof bodies
+                          (no escape hatch; `<;>`, strings, char literals, comments, and non-proof
+                          `do`/term definitions are excluded)
+  4. multi-exists       - no anonymous `∃ ..., A ∧ B ∧ C` (3+ conjuncts) in theorem/lemma statements
+                          (no escape hatch; use a named outcome structure)
+  5. destructure        - no `obtain ⟨...⟩` (or `rcases ... with ⟨...⟩` in `mp prove`) with >= 4
+                          positional fields in proof bodies
+  6. wildcards          - no runs of 4 or more consecutive `_` arguments in proof bodies
+  7. transport          - no raw `▸` transport casts in proof bodies
+  8. undoc-structure    - every `structure` and every declared field carries a `/-- ... -/` doc
+                          comment (no escape hatch)
+  9. invalid-escape     - rejects disallowed escape rules, empty reasons, or in-body escapes
+ 10. stale-escape       - flags `-- readability-allow: <rule>` when `<rule>` would not have fired
+                          (or is duplicated) on its declaration
+ 11. orphan-escape      - flags `-- readability-allow: ...` comments not attached to a checked
+                          declaration
+ 12. contract-conjuncts - Rule 13: `requires` and `ensures` clauses on `mp def` declarations must
+                          each have <= 4 top-level `∧` conjuncts
+
+Diff-only ratchet checks (run ONLY on added/modified lines/declarations in `--staged` and `--diff`,
+never blaming untouched legacy code in `--enforced` or `--files`):
+  - destructure (extended)  - 4+-field `rcases ... with ⟨...⟩`, `rintro ⟨...⟩`, and
+                              `have`/`let`/`fun` `⟨...⟩` in `theorem`/`lemma` and `mp prove`
+  - wildcards (extended)    - `⟨..., _, _, _, _, ...⟩` runs of 4+ consecutive `_` fields
+  - proj-chain              - depth >= 3 `.1`/`.2` projection chains (e.g. `.2.2.1`, `.2.2.2`)
+  - multi-exists (post-let) - `∃ ..., A ∧ B ∧ C` following a `let`/`match` in theorem statements
+  - length (struct-where)   - total `theorem ... where` / `def ... where` (with `by`) > 60 lines
+  - anon-hyp-pack           - explicit `(h : A ∧ B ∧ C ∧ D)` hypothesis with >= 4 conjuncts
+  - pure-conj-conclusion    - bare `A ∧ B ∧ C` (>= 3 top-level conjuncts) theorem conclusion
+  - binders (post-colon)    - post-colon `∀`/`→` binder-count overflow (> 6 total or > 4 explicit)
 
 Modes:
   --staged             check declarations touched in the staged git index (for pre-commit)
@@ -56,10 +81,16 @@ MAX_PROOF_LINES = 60
 MIN_EXISTS_CONJUNCTS = 3
 MIN_OBTAIN_FIELDS = 4
 MIN_WILDCARD_RUN = 4
+MAX_CONTRACT_CONJUNCTS = 4
+MIN_ANON_HYP_CONJUNCTS = 4
+MIN_PURE_CONJ_CONJUNCTS = 3
+MIN_PROJ_CHAIN_DEPTH = 3
 
 ALLOWED_ESCAPES = {"binders", "length"}
 
-ESCAPE_RE = re.compile(r"--\s*readability-allow:\s*([A-Za-z0-9_-]+)(?:\s*\(([^)]*)\))?")
+ESCAPE_RE = re.compile(
+    r"--\s*readability-allow:\s*([A-Za-z0-9_-]+(?:\s*,\s*[A-Za-z0-9_-]+)*)(?:\s*\(([^)]*)\))?"
+)
 
 MODIFIER_PREFIX = (
     r"(?:(?:public|private|protected|noncomputable|unsafe|partial|meta|local|scoped|"
@@ -77,10 +108,19 @@ DECL_START_RE = re.compile(
 
 THM_START_RE = re.compile(r"^" + MODIFIER_PREFIX + r"(?:theorem|lemma)\s+([A-Za-z_][\w.']*)")
 STRUCT_START_RE = re.compile(r"^" + MODIFIER_PREFIX + r"structure\s+([A-Za-z_][\w.']*)")
+DEF_START_RE = re.compile(r"^" + MODIFIER_PREFIX + r"def\s+([A-Za-z_][\w.']*)")
+MP_DEF_START_RE = re.compile(
+    r"^" + MODIFIER_PREFIX + r"mp\s+def\s+(?:(?:inline|atomic)\s+)*([A-Za-z_][\w.']*)"
+)
+MP_PROVE_START_RE = re.compile(r"^" + MODIFIER_PREFIX + r"mp\s+prove(?:\s+([A-Za-z_][\w.']*))?\b")
 
 SEMICOLON_PACKED_RE = re.compile(r"(?<!<);[ \t]+\S")
 WILDCARD_RUN_RE = re.compile(r"(?<![\w'.])_(?:\s+_(?![\w'.])){3,}")
 OBTAIN_ANGLE_RE = re.compile(r"\bobtain\s*⟨")
+RCASES_ANGLE_RE = re.compile(r"\brcases\b[^:\n]*?\bwith\s*⟨")
+RINTRO_ANGLE_RE = re.compile(r"\brintro\s*⟨")
+BIND_ANGLE_RE = re.compile(r"\b(?:have|let|fun|λ)\s*⟨")
+PROJ_CHAIN_RE = re.compile(r"(?<![0-9])(?:\.[12]){3,}(?![0-9])")
 CTOR_LINE_RE = re.compile(r"^(?:(?:private|protected)\s+)?[A-Za-z_][\w.']*\s*::\s*$")
 FIELD_HEAD_RE = re.compile(r"^(?:(?:private|protected)\s+)?([A-Za-z_][\w']*)(?:\b|\s)")
 PAREN_FIELD_RE = re.compile(r"^\(\s*([A-Za-z_][\w']*)\s*:(?![:=])")
@@ -105,9 +145,9 @@ class LexedFile:
 
 @dataclass
 class Decl:
-    """A parsed top-level or nested `theorem`, `lemma`, or `structure` declaration."""
+    """A parsed declaration (`theorem`, `lemma`, `structure`, `mp_def`, `mp_prove`, or `def`)."""
 
-    kind: str  # "theorem" | "lemma" | "structure"
+    kind: str  # "theorem" | "lemma" | "structure" | "mp_def" | "mp_prove" | "def"
     name: str
     start_line: int  # 1-based line of the keyword
     end_line: int  # 1-based last line belonging to the declaration
@@ -219,7 +259,11 @@ def lex_lean(text: str) -> LexedFile:
             comment_str = text[i:j]
             m = ESCAPE_RE.search(comment_str)
             if m:
-                escapes.append((line, m.group(1), (m.group(2) or "").strip()))
+                reason = (m.group(2) or "").strip()
+                for raw_rule in m.group(1).split(","):
+                    r = raw_rule.strip()
+                    if r:
+                        escapes.append((line, r, reason))
             out.append(" " * (j - i))
             col += j - i
             i = j
@@ -293,8 +337,23 @@ def _indent_of(line: str) -> int:
     return len(line) - len(line.lstrip(" \t"))
 
 
+def _is_kw_at(text: str, pos: int, kw: str) -> bool:
+    """Return True if `text[pos:]` starts with standalone keyword `kw`."""
+    n = len(text)
+    kl = len(kw)
+    if not text.startswith(kw, pos):
+        return False
+    prev_ok = pos == 0 or not (text[pos - 1].isalnum() or text[pos - 1] in "_'")
+    next_ok = pos + kl == n or not (text[pos + kl].isalnum() or text[pos + kl] in "_'")
+    return prev_ok and next_ok
+
+
 def _preamble_start(lexed: LexedFile, start_line: int, prev_end_line: int) -> int:
-    """Find the earliest attached doc/attribute/comment line directly preceding `start_line`."""
+    """Find the earliest attached doc/attribute/comment line directly preceding `start_line`.
+
+    Stops at blank lines so stray comments separated by whitespace are not silently attached
+    (enabling `orphan-escape` detection).
+    """
     cur = start_line
     k = start_line - 1
     doc_by_end = {end: start for (start, end, _, _) in lexed.doc_comments}
@@ -312,16 +371,26 @@ def _preamble_start(lexed: LexedFile, start_line: int, prev_end_line: int) -> in
             k -= 1
             continue
         if code == "":
-            if raw.startswith("--"):
-                cur = k
+            if raw == "":
+                break
+            cur = k
             k -= 1
             continue
         break
     return cur
 
 
+def _update_delim_depth(depth: int, text: str) -> int:
+    for ch in text:
+        if ch in OPEN_DELIMS:
+            depth += 1
+        elif ch in CLOSE_DELIMS:
+            depth = max(0, depth - 1)
+    return depth
+
+
 def parse_declarations(lexed: LexedFile) -> list[Decl]:
-    """Identify all `theorem`, `lemma`, and `structure` declarations with exact line spans."""
+    """Identify all checked declarations (`theorem`, `lemma`, `structure`, `mp_def`, `mp_prove`, `def`)."""
     decls: list[Decl] = []
     n = len(lexed.code_lines)
     doc_start_indent: dict[int, int] = {}
@@ -331,14 +400,14 @@ def parse_declarations(lexed: LexedFile) -> list[Decl]:
     active: Decl | None = None
     last_code_line = 0
     prev_decl_end = 0
+    paren_depth = 0
 
     for idx in range(n):
         lineno = idx + 1
         code_raw = lexed.code_lines[idx]
         stripped = code_raw.strip()
-        raw_stripped = lexed.raw_lines[idx].strip()
 
-        if active is not None:
+        if active is not None and paren_depth == 0:
             # Close active declaration if a new declaration, attribute, or doc comment starts
             # at or left of active.indent.
             close_now = False
@@ -346,12 +415,14 @@ def parse_declarations(lexed: LexedFile) -> list[Decl]:
                 indent = _indent_of(code_raw)
                 if indent <= active.indent:
                     if active.kind == "structure":
-                        # `deriving` at same indent closes structure; anything at <= indent does.
                         if stripped.startswith("deriving") or DECL_START_RE.match(stripped) or stripped.startswith("@["):
                             close_now = True
                     else:
+                        cont_prefixes = ("|", ":=", "where", "→", "∧", "∨", ")", "]", "}", "⟩")
+                        if active.kind == "mp_def":
+                            cont_prefixes = cont_prefixes + ("requires", "ensures", "cost", "effects", "events")
                         if (
-                            not stripped.startswith(("|", ":=", "where", "→", "∧", "∨", ")", "]", "}", "⟩"))
+                            not stripped.startswith(cont_prefixes)
                             and (DECL_START_RE.match(stripped) or stripped.startswith("@["))
                         ):
                             close_now = True
@@ -371,7 +442,7 @@ def parse_declarations(lexed: LexedFile) -> list[Decl]:
 
         last_code_line = lineno
 
-        if active is None:
+        if active is None and paren_depth == 0:
             m_thm = THM_START_RE.match(stripped)
             if m_thm:
                 kw = "lemma" if re.search(r"\blemma\b", stripped.split(m_thm.group(1), 1)[0]) else "theorem"
@@ -383,6 +454,7 @@ def parse_declarations(lexed: LexedFile) -> list[Decl]:
                     preamble_start_line=_preamble_start(lexed, lineno, prev_decl_end),
                     indent=_indent_of(code_raw),
                 )
+                paren_depth = _update_delim_depth(paren_depth, stripped)
                 continue
 
             m_struct = STRUCT_START_RE.match(stripped)
@@ -395,10 +467,58 @@ def parse_declarations(lexed: LexedFile) -> list[Decl]:
                     preamble_start_line=_preamble_start(lexed, lineno, prev_decl_end),
                     indent=_indent_of(code_raw),
                 )
+                paren_depth = _update_delim_depth(paren_depth, stripped)
+                continue
+
+            m_mp_def = MP_DEF_START_RE.match(stripped)
+            if m_mp_def:
+                active = Decl(
+                    kind="mp_def",
+                    name=m_mp_def.group(1),
+                    start_line=lineno,
+                    end_line=lineno,
+                    preamble_start_line=_preamble_start(lexed, lineno, prev_decl_end),
+                    indent=_indent_of(code_raw),
+                )
+                paren_depth = _update_delim_depth(paren_depth, stripped)
+                continue
+
+            m_mp_prove = MP_PROVE_START_RE.match(stripped)
+            if m_mp_prove:
+                name = m_mp_prove.group(1) or ""
+                if not name and lineno < n:
+                    nxt = lexed.code_lines[lineno].strip()
+                    m_id = re.match(r"^([A-Za-z_][\w.']*)", nxt)
+                    if m_id:
+                        name = m_id.group(1)
+                active = Decl(
+                    kind="mp_prove",
+                    name=name or "<mp prove>",
+                    start_line=lineno,
+                    end_line=lineno,
+                    preamble_start_line=_preamble_start(lexed, lineno, prev_decl_end),
+                    indent=_indent_of(code_raw),
+                )
+                paren_depth = _update_delim_depth(paren_depth, stripped)
+                continue
+
+            m_def = DEF_START_RE.match(stripped)
+            if m_def:
+                active = Decl(
+                    kind="def",
+                    name=m_def.group(1),
+                    start_line=lineno,
+                    end_line=lineno,
+                    preamble_start_line=_preamble_start(lexed, lineno, prev_decl_end),
+                    indent=_indent_of(code_raw),
+                )
+                paren_depth = _update_delim_depth(paren_depth, stripped)
                 continue
 
             if DECL_START_RE.match(stripped):
                 prev_decl_end = lineno
+
+        paren_depth = _update_delim_depth(paren_depth, stripped)
 
     if active is not None:
         active.end_line = max(active.start_line, last_code_line)
@@ -409,7 +529,6 @@ def parse_declarations(lexed: LexedFile) -> list[Decl]:
 
 def _has_doc_comment_before(lexed: LexedFile, target_line: int, min_line: int = 1) -> bool:
     """Return True if a `/-- ... -/` doc comment attaches to `target_line` (not below `min_line`)."""
-    # Check inline doc comment on the same line before code (e.g. `/-- doc -/ x : Nat`)
     for s_line, e_line, _, _ in lexed.doc_comments:
         if e_line == target_line and s_line >= min_line:
             return True
@@ -437,7 +556,6 @@ def _find_keyword_top_level(text: str, keyword: str, start: int = 0) -> int:
     depth = 0
     i = start
     n = len(text)
-    klen = len(keyword)
     while i < n:
         ch = text[i]
         if ch in OPEN_DELIMS:
@@ -448,11 +566,8 @@ def _find_keyword_top_level(text: str, keyword: str, start: int = 0) -> int:
             depth = max(0, depth - 1)
             i += 1
             continue
-        if depth == 0 and text.startswith(keyword, i):
-            prev_ok = i == 0 or not (text[i - 1].isalnum() or text[i - 1] in "_'")
-            next_ok = i + klen == n or not (text[i + klen].isalnum() or text[i + klen] in "_'")
-            if prev_ok and next_ok:
-                return i
+        if depth == 0 and _is_kw_at(text, i, keyword):
+            return i
         i += 1
     return -1
 
@@ -478,6 +593,63 @@ def _line_of_offset(text: str, base_line: int, offset: int) -> int:
     return base_line + text.count("\n", 0, offset)
 
 
+def _unwrap_outer_parens(text: str) -> str:
+    """Strip matching outer `(...)` pairs that enclose the entire expression."""
+    s = text.strip()
+    while s.startswith("(") and s.endswith(")"):
+        d = 0
+        wraps = True
+        for idx, ch in enumerate(s):
+            if ch in OPEN_DELIMS:
+                d += 1
+            elif ch in CLOSE_DELIMS:
+                d -= 1
+            if d == 0 and idx < len(s) - 1:
+                wraps = False
+                break
+        if wraps:
+            s = s[1:-1].strip()
+        else:
+            break
+    return s
+
+
+def _count_top_level_conjuncts(expr: str) -> int:
+    """Count top-level `∧` conjuncts in `expr`, respecting balanced delimiters and lower-precedence
+    connectives (`∀`, `∃`, `→`, `↔`, `∨`, `fun`/`λ`, `if`, `match`, `let`).
+    """
+    s = _unwrap_outer_parens(expr)
+    if not s:
+        return 0
+    d = 0
+    ands = 0
+    i = 0
+    n = len(s)
+    while i < n:
+        ch = s[i]
+        if ch in OPEN_DELIMS:
+            d += 1
+            i += 1
+            continue
+        if ch in CLOSE_DELIMS:
+            if d == 0:
+                break
+            d -= 1
+            i += 1
+            continue
+        if d == 0:
+            if ch == "∧":
+                ands += 1
+                i += 1
+                continue
+            if ch in ("∀", "∃", "→", "↔", "∨", "λ"):
+                break
+            if any(_is_kw_at(s, i, kw) for kw in ("fun", "if", "match", "let")):
+                break
+        i += 1
+    return ands + 1
+
+
 def _check_structure(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
     """Verify the structure and every declared field carry a `/-- ... -/` doc comment."""
     findings: list[Finding] = []
@@ -492,10 +664,8 @@ def _check_structure(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
             )
         )
 
-    # Locate `where` or top-level `:=` ending the structure header.
     slice_lines = lexed.code_lines[decl.start_line - 1 : decl.end_line]
     slice_text = "\n".join(slice_lines)
-    # Start search right after `structure <name>`
     m_hdr = STRUCT_START_RE.match(slice_lines[0].strip())
     hdr_offset = slice_lines[0].find(m_hdr.group(1)) + len(m_hdr.group(1)) if m_hdr else 0
 
@@ -510,7 +680,6 @@ def _check_structure(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
 
     where_line = _line_of_offset(slice_text, decl.start_line, body_pos)
 
-    # Check if a field is declared on the same line right after `where` / `:=`.
     line_end = slice_text.find("\n", body_pos)
     rest_same_line = (slice_text[body_pos:] if line_end == -1 else slice_text[body_pos:line_end]).strip()
     if rest_same_line and not rest_same_line.startswith("deriving") and not CTOR_LINE_RE.match(rest_same_line):
@@ -525,7 +694,6 @@ def _check_structure(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
                 )
             )
 
-    # Walk subsequent lines of the structure body to identify fields at field_indent.
     field_indent: int | None = None
     paren_depth = 0
     for lineno in range(where_line + 1, decl.end_line + 1):
@@ -563,12 +731,7 @@ def _check_structure(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
                             )
                         )
 
-        # Update delimiter depth across the line so multi-line types never look like fields.
-        for ch in stripped:
-            if ch in OPEN_DELIMS:
-                paren_depth += 1
-            elif ch in CLOSE_DELIMS:
-                paren_depth = max(0, paren_depth - 1)
+        paren_depth = _update_delim_depth(paren_depth, stripped)
 
     return findings
 
@@ -610,7 +773,6 @@ def _extract_field_name(lexed: LexedFile, lineno: int, end_line: int, field_inde
     name = m_head.group(1)
     if name in ("deriving", "where", "private", "protected", "end"):
         return None
-    # Gather this line plus deeper-indented continuation lines to handle multi-line field binders.
     parts = [stripped]
     for nxt in range(lineno + 1, min(end_line + 1, lineno + 6)):
         nxt_raw = lexed.code_lines[nxt - 1]
@@ -626,17 +788,87 @@ def _extract_field_name(lexed: LexedFile, lineno: int, end_line: int, field_inde
     return None
 
 
-def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, str, int, bool]:
-    """Split a theorem/lemma into binders, statement text, statement start line, proof text,
-    proof start line, and whether the proof is tactic-mode (`:= by` or `| ... => by`).
+@dataclass
+class SplitTheorem:
+    """Parsed parts of a theorem or lemma declaration."""
+
+    binder_kinds: list[str]
+    explicit_binders: list[tuple[int, str]]  # (1-based line, inner text of `(...)`)
+    stmt_text: str
+    stmt_start_line: int
+    first_let_or_match_offset: int  # offset in stmt_text of first depth-0 let/match, or -1
+    proof_text: str
+    proof_start_line: int
+    is_by: bool
+    body_kind: str  # "by" | "fun-by" | "fun-match-by" | "eq-arms" | "struct-where" | "helper-where" | "term" | "none"
+    by_body_offset: int  # offset inside proof_text right after `by` (for "by" and "fun-by")
+
+
+def _classify_assign_proof(proof_text: str) -> tuple[bool, str, int]:
+    """Classify the body following `:=` as a tactic proof or term proof.
+
+    Returns `(is_by, body_kind, by_body_offset)`.
     """
+    m_by = re.match(r"^\s*by\b", proof_text)
+    if m_by:
+        return True, "by", m_by.end()
+
+    # Check leading `fun ... => ... => by` or `λ ... => by` or `fun | ... => by`.
+    pos = 0
+    pn = len(proof_text)
+    matched_fun = False
+    while True:
+        while pos < pn and proof_text[pos].isspace():
+            pos += 1
+        if pos < pn and (proof_text[pos] == "λ" or _is_kw_at(proof_text, pos, "fun")):
+            pos += 1 if proof_text[pos] == "λ" else 3
+            k = pos
+            while k < pn and proof_text[k].isspace():
+                k += 1
+            if k < pn and proof_text[k] == "|" and (k + 1 >= pn or proof_text[k + 1] != "|"):
+                if re.search(r"=>\s*by\b", proof_text[k:]):
+                    return True, "fun-match-by", k
+                return False, "term", 0
+            d = 0
+            found_arrow = -1
+            while pos < pn:
+                c = proof_text[pos]
+                if c in OPEN_DELIMS:
+                    d += 1
+                elif c in CLOSE_DELIMS:
+                    d = max(0, d - 1)
+                elif d == 0 and c == "=" and pos + 1 < pn and proof_text[pos + 1] == ">":
+                    found_arrow = pos
+                    break
+                pos += 1
+            if found_arrow == -1:
+                break
+            matched_fun = True
+            pos = found_arrow + 2
+            continue
+        break
+
+    if matched_fun:
+        m_fby = re.match(r"^\s*by\b", proof_text[pos:])
+        if m_fby:
+            return True, "fun-by", pos + m_fby.end()
+
+    # Check local-helper `where` clause containing a tactic `by` proof.
+    wp = _find_keyword_top_level(proof_text, "where", 0)
+    if wp != -1 and re.search(r"(?::=|=>)\s*by\b", proof_text[wp + 5 :]):
+        return True, "helper-where", 0
+
+    return False, "term", 0
+
+
+def _split_theorem(lexed: LexedFile, decl: Decl) -> SplitTheorem:
+    """Split a theorem/lemma into binders, statement, proof, and body classification."""
     slice_lines = lexed.code_lines[decl.start_line - 1 : decl.end_line]
     slice_text = "\n".join(slice_lines)
 
-    # Advance past `<modifiers> (theorem|lemma) <name>`.
     m = THM_START_RE.match(slice_lines[0].strip())
     if not m:
-        return [], "", decl.start_line, "", decl.start_line, False
+        return SplitTheorem([], [], "", decl.start_line, -1, "", decl.start_line, False, "none", 0)
     name_pos = slice_lines[0].find(m.group(1))
     i = name_pos + len(m.group(1))
     n = len(slice_text)
@@ -654,6 +886,7 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, s
 
     # Collect binder groups up to top-level `:` (or `:=`).
     binder_kinds: list[str] = []
+    explicit_binders: list[tuple[int, str]] = []
     stmt_start = -1
     assign_before_colon = -1
     while i < n:
@@ -662,6 +895,7 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, s
             i += 1
             continue
         if ch in ("(", "{", "[", "⦃"):
+            start_b = i
             binder_kinds.append(ch)
             depth = 1
             i += 1
@@ -671,6 +905,10 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, s
                 elif slice_text[i] in CLOSE_DELIMS:
                     depth -= 1
                 i += 1
+            if ch == "(":
+                explicit_binders.append(
+                    (_line_of_offset(slice_text, decl.start_line, start_b), slice_text[start_b + 1 : i - 1])
+                )
             continue
         if ch == ":":
             if i + 1 < n and slice_text[i + 1] == "=":
@@ -681,7 +919,6 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, s
                 continue
             stmt_start = i + 1
             break
-        # Bare identifier binder or unexpected token before `:`
         j = i
         while j < n and not slice_text[j].isspace() and slice_text[j] not in "({[⦃:":
             j += 1
@@ -691,20 +928,29 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, s
         proof_pos = assign_before_colon + 2
         proof_text = slice_text[proof_pos:]
         proof_line = _line_of_offset(slice_text, decl.start_line, proof_pos)
-        is_by = bool(re.match(r"^\s*by\b", proof_text))
-        return binder_kinds, "", decl.start_line, proof_text, proof_line, is_by
+        is_by, bkind, by_off = _classify_assign_proof(proof_text)
+        return SplitTheorem(
+            binder_kinds, explicit_binders, "", decl.start_line, -1, proof_text, proof_line, is_by, bkind, by_off
+        )
 
     if stmt_start == -1:
-        return binder_kinds, "", decl.start_line, "", decl.start_line, False
+        return SplitTheorem(
+            binder_kinds, explicit_binders, "", decl.start_line, -1, "", decl.start_line, False, "none", 0
+        )
 
     stmt_start_line = _line_of_offset(slice_text, decl.start_line, stmt_start)
 
-    # Scan statement from `stmt_start` until top-level `:=` or an equation-compiler `|` arm.
+    # Scan statement from `stmt_start` until top-level `:=`, `where`, or equation-compiler `|`.
+    # Track depth-0 `let`/`have` and `match` so they do not prematurely terminate the statement.
     depth = 0
     i = stmt_start
     body_split = -1
-    is_eq_arms = False
+    split_kind = "none"
     at_line_start = False
+    let_pending = 0
+    saw_match = False
+    first_let_or_match = -1
+
     while i < n:
         ch = slice_text[i]
         if ch == "\n":
@@ -715,9 +961,10 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, s
             i += 1
             continue
         if depth == 0 and at_line_start and ch == "|" and (i + 1 >= n or slice_text[i + 1] != "|"):
-            body_split = i
-            is_eq_arms = True
-            break
+            if not saw_match and let_pending == 0:
+                body_split = i
+                split_kind = "eq-arms"
+                break
         at_line_start = False
         if ch in OPEN_DELIMS:
             depth += 1
@@ -727,31 +974,151 @@ def _split_theorem(lexed: LexedFile, decl: Decl) -> tuple[list[str], str, int, s
             depth = max(0, depth - 1)
             i += 1
             continue
-        if depth == 0 and ch == ":" and i + 1 < n and slice_text[i + 1] == "=":
-            body_split = i
-            break
+        if depth == 0:
+            if any(_is_kw_at(slice_text, i, kw) for kw in ("let", "letI", "have", "haveI")):
+                if first_let_or_match == -1:
+                    first_let_or_match = i - stmt_start
+                let_pending += 1
+                i += 3
+                continue
+            if _is_kw_at(slice_text, i, "match"):
+                if first_let_or_match == -1:
+                    first_let_or_match = i - stmt_start
+                saw_match = True
+                i += 5
+                continue
+            if _is_kw_at(slice_text, i, "where") and let_pending == 0:
+                body_split = i
+                split_kind = "struct-where"
+                break
+            if ch == ":" and i + 1 < n and slice_text[i + 1] == "=":
+                if let_pending > 0:
+                    let_pending -= 1
+                    i += 2
+                    continue
+                body_split = i
+                split_kind = "assign"
+                break
         i += 1
 
     if body_split == -1:
-        return binder_kinds, slice_text[stmt_start:], stmt_start_line, "", decl.end_line, False
+        return SplitTheorem(
+            binder_kinds,
+            explicit_binders,
+            slice_text[stmt_start:],
+            stmt_start_line,
+            first_let_or_match,
+            "",
+            decl.end_line,
+            False,
+            "none",
+            0,
+        )
 
     stmt_text = slice_text[stmt_start:body_split]
-    if is_eq_arms:
+    if split_kind == "eq-arms":
         proof_text = slice_text[body_split:]
         proof_line = _line_of_offset(slice_text, decl.start_line, body_split)
         is_by = bool(re.search(r"=>\s*by\b", proof_text))
-        return binder_kinds, stmt_text, stmt_start_line, proof_text, proof_line, is_by
+        return SplitTheorem(
+            binder_kinds,
+            explicit_binders,
+            stmt_text,
+            stmt_start_line,
+            first_let_or_match,
+            proof_text,
+            proof_line,
+            is_by,
+            "eq-arms",
+            0,
+        )
+
+    if split_kind == "struct-where":
+        proof_pos = body_split + len("where")
+        proof_text = slice_text[proof_pos:]
+        proof_line = _line_of_offset(slice_text, decl.start_line, proof_pos)
+        is_by = bool(re.search(r"(?::=|=>)\s*by\b", proof_text))
+        return SplitTheorem(
+            binder_kinds,
+            explicit_binders,
+            stmt_text,
+            stmt_start_line,
+            first_let_or_match,
+            proof_text,
+            proof_line,
+            is_by,
+            "struct-where",
+            0,
+        )
 
     proof_pos = body_split + 2
     proof_text = slice_text[proof_pos:]
     proof_line = _line_of_offset(slice_text, decl.start_line, proof_pos)
-    is_by = bool(re.match(r"^\s*by\b", proof_text))
-    return binder_kinds, stmt_text, stmt_start_line, proof_text, proof_line, is_by
+    is_by, bkind, by_off = _classify_assign_proof(proof_text)
+    return SplitTheorem(
+        binder_kinds,
+        explicit_binders,
+        stmt_text,
+        stmt_start_line,
+        first_let_or_match,
+        proof_text,
+        proof_line,
+        is_by,
+        bkind,
+        by_off,
+    )
 
 
-def _count_exists_conjuncts(stmt_text: str, stmt_start_line: int) -> list[tuple[int, int]]:
-    """Return `(line, conjunct_count)` for every anonymous existential with >= 3 conjuncts."""
-    hits: list[tuple[int, int]] = []
+def _extract_where_by_blocks(where_body: str, base_line: int) -> list[tuple[int, str, int]]:
+    """Extract individual tactic `by` field/helper blocks inside a `where` body.
+
+    Returns a list of `(start_line, block_text, code_line_count)` for each `:= by` / `=> by`
+    sub-block at the field/helper indentation level.
+    """
+    lines = where_body.splitlines()
+    blocks: list[tuple[int, str, int]] = []
+
+    # Determine the indentation of the first non-blank line (the field/helper indent).
+    field_indent: int | None = None
+    for ln in lines:
+        if ln.strip():
+            field_indent = _indent_of(ln)
+            break
+    if field_indent is None:
+        return blocks
+
+    # Split lines into field/helper chunks starting at `field_indent`.
+    chunks: list[tuple[int, list[str]]] = []
+    cur_start = 0
+    cur_lines: list[str] = []
+    for idx, ln in enumerate(lines):
+        if ln.strip() and _indent_of(ln) <= field_indent and cur_lines:
+            chunks.append((cur_start, cur_lines))
+            cur_start = idx
+            cur_lines = [ln]
+        else:
+            if not cur_lines:
+                cur_start = idx
+            cur_lines.append(ln)
+    if cur_lines:
+        chunks.append((cur_start, cur_lines))
+
+    for start_idx, chunk_lines in chunks:
+        chunk_text = "\n".join(chunk_lines)
+        m = re.search(r"(?::=|=>)\s*by\b", chunk_text)
+        if not m:
+            continue
+        after_by = chunk_text[m.end() :]
+        by_line = base_line + start_idx + chunk_text.count("\n", 0, m.end())
+        code_lines = sum(1 for l in after_by.splitlines() if l.strip())
+        blocks.append((by_line, after_by, code_lines))
+
+    return blocks
+
+
+def _count_exists_conjuncts(stmt_text: str, stmt_start_line: int) -> list[tuple[int, int, int]]:
+    """Return `(line, conjunct_count, offset)` for every anonymous existential with >= 3 conjuncts."""
+    hits: list[tuple[int, int, int]] = []
     n = len(stmt_text)
     i = 0
     while i < n:
@@ -759,7 +1126,6 @@ def _count_exists_conjuncts(stmt_text: str, stmt_start_line: int) -> list[tuple[
             i += 1
             continue
         ex_line = _line_of_offset(stmt_text, stmt_start_line, i)
-        # Find the `,` ending this existential's binder list at depth 0.
         j = i + 1
         bdepth = 0
         comma = -1
@@ -780,12 +1146,10 @@ def _count_exists_conjuncts(stmt_text: str, stmt_start_line: int) -> list[tuple[
             i += 1
             continue
 
-        # Extract the slice up to the closing delimiter of the enclosing group.
         body_start = comma + 1
         while body_start < n and stmt_text[body_start].isspace():
             body_start += 1
 
-        # Determine the end of this existential's enclosing paren scope.
         k = body_start
         sdepth = 0
         while k < n:
@@ -798,58 +1162,9 @@ def _count_exists_conjuncts(stmt_text: str, stmt_start_line: int) -> list[tuple[
                 sdepth -= 1
             k += 1
         body = stmt_text[body_start:k].strip()
-
-        # Unwrap a single outer paren pair if it wraps the entire existential body.
-        while body.startswith("(") and body.endswith(")"):
-            d = 0
-            wraps = True
-            for idx_b, cb in enumerate(body):
-                if cb in OPEN_DELIMS:
-                    d += 1
-                elif cb in CLOSE_DELIMS:
-                    d -= 1
-                if d == 0 and idx_b < len(body) - 1:
-                    wraps = False
-                    break
-            if wraps:
-                body = body[1:-1].strip()
-            else:
-                break
-
-        # Count top-level `∧` before any lower-precedence connective or nested quantifier.
-        and_count = 0
-        d = 0
-        p = 0
-        blen = len(body)
-        while p < blen:
-            c = body[p]
-            if c in OPEN_DELIMS:
-                d += 1
-                p += 1
-                continue
-            if c in CLOSE_DELIMS:
-                if d == 0:
-                    break
-                d -= 1
-                p += 1
-                continue
-            if d == 0:
-                if c == "∧":
-                    and_count += 1
-                    p += 1
-                    continue
-                if c in ("∀", "∃", "→", "↔", "∨"):
-                    break
-                if body.startswith("fun", p):
-                    prev_ok = p == 0 or not (body[p - 1].isalnum() or body[p - 1] == "_")
-                    next_ok = p + 3 == blen or not (body[p + 3].isalnum() or body[p + 3] == "_")
-                    if prev_ok and next_ok:
-                        break
-            p += 1
-
-        conjuncts = and_count + 1
+        conjuncts = _count_top_level_conjuncts(body)
         if conjuncts >= MIN_EXISTS_CONJUNCTS:
-            hits.append((ex_line, conjuncts))
+            hits.append((ex_line, conjuncts, i))
         i = comma + 1
 
     return hits
@@ -881,7 +1196,6 @@ def _count_angle_fields(inner: str) -> int:
         if not s:
             continue
         if s.startswith("⟨") and s.endswith("⟩"):
-            # Verify the opening ⟨ matches the closing ⟩.
             d = 0
             wraps = True
             for idx_s, cs in enumerate(s):
@@ -899,12 +1213,14 @@ def _count_angle_fields(inner: str) -> int:
     return total
 
 
-def _find_wide_obtains(proof_text: str, proof_start_line: int) -> list[tuple[int, int]]:
-    """Return `(line, field_count)` for every `obtain ⟨...⟩` with >= 4 fields."""
+def _find_wide_angle_matches(
+    proof_text: str, proof_start_line: int, pattern: re.Pattern[str]
+) -> list[tuple[int, int]]:
+    """Return `(line, field_count)` for every match of `pattern` ending in `⟨` with >= 4 fields."""
     hits: list[tuple[int, int]] = []
     n = len(proof_text)
-    for m in OBTAIN_ANGLE_RE.finditer(proof_text):
-        open_pos = m.end() - 1  # position of `⟨`
+    for m in pattern.finditer(proof_text):
+        open_pos = m.end() - 1
         depth = 1
         i = open_pos + 1
         while i < n and depth > 0:
@@ -923,36 +1239,259 @@ def _find_wide_obtains(proof_text: str, proof_start_line: int) -> list[tuple[int
     return hits
 
 
-def _collect_escapes_for_decl(lexed: LexedFile, decl: Decl, header_end_line: int) -> tuple[set[str], list[tuple[int, str, str]]]:
-    """Return `(valid_allowed_rules, invalid_escapes)` for comments attached to `decl`."""
-    valid: set[str] = set()
+def _find_angle_wildcard_runs(proof_text: str, proof_start_line: int) -> list[tuple[int, int]]:
+    """Return `(line, run_len)` for every `⟨..., _, _, _, _, ...⟩` with >= 4 consecutive `_` fields."""
+    hits: list[tuple[int, int]] = []
+    n = len(proof_text)
+    i = 0
+    while i < n:
+        if proof_text[i] != "⟨":
+            i += 1
+            continue
+        start = i
+        depth = 1
+        j = i + 1
+        while j < n and depth > 0:
+            if proof_text[j] == "⟨":
+                depth += 1
+            elif proof_text[j] == "⟩":
+                depth -= 1
+            j += 1
+        if depth != 0:
+            i += 1
+            continue
+        inner = proof_text[start + 1 : j - 1]
+        # Split top-level comma-separated fields of this `⟨...⟩`.
+        parts: list[str] = []
+        d = 0
+        cur: list[str] = []
+        for ch in inner:
+            if ch in OPEN_DELIMS:
+                d += 1
+                cur.append(ch)
+            elif ch in CLOSE_DELIMS:
+                d = max(0, d - 1)
+                cur.append(ch)
+            elif ch == "," and d == 0:
+                parts.append("".join(cur).strip())
+                cur = []
+            else:
+                cur.append(ch)
+        if cur or parts:
+            parts.append("".join(cur).strip())
+        run = 0
+        max_run = 0
+        for p in parts:
+            if p == "_":
+                run += 1
+                if run > max_run:
+                    max_run = run
+            else:
+                run = 0
+        if max_run >= MIN_WILDCARD_RUN:
+            hits.append((_line_of_offset(proof_text, proof_start_line, start), max_run))
+        i += 1
+    return hits
+
+
+def _find_pure_conj_conclusion(stmt_text: str, stmt_start_line: int) -> tuple[int, int] | None:
+    """If the final conclusion of `stmt_text` (after stripping leading `∀`/`→`) is a bare
+    conjunction of >= 3 top-level conjuncts (not `∃`, not `↔`), return `(line, count)`.
+    """
+    s = stmt_text
+    base_off = 0
+    while True:
+        stripped = s.lstrip()
+        base_off += len(s) - len(stripped)
+        s = stripped.rstrip()
+        # Strip outer matching parens
+        while s.startswith("(") and s.endswith(")"):
+            d = 0
+            wraps = True
+            for idx, c in enumerate(s):
+                if c in OPEN_DELIMS:
+                    d += 1
+                elif c in CLOSE_DELIMS:
+                    d -= 1
+                if d == 0 and idx < len(s) - 1:
+                    wraps = False
+                    break
+            if wraps:
+                inner_raw = s[1:-1]
+                lead = len(inner_raw) - len(inner_raw.lstrip())
+                base_off += 1 + lead
+                s = inner_raw.strip()
+            else:
+                break
+        if s.startswith("∀"):
+            d = 0
+            comma = -1
+            for idx in range(1, len(s)):
+                c = s[idx]
+                if c in OPEN_DELIMS:
+                    d += 1
+                elif c in CLOSE_DELIMS:
+                    d = max(0, d - 1)
+                elif d == 0 and c == ",":
+                    comma = idx
+                    break
+            if comma != -1:
+                base_off += comma + 1
+                s = s[comma + 1 :]
+                continue
+        # Strip leading top-level `→`
+        d = 0
+        arrow = -1
+        for idx, c in enumerate(s):
+            if c in OPEN_DELIMS:
+                d += 1
+            elif c in CLOSE_DELIMS:
+                d = max(0, d - 1)
+            elif d == 0 and c == "→":
+                arrow = idx
+                break
+        if arrow != -1:
+            base_off += arrow + 1
+            s = s[arrow + 1 :]
+            continue
+        break
+
+    if not s or s.startswith("∃"):
+        return None
+    # Skip top-level `↔`
+    d = 0
+    for c in s:
+        if c in OPEN_DELIMS:
+            d += 1
+        elif c in CLOSE_DELIMS:
+            d = max(0, d - 1)
+        elif d == 0 and c == "↔":
+            return None
+    cnt = _count_top_level_conjuncts(s)
+    if cnt >= MIN_PURE_CONJ_CONJUNCTS:
+        return (_line_of_offset(stmt_text, stmt_start_line, base_off), cnt)
+    return None
+
+
+def _count_post_colon_binders(stmt_text: str) -> tuple[int, int]:
+    """Count leading post-colon `∀` binder groups and top-level `→` premises.
+
+    Returns `(post_total, post_explicit)`. Properly ignores parenthesized expressions after `∈`
+    or `:` inside bare binders such as `∀ x ∈ (xs.map f), ...`.
+    """
+    s = stmt_text.strip()
+    tot = 0
+    exp = 0
+    while True:
+        if s.startswith("∀"):
+            d = 0
+            comma = -1
+            for idx in range(1, len(s)):
+                c = s[idx]
+                if c in OPEN_DELIMS:
+                    d += 1
+                elif c in CLOSE_DELIMS:
+                    d = max(0, d - 1)
+                elif d == 0 and c == ",":
+                    comma = idx
+                    break
+            if comma != -1:
+                bp = s[1:comma]
+                j = 0
+                bn = len(bp)
+                found_bracketed = False
+                while j < bn:
+                    c = bp[j]
+                    if c.isspace():
+                        j += 1
+                        continue
+                    if c in ("(", "{", "[", "⦃"):
+                        found_bracketed = True
+                        tot += 1
+                        if c == "(":
+                            exp += 1
+                        dd = 1
+                        j += 1
+                        while j < bn and dd > 0:
+                            if bp[j] in OPEN_DELIMS:
+                                dd += 1
+                            elif bp[j] in CLOSE_DELIMS:
+                                dd -= 1
+                            j += 1
+                        continue
+                    if c in (":", "∈", "<", "≤", ">", "≥", "="):
+                        # Rest of binder list is a bare binder's type/relation expression.
+                        if not found_bracketed:
+                            tot += 1
+                            exp += 1
+                        found_bracketed = True
+                        break
+                    j += 1
+                if not found_bracketed:
+                    tot += 1
+                    exp += 1
+                s = s[comma + 1 :].strip()
+                continue
+        d = 0
+        arrow = -1
+        for idx, c in enumerate(s):
+            if c in OPEN_DELIMS:
+                d += 1
+            elif c in CLOSE_DELIMS:
+                d = max(0, d - 1)
+            elif d == 0 and c == "→":
+                arrow = idx
+                break
+        if arrow != -1:
+            tot += 1
+            exp += 1
+            s = s[arrow + 1 :].strip()
+            continue
+        break
+    return tot, exp
+
+
+def _collect_escapes_for_decl(
+    lexed: LexedFile,
+    decl: Decl,
+    header_end_line: int,
+    allowed_rules: set[str] | None = None,
+) -> tuple[list[tuple[int, str, str]], list[tuple[int, str, str]]]:
+    """Return `(valid_escapes, invalid_escapes)` attached to `decl`.
+
+    Each item is `(line, rule, reason)`.
+    """
+    permitted = ALLOWED_ESCAPES if allowed_rules is None else allowed_rules
+    valid: list[tuple[int, str, str]] = []
     invalid: list[tuple[int, str, str]] = []
     for ln, rule, reason in lexed.escapes:
         if decl.preamble_start_line <= ln <= decl.end_line:
-            if ln <= header_end_line and rule in ALLOWED_ESCAPES and reason:
-                valid.add(rule)
+            if ln <= header_end_line and rule in permitted and reason:
+                valid.append((ln, rule, reason))
             else:
                 invalid.append((ln, rule, reason))
     return valid, invalid
 
 
-def _check_theorem(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
-    """Run all theorem/lemma readability checks on `decl`."""
+def _emit_invalid_escape_findings(
+    path: str,
+    invalid_escapes: list[tuple[int, str, str]],
+    allowed_rules: set[str],
+    decl_desc: str = "",
+) -> list[Finding]:
     findings: list[Finding] = []
-    binder_kinds, stmt_text, stmt_start_line, proof_text, proof_start_line, is_by = _split_theorem(lexed, decl)
-
-    header_end_line = max(decl.start_line, proof_start_line)
-    allowed_escapes, invalid_escapes = _collect_escapes_for_decl(lexed, decl, header_end_line)
+    allowed_str = " and ".join(f"'{r}'" for r in sorted(allowed_rules))
     for esc_line, esc_rule, esc_reason in invalid_escapes:
-        if esc_rule not in ALLOWED_ESCAPES:
+        if esc_rule not in allowed_rules:
+            suffix = f" on {decl_desc}" if decl_desc else ""
             findings.append(
                 Finding(
                     path=path,
                     line=esc_line,
                     rule="invalid-escape",
                     message=(
-                        f"escape hatch for '{esc_rule}' is not permitted "
-                        f"(only 'binders' and 'length' may be waived)"
+                        f"escape hatch for '{esc_rule}' is not permitted{suffix} "
+                        f"(only {allowed_str} may be waived)"
                     ),
                 )
             )
@@ -974,63 +1513,62 @@ def _check_theorem(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
                     message=f"escape hatch for '{esc_rule}' must appear on or above the declaration header",
                 )
             )
+    return findings
 
-    # 1. Binder groups: <= 6 total and <= 4 explicit `(...)`.
-    total_binders = len(binder_kinds)
-    explicit_binders = sum(1 for k in binder_kinds if k == "(")
-    if (total_binders > MAX_TOTAL_BINDERS or explicit_binders > MAX_EXPLICIT_BINDERS) and "binders" not in allowed_escapes:
-        findings.append(
-            Finding(
-                path=path,
-                line=decl.start_line,
-                rule="binders",
-                message=(
-                    f"{decl.kind} '{decl.name}' has {total_binders} binder groups "
-                    f"({explicit_binders} explicit); limit is <= {MAX_TOTAL_BINDERS} total and "
-                    f"<= {MAX_EXPLICIT_BINDERS} explicit (bundle parameters or add "
-                    f"'-- readability-allow: binders (<reason>)')"
-                ),
-            )
-        )
 
-    # 2. Proof body length: <= 60 non-blank code lines after `:= by` (or `| ... => by`).
-    if is_by and proof_text:
-        m_by = re.match(r"^\s*by\b", proof_text)
-        body_after_by = proof_text[m_by.end() :] if m_by else proof_text
-        code_body_lines = sum(1 for ln in body_after_by.splitlines() if ln.strip())
-        if code_body_lines > MAX_PROOF_LINES and "length" not in allowed_escapes:
+def _emit_stale_escape_findings(
+    path: str,
+    decl: Decl,
+    valid_escapes: list[tuple[int, str, str]],
+    fired_waivable: set[str],
+) -> list[Finding]:
+    """Emit `[stale-escape]` for valid escapes that did not suppress any violation or duplicate another."""
+    findings: list[Finding] = []
+    seen: set[str] = set()
+    for esc_line, esc_rule, _ in valid_escapes:
+        if esc_rule in seen:
             findings.append(
                 Finding(
                     path=path,
-                    line=decl.start_line,
-                    rule="length",
+                    line=esc_line,
+                    rule="stale-escape",
                     message=(
-                        f"{decl.kind} '{decl.name}' proof body is {code_body_lines} code lines; "
-                        f"limit is <= {MAX_PROOF_LINES} (factor helper lemmas or add "
-                        f"'-- readability-allow: length (<reason>)')"
+                        f"duplicate escape hatch for '{esc_rule}' on {decl.kind} '{decl.name}' "
+                        f"(remove redundant `-- readability-allow`)"
                     ),
                 )
             )
-
-    # 3. Anonymous multi-conjunct existentials (3+ conjuncts) in theorem/lemma statements.
-    if stmt_text:
-        for ex_line, conjuncts in _count_exists_conjuncts(stmt_text, stmt_start_line):
+        elif esc_rule not in fired_waivable:
             findings.append(
                 Finding(
                     path=path,
-                    line=ex_line,
-                    rule="multi-exists",
+                    line=esc_line,
+                    rule="stale-escape",
                     message=(
-                        f"{decl.kind} '{decl.name}' has an anonymous existential with {conjuncts} "
-                        f"conjuncts (limit <= 2; introduce a named outcome structure)"
+                        f"stale escape hatch for '{esc_rule}' on {decl.kind} '{decl.name}' "
+                        f"(rule '{esc_rule}' would not fire here; remove `-- readability-allow`)"
                     ),
                 )
             )
+        seen.add(esc_rule)
+    return findings
 
+
+def _check_proof_body_common(
+    path: str,
+    decl_kind: str,
+    decl_name: str,
+    proof_text: str,
+    proof_start_line: int,
+    diff_lines: set[int] | None,
+    always_check_rcases: bool = False,
+) -> list[Finding]:
+    """Run semicolon, destructure, wildcards, transport, and diff-only proof-body checks."""
+    findings: list[Finding] = []
     if not proof_text:
         return findings
 
-    # 4. Semicolon-packed tactic lines (`; ` followed by another tactic) in proof bodies.
+    # Semicolon-packed tactic lines (`; ` followed by another tactic).
     for offset_idx, line_str in enumerate(proof_text.splitlines()):
         if SEMICOLON_PACKED_RE.search(line_str):
             findings.append(
@@ -1038,25 +1576,70 @@ def _check_theorem(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
                     path=path,
                     line=proof_start_line + offset_idx,
                     rule="semicolon",
-                    message=f"semicolon-packed tactic line in {decl.kind} '{decl.name}' (put one tactic per line)",
+                    message=f"semicolon-packed tactic line in {decl_kind} '{decl_name}' (put one tactic per line)",
                 )
             )
 
-    # 5a. Positional destructuring: `obtain ⟨...⟩` with >= 4 fields.
-    for ob_line, count in _find_wide_obtains(proof_text, proof_start_line):
+    # Positional destructuring: `obtain ⟨...⟩` with >= 4 fields (always-on).
+    for ob_line, count in _find_wide_angle_matches(proof_text, proof_start_line, OBTAIN_ANGLE_RE):
         findings.append(
             Finding(
                 path=path,
                 line=ob_line,
                 rule="destructure",
                 message=(
-                    f"`obtain ⟨...⟩` destructures {count} fields in {decl.kind} '{decl.name}' "
+                    f"`obtain ⟨...⟩` destructures {count} fields in {decl_kind} '{decl_name}' "
                     f"(limit <= 3; keep bundle whole and read fields by name)"
                 ),
             )
         )
 
-    # 5b. Wildcard argument runs: 4 or more consecutive `_` arguments.
+    # `rcases ... with ⟨...⟩` with >= 4 fields (always-on for `mp prove`, diff-only for theorems).
+    if always_check_rcases or diff_lines is not None:
+        for rc_line, count in _find_wide_angle_matches(proof_text, proof_start_line, RCASES_ANGLE_RE):
+            if always_check_rcases or (diff_lines is not None and rc_line in diff_lines):
+                findings.append(
+                    Finding(
+                        path=path,
+                        line=rc_line,
+                        rule="destructure",
+                        message=(
+                            f"`rcases ... with ⟨...⟩` destructures {count} fields in {decl_kind} '{decl_name}' "
+                            f"(limit <= 3; keep bundle whole and read fields by name)"
+                        ),
+                    )
+                )
+
+    # Diff-only destructure extensions: `rintro ⟨...⟩` and `have`/`let`/`fun` `⟨...⟩`.
+    if diff_lines is not None:
+        for ri_line, count in _find_wide_angle_matches(proof_text, proof_start_line, RINTRO_ANGLE_RE):
+            if ri_line in diff_lines:
+                findings.append(
+                    Finding(
+                        path=path,
+                        line=ri_line,
+                        rule="destructure",
+                        message=(
+                            f"`rintro ⟨...⟩` destructures {count} fields in {decl_kind} '{decl_name}' "
+                            f"(limit <= 3; keep bundle whole and read fields by name)"
+                        ),
+                    )
+                )
+        for bd_line, count in _find_wide_angle_matches(proof_text, proof_start_line, BIND_ANGLE_RE):
+            if bd_line in diff_lines:
+                findings.append(
+                    Finding(
+                        path=path,
+                        line=bd_line,
+                        rule="destructure",
+                        message=(
+                            f"positional `⟨...⟩` binding destructures {count} fields in {decl_kind} '{decl_name}' "
+                            f"(limit <= 3; keep bundle whole and read fields by name)"
+                        ),
+                    )
+                )
+
+    # Wildcard argument runs: 4 or more consecutive `_` arguments (always-on).
     for wm in WILDCARD_RUN_RE.finditer(proof_text):
         wc_count = len(wm.group(0).split())
         wc_line = _line_of_offset(proof_text, proof_start_line, wm.start())
@@ -1066,13 +1649,29 @@ def _check_theorem(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
                 line=wc_line,
                 rule="wildcards",
                 message=(
-                    f"run of {wc_count} consecutive `_` arguments in {decl.kind} '{decl.name}' "
+                    f"run of {wc_count} consecutive `_` arguments in {decl_kind} '{decl_name}' "
                     f"(limit <= 3; make index arguments implicit or use a combinator)"
                 ),
             )
         )
 
-    # 6. Raw transport casts (`▸`) in proof bodies.
+    # Diff-only wildcard extension: `⟨..., _, _, _, _, ...⟩`.
+    if diff_lines is not None:
+        for aw_line, aw_count in _find_angle_wildcard_runs(proof_text, proof_start_line):
+            if aw_line in diff_lines:
+                findings.append(
+                    Finding(
+                        path=path,
+                        line=aw_line,
+                        rule="wildcards",
+                        message=(
+                            f"angle pattern/constructor has {aw_count} consecutive `_` wildcards in "
+                            f"{decl_kind} '{decl_name}' (limit <= 3; use named fields or a helper)"
+                        ),
+                    )
+                )
+
+    # Raw transport casts (`▸`) in proof bodies (always-on).
     for offset_idx, line_str in enumerate(proof_text.splitlines()):
         if "▸" in line_str:
             findings.append(
@@ -1081,8 +1680,519 @@ def _check_theorem(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
                     line=proof_start_line + offset_idx,
                     rule="transport",
                     message=(
-                        f"raw `▸` transport cast in {decl.kind} '{decl.name}' "
+                        f"raw `▸` transport cast in {decl_kind} '{decl_name}' "
                         f"(use explicit `rw` or a typed helper lemma)"
+                    ),
+                )
+            )
+
+    # Diff-only depth >= 3 `.1`/`.2` projection chains (e.g. `.2.2.1`, `.2.2.2`).
+    if diff_lines is not None:
+        for pm in PROJ_CHAIN_RE.finditer(proof_text):
+            p_line = _line_of_offset(proof_text, proof_start_line, pm.start())
+            if p_line in diff_lines:
+                findings.append(
+                    Finding(
+                        path=path,
+                        line=p_line,
+                        rule="proj-chain",
+                        message=(
+                            f"deep tuple projection chain `{pm.group(0)}` in {decl_kind} '{decl_name}' "
+                            f"(use a named structure and read fields by name)"
+                        ),
+                    )
+                )
+
+    return findings
+
+
+def _check_theorem(
+    path: str,
+    lexed: LexedFile,
+    decl: Decl,
+    diff_lines: set[int] | None = None,
+) -> list[Finding]:
+    """Run all theorem/lemma readability checks on `decl`."""
+    findings: list[Finding] = []
+    sp = _split_theorem(lexed, decl)
+
+    header_end_line = max(decl.start_line, sp.proof_start_line)
+    valid_escapes, invalid_escapes = _collect_escapes_for_decl(lexed, decl, header_end_line, ALLOWED_ESCAPES)
+    allowed_escapes = {r for _, r, _ in valid_escapes}
+    findings.extend(_emit_invalid_escape_findings(path, invalid_escapes, ALLOWED_ESCAPES))
+
+    fired_waivable: set[str] = set()
+
+    # 1. Binder groups: <= 6 total and <= 4 explicit `(...)`.
+    total_binders = len(sp.binder_kinds)
+    explicit_binders = sum(1 for k in sp.binder_kinds if k == "(")
+    if total_binders > MAX_TOTAL_BINDERS or explicit_binders > MAX_EXPLICIT_BINDERS:
+        fired_waivable.add("binders")
+        if "binders" not in allowed_escapes:
+            findings.append(
+                Finding(
+                    path=path,
+                    line=decl.start_line,
+                    rule="binders",
+                    message=(
+                        f"{decl.kind} '{decl.name}' has {total_binders} binder groups "
+                        f"({explicit_binders} explicit); limit is <= {MAX_TOTAL_BINDERS} total and "
+                        f"<= {MAX_EXPLICIT_BINDERS} explicit (bundle parameters or add "
+                        f"'-- readability-allow: binders (<reason>)')"
+                    ),
+                )
+            )
+    elif diff_lines is not None and sp.stmt_text:
+        # Diff-only post-colon `∀`/`→` binder-count overflow when >= 3 post-colon binders/premises
+        # push total > 6 or explicit > 4 (avoids flagging idiomatic `∀ steps, P steps` on 4-arg theorems).
+        header_touched = any(decl.start_line <= ln <= header_end_line for ln in diff_lines)
+        if header_touched:
+            post_tot, post_exp = _count_post_colon_binders(sp.stmt_text)
+            comb_tot = total_binders + post_tot
+            comb_exp = explicit_binders + post_exp
+            if post_tot >= 3 and (comb_tot > MAX_TOTAL_BINDERS or comb_exp > MAX_EXPLICIT_BINDERS):
+                fired_waivable.add("binders")
+                if "binders" not in allowed_escapes:
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=decl.start_line,
+                            rule="binders",
+                            message=(
+                                f"{decl.kind} '{decl.name}' has {comb_tot} total binder/premise groups "
+                                f"including {post_tot} post-colon `∀`/`→` binders ({comb_exp} explicit); "
+                                f"limit is <= {MAX_TOTAL_BINDERS} total and <= {MAX_EXPLICIT_BINDERS} explicit "
+                                f"(bundle parameters or add '-- readability-allow: binders (<reason>)')"
+                            ),
+                        )
+                    )
+
+    # 1b. Diff-only anonymous hypothesis pack `(h : A ∧ B ∧ C ∧ D)` (>= 4 top-level conjuncts).
+    if diff_lines is not None:
+        for b_line, b_inner in sp.explicit_binders:
+            if b_line not in diff_lines:
+                continue
+            gd = 0
+            cpos = -1
+            for gi, gc in enumerate(b_inner):
+                if gc in OPEN_DELIMS:
+                    gd += 1
+                elif gc in CLOSE_DELIMS:
+                    gd = max(0, gd - 1)
+                elif gd == 0 and gc == ":" and (gi + 1 >= len(b_inner) or b_inner[gi + 1] not in ("=", ":")):
+                    cpos = gi
+                    break
+            if cpos != -1:
+                h_conj = _count_top_level_conjuncts(b_inner[cpos + 1 :])
+                if h_conj >= MIN_ANON_HYP_CONJUNCTS:
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=b_line,
+                            rule="anon-hyp-pack",
+                            message=(
+                                f"anonymous conjunction hypothesis with {h_conj} conjuncts in "
+                                f"{decl.kind} '{decl.name}' (limit <= 3; introduce a named Prop structure)"
+                            ),
+                        )
+                    )
+
+    # 2. Proof body length: <= 60 non-blank code lines.
+    if sp.is_by and sp.proof_text:
+        if sp.body_kind == "struct-where":
+            # Always-on: check every individual `by` field block inside `where`.
+            per_field_exceeded = False
+            for fb_line, _, fb_lines in _extract_where_by_blocks(sp.proof_text, sp.proof_start_line):
+                if fb_lines > MAX_PROOF_LINES:
+                    per_field_exceeded = True
+                    fired_waivable.add("length")
+                    if "length" not in allowed_escapes:
+                        findings.append(
+                            Finding(
+                                path=path,
+                                line=fb_line,
+                                rule="length",
+                                message=(
+                                    f"tactic field in {decl.kind} '{decl.name}' `where` body is "
+                                    f"{fb_lines} code lines; limit is <= {MAX_PROOF_LINES} "
+                                    f"(factor helper lemmas or add '-- readability-allow: length (<reason>)')"
+                                ),
+                            )
+                        )
+            # Diff-only: check total `where` body length when declaration is touched in diff.
+            if (
+                not per_field_exceeded
+                and diff_lines is not None
+                and any(decl.start_line <= ln <= decl.end_line for ln in diff_lines)
+            ):
+                total_where_lines = sum(1 for ln in sp.proof_text.splitlines() if ln.strip())
+                if total_where_lines > MAX_PROOF_LINES:
+                    fired_waivable.add("length")
+                    if "length" not in allowed_escapes:
+                        findings.append(
+                            Finding(
+                                path=path,
+                                line=decl.start_line,
+                                rule="length",
+                                message=(
+                                    f"{decl.kind} '{decl.name}' `where` proof body is {total_where_lines} "
+                                    f"code lines; limit is <= {MAX_PROOF_LINES} "
+                                    f"(factor helper lemmas or add '-- readability-allow: length (<reason>)')"
+                                ),
+                            )
+                        )
+        else:
+            body_for_len = sp.proof_text[sp.by_body_offset :] if sp.by_body_offset else sp.proof_text
+            code_body_lines = sum(1 for ln in body_for_len.splitlines() if ln.strip())
+            if code_body_lines > MAX_PROOF_LINES:
+                fired_waivable.add("length")
+                if "length" not in allowed_escapes:
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=decl.start_line,
+                            rule="length",
+                            message=(
+                                f"{decl.kind} '{decl.name}' proof body is {code_body_lines} code lines; "
+                                f"limit is <= {MAX_PROOF_LINES} (factor helper lemmas or add "
+                                f"'-- readability-allow: length (<reason>)')"
+                            ),
+                        )
+                    )
+
+    # Check stale / duplicate escapes now that we know which waivable rules actually fired.
+    findings.extend(_emit_stale_escape_findings(path, decl, valid_escapes, fired_waivable))
+
+    # 3. Anonymous multi-conjunct existentials (3+ conjuncts) in theorem/lemma statements.
+    if sp.stmt_text:
+        for ex_line, conjuncts, ex_off in _count_exists_conjuncts(sp.stmt_text, sp.stmt_start_line):
+            after_let_match = sp.first_let_or_match_offset != -1 and ex_off > sp.first_let_or_match_offset
+            if not after_let_match or (diff_lines is not None and ex_line in diff_lines):
+                findings.append(
+                    Finding(
+                        path=path,
+                        line=ex_line,
+                        rule="multi-exists",
+                        message=(
+                            f"{decl.kind} '{decl.name}' has an anonymous existential with {conjuncts} "
+                            f"conjuncts (limit <= 2; introduce a named outcome structure)"
+                        ),
+                    )
+                )
+
+        # 3b. Diff-only pure-conjunction 3+-conjunct conclusions.
+        if diff_lines is not None:
+            pure_hit = _find_pure_conj_conclusion(sp.stmt_text, sp.stmt_start_line)
+            if pure_hit is not None:
+                c_line, c_cnt = pure_hit
+                if c_line in diff_lines:
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=c_line,
+                            rule="pure-conj-conclusion",
+                            message=(
+                                f"{decl.kind} '{decl.name}' concludes a bare {c_cnt}-conjunct "
+                                f"conjunction (limit <= 2; introduce a named outcome structure)"
+                            ),
+                        )
+                    )
+
+    if not sp.proof_text:
+        return findings
+
+    findings.extend(
+        _check_proof_body_common(
+            path=path,
+            decl_kind=decl.kind,
+            decl_name=decl.name,
+            proof_text=sp.proof_text,
+            proof_start_line=sp.proof_start_line,
+            diff_lines=diff_lines,
+            always_check_rcases=False,
+        )
+    )
+    return findings
+
+
+def _check_def(
+    path: str,
+    lexed: LexedFile,
+    decl: Decl,
+    diff_lines: set[int] | None = None,
+) -> tuple[list[Finding], bool]:
+    """Check tactic proof bodies inside `def` (`:= by`, `:= fun ... => by`, and `def ... where` with `by`).
+
+    Returns `(findings, is_tactic_def)`. Plain non-proof `def`s return `([], False)` so any
+    `-- readability-allow:` comment above them is reported as `[orphan-escape]`.
+    """
+    slice_lines = lexed.code_lines[decl.start_line - 1 : decl.end_line]
+    slice_text = "\n".join(slice_lines)
+    m = DEF_START_RE.match(slice_lines[0].strip())
+    if not m:
+        return [], False
+    after_name = slice_lines[0].find(m.group(1)) + len(m.group(1))
+
+    where_pos = _find_keyword_top_level(slice_text, "where", after_name)
+    assign_pos = _find_assign_top_level(slice_text, after_name)
+
+    findings: list[Finding] = []
+    fired_waivable: set[str] = set()
+
+    # Case 1: `def ... where` structure-instance with tactic `by` fields.
+    if where_pos != -1 and (assign_pos == -1 or where_pos < assign_pos):
+        body_pos = where_pos + len("where")
+        body_text = slice_text[body_pos:]
+        body_line = _line_of_offset(slice_text, decl.start_line, body_pos)
+        by_blocks = _extract_where_by_blocks(body_text, body_line)
+        if not by_blocks:
+            return [], False
+
+        valid_escapes, invalid_escapes = _collect_escapes_for_decl(
+            lexed, decl, max(decl.start_line, body_line), {"length"}
+        )
+        allowed_escapes = {r for _, r, _ in valid_escapes}
+        findings.extend(_emit_invalid_escape_findings(path, invalid_escapes, {"length"}, f"def '{decl.name}'"))
+
+        per_field_exceeded = False
+        for fb_line, fb_text, fb_lines in by_blocks:
+            if fb_lines > MAX_PROOF_LINES:
+                per_field_exceeded = True
+                fired_waivable.add("length")
+                if "length" not in allowed_escapes:
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=fb_line,
+                            rule="length",
+                            message=(
+                                f"tactic field in def '{decl.name}' `where` body is {fb_lines} code lines; "
+                                f"limit is <= {MAX_PROOF_LINES} "
+                                f"(factor helper lemmas or add '-- readability-allow: length (<reason>)')"
+                            ),
+                        )
+                    )
+            for offset_idx, line_str in enumerate(fb_text.splitlines()):
+                if SEMICOLON_PACKED_RE.search(line_str):
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=fb_line + offset_idx,
+                            rule="semicolon",
+                            message=f"semicolon-packed tactic line in def '{decl.name}' (put one tactic per line)",
+                        )
+                    )
+
+        if (
+            not per_field_exceeded
+            and diff_lines is not None
+            and any(decl.start_line <= ln <= decl.end_line for ln in diff_lines)
+        ):
+            total_where_lines = sum(1 for ln in body_text.splitlines() if ln.strip())
+            if total_where_lines > MAX_PROOF_LINES:
+                fired_waivable.add("length")
+                if "length" not in allowed_escapes:
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=decl.start_line,
+                            rule="length",
+                            message=(
+                                f"def '{decl.name}' `where` proof body is {total_where_lines} code lines; "
+                                f"limit is <= {MAX_PROOF_LINES} "
+                                f"(factor helper lemmas or add '-- readability-allow: length (<reason>)')"
+                            ),
+                        )
+                    )
+
+        findings.extend(_emit_stale_escape_findings(path, decl, valid_escapes, fired_waivable))
+        return findings, True
+
+    # Case 2: `def ... := by ...` or `def ... := fun ... => by ...` (or helper-where with `by`).
+    if assign_pos != -1:
+        proof_pos = assign_pos + 2
+        proof_text = slice_text[proof_pos:]
+        proof_line = _line_of_offset(slice_text, decl.start_line, proof_pos)
+        is_by, bkind, by_off = _classify_assign_proof(proof_text)
+        if not is_by:
+            return [], False
+
+        valid_escapes, invalid_escapes = _collect_escapes_for_decl(
+            lexed, decl, max(decl.start_line, proof_line), {"length"}
+        )
+        allowed_escapes = {r for _, r, _ in valid_escapes}
+        findings.extend(_emit_invalid_escape_findings(path, invalid_escapes, {"length"}, f"def '{decl.name}'"))
+
+        if bkind == "helper-where":
+            wp = _find_keyword_top_level(proof_text, "where", 0)
+            wh_text = proof_text[wp + 5 :]
+            wh_line = _line_of_offset(proof_text, proof_line, wp + 5)
+            for fb_line, fb_text, fb_lines in _extract_where_by_blocks(wh_text, wh_line):
+                if fb_lines > MAX_PROOF_LINES:
+                    fired_waivable.add("length")
+                    if "length" not in allowed_escapes:
+                        findings.append(
+                            Finding(
+                                path=path,
+                                line=fb_line,
+                                rule="length",
+                                message=(
+                                    f"tactic `where` helper in def '{decl.name}' is {fb_lines} code lines; "
+                                    f"limit is <= {MAX_PROOF_LINES} "
+                                    f"(factor helper lemmas or add '-- readability-allow: length (<reason>)')"
+                                ),
+                            )
+                        )
+                for offset_idx, line_str in enumerate(fb_text.splitlines()):
+                    if SEMICOLON_PACKED_RE.search(line_str):
+                        findings.append(
+                            Finding(
+                                path=path,
+                                line=fb_line + offset_idx,
+                                rule="semicolon",
+                                message=f"semicolon-packed tactic line in def '{decl.name}' (put one tactic per line)",
+                            )
+                        )
+        else:
+            body_for_len = proof_text[by_off:] if by_off else proof_text
+            code_body_lines = sum(1 for ln in body_for_len.splitlines() if ln.strip())
+            if code_body_lines > MAX_PROOF_LINES:
+                fired_waivable.add("length")
+                if "length" not in allowed_escapes:
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=decl.start_line,
+                            rule="length",
+                            message=(
+                                f"def '{decl.name}' proof body is {code_body_lines} code lines; "
+                                f"limit is <= {MAX_PROOF_LINES} "
+                                f"(factor helper lemmas or add '-- readability-allow: length (<reason>)')"
+                            ),
+                        )
+                    )
+            for offset_idx, line_str in enumerate(proof_text.splitlines()):
+                if SEMICOLON_PACKED_RE.search(line_str):
+                    findings.append(
+                        Finding(
+                            path=path,
+                            line=proof_line + offset_idx,
+                            rule="semicolon",
+                            message=f"semicolon-packed tactic line in def '{decl.name}' (put one tactic per line)",
+                        )
+                    )
+
+        findings.extend(_emit_stale_escape_findings(path, decl, valid_escapes, fired_waivable))
+        return findings, True
+
+    return [], False
+
+
+def _find_mp_return_colon(header: str, start: int) -> int:
+    """Find the top-level return-type `:` in an `mp def` header starting at `start`, ignoring
+    colons inside delimiters, quantifier/lambda binder lists (`∀`/`∃`/`fun`/`λ` ... `,`/`=>`),
+    and `if h : ... then`.
+    """
+    d = 0
+    in_binder = False
+    in_if = False
+    k = start
+    n = len(header)
+    while k < n:
+        c = header[k]
+        if c in OPEN_DELIMS:
+            d += 1
+            k += 1
+            continue
+        if c in CLOSE_DELIMS:
+            d = max(0, d - 1)
+            k += 1
+            continue
+        if d == 0:
+            if c in ("∀", "∃", "λ"):
+                in_binder = True
+                k += 1
+                continue
+            if _is_kw_at(header, k, "fun"):
+                in_binder = True
+                k += 3
+                continue
+            if _is_kw_at(header, k, "if"):
+                in_if = True
+                k += 2
+                continue
+            if in_if and _is_kw_at(header, k, "then"):
+                in_if = False
+                k += 4
+                continue
+            if in_binder and c == ",":
+                in_binder = False
+                k += 1
+                continue
+            if in_binder and c == "=" and k + 1 < n and header[k + 1] == ">":
+                in_binder = False
+                k += 2
+                continue
+            if c == ":" and not in_binder and not in_if:
+                nxt = header[k + 1] if k + 1 < n else ""
+                if nxt not in ("=", ":"):
+                    return k
+                k += 2
+                continue
+        k += 1
+    return n
+
+
+def _check_mp_def(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
+    """Check Rule 13 `[contract-conjuncts]` on `mp def` `requires` and `ensures` clauses."""
+    findings: list[Finding] = []
+    # Reject escape hatches on `mp def`.
+    for esc_line, esc_rule, _ in lexed.escapes:
+        if decl.preamble_start_line <= esc_line <= decl.end_line:
+            findings.append(
+                Finding(
+                    path=path,
+                    line=esc_line,
+                    rule="invalid-escape",
+                    message=(
+                        f"escape hatch for '{esc_rule}' is not permitted on `mp def` "
+                        f"'{decl.name}' (only 'binders' and 'length' on proofs)"
+                    ),
+                )
+            )
+
+    slice_lines = lexed.code_lines[decl.start_line - 1 : decl.end_line]
+    slice_text = "\n".join(slice_lines)
+    assign_pos = _find_assign_top_level(slice_text, 0)
+    header = slice_text[:assign_pos] if assign_pos != -1 else slice_text
+
+    # Start scanning after `mp def [inline] [atomic] <name>`.
+    m = MP_DEF_START_RE.match(slice_lines[0].strip())
+    scan_start = slice_lines[0].find(m.group(1)) + len(m.group(1)) if m else 0
+
+    req_pos = _find_keyword_top_level(header, "requires", scan_start)
+    ens_pos = _find_keyword_top_level(header, "ensures", scan_start)
+    cost_pos = _find_keyword_top_level(header, "cost", scan_start)
+
+    for clause_kind, pos in (("requires", req_pos), ("ensures", ens_pos)):
+        if pos == -1:
+            continue
+        clause_start = pos + len(clause_kind)
+        candidate_ends = [p for p in (ens_pos, cost_pos) if p > pos]
+        candidate_ends.append(_find_mp_return_colon(header, clause_start))
+        clause_text = header[clause_start : min(candidate_ends)]
+        conjuncts = _count_top_level_conjuncts(clause_text)
+        if conjuncts > MAX_CONTRACT_CONJUNCTS:
+            clause_line = _line_of_offset(header, decl.start_line, pos)
+            findings.append(
+                Finding(
+                    path=path,
+                    line=clause_line,
+                    rule="contract-conjuncts",
+                    message=(
+                        f"`mp def` '{decl.name}' `{clause_kind}` clause has {conjuncts} top-level "
+                        f"`∧` conjuncts (limit <= {MAX_CONTRACT_CONJUNCTS}; name a domain `abbrev` "
+                        f"or `Prop` predicate per STYLE.md Rule 13)"
                     ),
                 )
             )
@@ -1090,22 +2200,95 @@ def _check_theorem(path: str, lexed: LexedFile, decl: Decl) -> list[Finding]:
     return findings
 
 
-def check_text(path: str, text: str, touched_lines: set[int] | None = None) -> list[Finding]:
-    """Lint Lean source `text`. When `touched_lines` is given, only check touched declarations."""
+def _check_mp_prove(
+    path: str,
+    lexed: LexedFile,
+    decl: Decl,
+    diff_lines: set[int] | None = None,
+) -> list[Finding]:
+    """Check an `mp prove` block as a tactic proof (`length`, `semicolon`, `destructure`,
+    `wildcards`, `transport`, plus escape-hatch validation).
+    """
+    findings: list[Finding] = []
+    slice_lines = lexed.code_lines[decl.start_line - 1 : decl.end_line]
+    slice_text = "\n".join(slice_lines)
+
+    by_pos = _find_keyword_top_level(slice_text, "by", 0)
+    if by_pos == -1:
+        return findings
+
+    proof_pos = by_pos + len("by")
+    proof_text = slice_text[proof_pos:]
+    proof_line = _line_of_offset(slice_text, decl.start_line, proof_pos)
+
+    valid_escapes, invalid_escapes = _collect_escapes_for_decl(
+        lexed, decl, max(decl.start_line, proof_line), {"length"}
+    )
+    allowed_escapes = {r for _, r, _ in valid_escapes}
+    findings.extend(_emit_invalid_escape_findings(path, invalid_escapes, {"length"}, f"`mp prove` '{decl.name}'"))
+
+    fired_waivable: set[str] = set()
+    code_body_lines = sum(1 for ln in proof_text.splitlines() if ln.strip())
+    if code_body_lines > MAX_PROOF_LINES:
+        fired_waivable.add("length")
+        if "length" not in allowed_escapes:
+            findings.append(
+                Finding(
+                    path=path,
+                    line=decl.start_line,
+                    rule="length",
+                    message=(
+                        f"`mp prove` '{decl.name}' proof body is {code_body_lines} code lines; "
+                        f"limit is <= {MAX_PROOF_LINES} (factor helper lemmas or add "
+                        f"'-- readability-allow: length (<reason>)')"
+                    ),
+                )
+            )
+
+    findings.extend(_emit_stale_escape_findings(path, decl, valid_escapes, fired_waivable))
+
+    findings.extend(
+        _check_proof_body_common(
+            path=path,
+            decl_kind="mp prove",
+            decl_name=decl.name,
+            proof_text=proof_text,
+            proof_start_line=proof_line,
+            diff_lines=diff_lines,
+            always_check_rcases=True,
+        )
+    )
+    return findings
+
+
+def check_text(
+    path: str,
+    text: str,
+    touched_lines: set[int] | None = None,
+    diff_lines: set[int] | None = None,
+) -> list[Finding]:
+    """Lint Lean source `text`.
+
+    - When `touched_lines` is given, always-on checks run only on declarations overlapping
+      `touched_lines` (and orphan escapes on `touched_lines`).
+    - When `diff_lines` is given, diff-only ratchet checks additionally run on added/modified
+      lines/declarations matching `diff_lines`.
+    """
     lexed = lex_lean(text)
     decls = parse_declarations(lexed)
     findings: list[Finding] = []
 
-    # Check for disallowed escape hatches attached to structures too.
-    decl_spans: list[tuple[int, int, Decl]] = []
-    for d in decls:
-        decl_spans.append((d.preamble_start_line, d.end_line, d))
+    # Track spans of declarations that can legitimately host (or reject via invalid-escape)
+    # `-- readability-allow:` comments so any remaining escape comment is flagged as orphan.
+    attached_spans: list[tuple[int, int]] = []
 
     for d in decls:
-        if touched_lines is not None:
-            if not any(d.preamble_start_line <= ln <= d.end_line for ln in touched_lines):
-                continue
+        is_touched = touched_lines is None or any(d.preamble_start_line <= ln <= d.end_line for ln in touched_lines)
+
         if d.kind == "structure":
+            attached_spans.append((d.preamble_start_line, d.end_line))
+            if not is_touched:
+                continue
             for esc_line, esc_rule, _ in lexed.escapes:
                 if d.preamble_start_line <= esc_line <= d.end_line:
                     findings.append(
@@ -1120,8 +2303,50 @@ def check_text(path: str, text: str, touched_lines: set[int] | None = None) -> l
                         )
                     )
             findings.extend(_check_structure(path, lexed, d))
+        elif d.kind == "mp_def":
+            attached_spans.append((d.preamble_start_line, d.end_line))
+            if not is_touched:
+                continue
+            findings.extend(_check_mp_def(path, lexed, d))
+        elif d.kind == "mp_prove":
+            attached_spans.append((d.preamble_start_line, d.end_line))
+            if not is_touched:
+                continue
+            findings.extend(_check_mp_prove(path, lexed, d, diff_lines=diff_lines))
+        elif d.kind == "def":
+            def_findings, is_tactic_def = _check_def(path, lexed, d, diff_lines=diff_lines)
+            if is_tactic_def:
+                attached_spans.append((d.preamble_start_line, d.end_line))
+                if is_touched:
+                    findings.extend(def_findings)
         else:
-            findings.extend(_check_theorem(path, lexed, d))
+            attached_spans.append((d.preamble_start_line, d.end_line))
+            if not is_touched:
+                continue
+            findings.extend(_check_theorem(path, lexed, d, diff_lines=diff_lines))
+
+    # Flag any `-- readability-allow:` comment not attached to a checked declaration as `orphan-escape`.
+    reported_orphan_lines: set[tuple[int, str]] = set()
+    for esc_line, esc_rule, _ in lexed.escapes:
+        if any(lo <= esc_line <= hi for lo, hi in attached_spans):
+            continue
+        if touched_lines is not None and esc_line not in touched_lines:
+            continue
+        key = (esc_line, esc_rule)
+        if key in reported_orphan_lines:
+            continue
+        reported_orphan_lines.add(key)
+        findings.append(
+            Finding(
+                path=path,
+                line=esc_line,
+                rule="orphan-escape",
+                message=(
+                    f"orphan escape hatch for '{esc_rule}' is not attached to any theorem, lemma, "
+                    f"tactic def, or `mp prove` declaration"
+                ),
+            )
+        )
 
     findings.sort(key=lambda f: (f.line, f.rule))
     return findings
@@ -1176,14 +2401,16 @@ def _parse_touched_lines(diff_text: str) -> set[int]:
             for ln in range(new_start, new_start + new_count):
                 touched.add(ln)
         elif deleted_doc:
-            # Removing a doc comment directly above a structure touches the next line.
             touched.add(new_start + 1)
     return touched
 
 
 def _run_staged(root: Path, enforced_dirs: list[str]) -> list[Finding]:
     plain = ["--text", "--no-textconv", "--no-ext-diff"]
-    res = _git(["diff", "--cached", "--name-only", "--diff-filter=ACMRT", *plain, "--", "Millipede/*.lean", "Millipede/**/*.lean"], root)
+    res = _git(
+        ["diff", "--cached", "--name-only", "--diff-filter=ACMRT", *plain, "--", "Millipede/*.lean", "Millipede/**/*.lean"],
+        root,
+    )
     if res.returncode != 0:
         sys.stderr.write(f"lean-readability: git diff --cached failed: {res.stderr}\n")
         sys.exit(2)
@@ -1195,16 +2422,15 @@ def _run_staged(root: Path, enforced_dirs: list[str]) -> list[Finding]:
         blob = _git(["show", f":{rel}"], root)
         if blob.returncode != 0:
             continue
+        diff_res = _git(["diff", "--cached", "-U0", *plain, "--", rel], root)
+        diff_touched = _parse_touched_lines(diff_res.stdout) if diff_res.returncode == 0 else set()
         if _is_enforced_path(rel, enforced_dirs):
             touched = None
         else:
-            diff_res = _git(["diff", "--cached", "-U0", *plain, "--", rel], root)
-            if diff_res.returncode != 0:
+            if not diff_touched:
                 continue
-            touched = _parse_touched_lines(diff_res.stdout)
-            if not touched:
-                continue
-        findings.extend(check_text(rel, blob.stdout, touched_lines=touched))
+            touched = diff_touched
+        findings.extend(check_text(rel, blob.stdout, touched_lines=touched, diff_lines=diff_touched))
     return findings
 
 
@@ -1217,7 +2443,10 @@ def _run_diff(root: Path, diff_range: str, enforced_dirs: list[str]) -> list[Fin
     else:
         end_rev = "HEAD"
 
-    res = _git(["diff", "--name-only", "--diff-filter=ACMRT", *plain, diff_range, "--", "Millipede/*.lean", "Millipede/**/*.lean"], root)
+    res = _git(
+        ["diff", "--name-only", "--diff-filter=ACMRT", *plain, diff_range, "--", "Millipede/*.lean", "Millipede/**/*.lean"],
+        root,
+    )
     if res.returncode != 0:
         sys.stderr.write(f"lean-readability: git diff {diff_range} failed: {res.stderr}\n")
         sys.exit(2)
@@ -1229,16 +2458,15 @@ def _run_diff(root: Path, diff_range: str, enforced_dirs: list[str]) -> list[Fin
         blob = _git(["show", f"{end_rev}:{rel}"], root)
         if blob.returncode != 0:
             continue
+        diff_res = _git(["diff", "-U0", *plain, diff_range, "--", rel], root)
+        diff_touched = _parse_touched_lines(diff_res.stdout) if diff_res.returncode == 0 else set()
         if _is_enforced_path(rel, enforced_dirs):
             touched = None
         else:
-            diff_res = _git(["diff", "-U0", *plain, diff_range, "--", rel], root)
-            if diff_res.returncode != 0:
+            if not diff_touched:
                 continue
-            touched = _parse_touched_lines(diff_res.stdout)
-            if not touched:
-                continue
-        findings.extend(check_text(rel, blob.stdout, touched_lines=touched))
+            touched = diff_touched
+        findings.extend(check_text(rel, blob.stdout, touched_lines=touched, diff_lines=diff_touched))
     return findings
 
 
@@ -1256,7 +2484,7 @@ def _run_enforced(root: Path, enforced_dirs: list[str]) -> list[Finding]:
                 full = Path(dirpath) / name
                 rel = os.path.relpath(full, root)
                 text = full.read_text(encoding="utf-8")
-                findings.extend(check_text(rel, text, touched_lines=None))
+                findings.extend(check_text(rel, text, touched_lines=None, diff_lines=None))
     return findings
 
 
@@ -1274,7 +2502,7 @@ def _run_files(root: Path, files: list[str]) -> list[Finding]:
         except ValueError:
             rel = str(p)
         text = p.read_text(encoding="utf-8")
-        findings.extend(check_text(rel, text, touched_lines=None))
+        findings.extend(check_text(rel, text, touched_lines=None, diff_lines=None))
     return findings
 
 
