@@ -176,6 +176,11 @@ plainly when something failed, when a statement turned out false, or when an est
     - Write character bytes as character literals such as `'='` and fixed text as string literals.
     - Name sizes, limits, offsets, message types, and protocol constants as documented `abbrev`s,
       and reserve bare numerals for `0`, `1`, and self-evident values.
+    - Keep each `requires` and `ensures` clause to at most 4 top-level conjuncts. When a function
+      needs a larger state invariant or frame-preservation list (such as transcript bounds or
+      unchanged session fields), name it as a documented domain `abbrev` or `Prop` predicate
+      (e.g., `TranscriptBounds`, `PreAuthFrame`, `ServerRoot.Inv`) and state the contract in terms
+      of those domain invariants rather than listing field-by-field equalities inline.
     - When a language form is blocked by a proof or check failure, comment the fallback with the
       blocker and report it.
 14. Factor shared structure and parameterise variation before writing a second copy. When two

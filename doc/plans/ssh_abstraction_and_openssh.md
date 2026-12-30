@@ -84,3 +84,16 @@ This plan runs in four stages in parallel with `doc/plans/proof_abstraction_road
   and `authorized_keys`, `Subsystem sftp internal-sftp`, and `trap` cleanup) and verify
   `sshClient.run` end-to-end against stock `sshd` for `--exec`, interactive PTY `--shell`, and SFTP
   roundtrip (`OPEN`/`WRITE`/`READ`/`STAT`/`READDIR`/`CLOSE`), plus host-key mismatch rejection.
+
+## Stage 6: SSH Contract & Proof Readability Pass (`requires`/`ensures` ≤ 4 Conjuncts)
+
+- Refactor `Millipede/Examples/Ssh/` reactor, handshake, SFTP, PTY, and session modules
+  (`Client{Handshake,Sftp,Pty,Args,Types}`, `Server{Handshake,Sftp,Pty,Args,Types}`, `Session`,
+  `SshWire`, `Crypto`, `UserAuthCrypto`, `AeadCipher`, `SshClient`, `SshServer`) so every
+  `requires` and `ensures` clause has at most 4 top-level conjuncts using named domain predicates
+  (`TranscriptBounds`, `PreAuthFrame`, `SessionFrame`, `SftpReady`, `ServerRoot.Inv`,
+  `ClientRoot.Inv`), and bring all `Millipede/Examples/Ssh/*.lean` files to 0 findings under
+  `lean-readability.py` and 100% `lean-fmt`.
+- Add client-side whole-trace `Headline.Holds` security theorems (host-key pinning before auth,
+  pre-auth no-channel-data, post-auth AEAD active) alongside server confinement theorems in
+  `Millipede/Examples/Ssh/Theorems.lean`.
