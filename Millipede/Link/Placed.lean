@@ -878,12 +878,69 @@ public structure LoadedFnPlaced (L : LinkTarget) (code : List CodePiece)
   /-- the patched code piece belongs to `code` -/
   piece : ⟨addr, bytes⟩ ∈ code
 
+/-- Per-run OS service-stub stack and availability policy supplied by a `LinkFormat`:
+`stackPad` is the uniform stack headroom added to every call (`0` on Linux, macOS, and
+stack-bounded Windows; `120` on unbounded Windows), `servicesEnabled` records whether compiled
+functions may call OS service stubs, `serviceMinStack` is the minimum stack budget required by an
+OS service stub when enabled, and `serviceSteps` is the minimum step bound required by any OS
+service stub. This is data. -/
+public structure ServiceStackPolicy where
+  /-- uniform extra stack headroom added to every call's stack budget -/
+  stackPad : Nat := 0
+  /-- whether compiled functions may call OS service stubs -/
+  servicesEnabled : Bool := true
+  /-- minimum stack bytes required by an OS service stub when enabled -/
+  serviceMinStack : Nat := 0
+  /-- minimum instruction step bound required by any OS service stub (`1` on macOS, `30` on
+  Windows) -/
+  serviceSteps : Nat := 1
+
+/-- Proof-only evidence that `policy` is sound for `run` on `L`: `stackPad` fits in the stack
+region and vanishes whenever a static stack bound is active, disabled service calls never appear
+in any unit's compiled functions, and any exported generic declaration shadowing a service symbol
+still satisfies `L.retBytes`, `policy.serviceMinStack`, and `policy.serviceSteps`. -/
+public structure ServicePolicyValid (L : LinkTarget) (run : HeadlineRun)
+    (policy : ServiceStackPolicy) : Prop where
+  /-- `codeStack + policy.stackPad` fits in `run.config.stackSize` whenever `codeStack` does -/
+  headroom :
+    run.built.codeStack ≤ run.config.stackSize →
+      run.built.codeStack + policy.stackPad ≤ run.config.stackSize
+  /-- whenever a static stack bound is active, `policy.stackPad = 0` -/
+  boundedZero : run.built.stackBound.isSome = true → policy.stackPad = 0
+  /-- when service calls are enabled, `Driver.cStack + policy.stackPad` meets
+  `policy.serviceMinStack` -/
+  enabledStack :
+    policy.servicesEnabled = true → policy.serviceMinStack ≤ Driver.cStack + policy.stackPad
+  /-- when `policy.servicesEnabled = false`, no unit compiled by `L.toolchain` calls an OS service
+  symbol -/
+  noDisabledService :
+    policy.servicesEnabled = false →
+      ∀ step : CompileStep,
+        step.unit ∈ run.units →
+          ∀ parts : Driver.UnitParts L.toolchain,
+            Driver.compileUnitParts L.toolchain step.imports step.module = .ok parts →
+              step.unit.object = parts.object →
+              ∀ allocated ∈ parts.allocated.fns,
+                ∀ sym ∈ Backend.callSyms allocated.code, sym ∉ serviceSymbols L.toolchain
+  /-- any generic declaration in `run.units` shadowing a service symbol still provides
+  `L.retBytes` of stack, `policy.serviceMinStack` with `policy.stackPad` when enabled, and at
+  least `policy.serviceSteps` constant cost when `1 ≤ d.cost.const` -/
+  shadowOk :
+    ∀ d ∈ CompiledUnit.exports run.units,
+      d.name ∈ serviceSymbols L.toolchain →
+        d.generic ≠ none →
+        1 ≤ d.cost.const →
+        L.retBytes ≤ d.stack ∧
+          (policy.servicesEnabled = true → policy.serviceMinStack ≤ d.stack + policy.stackPad) ∧
+          policy.serviceSteps ≤ d.cost.const
+
 /-- What a verified object format and loader give for a linked and loaded executable: the loaded
 user-code pieces, symbol addresses matching `Build.cAddress`, placement of every function of every
 input object, entry address resolution, and OS service stub realisation. This is a mix: `code` and
 `symbolAddr` are data, and the remaining fields are proof-only evidence. -/
-public structure LoadedImage (L : LinkTarget) (objects : List Obj.Object) (opts : LinkOptions)
-    (image : Image) (config : LoadConfig) (loaded : Loaded) where
+public structure LoadedImage (L : LinkTarget) (policy : ServiceStackPolicy) (oracle : Oracle)
+    (entries : List CEntry) (objects : List Obj.Object) (opts : LinkOptions) (image : Image)
+    (config : LoadConfig) (loaded : Loaded) where
   /-- the executable user-code pieces placed in the loaded memory -/
   code : List CodePiece
   /-- the address of each symbol in the loaded image -/
@@ -914,10 +971,11 @@ public structure LoadedImage (L : LinkTarget) (objects : List Obj.Object) (opts 
   /-- every OS service symbol resolves to an address fitting in `L.wordBits` -/
   serviceAddr_lt :
     ∀ sym ∈ serviceSymbols L.toolchain, ∀ addr, symbolAddr sym = some addr → addr < 2 ^ L.wordBits
-  /-- calling any OS service symbol at its placed address realises `L.serviceCalls` within any
-  cost bound that is either unbounded or at least `1` -/
+  /-- when service calls are enabled, calling any OS service symbol at its placed address realises
+  `L.serviceCalls` within any cost bound that is either unbounded or at least
+  `policy.serviceSteps` -/
   serviceRealises :
-    ∀ (oracle : Oracle) (entries : List CEntry),
+    policy.servicesEnabled = true →
       let env := L.withC (L.loadEnv oracle loaded) entries
       L.oracle env = oracle →
         L.syscalls env = SyscallSpec.linux →
@@ -927,33 +985,35 @@ public structure LoadedImage (L : LinkTarget) (objects : List Obj.Object) (opts 
         ∀ sym ∈ serviceSymbols L.toolchain,
           ∀ addr need cost calls,
             symbolAddr sym = some addr →
-              L.retBytes ≤ need →
-              (∀ c, cost = some c → 1 ≤ c) →
+              policy.serviceMinStack ≤ need →
+              (∀ c, cost = some c → policy.serviceSteps ≤ c) →
               L.RealisesWithin env code addr need false cost fun _ _ world args mem outcome =>
                 L.serviceCalls oracle calls sym world args mem = some outcome
 
 /-- Proof-only evidence that `L`'s object format, loader, and OS service stubs satisfy the linking,
-loading, code-placement, and stack-placement contracts needed by the link stack. -/
-public structure LinkFormat (L : LinkTarget) : Prop where
-  /-- service-call semantics agreement for `L` -/
-  serviceSpec : ServiceCallsSpec L
+loading, code-placement, stack-placement, and service-call contracts needed by the link stack for
+`run`. -/
+public structure LinkFormat (L : LinkTarget) (run : HeadlineRun) : Prop where
+  /-- guarded service-call semantics agreement obeyed by `run.meaning run.oracle` -/
+  serviceGuard :
+    ∃ guard,
+      ServiceCallsSpec L guard ∧
+        ∀ sym vals w r, run.meaning run.oracle sym vals w = some r → guard w r.world
   /-- every executable loaded by `L.objectFormat.load` places the stack below `L.stackMaxTop` -/
   loadStack :
     ∀ config file loaded,
       L.objectFormat.load config file = .ok loaded →
         Loader.StackPlaced L.objectFormat.stackResidue config loaded L.stackMaxTop
-  /-- linking with `L.objectFormat.link` and loading with `L.objectFormat.load` yields a
-  `LoadedImage` -/
-  loadedImage :
-    ∀ (objects : List Obj.Object) (opts : LinkOptions) (image : Image) (config : LoadConfig)
-      (loaded : Loaded),
-      opts.prelude = [] →
-        L.objectFormat.link objects opts = .ok image →
-        L.objectFormat.load config (L.objectFormat.writeExecutable image) = .ok loaded →
-        Nonempty (LoadedImage L objects opts image config loaded)
-  /-- a generic declaration shadowing a service symbol still allows `L.retBytes` of stack -/
-  serviceShadowOk :
-    ∀ d : Core.Decl, d.name ∈ serviceSymbols L.toolchain → d.generic ≠ none → L.retBytes ≤ d.stack
+  /-- a valid service-stack policy and a `LoadedImage` builder for `run` -/
+  policyAndImage :
+    ∃ policy : ServiceStackPolicy,
+      ServicePolicyValid L run policy ∧
+        ∀ (objects : List Obj.Object) (opts : LinkOptions) (image : Image),
+          opts.prelude = [] →
+            L.objectFormat.link objects opts = .ok image →
+            L.objectFormat.load run.config (L.objectFormat.writeExecutable image) = .ok run.loaded →
+            Nonempty
+              (LoadedImage L policy run.oracle run.entries objects opts image run.config run.loaded)
 
 /-- Proof-only evidence unpacking a successful ELF link for `elfLoadedImage`. -/
 private structure ElfLinkUnpacked (L : LinkTarget) (objects : List Obj.Object) (opts : LinkOptions)
@@ -1022,10 +1082,15 @@ private theorem elf_symbolAddr_eq {L : LinkTarget} (elf : IsElfLinux L) (ll : Lo
 /-- Builds a `LoadedImage` for a Linux ELF target from `ObjectFormat.elf_verified` and
 `LoadedLink`. -/
 private theorem elfLoadedImage {L : LinkTarget} (elf : IsElfLinux L) (proved : L.Facts)
-    {inp : ElfLoadInputs} (hLink : L.objectFormat.link inp.objects inp.opts = .ok inp.image)
-    (hLoad :
-      L.objectFormat.load inp.config (L.objectFormat.writeExecutable inp.image) = .ok inp.loaded) :
-    Nonempty (LoadedImage L inp.objects inp.opts inp.image inp.config inp.loaded) := by
+    (run : HeadlineRun) {inp : ElfLoadInputs}
+    (ready :
+      L.objectFormat.link inp.objects inp.opts = .ok inp.image ∧
+        L.objectFormat.load inp.config (L.objectFormat.writeExecutable inp.image) =
+          .ok inp.loaded) :
+    Nonempty
+      (LoadedImage L {} run.oracle run.entries inp.objects inp.opts inp.image inp.config
+        inp.loaded) := by
+  obtain ⟨hLink, hLoad⟩ := ready
   have hLinkElf :
     (ObjectFormat.elf L.textLayout.machine).link inp.objects inp.opts = .ok inp.image := by
     rwa [elf.objectFormat_eq] at hLink
@@ -1072,21 +1137,29 @@ private theorem elfLoadedImage {L : LinkTarget} (elf : IsElfLinux L) (proved : L
               ⟨here.symbol, Nat.dvd_trans proved.codeAlign_dvd here.aligned, noSvc fn.name,
                 here.patched, here.piece⟩⟩
         serviceAddr_lt := fun sym h => absurd h (noSvc sym)
-        serviceRealises := fun oracle entries hOra hSys hExec hNoC sym h => absurd h (noSvc sym) }⟩
+        serviceRealises := fun _e _o _s _x _c sym h => absurd h (noSvc sym) }⟩
 
-/-- Every Linux ELF target satisfies `LinkFormat`. -/
-public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts) (elf : IsElfLinux L) :
-    LinkFormat L where
-  serviceSpec := ServiceCallsSpec.linux elf
+/-- Every Linux ELF target satisfies `LinkFormat` for every run. -/
+public theorem elfLinkFormat {L : LinkTarget} (proved : L.Facts) (elf : IsElfLinux L)
+    (run : HeadlineRun) : LinkFormat L run
+    where
+  serviceGuard := ⟨fun _ _ => True, ServiceCallsSpec.linux elf, fun _s _v _w _r _h => trivial⟩
   loadStack config file loaded loads := by
     have hRes : L.objectFormat.stackResidue = 0 := by
       rw [elf.objectFormat_eq]
       rfl
     rw [hRes]
     exact load_stack (L := L) loads elf
-  loadedImage objects opts image config loaded _ hLink hLoad :=
-    elfLoadedImage elf proved (inp := ⟨objects, opts, image, config, loaded⟩) hLink hLoad
-  serviceShadowOk d h _ := by simp [serviceSymbols, elf.os_eq, Os.linux] at h
+  policyAndImage :=
+    ⟨{},
+      { headroom := fun h => by simpa using h
+        boundedZero := fun _ => rfl
+        enabledStack := fun _ => Nat.zero_le _
+        noDisabledService := fun h => by cases h
+        shadowOk := fun _ _ h _ _ => by simp [serviceSymbols, elf.os_eq, Os.linux] at h },
+      fun objects opts image _ hLink hLoad =>
+      elfLoadedImage elf proved run (inp := ⟨objects, opts, image, run.config, run.loaded⟩)
+        ⟨hLink, hLoad⟩⟩
 
 /-! ## Generic declaration metadata for service-call targets -/
 
@@ -1378,17 +1451,20 @@ public structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List
   address -/
   cStack : ∀ sym, sym ∉ declaredSymbols run.units → program.symbolStack sym = Driver.cStack
   /-- `init` and `step` are placed functions of the program with the reactor's signature, whose
-  stacks fit, with the reactor's frame, the stack region and the stack bound -/
+  stacks (including `program.stackPad`) fit, with the reactor's frame, the stack region and the
+  stack bound -/
   entries :
     ∀ sym,
       sym = run.entry.init ∨ sym = run.entry.step →
         (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym ∧ f.params.isEmpty = true) ∧
           (∃ addr, program.symbolAddr sym = some addr) ∧
           program.sigs sym = some run.entry.reactorSig ∧
-          L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ run.config.stackSize ∧
+          L.stubStack (run.rootBytes L.width) + (program.symbolStack sym + program.stackPad) ≤
+            run.config.stackSize ∧
           ∀ bound,
             run.built.stackBound = some bound →
-              L.stubStack (run.rootBytes L.width) + program.symbolStack sym ≤ bound
+              L.stubStack (run.rootBytes L.width) + (program.symbolStack sym + program.stackPad) ≤
+                bound
   /-- the reactor's instructions and those of `init` fit the step bound -/
   initSteps :
     ∀ bound,
@@ -1408,18 +1484,24 @@ public structure ProgramBuilt (L : LinkTarget) (run : HeadlineRun) (steps : List
 
 /-- The link and the load of a run, as the proof of `programBuilt` reads them: the loaded image of
 the C units' objects, the units' and the reactor's, what `linkUnits` gives, the target's
-`LinkFormat`, the program's compiles, the distinct symbols of its units and the C units, which
-declare nothing. This is a mix: the first two fields are data, the rest proofs. -/
+`LinkFormat`, the service-stack policy, the program's compiles, the distinct symbols of its units
+and the C units, which declare nothing. This is a mix: the first three fields are data, the rest
+proofs. -/
 public structure RunLink (L : LinkTarget) (run : HeadlineRun) (steps : List CompileStep) where
   /-- what `linkUnits` gives -/
   linkedUnits : UnitsLinked L (run.cUnits ++ run.units) run.entry run.built
+  /-- per-run service-stack policy -/
+  policy : ServiceStackPolicy
   /-- the loaded executable image -/
   img :
-    LoadedImage L ((run.cUnits ++ run.units).map (·.object) ++ [linkedUnits.stub])
+    LoadedImage L policy run.oracle run.entries
+      ((run.cUnits ++ run.units).map (·.object) ++ [linkedUnits.stub])
       { entry := L.toolchain.entrySymbol, cSymbols := run.built.cSymbols } run.built.image
       run.config run.loaded
   /-- the target's object-format and service-stub contract -/
-  format : LinkFormat L
+  format : LinkFormat L run
+  /-- validity of `policy` for `run` -/
+  policyValid : ServicePolicyValid L run policy
   /-- the program's compiles -/
   compiles : Steps L.toolchain run.units steps
   /-- no two units declare a symbol -/
@@ -1439,6 +1521,8 @@ declares, a C function, may use the stack of its return address. -/
 @[expose]
 public def program (link : RunLink L run steps) : ProgramCode L where
   hbits := link.hbits
+  stackPad := link.policy.stackPad
+  servicesEnabled := link.policy.servicesEnabled
   env := run.env L
   code := link.img.code
   symbolAddr := link.img.symbolAddr
@@ -1627,29 +1711,38 @@ private theorem service_noC (link : RunLink L run steps) (linked : run.CLinked L
   exact linked.osApart sym hSvc addr atBuild below
 
 /-- Every OS service symbol has at least `L.retBytes` and at most `Driver.cStack` stack room in
-`link.program`. -/
+`link.program`, and meets `link.policy.serviceMinStack` with `link.policy.stackPad` when service
+calls are enabled. -/
 private theorem service_stack_bounds (link : RunLink L run steps) (proved : L.Facts) {sym : String}
     (hSvc : sym ∈ serviceSymbols L.toolchain) :
-    L.retBytes ≤ link.program.symbolStack sym ∧ link.program.symbolStack sym ≤ Driver.cStack := by
+    L.retBytes ≤ link.program.symbolStack sym ∧
+      link.program.symbolStack sym ≤ Driver.cStack ∧
+      (link.policy.servicesEnabled = true →
+        link.policy.serviceMinStack ≤ link.program.symbolStack sym + link.policy.stackPad) := by
   cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
   | none =>
     simp only [program, hf, Option.map_none, Option.getD_none]
-    exact ⟨Nat.le_trans proved.retBytes_le (by decide), Nat.le_refl _⟩
+    exact
+      ⟨Nat.le_trans proved.retBytes_le (by decide), Nat.le_refl _, link.policyValid.enabledStack⟩
   | some d =>
     have hname : d.name = sym := by simpa using List.find?_some hf
     have hSvcD : d.name ∈ serviceSymbols L.toolchain := by
       rw [hname]
       exact hSvc
-    have hgen := link.service_decl_generic proved (List.mem_of_find?_eq_some hf) hSvcD
-    have hZero := (link.generic_meta (List.mem_of_find?_eq_some hf) hgen).1
+    have hMem := List.mem_of_find?_eq_some hf
+    have hgen := link.service_decl_generic proved hMem hSvcD
+    have hMeta := link.generic_meta hMem hgen
+    have hSh := link.policyValid.shadowOk d hMem hSvcD hgen hMeta.2.2
     exact
-      ⟨by simpa [program, hf] using link.format.serviceShadowOk d hSvcD hgen, by
-        simp [program, hf, hZero]⟩
+      ⟨by simpa [program, hf] using hSh.1, by simp [program, hf, hMeta.1], fun hEn => by
+        simpa [program, hf] using hSh.2.1 hEn⟩
 
-/-- Every OS service symbol has no sized cost bound and any constant cost bound is at least `1`. -/
+/-- Every OS service symbol has no sized cost bound and any constant cost bound is at least
+`link.policy.serviceSteps`. -/
 private theorem service_cost_bounds (link : RunLink L run steps) (proved : L.Facts) {sym : String}
     (hSvc : sym ∈ serviceSymbols L.toolchain) :
-    link.program.symbolSized sym = none ∧ ∀ c, link.program.symbolCost sym = some c → 1 ≤ c := by
+    link.program.symbolSized sym = none ∧
+      ∀ c, link.program.symbolCost sym = some c → link.policy.serviceSteps ≤ c := by
   cases hf : Core.Decl.find? (CompiledUnit.exports run.units) sym with
   | none => simp [program, hf]
   | some d =>
@@ -1657,29 +1750,34 @@ private theorem service_cost_bounds (link : RunLink L run steps) (proved : L.Fac
     have hSvcD : d.name ∈ serviceSymbols L.toolchain := by
       rw [hname]
       exact hSvc
-    have hgen := link.service_decl_generic proved (List.mem_of_find?_eq_some hf) hSvcD
-    have hMeta := link.generic_meta (List.mem_of_find?_eq_some hf) hgen
+    have hMem := List.mem_of_find?_eq_some hf
+    have hgen := link.service_decl_generic proved hMem hSvcD
+    have hMeta := link.generic_meta hMem hgen
+    have hSh := link.policyValid.shadowOk d hMem hSvcD hgen hMeta.2.2
     refine ⟨by simp [program, hf, hMeta.2.1], fun c hc => ?_⟩
     simp only [program, hf, Option.bind_some, Core.Decl.bound] at hc
     split at hc <;> cases hc
-    exact hMeta.2.2
+    exact hSh.2.2
 
 /-- The OS service stubs of `L` satisfy `ServiceProgramSpec` in `link.program`. -/
 theorem serviceProgramSpec (proved : L.Facts) (linked : run.CLinked L) :
     ServiceProgramSpec link.program
     where
-  callsSpec := link.format.serviceSpec
+  guarded :=
+    let ⟨guard, hSpec, hCore⟩ := link.format.serviceGuard
+    ⟨guard, hSpec, hCore⟩
   syscalls := linked.syscalls
   noC sym hSvc addr placed := link.service_noC linked hSvc placed
   stackRoom sym hSvc := (link.service_stack_bounds proved hSvc).1
-  stackLe sym hSvc := (link.service_stack_bounds proved hSvc).2
+  stackLe sym hSvc := (link.service_stack_bounds proved hSvc).2.1
   noSized sym hSvc := (link.service_cost_bounds proved hSvc).1
-  realises sym hSvc addr calls placed := by
+  realises hEn sym hSvc addr calls placed := by
     have hReal :=
-      link.img.serviceRealises run.oracle run.entries linked.oracle linked.syscalls
-        linked.executable (fun s hs a hp => link.service_noC linked hs hp) sym hSvc addr
-        (link.program.symbolStack sym) (link.program.symbolCost sym) calls placed
-        (link.service_stack_bounds proved hSvc).1 (link.service_cost_bounds proved hSvc).2
+      link.img.serviceRealises hEn linked.oracle linked.syscalls linked.executable
+        (fun s hs a hp => link.service_noC linked hs hp) sym hSvc addr
+        (link.program.symbolStack sym + link.policy.stackPad) (link.program.symbolCost sym) calls
+        placed ((link.service_stack_bounds proved hSvc).2.2 hEn)
+        (link.service_cost_bounds proved hSvc).2
     simpa only [program, linked.oracle] using hReal
 
 /-- Neither a concrete function of `step` nor a concrete declaration in `step.known` names an OS
@@ -1711,7 +1809,8 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
   refine
     ⟨fun parts partsOk allocated member => ?_, fun decl member => ?_, by
       rw [show link.program.env = run.env L from rfl, linked.syscalls],
-      link.serviceProgramSpec proved linked, link.unitPlaced_declsNotService proved found⟩
+      link.serviceProgramSpec proved linked, link.unitPlaced_declsNotService proved found,
+      fun hDis parts partsOk allocated member sym hCall => ?_⟩
   · obtain ⟨parts', stepFacts⟩ := after.compiles.facts
     have partsOk' := stepFacts.partsOk
     rw [partsOk] at partsOk'
@@ -1755,23 +1854,30 @@ theorem unitPlaced (proved : L.Facts) (linked : run.CLinked L) {index : Nat} {st
           List.mem_flatMap.mpr
             ⟨unit, ((List.take_sublist index steps).map _).subset unitMem, declMem⟩
     simp [program, link.find_decl exported]
+  · obtain ⟨parts', stepFacts⟩ := after.compiles.facts
+    have hEq : parts = parts' := Except.ok.inj (partsOk.symm.trans stepFacts.partsOk)
+    subst hEq
+    exact
+      link.policyValid.noDisabledService hDis step stepUnit parts partsOk stepFacts.object allocated
+        member sym hCall
 
 end RunLink
 
 /-- The linking and loading assumptions of a run under a `LinkFormat` yield a `RunLink`. -/
 private theorem runLink_of {L : LinkTarget} {run : HeadlineRun} {steps : List CompileStep}
-    (proved : L.Facts) (format : LinkFormat L)
+    (proved : L.Facts) (format : LinkFormat L run)
     (ready : run.Assumptions L.target ∧ Steps L.toolchain run.units steps) :
     Nonempty (RunLink L run steps) := by
   obtain ⟨linkedUnits⟩ := linkUnits_linked ready.1.links
   have loads := ready.1.loads
   rw [linkedUnits.executable] at loads
+  obtain ⟨policy, policyValid, hImg⟩ := format.policyAndImage
   obtain ⟨img⟩ :=
-    format.loadedImage ((run.cUnits ++ run.units).map (·.object) ++ [linkedUnits.stub])
-      { entry := L.toolchain.entrySymbol, cSymbols := run.built.cSymbols } run.built.image
-      run.config run.loaded rfl linkedUnits.linked loads
+    hImg ((run.cUnits ++ run.units).map (·.object) ++ [linkedUnits.stub])
+      { entry := L.toolchain.entrySymbol, cSymbols := run.built.cSymbols } run.built.image rfl
+      linkedUnits.linked loads
   exact
-    ⟨{ linkedUnits, img, format, compiles := ready.2,
+    ⟨{ linkedUnits, policy, img, format, policyValid, compiles := ready.2,
        distinct := (linkUnits_symbols ready.1.links).1, cDeclare := ready.1.cDeclare,
        hbits := L.width_bits proved.wordBits_eq }⟩
 
@@ -1861,11 +1967,14 @@ private theorem programBuilt_entries {L : LinkTarget} {run : HeadlineRun} {steps
     (∃ step ∈ steps, ∃ f ∈ step.module.fns, f.name = sym ∧ f.params.isEmpty = true) ∧
       (∃ addr, ctx.link.program.symbolAddr sym = some addr) ∧
       ctx.link.program.sigs sym = some run.entry.reactorSig ∧
-      L.stubStack (run.rootBytes L.width) + ctx.link.program.symbolStack sym ≤
+      L.stubStack (run.rootBytes L.width) +
+          (ctx.link.program.symbolStack sym + ctx.link.program.stackPad) ≤
         run.config.stackSize ∧
       ∀ bound,
         run.built.stackBound = some bound →
-          L.stubStack (run.rootBytes L.width) + ctx.link.program.symbolStack sym ≤ bound := by
+          L.stubStack (run.rootBytes L.width) +
+              (ctx.link.program.symbolStack sym + ctx.link.program.stackPad) ≤
+            bound := by
   have initFound := ctx.link.linkedUnits.initFound
   have stepFound := ctx.link.linkedUnits.stepFound
   rw [ctx.link.exports_eq] at initFound stepFound
@@ -1891,12 +2000,13 @@ private theorem programBuilt_entries {L : LinkTarget} {run : HeadlineRun} {steps
     ctx.link.decl_placed ctx.proved (List.mem_of_find?_eq_some found) plain
   rw [named] at fnIn addrIn
   have codeStack := ctx.link.linkedUnits.codeStack
-  have fits := ctx.assumptions.stackFits
+  have headroom := ctx.link.policyValid.headroom ctx.assumptions.stackFits
   simp only [RunLink.program, found, Option.map_some, Option.getD_some]
   refine ⟨fnIn, addrIn, by rw [sig], ?_, fun bound isBound => ?_⟩
   · simp only [HeadlineRun.rootBytes]
     omega
-  · rw [ctx.link.linkedUnits.stackBound bound isBound, codeStack]
+  · have hZero := ctx.link.policyValid.boundedZero (by simp [isBound])
+    rw [ctx.link.linkedUnits.stackBound bound isBound, codeStack, hZero]
     simp only [HeadlineRun.rootBytes]
     omega
 
@@ -1947,8 +2057,8 @@ public structure ProgramBuiltPremises (L : LinkTarget) (run : HeadlineRun)
     (steps : List CompileStep) : Prop where
   /-- the target's soundness facts hold -/
   proved : L.Facts
-  /-- the target's object format and OS service stubs satisfy `LinkFormat` -/
-  format : LinkFormat L
+  /-- the target's object format and OS service stubs satisfy `LinkFormat` for `run` -/
+  format : LinkFormat L run
   /-- the run satisfies the headline assumptions -/
   assumptions : run.Assumptions L.target
   /-- the run satisfies the C-linking contract -/

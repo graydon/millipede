@@ -597,6 +597,136 @@ private theorem flatMemFacts_of_view {L : LinkTarget} (i : FlatMemInput L)
     rw [hnot] at free
     cases free
 
+/-- Context for lifting a Flat machine simulation to `RealisesCoreAt` for a narrowed Core meaning
+`smaller` obeying a world-interval guard `guard`. This is data. -/
+public structure CoreFlatGuardedCtx (L : LinkTarget) where
+  /-- the Core function context -/
+  core : Core.Ctx
+  /-- the source Core function -/
+  f : Core.Fn
+  /-- the lowered Flat function -/
+  flatFn : Flat.Fn
+  /-- the register-allocated function -/
+  allocated : Lin.Fn (Lin.Loc L.Reg)
+  /-- the target machine environment -/
+  env : L.Env
+  /-- the code placement -/
+  placement : Backend.Placement
+  /-- the call environment -/
+  calls : CallEnv L.wordBits
+  /-- the per-argument step cost bound -/
+  cost : List Core.Val → Option Nat
+  /-- the narrowed Core meaning being realised -/
+  smaller : Core.FnMeaning
+  /-- world-interval guard obeyed by `smaller` -/
+  guard : World → World → Prop
+
+/-- Proof-only premises for `core_realises_of_flat_guarded`. -/
+public structure CoreFlatGuardedPremises {L : LinkTarget} (hbits : L.width.bits = L.wordBits)
+    (ctx : CoreFlatGuardedCtx L) : Prop where
+  /-- `ctx.f` compiles and satisfies `Lower.Premises` -/
+  compiled :
+    CoreCompiled hbits ctx.core ctx.f ctx.flatFn ctx.allocated ctx.env ctx.placement ctx.calls
+  /-- `ctx.smaller` is contained in `ctx.f.meaning ctx.core` on reference-free arguments -/
+  sub :
+    ∀ vals world r,
+      (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
+        ctx.smaller vals world = some r → ctx.f.meaning ctx.core vals world = some r
+  /-- every outcome of `ctx.smaller` satisfies `ctx.guard` -/
+  guardHolds : ∀ vals world r, ctx.smaller vals world = some r → ctx.guard world r.world
+
+/-- Guarded version of `core_realises_of_flat`: lifts a Flat machine simulation to `RealisesCoreAt`
+for `ctx.smaller`, passing `ctx.guard (L.world entry) out.world` to `machine`. -/
+public theorem core_realises_of_flat_guarded {L : LinkTarget} {hbits : L.width.bits = L.wordBits}
+    (lower : Lower.Statement) (ctx : CoreFlatGuardedCtx L)
+    (premises : CoreFlatGuardedPremises hbits ctx)
+    (machine :
+      ∀ (vals : List Core.Val) (entry : L.State) (sp retAddr : BitVec L.wordBits)
+        (args : List (BitVec L.wordBits)) (linMem : Memory) (hidden : Nat → Bool)
+        (out : CallOutcome L.wordBits) (fuel flatCost : Nat),
+        L.CodeIn ctx.env (L.mem entry) ctx.placement.code →
+          L.EntryOk ctx.placement.codeBase ctx.allocated.hiddenResult args retAddr
+            (L.stackNeed ctx.placement ctx.allocated) entry sp →
+          Backend.MemView linMem (L.mem entry)
+            (fun a =>
+              hidden a ||
+                Backend.inRange (sp.toNat + L.retBytes - L.stackNeed ctx.placement ctx.allocated)
+                  (L.stackNeed ctx.placement ctx.allocated) a) →
+          (∀ addr, L.undef entry addr = false) →
+          ctx.guard (L.world entry) out.world →
+          ctx.flatFn.run (flatCtx L ctx.env ctx.calls) fuel
+              (L.dataAddrAt (L.frameOf ctx.allocated) sp) (L.world entry) args
+              (Backend.withMachineBlock linMem (L.mem entry)
+                (L.dataAddrAt (L.frameOf ctx.allocated) sp) (L.frameOf ctx.allocated).dataBytes) =
+            .returned ⟨out, flatCost⟩ →
+          flatCost ≤ Lower.tickBoundAt L.width ctx.f ctx.flatFn vals →
+          ∃ (steps : Nat) (final : L.State),
+            FlatMachineRun L ctx.env entry sp retAddr (L.stackNeed ctx.placement ctx.allocated)
+              hidden out (ctx.cost vals) steps final) :
+    RealisesCoreAt
+      { env := ctx.env, code := ctx.placement.code, addr := ctx.placement.codeBase,
+        need := L.stackNeed ctx.placement ctx.allocated, sig := ctx.f.sig, hbits := hbits }
+      ctx.cost ctx.smaller := by
+  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
+    represents coreReturns
+  let need : Nat := L.stackNeed ctx.placement ctx.allocated
+  let frame : Backend.Frame L.Reg := L.frameOf ctx.allocated
+  let dataAddr : Nat := L.dataAddrAt frame sp
+  let flatMem : Memory := Backend.withMachineBlock linMem (L.mem entry) dataAddr frame.dataBytes
+  have memFacts :=
+    flatMemFacts_of_view ⟨ctx.allocated, ctx.placement, entry, sp, linMem, hidden⟩
+      entryOk.stackRoom.1 view
+  have sameView := memFacts.agree.callView ⟨L.width, ctx.f.sig, conv, vals, args.map BitVec.toNat⟩
+  have lowerPrem := premises.compiled.premises sp entryOk.aligned entryOk.stackRoom.1 entryOk.noWrap
+  have fullReturns :=
+    premises.sub vals (L.world entry) result
+      (Lower.callView_refFree ⟨L.width, ctx.f.sig, conv, vals, args.map BitVec.toNat, linMem⟩
+        represents)
+      coreReturns
+  have lowerOut :=
+    lower L.width ctx.core
+      { env := castCallEnv hbits ctx.calls, oracle := L.oracle ctx.env,
+        syscalls := L.syscalls ctx.env }
+      ctx.f ctx.flatFn dataAddr (callStack L sp need) premises.compiled.lowered lowerPrem conv
+      convOk vals (L.world entry) result (args.map BitVec.toNat) flatMem
+      (by
+        rw [hbits]
+        exact map_toNat_lt args)
+      (by
+        rw [sameView]
+        exact represents)
+      memFacts.noRegion fullReturns
+  obtain ⟨out, runInfo, outRepresents⟩ := lowerOut
+  obtain ⟨fuel, flatCost, runFacts⟩ := runInfo
+  have ran' :=
+    flatRun_cast_width hbits
+      ⟨ctx.env, ctx.calls, ctx.flatFn, fuel, dataAddr, flatCost, L.world entry, args, flatMem, out⟩
+      runFacts.1
+  have guardOut : ctx.guard (L.world entry) (castOutcome hbits out).world := by
+    rw [castOutcome, cast_outcome_world, outRepresents.world]
+    exact premises.guardHolds vals (L.world entry) result coreReturns
+  have entryOk' :
+    L.EntryOk ctx.placement.codeBase ctx.allocated.hiddenResult args retAddr need entry sp := by
+    obtain ⟨servicedFn, hServ, hRun⟩ := premises.compiled.compiled.backend_split
+    let runInput : RunFnInput L.Reg := ⟨L.kit.conv, servicedFn, ctx.allocated, L.wordBits⟩
+    rw [(runFn_hidden runInput hRun).1, serviceLowerFn_hiddenResult hServ]
+    change L.EntryOk ctx.placement.codeBase ctx.flatFn.hiddenResult args retAddr need entry sp
+    rw [(lowerFn_hidden premises.compiled.lowered).1]
+    exact entryOk
+  obtain ⟨steps, final, machRun⟩ :=
+    machine vals entry sp retAddr args linMem hidden (castOutcome hbits out) fuel flatCost codeIn
+      entryOk' view defined guardOut ran' runFacts.2
+  rw [sameView] at outRepresents
+  refine
+    ⟨castOutcome hbits out, steps, final, ?_, machRun.stepped, machRun.exit, machRun.within,
+      machRun.stepsLe⟩
+  let call : RepresentsCall :=
+    ⟨L.width, ctx.f.sig, conv, args.map BitVec.toNat,
+      (callView L.width ctx.f.sig conv vals (args.map BitVec.toNat) linMem).spans, result, out⟩
+  have hrep :=
+    Represents.of_agree (mem := linMem) (mem' := flatMem) ⟨rfl, memFacts.outside⟩ call outRepresents
+  simpa only [castOutcome, cast_cast_symm hbits out] using hrep
+
 /-- Context for lifting a Flat machine simulation to `RealisesCoreAt`. This is data. -/
 public structure CoreFlatCtx (L : LinkTarget) where
   /-- the Core function context -/
@@ -652,58 +782,87 @@ public theorem core_realises_of_flat {L : LinkTarget} {hbits : L.width.bits = L.
     RealisesCoreAt
       { env := ctx.env, code := ctx.placement.code, addr := ctx.placement.codeBase,
         need := L.stackNeed ctx.placement ctx.allocated, sig := ctx.f.sig, hbits := hbits }
-      ctx.cost (ctx.f.meaning ctx.core) := by
-  intro entry sp retAddr args linMem hidden conv vals result codeIn entryOk view defined convOk
-    represents coreReturns
-  let need : Nat := L.stackNeed ctx.placement ctx.allocated
-  let frame : Backend.Frame L.Reg := L.frameOf ctx.allocated
-  let dataAddr : Nat := L.dataAddrAt frame sp
-  let flatMem : Memory := Backend.withMachineBlock linMem (L.mem entry) dataAddr frame.dataBytes
-  have memFacts :=
-    flatMemFacts_of_view ⟨ctx.allocated, ctx.placement, entry, sp, linMem, hidden⟩
-      entryOk.stackRoom.1 view
-  have sameView := memFacts.agree.callView ⟨L.width, ctx.f.sig, conv, vals, args.map BitVec.toNat⟩
-  have premises := compiled.premises sp entryOk.aligned entryOk.stackRoom.1 entryOk.noWrap
-  have lowerOut :=
-    lower L.width ctx.core
-      { env := castCallEnv hbits ctx.calls, oracle := L.oracle ctx.env,
-        syscalls := L.syscalls ctx.env }
-      ctx.f ctx.flatFn dataAddr (callStack L sp need) compiled.lowered premises conv convOk vals
-      (L.world entry) result (args.map BitVec.toNat) flatMem
-      (by
-        rw [hbits]
-        exact map_toNat_lt args)
-      (by
-        rw [sameView]
-        exact represents)
-      memFacts.noRegion coreReturns
-  obtain ⟨out, runInfo, outRepresents⟩ := lowerOut
-  obtain ⟨fuel, flatCost, runFacts⟩ := runInfo
-  have ran' :=
-    flatRun_cast_width hbits
-      ⟨ctx.env, ctx.calls, ctx.flatFn, fuel, dataAddr, flatCost, L.world entry, args, flatMem, out⟩
-      runFacts.1
-  have entryOk' :
-    L.EntryOk ctx.placement.codeBase ctx.allocated.hiddenResult args retAddr need entry sp := by
-    obtain ⟨servicedFn, hServ, hRun⟩ := compiled.compiled.backend_split
-    let runInput : RunFnInput L.Reg := ⟨L.kit.conv, servicedFn, ctx.allocated, L.wordBits⟩
-    rw [(runFn_hidden runInput hRun).1, serviceLowerFn_hiddenResult hServ]
-    change L.EntryOk ctx.placement.codeBase ctx.flatFn.hiddenResult args retAddr need entry sp
-    rw [(lowerFn_hidden compiled.lowered).1]
-    exact entryOk
-  obtain ⟨steps, final, machRun⟩ :=
-    machine vals entry sp retAddr args linMem hidden (castOutcome hbits out) fuel flatCost codeIn
-      entryOk' view defined ran' runFacts.2
-  rw [sameView] at outRepresents
-  refine
-    ⟨castOutcome hbits out, steps, final, ?_, machRun.stepped, machRun.exit, machRun.within,
-      machRun.stepsLe⟩
-  let call : RepresentsCall :=
-    ⟨L.width, ctx.f.sig, conv, args.map BitVec.toNat,
-      (callView L.width ctx.f.sig conv vals (args.map BitVec.toNat) linMem).spans, result, out⟩
-  have hrep :=
-    Represents.of_agree (mem := linMem) (mem' := flatMem) ⟨rfl, memFacts.outside⟩ call outRepresents
-  simpa only [castOutcome, cast_cast_symm hbits out] using hrep
+      ctx.cost (ctx.f.meaning ctx.core) :=
+  core_realises_of_flat_guarded lower
+    ⟨ctx.core, ctx.f, ctx.flatFn, ctx.allocated, ctx.env, ctx.placement, ctx.calls, ctx.cost,
+      ctx.f.meaning ctx.core, fun _ _ => True⟩
+    ⟨compiled, fun _s _v _w _r h => h, fun _s _v _w _r => trivial⟩
+    fun vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined _ ran
+      costLe =>
+    machine vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined
+      ran costLe
+
+/-- Inputs and compilation premises for `core_realises_guarded`. This is a mix of data and
+proof-only evidence. -/
+public structure CoreCompileGuardedSite (L : LinkTarget) (proved : L.Facts) where
+  /-- Core evaluation context -/
+  core : Core.Ctx
+  /-- Core function being compiled -/
+  fn : Core.Fn
+  /-- lowered Flat function -/
+  flatFn : Flat.Fn
+  /-- register-allocated Lin function -/
+  allocated : Lin.Fn (Lin.Loc L.Reg)
+  /-- target machine environment -/
+  env : L.Env
+  /-- linked placement of code and symbols -/
+  placement : Backend.Placement
+  /-- call environment for callee meanings -/
+  calls : CallEnv L.wordBits
+  /-- narrowed Core meaning being realised -/
+  smaller : Core.FnMeaning
+  /-- world-interval guard obeyed by `smaller` -/
+  guard : World → World → Prop
+  /-- the function passes lowering, backend passes, and emission -/
+  compiled :
+    CoreCompiled (L.width_bits proved.wordBits_eq) core fn flatFn allocated env placement calls
+  /-- `smaller` is contained in `fn.meaning core` on reference-free inputs -/
+  sub :
+    ∀ vals world r,
+      (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
+        smaller vals world = some r → fn.meaning core vals world = some r
+  /-- every outcome of `smaller` obeys `guard` -/
+  guardHolds : ∀ vals world r, smaller vals world = some r → guard world r.world
+  /-- every call in `calls` appends to `world` -/
+  callsAppend : ∀ sym w a m o, calls sym w a m = some o → w <+: o.world
+  /-- `L.syscalls env` is `SyscallSpec.linux` -/
+  syscalls : L.syscalls env = SyscallSpec.linux
+  /-- `guard` is inherited by sub-intervals -/
+  guardSub : ∀ {a b c d}, a <+: b → c <+: d → guard a d → guard b c
+  /-- `calls` implements `L.os.serviceCalls` against `env`'s syscalls and oracle under `guard` -/
+  impl : ImplementsServicesGuarded L guard (L.syscalls env) (L.oracle env) calls
+  /-- every called symbol in `allocated.code` realises its meaning -/
+  callees :
+    L.CalleesRealise env placement calls (Backend.callSyms allocated.code) allocated.hiddenCalls
+
+/-- Guarded version of `core_realises`: proves `RealisesCore` for `site.smaller` under
+`site.guard`. -/
+public theorem core_realises_guarded {L : LinkTarget} (proved : L.Facts) (lower : Lower.Statement)
+    (site : CoreCompileGuardedSite L proved) :
+    RealisesCore
+      { env := site.env, code := site.placement.code, addr := site.placement.codeBase,
+        need := L.stackNeed site.placement site.allocated, sig := site.fn.sig,
+        hbits := L.width_bits proved.wordBits_eq }
+      none site.smaller :=
+  core_realises_of_flat_guarded lower
+    ⟨site.core, site.fn, site.flatFn, site.allocated, site.env, site.placement, site.calls, fun _ =>
+      none, site.smaller, site.guard⟩
+    ⟨site.compiled, site.sub, site.guardHolds⟩
+    fun _ entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined hg ran
+      _ =>
+    by
+    obtain ⟨em⟩ := emittedCode_of site.compiled.compiled
+    have hruns :=
+      flat_allocated_runs_guarded proved
+        ⟨site.env, site.calls, site.guard, site.flatFn, site.allocated, sp, L.mem entry, linMem,
+          L.world entry, args, fuel, ⟨out, flatCost⟩, site.callsAppend, site.syscalls,
+          site.guardSub, site.impl, hg⟩
+        site.compiled.compiled.backend ran
+    obtain ⟨steps, final, hsel⟩ :=
+      proved.select site.allocated em.instrs em.asm site.env site.placement em.bytes site.calls
+        em.selected em.assembled em.aligned em.patched em.placed site.callees entry sp retAddr args
+        linMem hidden out codeIn entryOk view defined ⟨fun _ _ => 0, ⟨out, flatCost⟩, hruns, rfl⟩
+    exact ⟨steps, final, ⟨hsel.1, hsel.2.1, hsel.2.2, fun _ none => by cases none⟩⟩
 
 /-- Inputs and compilation premises for `core_realises`. This is a mix of data and proof-only
 evidence. -/

@@ -582,35 +582,24 @@ end Millipede.X64
 
 namespace Millipede.Link.Compose
 
-/-- A `ReactorCode X64.windowsLink run` witness yields `Headline.Holds` on `X64.windows`. -/
-private theorem x64_windows_holds (run : HeadlineRun)
-    (assumptions : HeadlineRun.Assumptions X64.windows run)
-    (code : ReactorCode X64.windowsLink run) :
+/-- A `RunLinked X64.windowsLink run` together with `X64.WindowsIO` and kernel32-thunk
+disjointness yields `Headline.Holds` on `X64.windows` via `Compose.link_run_of_code`. -/
+private theorem x64_windows_run_holds {run : HeadlineRun}
+    (wio : X64.WindowsIO (run.meaning run.oracle) run.oracle run.units run.built run.config)
+    (impNoC : ∀ imp ∈ run.loaded.imports, ∀ entry ∈ run.entries, entry.addr ≠ imp.entry)
+    (ready : RunLinked X64.windowsLink run) :
     Headline.Holds (sourceReactor X64.windows run.meaning run.entry run.oracle)
       (run.machine X64.windowsLink) run.sourceStart (X64.windowsLink.start run.loaded)
       (fun state => ((X64.windowsLink.regs state X64.windowsLink.sp).map BitVec.toNat).getD 0)
       run.config.stackTop run.built.stackBound run.built.stepBound := by
-  have hAssump : run.Assumptions X64.windowsLink.target := by
-    rw [X64.windowsLink_target_eq]
-    exact assumptions
-  have hSim :=
-    reactorSim_of_code
-      ⟨X64.windowsLink_facts, fun _ _ _ hload => Pe.load_stackPlaced hload, X64.windowsReactorRun,
-        hAssump, fun _ _ h => X64.windowsStep_events rfl h, code⟩
-  rw [X64.windowsLink_target_eq] at hSim
-  exact
-    Compose.holds
-      { source := sourceReactor X64.windows run.meaning run.entry run.oracle
-        machine := run.machine X64.windowsLink
-        sourceStart := run.sourceStart
-        start := X64.windowsLink.start run.loaded
-        stackPointer := fun state =>
-          ((X64.windowsLink.regs state X64.windowsLink.sp).map BitVec.toNat).getD 0
-        stackTop := run.config.stackTop
-        stackBound := run.built.stackBound
-        stepBound := run.built.stepBound } hSim
-      (LinkTarget.semantics_deterministic X64.windowsLink_facts (run.env X64.windowsLink))
-      assumptions.safe
+  have h :=
+    Compose.link_run_of_code X64.windowsLink_facts (X64.windowsLinkFormat wio impNoC)
+      (fun code =>
+        reactorSim_of_code
+          ⟨X64.windowsLink_facts, fun _ _ _ hload => Pe.load_stackPlaced hload,
+            X64.windowsReactorRun, ready.assumptions, ready.linked.stepEvents, code⟩)
+      ready
+  rwa [X64.windowsLink_target_eq] at h
 
 /-- Every `x86_64-windows` program compiled one module at a time and linked into a PE executable,
 loaded by `ObjectFormat.pe.load`, safely simulates the source reactor with matching trace prefixes,
@@ -628,9 +617,14 @@ public theorem x64_windows_headline :
   intro meaning units entry built oracle config loaded sourceStart assumptions wio
   let run : HeadlineRun :=
     ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart, [], [], []⟩
-  have hAssump : HeadlineRun.Assumptions X64.windows run := assumptions
-  obtain ⟨code⟩ := X64.windows_reactorCode_of hAssump wio ⟨rfl, rfl, rfl⟩
-  exact x64_windows_holds run hAssump code
+  have hAssump : run.Assumptions X64.windowsLink.target := by
+    rw [X64.windowsLink_target_eq]
+    exact assumptions
+  have h :=
+    x64_windows_run_holds wio (fun _ _ _ hm => by cases hm)
+      ⟨hAssump, HeadlineRun.CLinked.of_noC X64.windowsLink_facts rfl rfl hAssump.links⟩
+  dsimp only [run, HeadlineRun.machine, HeadlineRun.env, LinkTarget.semanticsC] at h
+  exact h
 
 /-- Every `x86_64-windows` program compiled one module at a time and linked with C units or C symbols
 into a PE executable, loaded by `ObjectFormat.pe.load`, safely simulates the source reactor on
@@ -641,8 +635,24 @@ public theorem x64_windows_cheadline : X64.windowsCStatement := by
     assumptions wio sites table hImpNoC
   let run : HeadlineRun :=
     ⟨meaning, units, entry, built, oracle, config, loaded, sourceStart, cUnits, cSymbols, entries⟩
-  have hAssump : HeadlineRun.Assumptions X64.windows run := assumptions
-  obtain ⟨code⟩ := X64.windows_reactorCode_of_table hAssump wio ⟨sites, table, hImpNoC⟩
-  exact x64_windows_holds run hAssump code
+  have hAssump : run.Assumptions X64.windowsLink.target := by
+    rw [X64.windowsLink_target_eq]
+    exact assumptions
+  have hSites :
+    ∀ steps,
+      Steps X64.windowsLink.toolchain run.units steps →
+        CallSites X64.windowsLink.toolchain steps calls := by
+    rw [X64.windowsLink_toolchain_eq]
+    exact sites
+  have hTable :
+    cEntries (run.built.cAddress X64.windowsLink.toolchain run.config) calls X64.windowsLink.width =
+      .ok run.entries := by
+    rw [X64.windowsLink_toolchain_eq]
+    exact table
+  exact
+    x64_windows_run_holds wio hImpNoC
+      ⟨hAssump,
+        HeadlineRun.CLinked.of_table X64.windowsLink_facts X64.windowsLink_cfacts
+          ⟨hSites, hTable, hAssump⟩⟩
 
 end Millipede.Link.Compose

@@ -280,6 +280,12 @@ public structure ProgramCode (L : LinkTarget) where
   core : Core.Env
   /-- the word width matches `L.width.bits` -/
   hbits : L.width.bits = L.wordBits
+  /-- extra stack headroom added uniformly to every call's stack budget: `0` on Linux, macOS, and
+  stack-bounded Windows programs, and `120` on unbounded Windows programs -/
+  stackPad : Nat := 0
+  /-- whether OS service calls are permitted in compiled functions of this program (`true` on
+  Linux, macOS, and unbounded Windows; `false` on stack-bounded Windows programs) -/
+  servicesEnabled : Bool := true
 
 namespace ProgramCode
 
@@ -341,16 +347,23 @@ public abbrev canonical (program : ProgramCode L) (sym : String) :
       Memory → World → List (BitVec L.wordBits) → Memory → CallOutcome L.wordBits → Prop :=
   fun _ _ world args mem outcome => program.calls sym world args mem = some outcome
 
-/-- Where the code of a symbol placed at `addr` sits, entered as its declared signature says. -/
+/-- Where the code of a symbol placed at `addr` sits, entered as its declared signature says, with
+`program.stackPad` bytes of uniform stack headroom included. -/
 public abbrev site (program : ProgramCode L) (addr : Nat) (sym : String) : CodeSite L :=
-  { env := program.env, code := program.code, addr, need := program.symbolStack sym,
-    hiddenResult := program.hiddenResult sym }
+  { env := program.env, code := program.code, addr,
+    need := program.symbolStack sym + program.stackPad, hiddenResult := program.hiddenResult sym }
 
 /-- The placement of a function whose code is at `addr`, which reaches every symbol where the
-program places it. -/
+program places it, with unpadded declared stacks. -/
 public abbrev placementAt (program : ProgramCode L) (addr : Nat) : Backend.Placement :=
   { codeBase := addr, symbolAddr := program.symbolAddr, symbolStack := program.symbolStack,
     code := program.code }
+
+/-- The machine placement of a function whose code is at `addr`, charging each callee
+`program.symbolStack sym + program.stackPad` bytes of stack. -/
+public abbrev paddedPlacementAt (program : ProgramCode L) (addr : Nat) : Backend.Placement :=
+  { codeBase := addr, symbolAddr := program.symbolAddr,
+    symbolStack := fun sym => program.symbolStack sym + program.stackPad, code := program.code }
 
 /-- **A symbol realises its declaration**: where it is placed, its code realises its canonical
 meaning within its stack and its cost under the convention of its declared signature, no C entry
@@ -654,12 +667,22 @@ public theorem ProgramCode.CFn.of_claim {L : LinkTarget} (claim : Pending.CCall.
       claim program.env addr sym sig meaning program.core free program.hbits
         (premises.made addr placed) called }
 
+/-- Proof-only evidence that `program`'s OS service calls satisfy a world-interval guard `guard`
+and that every Core meaning in `program.core` obeys `guard`. -/
+public structure ServiceGuardSpec {L : LinkTarget} (program : ProgramCode L)
+    (guard : World → World → Prop) : Prop where
+  /-- target-level guarded service-call semantics agreement -/
+  callsSpec : ServiceCallsSpec L guard
+  /-- every Core meaning in `program.core` obeys `guard` -/
+  coreGuard : ∀ sym vals w r, program.core sym vals w = some r → guard w r.world
+
 /-- Proof-only evidence that the OS service stubs of `L` are placed in `program`, disjoint from
-C entries, fit the stack and cost bounds, and realise `L.serviceCalls`. Vacuously satisfied on
-Linux, where `serviceSymbols L.toolchain = []`. -/
+C entries, fit the stack and cost bounds, and realise `L.serviceCalls` when enabled. Vacuously
+satisfied on Linux, where `serviceSymbols L.toolchain = []`. -/
 public structure ServiceProgramSpec {L : LinkTarget} (program : ProgramCode L) : Prop where
-  /-- target-level service-call semantics agreement -/
-  callsSpec : ServiceCallsSpec L
+  /-- target-level service-call semantics agreement under a world-interval guard obeyed by
+  `program.core` -/
+  guarded : ∃ guard, ServiceGuardSpec program guard
   /-- `program.env` uses `SyscallSpec.linux` -/
   syscalls : L.syscalls program.env = SyscallSpec.linux
   /-- no C entry sits at a service symbol's address -/
@@ -672,33 +695,116 @@ public structure ServiceProgramSpec {L : LinkTarget} (program : ProgramCode L) :
   stackLe : ∀ sym ∈ serviceSymbols L.toolchain, program.symbolStack sym ≤ Driver.cStack
   /-- each service symbol has no size-dependent cost bound -/
   noSized : ∀ sym ∈ serviceSymbols L.toolchain, program.symbolSized sym = none
-  /-- calling a service symbol at its placed address realises `L.serviceCalls` within its cost -/
+  /-- when service calls are enabled, calling a service symbol at its placed address realises
+  `L.serviceCalls` within its cost and padded stack budget -/
   realises :
-    ∀ sym ∈ serviceSymbols L.toolchain,
-      ∀ addr calls,
-        program.symbolAddr sym = some addr →
-          L.RealisesWithin program.env program.code addr (program.symbolStack sym) false
-            (program.symbolCost sym) fun _ _ world args mem outcome =>
-            L.serviceCalls (L.oracle program.env) calls sym world args mem = some outcome
+    program.servicesEnabled = true →
+      ∀ sym ∈ serviceSymbols L.toolchain,
+        ∀ addr calls,
+          program.symbolAddr sym = some addr →
+            L.RealisesWithin program.env program.code addr
+              (program.symbolStack sym + program.stackPad) false (program.symbolCost sym)
+              fun _ _ world args mem outcome =>
+              L.serviceCalls (L.oracle program.env) calls sym world args mem = some outcome
 
-/-- Narrowing `program` preserves `ServiceProgramSpec` when the narrowed cost agrees with
-`program.symbolCost` on every OS service symbol. -/
-private theorem ServiceProgramSpec.narrow {L : LinkTarget} {program : ProgramCode L}
-    (svc : ServiceProgramSpec program) (core : Core.Env) (cost : String → Option Nat)
+section
+
+variable {L : LinkTarget} {program : ProgramCode L}
+
+/-- Narrowing `program` preserves `ServiceProgramSpec` when the narrowed Core environment refines
+`program.core` and the narrowed cost agrees with `program.symbolCost` on every OS service
+symbol. -/
+private theorem ServiceProgramSpec.narrow (svc : ServiceProgramSpec program) {core : Core.Env}
+    {cost : String → Option Nat}
+    (hCore : ∀ sym vals w r, core sym vals w = some r → program.core sym vals w = some r)
     (hCost : ∀ sym ∈ serviceSymbols L.toolchain, cost sym = program.symbolCost sym) :
     ServiceProgramSpec (program.narrow core cost)
     where
-  callsSpec := svc.callsSpec
+  guarded :=
+    let ⟨guard, gSpec⟩ := svc.guarded
+    ⟨guard, gSpec.callsSpec, fun sym vals w r h =>
+      gSpec.coreGuard sym vals w r (hCore sym vals w r h)⟩
   syscalls := svc.syscalls
   noC := svc.noC
   stackRoom := svc.stackRoom
   stackLe := svc.stackLe
   noSized := svc.noSized
-  realises sym hmem addr calls haddr := by
+  realises hEn sym hmem addr calls haddr := by
     change
-      L.RealisesWithin program.env program.code addr (program.symbolStack sym) false (cost sym) _
+      L.RealisesWithin program.env program.code addr (program.symbolStack sym + program.stackPad)
+        false (cost sym) _
     rw [hCost sym hmem]
-    exact svc.realises sym hmem addr calls haddr
+    exact svc.realises hEn sym hmem addr calls haddr
+
+/-- Shifting a placement's `symbolStack` by `program.stackPad` preserves `FlatCompiled` because
+relocation patching depends only on `codeBase` and `symbolAddr`. -/
+private theorem FlatCompiled.padded (proved : L.Facts) {flatFn : Flat.Fn}
+    {allocated : Lin.Fn (Lin.Loc L.Reg)} {addr : Nat}
+    (comp : FlatCompiled flatFn allocated program.env (program.placementAt addr)) :
+    FlatCompiled flatFn allocated program.env (program.paddedPlacementAt addr)
+    where
+  backend := comp.backend
+  emitted := by
+    obtain ⟨em⟩ := emittedCode_of comp
+    refine ⟨em.instrs, em.asm, em.bytes, em.selected, em.assembled, em.aligned, ?_, em.placed⟩
+    rw [proved.patch_eq em.instrs em.asm (program.paddedPlacementAt addr) em.assembled]
+    change Backend.patchedBytes (program.placementAt addr) em.asm = some em.bytes
+    rw [← proved.patch_eq em.instrs em.asm (program.placementAt addr) em.assembled]
+    exact em.patched
+
+end
+
+/-- Every call in `program.calls` appends to `world`. -/
+private theorem ProgramCode.calls_appends {L : LinkTarget} (proved : L.Facts)
+    (program : ProgramCode L) :
+    ∀ sym w args mem out, program.calls sym w args mem = some out → w <+: out.world := by
+  intro sym w args mem out hc
+  cases hcm : program.cMeaning sym with
+  | none =>
+    unfold ProgramCode.calls at hc
+    rw [hcm] at hc
+    rw [ProgramCode.cast_eq_iff program.hbits
+        ⟨canonicalCalls L.width program.core program.sigs sym, w, args, mem, out⟩] at hc
+    have hap :=
+      canonicalCalls_appends ⟨program.core, program.sigs, sym, w, castWords program.hbits args, mem⟩
+        hc
+    simpa only [cast_outcome_world] using hap
+  | some meaning =>
+    unfold ProgramCode.calls at hc
+    rw [hcm] at hc
+    obtain ⟨addr, _, hcc⟩ := program.cMeaning_some hcm
+    exact proved.cCall_appends program.env addr meaning hcc w args mem out hc
+
+/-- Every call in `program.serviceCalls` appends to `world` under `ServiceCallsSpec`. -/
+private theorem ProgramCode.serviceCalls_appends {L : LinkTarget} (proved : L.Facts)
+    {program : ProgramCode L} {guard : World → World → Prop} (spec : ServiceCallsSpec L guard) :
+    ∀ sym w args mem out,
+      L.serviceCalls (L.oracle program.env) program.calls sym w args mem = some out →
+        w <+: out.world := by
+  intro sym w args mem out hc
+  by_cases hSvc : sym ∈ serviceSymbols L.toolchain
+  · exact (spec.appends_regions _ _ sym w args mem out hSvc hc).1
+  · rw [spec.nonService _ _ _ hSvc] at hc
+    exact program.calls_appends proved sym w args mem out hc
+
+/-- Folding `max` over pointwise padded upper bounds is bounded by the folded base plus `pad`. -/
+private theorem foldr_max_map_pad {α : Type} (f g : α → Nat) (pad : Nat) :
+    ∀ xs : List α, (∀ x, f x ≤ g x + pad) → (xs.map f).foldr max 0 ≤ (xs.map g).foldr max 0 + pad
+  | [], _ => Nat.zero_le _
+  | x :: xs, h => by
+    simp only [List.map_cons, List.foldr_cons]
+    have hx := h x
+    have hxs := foldr_max_map_pad f g pad xs h
+    omega
+
+/-- Adding a constant `pad` to every callee's stack increases `L.stackNeed` by at most `pad`. -/
+private theorem stackNeed_padded_le {L : LinkTarget} (program : ProgramCode L) (addr : Nat)
+    (fn : Lin.Fn (Lin.Loc L.Reg)) :
+    L.stackNeed (program.paddedPlacementAt addr) fn ≤
+      L.stackNeed (program.placementAt addr) fn + program.stackPad := by
+  simp only [Backend.SelTarget.stackNeed]
+  refine Nat.le_trans (Nat.add_le_add_left ?_ _) (Nat.le_of_eq (Nat.add_assoc _ _ _).symm)
+  exact foldr_max_map_pad _ _ program.stackPad fn.code fun instr => by cases instr <;> simp
 
 /-- The machine-level call environment of `program`, overlaying `L.serviceCalls` onto
 `program.calls`. -/
@@ -781,11 +887,12 @@ public structure FnBuild {L : LinkTarget} (program : ProgramCode L) where
   their arguments -/
   knownSized : ∀ sym d, Core.Decl.find? known sym = some d → program.symbolSized sym = d.sizeCost
   /-- its code calls only the functions its term after the inliner calls, the C functions it
-  names, and the OS service symbols of `L.toolchain` -/
+  names, and (when OS service calls are enabled) the OS service symbols of `L.toolchain` -/
   codeCalls :
     ∀ sym ∈ Backend.callSyms allocated.code,
       sym ∈ core.body.callees ∨
-        sym ∈ (externSites core.body).map (·.1) ∨ sym ∈ serviceSymbols L.toolchain
+        sym ∈ (externSites core.body).map (·.1) ∨
+        (program.servicesEnabled = true ∧ sym ∈ serviceSymbols L.toolchain)
   /-- no Millipede function called by its body after the inliner is an OS service symbol -/
   calleesNotService : ∀ sym ∈ core.body.callees, sym ∉ serviceSymbols L.toolchain
 
@@ -934,6 +1041,8 @@ private structure NarrowFnCtx (program : ProgramCode L) where
   facts : FnFacts program fn
   /-- every source callee realises its declaration in the narrowed program -/
   sources : ∀ sym ∈ fn.sourceCalls, (program.narrow core cost).Realises sym
+  /-- narrowed Core environment refines `program.core` -/
+  coreSub : ∀ sym vals w r, core sym vals w = some r → program.core sym vals w = some r
   /-- `cost` agrees with `program.symbolCost` on every OS service symbol -/
   svcCost : ∀ sym ∈ serviceSymbols L.toolchain, cost sym = program.symbolCost sym
 
@@ -979,7 +1088,7 @@ private theorem hiddenAt_of_extern (proved : L.Facts) (ctx : NarrowFnCtx program
         proved.cHidden_made program.env addr sym' sig
           ((ctx.facts.externs sym' sig site).made addr found)]
       exact hidden
-    · rw [ctx.facts.services.noC sym hSvc addr found] at isC
+    · rw [ctx.facts.services.noC sym hSvc.2 addr found] at isC
       cases isC
 
 /-- No OS service symbol appears in `ctx.fn.allocated.hiddenCalls`. -/
@@ -1006,19 +1115,20 @@ private theorem callee_of_nonService (ctx : NarrowFnCtx program) {sym : String}
     dsimp only at eq
     subst eq
     exact .inr ⟨sig, (ctx.facts.externs sym' sig site).narrow ctx.core ctx.cost⟩
-  · exact absurd hSvc notSvc
+  · exact absurd hSvc.2 notSvc
 
 /-- Non-C callees of `ctx.fn`, both Millipede functions and OS service stubs, realise
 `(program.narrow ctx.core ctx.cost).serviceCalls` within `ctx.cost`. -/
 private theorem calleesWithin_realise (ctx : NarrowFnCtx program) {sym : String}
     (member : sym ∈ Backend.callSyms ctx.fn.allocated.code) {addr : Nat}
     (found : program.symbolAddr sym = some addr) (notC : L.cCall program.env addr = none) :
-    L.RealisesWithin program.env (program.placementAt ctx.fn.addr).code addr
-      ((program.placementAt ctx.fn.addr).symbolStack sym)
+    L.RealisesWithin program.env (program.paddedPlacementAt ctx.fn.addr).code addr
+      ((program.paddedPlacementAt ctx.fn.addr).symbolStack sym)
       (ctx.fn.allocated.hiddenCalls.contains sym) (ctx.cost sym) fun _ _ world args mem outcome =>
       (program.narrow ctx.core ctx.cost).serviceCalls sym world args mem = some outcome := by
-  have svcNarrow := ctx.facts.services.narrow ctx.core ctx.cost ctx.svcCost
-  rcases ctx.fn.codeCalls sym member with called | extern | hSvc
+  obtain ⟨_, gSpec⟩ := ctx.facts.services.guarded
+  have svcNarrow := ctx.facts.services.narrow ctx.coreSub ctx.svcCost
+  rcases ctx.fn.codeCalls sym member with called | extern | ⟨hEn, hSvc⟩
   · obtain ⟨sig, site⟩ := Driver.exists_callSites_of_callees called
     have notSvc := ctx.fn.calleesNotService sym called
     have realised := ctx.sources sym (List.mem_append_left _ called)
@@ -1026,8 +1136,8 @@ private theorem calleesWithin_realise (ctx : NarrowFnCtx program) {sym : String}
         not_realises_of_c realised ((ctx.facts.externs sym sig' ext).narrow ctx.core ctx.cost)]
     have hCode := realised.code addr found
     have hNonSvc :=
-      ctx.facts.services.callsSpec.nonService (L.oracle program.env)
-        (program.narrow ctx.core ctx.cost).calls sym notSvc
+      gSpec.callsSpec.nonService (L.oracle program.env) (program.narrow ctx.core ctx.cost).calls sym
+        notSvc
     simp only [ProgramCode.serviceCalls, hNonSvc]
     exact hCode
   · obtain ⟨pair, site, eq⟩ := List.mem_map.mp extern
@@ -1039,16 +1149,17 @@ private theorem calleesWithin_realise (ctx : NarrowFnCtx program) {sym : String}
     rw [Option.some.inj (found'.symm.trans found), notC] at entry
     cases entry
   · rw [service_not_hidden ctx hSvc]
-    exact svcNarrow.realises sym hSvc addr (program.narrow ctx.core ctx.cost).calls found
+    exact svcNarrow.realises hEn sym hSvc addr (program.narrow ctx.core ctx.cost).calls found
 
 /-- The code of the symbols a function's code calls realises the machine-level call environment of
 the program, as `SelectCorrect` asks, each within its symbol's cost, when each Millipede callee
 realises its declaration, its C functions are the program's, and OS service stubs satisfy
 `ServiceProgramSpec`. -/
 private theorem calleesWithin (proved : L.Facts) (ctx : NarrowFnCtx program) :
-    L.CalleesWithin program.env (program.placementAt ctx.fn.addr)
+    L.CalleesWithin program.env (program.paddedPlacementAt ctx.fn.addr)
       (program.narrow ctx.core ctx.cost).serviceCalls ctx.cost
       (Backend.callSyms ctx.fn.allocated.code) ctx.fn.allocated.hiddenCalls := by
+  obtain ⟨_, gSpec⟩ := ctx.facts.services.guarded
   refine
     { hiddenAt := fun _ sym member addr found isC =>
         hiddenAt_of_extern proved ctx ⟨member, found, isC⟩
@@ -1063,15 +1174,15 @@ private theorem calleesWithin (proved : L.Facts) (ctx : NarrowFnCtx program) :
     · rcases callee_of_nonService ctx member hSvc with realised | _
       · rw [realised.noC addr found] at isC
         cases isC
-      · rw [ProgramCode.serviceCalls, ctx.facts.services.callsSpec.nonService _ _ _ hSvc] at called
+      · rw [ProgramCode.serviceCalls, gSpec.callsSpec.nonService _ _ _ hSvc] at called
         have hc : (program.narrow ctx.core ctx.cost).cMeaning sym = some meaning := by
           rw [ProgramCode.cMeaning, show program.symbolAddr sym = some addr from found,
             Option.bind_some, isC]
         rw [(program.narrow ctx.core ctx.cost).calls_of_cMeaning hc] at called
         exact called
   · by_cases hSvc : sym ∈ serviceSymbols L.toolchain
-    · exact (ctx.facts.services.callsSpec.appends_regions _ _ sym world args mem out hSvc called).1
-    · rw [ProgramCode.serviceCalls, ctx.facts.services.callsSpec.nonService _ _ _ hSvc] at called
+    · exact (gSpec.callsSpec.appends_regions _ _ sym world args mem out hSvc called).1
+    · rw [ProgramCode.serviceCalls, gSpec.callsSpec.nonService _ _ _ hSvc] at called
       exact
         callee_outcome_prop (P := fun o => world <+: o.world)
           ⟨ctx.core, ctx.cost, sym, world, args, mem, out, callee_of_nonService ctx member hSvc,
@@ -1083,8 +1194,8 @@ private theorem calleesWithin (proved : L.Facts) (ctx : NarrowFnCtx program) :
             fun {addr meaning} entry hc =>
             proved.cCall_appends program.env addr meaning entry world args mem out hc⟩
   · by_cases hSvc : sym ∈ serviceSymbols L.toolchain
-    · exact (ctx.facts.services.callsSpec.appends_regions _ _ sym world args mem out hSvc called).2
-    · rw [ProgramCode.serviceCalls, ctx.facts.services.callsSpec.nonService _ _ _ hSvc] at called
+    · exact (gSpec.callsSpec.appends_regions _ _ sym world args mem out hSvc called).2
+    · rw [ProgramCode.serviceCalls, gSpec.callsSpec.nonService _ _ _ hSvc] at called
       exact
         callee_outcome_prop (P := fun o => o.mem.regions = mem.regions)
           ⟨ctx.core, ctx.cost, sym, world, args, mem, out, callee_of_nonService ctx member hSvc,
@@ -1096,10 +1207,12 @@ private theorem calleesWithin (proved : L.Facts) (ctx : NarrowFnCtx program) :
             fun {addr meaning} entry hc =>
             proved.cCall_keepsRegions program.env addr meaning entry world args mem out hc⟩
   · by_cases hSvc : sym ∈ serviceSymbols L.toolchain
-    · exact ctx.facts.services.stackRoom sym hSvc
+    · exact Nat.le_trans (ctx.facts.services.stackRoom sym hSvc) (Nat.le_add_right _ _)
     · exact
-        (callee_of_nonService ctx member hSvc).elim (·.stackRoom addr found) fun ⟨_, cFn⟩ =>
-          cFn.stackRoom
+        Nat.le_trans
+          ((callee_of_nonService ctx member hSvc).elim (·.stackRoom addr found) fun ⟨_, cFn⟩ =>
+            cFn.stackRoom)
+          (Nat.le_add_right _ _)
 
 /-- A symbol a function's body calls after the inliner is among the functions its body calls. -/
 theorem mem_sourceCalls_of_callSites (fn : FnBuild program) {sym : String} {sig : Core.Sig}
@@ -1107,12 +1220,12 @@ theorem mem_sourceCalls_of_callSites (fn : FnBuild program) {sym : String} {sig 
   List.mem_append_left _ (Driver.mem_callees_of_callSites member)
 
 /-- A built function whose source callees realise their declarations satisfies `CoreCompiled`. -/
-private theorem coreCompiled (ctx : NarrowFnCtx program) :
+private theorem coreCompiled (proved : L.Facts) (ctx : NarrowFnCtx program) :
     CoreCompiled program.hbits (program.narrow ctx.core ctx.cost).coreCtx ctx.fn.core ctx.fn.flatFn
-      ctx.fn.allocated program.env (program.placementAt ctx.fn.addr)
+      ctx.fn.allocated program.env (program.paddedPlacementAt ctx.fn.addr)
       (program.narrow ctx.core ctx.cost).serviceCalls :=
   { lowered := ctx.fn.lowered
-    compiled := ctx.fn.compiled
+    compiled := ctx.fn.compiled.padded proved
     premises := fun sp aligned room noWrap =>
       { sameWidth := rfl
         sameOracle := rfl
@@ -1120,7 +1233,7 @@ private theorem coreCompiled (ctx : NarrowFnCtx program) :
           ⟨ctx.fn.dataAligned sp aligned, fun a above below =>
             dataBlock_in_callStack
               ⟨L.frameOf ctx.fn.allocated, sp,
-                L.stackNeed (program.placementAt ctx.fn.addr) ctx.fn.allocated,
+                L.stackNeed (program.paddedPlacementAt ctx.fn.addr) ctx.fn.allocated,
                 stackBytes_le_stackNeed L _ ctx.fn.allocated, room⟩
               above
               (by
@@ -1131,7 +1244,7 @@ private theorem coreCompiled (ctx : NarrowFnCtx program) :
             have hBelow :=
               dataBlock_below
                 ⟨L.frameOf ctx.fn.allocated, sp,
-                  L.stackNeed (program.placementAt ctx.fn.addr) ctx.fn.allocated,
+                  L.stackNeed (program.paddedPlacementAt ctx.fn.addr) ctx.fn.allocated,
                   stackBytes_le_stackNeed L _ ctx.fn.allocated, room⟩
                 noWrap
             dsimp only at hBelow
@@ -1147,11 +1260,12 @@ private theorem coreCompiled (ctx : NarrowFnCtx program) :
                   (callee.typed sig (ctx.fn.callSigs sym sig member)).representable L.width⟩
                 callee.appends _).flat
             fun world args mem out called => by
+            obtain ⟨_, gSpec⟩ := ctx.facts.services.guarded
             dsimp only
             rw [ProgramCode.cast_call_app program.hbits
                 ⟨(program.narrow ctx.core ctx.cost).serviceCalls, sym, world, args, mem, out⟩]
             dsimp only [ProgramCode.serviceCalls]
-            rw [ctx.facts.services.callsSpec.nonService _ _ _ notSvc,
+            rw [gSpec.callsSpec.nonService _ _ _ notSvc,
               (program.narrow ctx.core ctx.cost).calls_of_noC callee.noC]
             exact
               ProgramCode.cast_canon_app program.hbits
@@ -1167,11 +1281,12 @@ private theorem coreCompiled (ctx : NarrowFnCtx program) :
             let ⟨raw, ran, eq⟩ := hRan
             ⟨out,
             ⟨raw, by
+              obtain ⟨_, gSpec⟩ := ctx.facts.services.guarded
               dsimp only
               rw [ProgramCode.cast_call_app program.hbits
                   ⟨(program.narrow ctx.core ctx.cost).serviceCalls, sym, world, words, mem, raw⟩]
               dsimp only [ProgramCode.serviceCalls]
-              rw [ctx.facts.services.callsSpec.nonService _ _ _ notSvc,
+              rw [gSpec.callsSpec.nonService _ _ _ notSvc,
                 (program.narrow ctx.core ctx.cost).calls_of_cMeaning isC]
               exact ran, eq⟩,
             rep⟩
@@ -1327,107 +1442,166 @@ private theorem service_charges_eq (fn : FnBuild program) (svc : ServiceProgramS
       simp [Driver.sizedCharge, hf, hSized]
   simp [charges, hNone]
 
-/-- A function's code realises the meaning of its body after the inliner within `bound` at each
-call's arguments, when every callee its code calls has a declaration that bounds a call by a
-number and `bound` is at least `machineBound` of the selected code's length, of the bound
-`Lin.callBound` finds for the calls against the charges `Driver.chargedCost`, and of
-`Lower.tickBoundAt` at the arguments. The code realises the meaning in the program as the function
-sees it, `charged`, where it is the same by `Core.Fn.meaning_restrict`, since each call the
-function makes passes values within its site's static bounds. -/
+/-- The inlined body of a function preserves every result of its source meaning on reference-free
+arguments. -/
+private theorem inlined_meaning (fn : FnBuild program) (facts : FnFacts program fn)
+    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
+    ∀ vals world r,
+      (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
+        program.core fn.src.name vals world = some r →
+        fn.core.meaning program.coreCtx vals world = some r := by
+  intro vals world r free called
+  have srcCalled : fn.src.meaning program.coreCtx vals world = some r := by
+    rw [← facts.source]
+    exact called
+  have hstmt :=
+    Inline.statement program.coreCtx fn.callable fn.inlinable fn.src vals world r
+      ⟨fn.envMeans, fn.inlinableChecked, fn.fnChecked, fun sym member =>
+        (callees sym (List.mem_append_right _ (by simpa using member))).refFree⟩
+      free srcCalled
+  rw [← fn.inlined] at hstmt
+  obtain ⟨r', eq, hr'⟩ := Option.map_eq_some_iff.mp hstmt
+  cases r
+  cases r'
+  cases hr'
+  exact eq
+
+/-- Restricting a Core environment by `fn.narrowing` refines `program.core`. -/
+private theorem restrict_core_sub (fn : FnBuild program) :
+    ∀ sym vals w r,
+      (program.core.restrict fn.narrowing) sym vals w = some r →
+        program.core sym vals w = some r := by
+  intro sym vals w r h
+  cases hn : fn.narrowing sym <;> rw [Core.Env.restrict, hn] at h
+  · exact h
+  · exact (Core.FnMeaning.restrict_some h).1
+
+/-- Each callee's charge in `fn.charges` is bounded by `Driver.chargedCost`. -/
+private theorem charges_le_chargedCost (fn : FnBuild program) {bound : List Core.Val → Nat}
+    (within : CoreWithinBound program fn bound) :
+    ∀ sym ∈ Backend.callSyms fn.allocated.code,
+      ∃ b, fn.charges sym = some b ∧ b ≤ Driver.chargedCost fn.known fn.core sym := by
+  intro sym member
+  obtain ⟨callee, isCallee, calleeBound⟩ := within.found sym member
+  cases charge : Driver.sizedCharge fn.known fn.core sym with
+  | none =>
+    exact
+      ⟨callee.cost.const, by
+        rw [charges, charge, Option.none_or, fn.knownCost sym callee isCallee, calleeBound], by
+        simp [Driver.chargedCost, charge, Driver.declaredCost, isCallee]⟩
+  | some c => exact ⟨c, by simp [charges, charge], by simp [Driver.chargedCost, charge]⟩
+
+/-- A function's code realises its source Core meaning within `bound` at each call's arguments,
+when every callee its code calls has a declaration that bounds a call by a number and `bound` is
+at least `machineBound` of the selected code's length, of the bound `Lin.callBound` finds for the
+calls against the charges `Driver.chargedCost`, and of `Lower.tickBoundAt` at the arguments. -/
 public theorem coreWithinBy (proved : L.Facts) (fn : FnBuild program) (env : FnEnv program fn)
     {bound : List Core.Val → Nat} (within : CoreWithinBound program fn bound) :
     RealisesCoreAt
-      { env := program.env, code := (program.placementAt fn.addr).code,
-        addr := (program.placementAt fn.addr).codeBase,
-        need := L.stackNeed (program.placementAt fn.addr) fn.allocated, sig := fn.core.sig,
+      { env := program.env, code := (program.paddedPlacementAt fn.addr).code,
+        addr := (program.paddedPlacementAt fn.addr).codeBase,
+        need := L.stackNeed (program.paddedPlacementAt fn.addr) fn.allocated, sig := fn.core.sig,
         hbits := program.hbits }
-      (fun vals => some (bound vals)) (fn.core.meaning program.coreCtx) := by
+      (fun vals => some (bound vals)) (program.core fn.src.name) := by
+  obtain ⟨guard, gSpec⟩ := env.facts.services.guarded
   have callees' : ∀ sym ∈ fn.sourceCalls, fn.charged.Realises sym := fun sym m =>
     fn.realises_charged (env.callees sym m)
   obtain ⟨span, checked⟩ := Driver.checkCodeLength_span fn.codeLength
   have hLe := within.le
   simp only [checked, Option.getD_some] at hLe
   let narrowCtx : NarrowFnCtx program :=
-    ⟨fn, _, _, env.facts, callees', fun _ hSvc => service_charges_eq fn env.facts.services hSvc⟩
-  let costInput : CoreCostInput L :=
-    { core := fn.charged.coreCtx
-      f := fn.core
-      flatFn := fn.flatFn
-      allocated := fn.allocated
-      env := program.env
-      placement := program.placementAt fn.addr
-      calls := fn.charged.serviceCalls
-      cost := fn.charges
-      span := span
-      bound := bound
-      callCost := Driver.chargedCost fn.known fn.core
-      callBound := within.calls }
-  have costPremises : CoreCostPremises proved costInput :=
-    { compiled := coreCompiled narrowCtx
-      impl := by
-        dsimp only [costInput, ProgramCode.serviceCalls]
-        rw [env.facts.services.syscalls]
-        exact env.facts.services.callsSpec.implements _ _
-      callees := calleesWithin proved narrowCtx
-      checked := checked
-      costsLe := fun sym member => by
-        obtain ⟨callee, isCallee, calleeBound⟩ := within.found sym member
-        dsimp only [costInput]
-        cases charge : Driver.sizedCharge fn.known fn.core sym with
-        | none =>
-          exact
-            ⟨callee.cost.const, by
-              rw [charges, charge, Option.none_or, fn.knownCost sym callee isCallee, calleeBound],
-              by simp [Driver.chargedCost, charge, Driver.declaredCost, isCallee]⟩
-        | some c => exact ⟨c, by simp [charges, charge], by simp [Driver.chargedCost, charge]⟩
-      callsChecked := within.callsOk
-      boundHolds := fun vals instrs selected =>
-        Nat.le_trans
-          (machineBound_mono_length _ span (L.kit.maxInstrLen fn.allocated) within.calls
-            (proved.codeLength_ge fn.allocated within.length instrs within.lengthOk selected))
-          (hLe vals) }
+    ⟨fn, _, _, env.facts, callees', fn.restrict_core_sub, fun _ hSvc =>
+      service_charges_eq fn env.facts.services hSvc⟩
+  have hComp := coreCompiled proved narrowCtx
+  obtain ⟨em⟩ := emittedCode_of hComp.compiled
+  obtain ⟨potential, bounded, entryIs⟩ := Lin.callBound_bounded within.callsOk
   refine
-    RealisesCoreAt.narrow
-      (fun vals world _ free called => ⟨?_, fun b' h => ⟨b', h, Nat.le_refl b'⟩⟩)
-      (core_realises_within proved Lower.statement costInput costPremises)
+    core_realises_of_flat_guarded Lower.statement
+      ⟨fn.charged.coreCtx, fn.core, fn.flatFn, fn.allocated, program.env,
+        program.paddedPlacementAt fn.addr, fn.charged.serviceCalls, fun vals => some (bound vals),
+        program.core fn.src.name, guard⟩
+      ⟨hComp, fun vals world r free called =>
+        Core.Fn.meaning_restrict ⟨program.coreCtx, fn.core, vals, world⟩
+          (Core.Fn.sitesAgree program.coreCtx fn.core fn.narrowing fun sym allowed h => by
+            obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp h
+            rw [← eq])
+          (fun v m => isRef_of_refFree (free v m))
+          (fn.inlined_meaning env.facts env.callees vals world r free called),
+        fun vals world r called => gSpec.coreGuard fn.src.name vals world r called⟩
+      fun vals entry sp retAddr args linMem hidden out fuel flatCost codeIn entryOk view defined hg
+        ran costLe =>
+      ?_
+  have runs :=
+    flat_allocated_runs_guarded proved
+      ⟨program.env, fn.charged.serviceCalls, guard, fn.flatFn, fn.allocated, sp, L.mem entry,
+        linMem, L.world entry, args, fuel, ⟨out, flatCost⟩,
+        ProgramCode.serviceCalls_appends proved gSpec.callsSpec, env.facts.services.syscalls,
+        gSpec.callsSpec.guardSub, by
+        dsimp only [ProgramCode.serviceCalls]
+        rw [env.facts.services.syscalls]
+        exact gSpec.callsSpec.implements _ _, hg⟩
+      hComp.compiled.backend ran
+  obtain ⟨linSteps, linLe, linRun⟩ := tickBounded_of_span checked _ args _ (L.world entry) _ runs
+  obtain ⟨steps, final, selFacts⟩ :=
+    proved.selectWithin fn.allocated em.instrs em.asm program.env
+      (program.paddedPlacementAt fn.addr) em.bytes fn.charged.serviceCalls fn.charges linSteps
+      flatCost em.selected em.assembled em.aligned em.patched em.placed
+      (calleesWithin proved narrowCtx) entry sp retAddr args linMem hidden out codeIn entryOk view
+      defined ⟨fun _ _ => 0, ⟨out, flatCost⟩, linRun, runs.2, rfl, Nat.le_refl _⟩
+  refine ⟨steps, final, ⟨selFacts.1, selFacts.2.1, selFacts.2.2.1, fun b hb => ?_⟩⟩
+  cases hb
+  have hSel :=
+    selFacts.2.2.2 _ potential within.calls.perTick 0 (charges_le_chargedCost fn within) bounded
+  rw [entryIs] at hSel
   exact
-    Core.Fn.meaning_restrict ⟨program.coreCtx, fn.core, vals, world⟩
-      (Core.Fn.sitesAgree program.coreCtx fn.core fn.narrowing fun sym allowed h => by
-        obtain ⟨_, _, eq⟩ := Option.map_eq_some_iff.mp h
-        rw [← eq])
-      (fun v m => isRef_of_refFree (free v m)) called
+    Nat.le_trans
+      (steps_le_machineBound
+        ⟨steps, linSteps, flatCost, Lower.tickBoundAt L.width fn.core fn.flatFn vals, span,
+          em.instrs.length, L.kit.maxInstrLen fn.allocated, within.calls, hSel, linLe, costLe⟩)
+      (Nat.le_trans
+        (machineBound_mono_length _ span (L.kit.maxInstrLen fn.allocated) within.calls
+          (proved.codeLength_ge fn.allocated within.length em.instrs within.lengthOk em.selected))
+        (hLe vals))
 
-/-- **A function's code keeps its declared cost.** The code of a function realises the meaning of
-its body after the inliner within the instructions its declaration bounds a call by, when that
-bound is a number, and within no bound otherwise. The declaration is at least `machineBound` of
+/-- **A function's code keeps its declared cost.** The code of a function realises its source
+Core meaning within the instructions its declaration bounds a call by, when that bound is a
+number, and within no bound otherwise. The declaration is at least `machineBound` of
 `Lower.tickBound`, which is at least `Lower.tickBoundAt` at every call's arguments, so
 `coreWithinBy` gives the bound. -/
 theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts program fn)
     (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
     RealisesCore
-      { env := program.env, code := (program.placementAt fn.addr).code,
-        addr := (program.placementAt fn.addr).codeBase,
-        need := L.stackNeed (program.placementAt fn.addr) fn.allocated, sig := fn.core.sig,
+      { env := program.env, code := (program.paddedPlacementAt fn.addr).code,
+        addr := (program.paddedPlacementAt fn.addr).codeBase,
+        need := L.stackNeed (program.paddedPlacementAt fn.addr) fn.allocated, sig := fn.core.sig,
         hbits := program.hbits }
-      (program.symbolCost fn.src.name) (fn.core.meaning program.coreCtx) := by
+      (program.symbolCost fn.src.name) (program.core fn.src.name) := by
   cases symbolIs : program.symbolCost fn.src.name with
   | none =>
+    obtain ⟨guard, gSpec⟩ := facts.services.guarded
     let narrowCtx : NarrowFnCtx program :=
-      ⟨fn, program.core, program.symbolCost, facts, callees, fun _ _ => rfl⟩
+      ⟨fn, program.core, program.symbolCost, facts, callees, fun _s _v _w _r h => h, fun _ _ => rfl⟩
     exact
-      core_realises proved Lower.statement
+      core_realises_guarded proved Lower.statement
         { core := (program.narrow narrowCtx.core narrowCtx.cost).coreCtx
           fn := fn.core
           flatFn := fn.flatFn
           allocated := fn.allocated
           env := program.env
-          placement := program.placementAt fn.addr
+          placement := program.paddedPlacementAt fn.addr
           calls := (program.narrow narrowCtx.core narrowCtx.cost).serviceCalls
-          compiled := coreCompiled narrowCtx
+          smaller := program.core fn.src.name
+          guard := guard
+          compiled := coreCompiled proved narrowCtx
+          sub := fn.inlined_meaning facts callees
+          guardHolds := fun vals w r h => gSpec.coreGuard fn.src.name vals w r h
+          callsAppend := ProgramCode.serviceCalls_appends proved gSpec.callsSpec
+          syscalls := facts.services.syscalls
+          guardSub := gSpec.callsSpec.guardSub
           impl := by
             dsimp only [ProgramCode.serviceCalls]
             rw [facts.services.syscalls]
-            exact facts.services.callsSpec.implements _ _
+            exact gSpec.callsSpec.implements _ _
           callees := (calleesWithin proved narrowCtx).toRealise }
   | some n =>
     obtain ⟨bound, isBound, boundLe⟩ := fn.cost n symbolIs
@@ -1449,18 +1623,17 @@ theorem coreWithin (proved : L.Facts) (fn : FnBuild program) (facts : FnFacts pr
               hbound.leBound⟩)
 
 /-- **A function's code keeps its cost in the sizes of its arguments.** When the declaration of a
-function has a bound in the sizes of its arguments, its code realises the meaning of its body after
-the inliner within that bound at the sizes of each call's arguments, by `coreWithinBy` with
+function has a bound in the sizes of its arguments, its code realises its source Core meaning
+within that bound at the sizes of each call's arguments, by `coreWithinBy` with
 `Driver.declare_sized`. -/
 public theorem coreWithinSized (proved : L.Facts) (fn : FnBuild program) (env : FnEnv program fn)
     {sized : Core.SizeLin} (isSized : fn.decl.sizeCost = some sized) :
     RealisesCoreAt
-      { env := program.env, code := (program.placementAt fn.addr).code,
-        addr := (program.placementAt fn.addr).codeBase,
-        need := L.stackNeed (program.placementAt fn.addr) fn.allocated, sig := fn.core.sig,
+      { env := program.env, code := (program.paddedPlacementAt fn.addr).code,
+        addr := (program.paddedPlacementAt fn.addr).codeBase,
+        need := L.stackNeed (program.paddedPlacementAt fn.addr) fn.allocated, sig := fn.core.sig,
         hbits := program.hbits }
-      (fun vals => some (sized.eval (vals.map Core.Val.size)))
-      (fn.core.meaning program.coreCtx) := by
+      (fun vals => some (sized.eval (vals.map Core.Val.size))) (program.core fn.src.name) := by
   obtain ⟨length, flatFn, hEx⟩ := Driver.declare_sized ⟨fn.known, _, fn.decl, fn.declared⟩ isSized
   obtain ⟨calls, hsized⟩ := hEx
   obtain rfl : flatFn = fn.flatFn := Except.ok.inj (hsized.lowered.symm.trans fn.lowered)
@@ -1487,9 +1660,9 @@ private structure CoreCanonicalCtx (program : ProgramCode L) where
   /-- `fn`'s code realises `core` -/
   hcore :
     RealisesCore
-      { env := program.env, code := (program.placementAt fn.addr).code,
-        addr := (program.placementAt fn.addr).codeBase,
-        need := L.stackNeed (program.placementAt fn.addr) fn.allocated, sig := fn.src.sig,
+      { env := program.env, code := (program.paddedPlacementAt fn.addr).code,
+        addr := (program.paddedPlacementAt fn.addr).codeBase,
+        need := L.stackNeed (program.paddedPlacementAt fn.addr) fn.allocated, sig := fn.src.sig,
         hbits := program.hbits }
       cost core
   /-- `fn.src.name` resolves to `addr` -/
@@ -1508,35 +1681,16 @@ private theorem realisesWithin_of_core (ctx : CoreCanonicalCtx program) :
   have hcanon :=
     realisesCore_canonical ⟨fun _ => ctx.core, program.sigs, ctx.fn.src.name, ctx.fn.sig, ctx.rep⟩
       ctx.hcore
-  have hneed := Backend.SelTarget.RealisesWithin.mono_need _ ctx.fn.stack hcanon
+  have hStack :
+    L.stackNeed (program.paddedPlacementAt ctx.fn.addr) ctx.fn.allocated ≤
+      program.symbolStack ctx.fn.src.name + program.stackPad :=
+    Nat.le_trans (stackNeed_padded_le program ctx.fn.addr ctx.fn.allocated)
+      (Nat.add_le_add_right ctx.fn.stack _)
+  have hneed := Backend.SelTarget.RealisesWithin.mono_need _ hStack hcanon
   have kind := ctx.kind
   dsimp only [ProgramCode.site] at kind
   rw [RealisesWithin, ProgramCode.site, kind]
   exact hneed
-
-/-- The inlined body of a function preserves every result of its source meaning on reference-free
-arguments. -/
-private theorem inlined_meaning (fn : FnBuild program) (facts : FnFacts program fn)
-    (callees : ∀ sym ∈ fn.sourceCalls, program.Realises sym) :
-    ∀ vals world r,
-      (∀ v ∈ vals, Borrow.NoAlias.refFree v = true) →
-        program.core fn.src.name vals world = some r →
-        fn.core.meaning program.coreCtx vals world = some r := by
-  intro vals world r free called
-  have srcCalled : fn.src.meaning program.coreCtx vals world = some r := by
-    rw [← facts.source]
-    exact called
-  have hstmt :=
-    Inline.statement program.coreCtx fn.callable fn.inlinable fn.src vals world r
-      ⟨fn.envMeans, fn.inlinableChecked, fn.fnChecked, fun sym member =>
-        (callees sym (List.mem_append_right _ (by simpa using member))).refFree⟩
-      free srcCalled
-  rw [← fn.inlined] at hstmt
-  obtain ⟨r', eq, hr'⟩ := Option.map_eq_some_iff.mp hstmt
-  cases r
-  cases r'
-  cases hr'
-  exact eq
 
 /-- Context for proving the size-bounded canonical realisation field of `ProgramCode.Realises`.
 This is data and proof-only evidence bundled together. -/
@@ -1574,14 +1728,14 @@ private theorem realises_sized (proved : L.Facts) (ctx : SizedRealiseCtx program
   rw [sameSig] at hsized
   have narrowed :
     RealisesCore
-      { env := program.env, code := (program.placementAt ctx.fn.addr).code,
-        addr := (program.placementAt ctx.fn.addr).codeBase,
-        need := L.stackNeed (program.placementAt ctx.fn.addr) ctx.fn.allocated,
+      { env := program.env, code := (program.paddedPlacementAt ctx.fn.addr).code,
+        addr := (program.paddedPlacementAt ctx.fn.addr).codeBase,
+        need := L.stackNeed (program.paddedPlacementAt ctx.fn.addr) ctx.fn.allocated,
         sig := ctx.fn.src.sig, hbits := program.hbits }
       (some n) ((program.core ctx.fn.src.name).restrict allowed) := by
-    refine hsized.narrow fun vals world r free h => ?_
+    refine hsized.narrow fun vals world r _ h => ?_
     obtain ⟨full, inside⟩ := Core.FnMeaning.restrict_some h
-    refine ⟨ctx.fn.inlined_meaning ctx.facts ctx.callees vals world r free full, fun b' isN => ?_⟩
+    refine ⟨full, fun b' isN => ?_⟩
     cases isN
     obtain ⟨bounds, member, fits⟩ := List.any_eq_true.mp inside
     obtain ⟨m, isM, mLe⟩ := le bounds member
@@ -1643,7 +1797,7 @@ public theorem realises (proved : L.Facts) (fn : FnBuild program) (facts : FnFac
           (fun sp mem world args linMem outcome => (ProgramCode.canonical_eq_of_noC noC).mp)
           ((realisesWithin_of_core
                 ⟨fn, program.core fn.src.name, program.symbolCost fn.src.name, addr, kind,
-                  typed.representable L.width, RealisesCore.mono inlined coreWithinSrc, found⟩).mono
+                  typed.representable L.width, coreWithinSrc, found⟩).mono
             fun sp mem world args linMem outcome =>
             canonicalCalls_mono
               ⟨fun _ => program.core fn.src.name, program.sigs, fn.src.name, world,
