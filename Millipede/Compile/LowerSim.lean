@@ -24,30 +24,44 @@ open Millipede.Core
 `Inv` kept, so it finishes as Core's `return` does. -/
 private theorem ret_sim (width : Width) (a : Atom) : ExpSim width (.ret a) := by
   intro run low chk st fst out before eval
-  obtain ⟨⟨code, src, ty⟩, mid, srcOk, ret, after, retOk, lowCode, rfl⟩ := by
-    simpa only [lowerExp_ret, M.bind_ok, M.pure_ok, seqs] using before.lowered
+  have lowered := before.lowered
+  rw [lowerExp_ret] at lowered
+  obtain ⟨srcRes, mid, hSrc⟩ := M.bind_ok.1 lowered
+  obtain ⟨code, src, ty⟩ := srcRes
+  obtain ⟨ret, after, hRet⟩ := M.bind_ok.1 hSrc.2
+  obtain ⟨lowCode, rfl⟩ := M.pure_ok.1 hRet.2
+  simp only [seqs] at lowCode
+  have srcOk := hSrc.1
+  have retOk := hRet.1
   obtain ⟨v, value, rfl⟩ := by simpa only [Exp.eval, Option.map_eq_some_iff] using eval
   have inv := before.inv.tick
-  -- the atom's code, then `emitReturn`
-  obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk (before.inv.runOk.coreWidth ▸ value)
+  have valueW : a.eval width st.cells = some v := by
+    rw [← before.inv.runOk.coreWidth]
+    exact value
+  obtain ⟨fst₁, found⟩ := atomSrc_found inv srcOk valueW
   obtain rfl :=
     atomSrc_typed (t := low.scope.resultTy) before.agrees
       (by
-        rw [← before.agrees.result]; exact typed_ret before.typed)
+        rw [← before.agrees.result]
+        exact typed_ret before.typed)
       srcOk
-  obtain ⟨vals, fst₂, charged, le, cost, ends, returns, inv₂⟩ :=
-    emitReturn_ends
-      (found.returnReady inv before.agrees.resultClass (grows_atomSrc _ _ _ _ _ srcOk).slots) retOk
-  obtain ⟨-, fuel, ran⟩ := Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach ends)
-  -- the word loops of the copy into the hidden buffer are paid for by the step of `return`
+  have hRetReady :=
+    AtomFound.returnReady (a :=
+      ⟨run, low.scope, low.before, mid, code, st.tick, { fst with cost := fst.cost + 1 }, fst₁, src,
+        v⟩)
+      ⟨found, inv, before.agrees.resultClass,
+        (grows_atomSrc low.scope a low.before (code, src, low.scope.resultTy) mid srcOk).slots⟩
+  obtain ⟨retData, retOut⟩ := emitReturn_ends hRetReady retOk
+  obtain ⟨-, fuel, ran⟩ :=
+    Ends.seq_normal (Reaches.tick fst 1) (Ends.seq_normal found.reach retOut.ends)
   have paid :=
-    inv₂.withCost (cost := fst₂.cost + charged)
+    retOut.inv.withCost (cost := retData.fstOut.cost + retData.charged)
       (by
-        simpa [cost, found.fresh.cost, State.tick] using
-          charge_le before.inv.cost (Nat.le_trans le before.workFits))
-  exact
-    ⟨fuel, by
-      rw [← lowCode, ran]; exact ⟨v, rfl, returns, paid⟩⟩
+        simpa [retOut.costEq, found.fresh.cost, State.tick] using
+          charge_le before.inv.cost (Nat.le_trans retOut.workLe before.workFits))
+  refine ⟨fuel, ?_⟩
+  rw [← lowCode, ran]
+  exact ⟨v, rfl, retOut.returns, paid⟩
 
 /-! ## The composition -/
 
@@ -73,7 +87,8 @@ public theorem expSim (width : Width) : (e : Exp) → ExpSim width e
   | .ite _ thenBranch elseBranch =>
     ite_sim width (expSim width thenBranch) (expSim width elseBranch)
   | .matchEnum _ arms => matchEnum_sim width (armsSim width arms)
-  | .switch _ _ arms dflt => switch_sim width (armsSim width arms) (expSim width dflt)
+  | .switch scrut cases arms dflt =>
+    switch_sim width ⟨scrut, cases, arms, dflt⟩ (armsSim width arms) (expSim width dflt)
   | .loop _ty _lo _hi _lim body => loop_sim width (expSim width body)
   | .brk => brk_sim width
   | .cont => cont_sim width
@@ -84,10 +99,10 @@ public theorem armsSim (width : Width) : (arms : ExpList) → ArmsSim width arms
   | .cons arm rest => ⟨expSim width arm, armsSim width rest⟩
 end
 
-/-- **`lower` keeps meanings.** The body of every function simulates by `expSim`, and `fn_sim`
+/-- `lower` keeps meanings: the body of every function simulates by `expSim`, and `fn_sim`
 makes the function realise its Core meaning. -/
 public theorem _root_.Millipede.Lower.statement : Lower.Statement :=
   fun width core flat f flatFn dataAddr free lowered premises =>
-  fn_sim width core flat f flatFn dataAddr free (expSim width f.body) lowered premises
+  fn_sim ⟨core, flat, f, flatFn, dataAddr, free⟩ (expSim width f.body) lowered premises
 
 end Millipede.Lower.Sim

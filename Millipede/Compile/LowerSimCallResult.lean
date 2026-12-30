@@ -14,6 +14,13 @@ namespace Millipede.Lower.Sim
 
 open Millipede.Core
 
+/-- A successful monadic bind in `M` yields an intermediate value, allocator state, and proofs for
+both steps. -/
+private theorem resBind_ok {α β : Type} {step : M α} {cont : α → M β} {before after : Alloc}
+    {result : β} (h : (step >>= cont) before = .ok (result, after)) :
+    ∃ value mid, step before = .ok (value, mid) ∧ cont value mid = .ok (result, after) :=
+  M.bind_ok.1 h
+
 /-- The low `count` bytes of a number depend only on it modulo `256 ^ count`. -/
 private theorem natBytes_mod_pow (x count : Nat) :
     Memory.natBytes (x % 256 ^ count) count = Memory.natBytes x count := by
@@ -23,330 +30,794 @@ private theorem natBytes_mod_pow (x count : Nat) :
 /-- What the result words of a call leave in their slots: word `k`'s bytes that the result
 carries are the `k`-th word-sized chunk of the result's bytes. A C function leaves other bytes
 above them. -/
-@[expose] public def ResultSlots {w : Nat} (fst : Flat.State w) (dsts : List Nat) (bytes : List UInt8) : Prop :=
+@[expose]
+public def ResultSlots {w : Nat} (fst : Flat.State w) (dsts : List Nat) (bytes : List UInt8) :
+    Prop :=
   ∀ k d,
     dsts[k]? = some d →
       (fst.frame.slots d).toNat % 2 ^ (8 * min (w / 8) (bytes.length - (w / 8) * k)) =
         Layout.bytesToNat (Layout.window bytes ((w / 8) * k) (w / 8))
 
-/-- The bytes of a result word `k` are the `k`-th word-sized chunk of the result's bytes. -/
-public theorem ResultSlots.bytes {w : Nat} {fst : Flat.State w} {dsts : List Nat} {bytes : List UInt8}
-    (h : ResultSlots fst dsts bytes) {k d : Nat} (hd : dsts[k]? = some d) :
-    Memory.natBytes (fst.frame.slots d).toNat (min (w / 8) (bytes.length - (w / 8) * k)) =
-      Layout.window bytes ((w / 8) * k) (w / 8) := by
+/-- Inputs for projecting the `k`-th chunk of bytes from `ResultSlots`. This is data. -/
+private structure SlotChunk (w : Nat) where
+  /-- Flat state holding the call's result slots -/
+  fst : Flat.State w
+  /-- destination slot indices receiving the result words -/
+  dsts : List Nat
+  /-- encoded bytes of the call result -/
+  bytes : List UInt8
+  /-- zero-based index of the result word -/
+  idx : Nat
+  /-- slot number at `dsts[idx]?` -/
+  slot : Nat
+
+/-- The bytes of a result word `c.idx` are the `c.idx`-th word-sized chunk of the result's
+bytes. -/
+private theorem ResultSlots.bytes {w : Nat} (c : SlotChunk w) (h : ResultSlots c.fst c.dsts c.bytes)
+    (hd : c.dsts[c.idx]? = some c.slot) :
+    Memory.natBytes (c.fst.frame.slots c.slot).toNat
+        (min (w / 8) (c.bytes.length - (w / 8) * c.idx)) =
+      Layout.window c.bytes ((w / 8) * c.idx) (w / 8) := by
   rw [← natBytes_mod_pow,
-    show (256 : Nat) ^ min (w / 8) (bytes.length - (w / 8) * k) =
-        2 ^ (8 * min (w / 8) (bytes.length - (w / 8) * k)) by
-      rw [Nat.pow_mul],
-    h k d hd]
+    show
+      (256 : Nat) ^ min (w / 8) (c.bytes.length - (w / 8) * c.idx) =
+        2 ^ (8 * min (w / 8) (c.bytes.length - (w / 8) * c.idx))
+      by rw [Nat.pow_mul],
+    h c.idx c.slot hd]
   have len :
-      (Layout.window bytes ((w / 8) * k) (w / 8)).length = min (w / 8) (bytes.length - (w / 8) * k) := by
+    (Layout.window c.bytes ((w / 8) * c.idx) (w / 8)).length =
+      min (w / 8) (c.bytes.length - (w / 8) * c.idx) := by
     simp [Layout.window]
   rw [← len, natBytes_bytesToNat]
 
 /-- A slot receives a value without references only of a scalar type. -/
-public theorem destFits_slot {width : Width} {ty : Ty} {n : Nat} (fits : destFits width ty (.slot n) = true)
-    (noRef : Lower.Ty.holdsRef ty = false) : ∃ s, ty = .scalar s := by
+public theorem destFits_slot {width : Width} {ty : Ty} {n : Nat}
+    (fits : destFits width ty (.slot n) = true) (noRef : Lower.Ty.holdsRef ty = false) :
+    ∃ s, ty = .scalar s := by
   cases ty <;>
     simp only [destFits, Ty.isWord, Lower.Ty.holdsRef, Bool.false_eq_true,
       Bool.true_eq_false] at fits noRef
   exact ⟨_, rfl⟩
 
 /-- A pair of slots receives a value without references only of a wide scalar type. -/
-public theorem destFits_pair {width : Width} {ty : Ty} {n : Nat} (fits : destFits width ty (.pair n) = true)
-    (noRef : Lower.Ty.holdsRef ty = false) : Lower.Ty.isWide width ty = true := by
-  cases ty <;>
-    simp only [destFits, Lower.Ty.holdsRef, Bool.true_eq_false] at fits noRef <;>
+public theorem destFits_pair {width : Width} {ty : Ty} {n : Nat}
+    (fits : destFits width ty (.pair n) = true) (noRef : Lower.Ty.holdsRef ty = false) :
+    Lower.Ty.isWide width ty = true := by
+  cases ty <;> simp only [destFits, Lower.Ty.holdsRef, Bool.true_eq_false] at fits noRef <;>
     exact fits
+
+/-- Inputs describing the post-call result-copying sequence for a one- or two-word call result.
+This is data. -/
+public structure ResultCodeInput (width : Width) where
+  /-- the enclosing function run -/
+  run : Run width
+  /-- the lowering scope -/
+  scope : Scope
+  /-- allocator state before the call result slots -/
+  alloc : Alloc
+  /-- allocator state after allocating the result slots -/
+  mid : Alloc
+  /-- allocator state after lowering `resultCodeOf` -/
+  after : Alloc
+  /-- Core state after the call -/
+  st : State
+  /-- Flat state right after the call wrote its result slots -/
+  fst : Flat.State width.bits
+  /-- Core result type -/
+  ty : Ty
+  /-- Core result value -/
+  val : Val
+  /-- destination receiving the result -/
+  dest : Dest
+  /-- number of result words (1 or 2) -/
+  count : Nat
+  /-- byte size of the result -/
+  size : Nat
+  /-- encoded bytes of `val` -/
+  bytes : List UInt8
+  /-- Flat slots that received the call's result words -/
+  dsts : List Nat
+  /-- lowered Flat code produced by `resultCodeOf` -/
+  code : Flat.Stmt
+
+/-- Proof obligations for storing a one- or two-word call result into its destination. This is
+proof-only evidence. -/
+public structure ResultCodeReady {width : Width} (inp : ResultCodeInput width) : Prop where
+  /-- destination is ready to receive a value of `inp.ty` -/
+  storeReady : StoreReady inp.run inp.scope inp.alloc inp.st inp.fst inp.ty inp.dest
+  /-- result class is `.words inp.count inp.size` -/
+  cls : ResultClass.ofTy width inp.ty = .ok (.words inp.count inp.size)
+  /-- `inp.val` encodes to `inp.bytes` -/
+  enc : inp.ty.encode width inp.val = some inp.bytes
+  /-- result slots hold the little-endian word chunks of `inp.bytes` -/
+  slots : ResultSlots inp.fst inp.dsts inp.bytes
+  /-- `inp.dsts` is the contiguous range starting at `inp.alloc.nextSlot` -/
+  dstsEq : inp.dsts = (List.range inp.count).map (inp.alloc.nextSlot + ·)
+  /-- `inp.mid.nextSlot` lies past all result slots -/
+  grows : inp.alloc.nextSlot + inp.count ≤ inp.mid.nextSlot
+  /-- `resultCodeOf` lowers cleanly to `inp.code` -/
+  lowered :
+    resultCodeOf width inp.ty (.words inp.count inp.size) inp.dsts inp.dest inp.mid =
+      .ok (inp.code, inp.after)
+
+/-- Unpacked word-sized scalar result ready for masking and copying. This is proof-only
+evidence. -/
+private structure WordResultUnpacked {width : Width} (inp : ResultCodeInput width) (s : Scalar)
+    (n : Nat) : Prop where
+  /-- `inp.ty` is `.scalar s` -/
+  tyEq : inp.ty = .scalar s
+  /-- `inp.val` is `.scalar s n` -/
+  valEq : inp.val = .scalar s n
+  /-- result occupies one word -/
+  countEq : inp.count = 1
+  /-- scalar fits in one machine word -/
+  small : s.bytes width ≤ width.bytes
+  /-- `n` fits in `s` -/
+  nLt : n < s.size width
+  /-- low bits of the result slot equal `n` -/
+  rawMod : (inp.fst.frame.slots inp.alloc.nextSlot).toNat % 2 ^ (8 * s.bytes width) = n
+
+/-- Unpack a word-sized scalar call result from `ResultCodeReady`. -/
+private theorem resultCode_unpack_word {width : Width} (inp : ResultCodeInput width)
+    (ready : ResultCodeReady inp) (isWord : Ty.isWord width inp.ty = true) :
+    ∃ s n, WordResultUnpacked inp s n := by
+  have wb : width.bits / 8 = width.bytes := by
+    rcases width.valid with h | h <;> simp [Width.bytes, h]
+  obtain ⟨noRef, shape⟩ := ofTy_ok ready.cls
+  have blen := (Layout.roundTrip width inp.ty inp.val inp.bytes ready.enc).1
+  have hCount : inp.count = 1 := by
+    rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, gt, -⟩ | ⟨h, -⟩
+    · simp at h
+    · exact (ResultClass.words.inj h).1
+    · exfalso
+      cases hTy : inp.ty <;> simp [hTy, Ty.isWord, Lower.Ty.holdsRef] at isWord noRef
+      simp [hTy, Ty.size, Ty.shape] at gt
+      omega
+    · simp at h
+  obtain ⟨s, hTy⟩ : ∃ s, inp.ty = .scalar s := by
+    cases hTy : inp.ty <;>
+      simp only [hTy, Ty.isWord, Lower.Ty.holdsRef, Bool.false_eq_true,
+        Bool.true_eq_false] at isWord noRef
+    exact ⟨_, rfl⟩
+  have small : s.bytes width ≤ width.bytes := by
+    rw [hTy] at isWord
+    simpa [Ty.isWord] using isWord
+  have w₀ :
+    Memory.natBytes (inp.fst.frame.slots inp.alloc.nextSlot).toNat (s.bytes width) = inp.bytes := by
+    have hb :=
+      ResultSlots.bytes ⟨inp.fst, inp.dsts, inp.bytes, 0, inp.alloc.nextSlot⟩ ready.slots
+        (by
+          rw [ready.dstsEq, hCount]
+          simp)
+    rw [wb, blen, hTy] at hb
+    simpa [Layout.window, Ty.size, Ty.shape,
+      show min width.bytes (s.bytes width) = s.bytes width by omega,
+      List.take_of_length_le
+          (show inp.bytes.length ≤ width.bytes
+            by
+            rw [blen, hTy, Ty.size, Ty.shape]
+            exact small)] using
+      hb
+  have hEnc := ready.enc
+  rw [hTy] at hEnc
+  cases hVal : inp.val <;> simp only [hVal, Ty.encode, reduceCtorEq] at hEnc
+  split at hEnc <;> (try cases hEnc)
+  next cond =>
+    rename_i sc n
+    obtain ⟨rfl, lt⟩ := cond
+    have hBytesEq : Memory.natBytes n (s.bytes width) = inp.bytes := Option.some.inj hEnc
+    have nLt : n < 256 ^ s.bytes width := Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width s)
+    have rawMod : (inp.fst.frame.slots inp.alloc.nextSlot).toNat % 2 ^ (8 * s.bytes width) = n := by
+      have hNat := congrArg Layout.bytesToNat w₀
+      rw [← hBytesEq] at hNat
+      simpa [Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt nLt, Nat.pow_mul] using hNat
+    exact ⟨s, n, hTy, hVal, hCount, small, lt, rawMod⟩
+
+/-- A word-sized scalar result is masked to its width and copied into the destination. -/
+private theorem resultCode_stored_word {width : Width} (inp : ResultCodeInput width)
+    (ready : ResultCodeReady inp) (isWord : Ty.isWord width inp.ty = true) :
+    ∃ fst',
+      Reaches inp.run.flat (.seq (maskOf width inp.ty inp.dsts) inp.code) inp.fst fst' ∧
+        Stored (homeIn inp.run inp.scope) inp.alloc inp.ty inp.val inp.fst fst' inp.dest := by
+  obtain ⟨s, n, u⟩ := resultCode_unpack_word inp ready isWord
+  have hLow := ready.lowered
+  rw [ready.dstsEq, u.countEq, u.tyEq] at hLow
+  have isWordS : Ty.isWord width (.scalar s) = true := by
+    rw [← u.tyEq]
+    exact isWord
+  simp only [List.range_one, List.map_cons, List.map_nil, Nat.add_zero, resultCodeOf, isWordS,
+    ↓reduceIte] at hLow
+  have destBelow := ready.storeReady.dest.reads
+  have fits := ready.storeReady.dest.fits
+  rw [u.tyEq] at fits
+  have hGrows := ready.grows
+  rw [u.countEq] at hGrows
+  let maskedFst : Flat.State width.bits :=
+    { inp.fst with
+      frame := inp.fst.frame.set inp.alloc.nextSlot (BitVec.ofNat width.bits (s.word width n)) }
+  obtain ⟨fst₂, reach, stored⟩ :=
+    copy_stored_flat (ctx := inp.run.flat) (alloc := inp.alloc) (mid := inp.mid) (fst := maskedFst)
+      (ty := .scalar s) (v := .scalar s n) (src := .word (.slot inp.alloc.nextSlot))
+      { grows := by omega
+        holds :=
+          ⟨by simp [Ty.admits, u.nLt], s.word width n, by simp [wordOf, u.small], by
+            simp [maskedFst]⟩
+        srcBelow := by
+          simp only [srcSlots, List.mem_singleton, forall_eq]
+          omega
+        destBelow := fun k hk => Nat.lt_of_lt_of_le (destBelow k hk) (by omega), fits
+        room := fun a o hd pos => by
+          have hNe : a ≠ inp.alloc.nextSlot := by
+            have :=
+              destBelow a
+                (by
+                  rw [hd]
+                  simp [destReads])
+            omega
+          simp only [maskedFst, Frame.set_slots, hNe, ite_false]
+          have sReady :
+            StoreReady inp.run inp.scope inp.alloc inp.st inp.fst (.scalar s) (.mem a o) := by
+            rw [← hd, ← u.tyEq]
+            exact ready.storeReady
+          exact DestOk.room sReady pos
+        pairApart := ⟨nofun, nofun, nofun⟩, memApart := nofun } hLow (by simp)
+  rw [ready.dstsEq, u.countEq, u.tyEq, u.valEq]
+  simp only [List.range_one, List.map_cons, List.map_nil, Nat.add_zero]
+  exact
+    ⟨fst₂, Reaches.seq ⟨2, exec_canonOf_word _ 0 s _ n inp.fst u.rawMod⟩ reach,
+      Stored.prefix (OnlyFresh.set (Nat.le_refl _) _) destBelow stored⟩
+
+/-- Unpacked 64-bit scalar result on a 32-bit target ready for wide copy. This is proof-only
+evidence. -/
+private structure WideResultUnpacked (inp : ResultCodeInput .w32) (s : Scalar) (n : Nat) :
+    Prop where
+  /-- `inp.ty` is `.scalar s` -/
+  tyEq : inp.ty = .scalar s
+  /-- `inp.val` is `.scalar s n` -/
+  valEq : inp.val = .scalar s n
+  /-- result occupies two words -/
+  countEq : inp.count = 2
+  /-- scalar is wider than one 32-bit word -/
+  wide : Width.w32.bytes < s.bytes .w32
+  /-- `n` fits in `s` -/
+  nLt : n < s.size .w32
+  /-- low result slot holds `n % 2 ^ 32` -/
+  slot0 : inp.fst.frame.slots inp.alloc.nextSlot = BitVec.ofNat Width.w32.bits (n % 2 ^ 32)
+  /-- high result slot holds `n / 2 ^ 32` -/
+  slot1 : inp.fst.frame.slots (inp.alloc.nextSlot + 1) = BitVec.ofNat Width.w32.bits (n / 2 ^ 32)
+
+/-- The low and high 32-bit chunks of `Memory.natBytes n 8` recover `n % 2 ^ 32` and `n / 2 ^ 32`
+in the corresponding result slots. -/
+private theorem wide_slots_of_natBytes {v0 v1 : BitVec Width.w32.bits} {n : Nat}
+    (nLt64 : n < 2 ^ 64) (w0 : Memory.natBytes v0.toNat 4 = Layout.window (Memory.natBytes n 8) 0 4)
+    (w1 : Memory.natBytes v1.toNat 4 = Layout.window (Memory.natBytes n 8) 4 4) :
+    v0 = BitVec.ofNat Width.w32.bits (n % 2 ^ 32) ∧
+      v1 = BitVec.ofNat Width.w32.bits (n / 2 ^ 32) := by
+  have hcut :
+    Memory.natBytes n 8 = Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 := by
+    rw [natBytes_mod 32 (.inl rfl) n 4 (Nat.le_refl 4), show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ←
+      natBytes_add n 4 4]
+  constructor
+  · have hlo := congrArg Layout.bytesToNat w0
+    rw [hcut, Layout.window] at hlo
+    apply BitVec.eq_of_toNat_eq
+    have hlt : v0.toNat < 2 ^ 32 := v0.isLt
+    simpa [List.take_left', Memory.natBytes_length, Layout.bytesToNat_natBytes,
+      show (256 : Nat) ^ 4 = 2 ^ 32 by decide, show Width.w32.bits = 32 from rfl,
+      Nat.mod_eq_of_lt hlt, Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega)] using hlo
+  · have hhi := congrArg Layout.bytesToNat w1
+    rw [hcut, Layout.window] at hhi
+    apply BitVec.eq_of_toNat_eq
+    have hlt : v1.toNat < 2 ^ 32 := v1.isLt
+    simpa [List.drop_left', List.take_of_length_le, Memory.natBytes_length,
+      Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
+      show Width.w32.bits = 32 from rfl, Nat.mod_eq_of_lt hlt,
+      Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using hhi
+
+/-- Unpack a 64-bit scalar call result on a 32-bit target from `ResultCodeReady`. -/
+private theorem resultCode_unpack_wide (inp : ResultCodeInput .w32) (ready : ResultCodeReady inp)
+    (isWide : Lower.Ty.isWide .w32 inp.ty = true) : ∃ s n, WideResultUnpacked inp s n := by
+  obtain ⟨_, shape⟩ := ofTy_ok ready.cls
+  have blen := (Layout.roundTrip .w32 inp.ty inp.val inp.bytes ready.enc).1
+  obtain ⟨s, hTy⟩ : ∃ s, inp.ty = .scalar s := by
+    cases hTy : inp.ty <;> simp [hTy, Lower.Ty.isWide] at isWide
+    exact ⟨_, rfl⟩
+  have wide : Width.w32.bytes < s.bytes .w32 := by
+    rw [hTy] at isWide
+    simpa [Lower.Ty.isWide] using isWide
+  have sBytes : s.bytes .w32 = 8 := by
+    cases s <;> simp [Scalar.bytes, Width.bytes, Width.w32] at wide ⊢
+  have hShape : inp.count = 2 ∧ inp.size = 8 := by
+    rcases shape with ⟨h, -⟩ | ⟨h, -, le⟩ | ⟨h, -⟩ | ⟨h, -⟩
+    · simp at h
+    · rw [hTy, Ty.size, Ty.shape, sBytes] at le
+      simp [Width.bytes, Width.w32] at le
+    · simp [hTy, Ty.size, Ty.shape, sBytes] at h
+      exact h
+    · simp at h
+  have w₀ :=
+    ResultSlots.bytes ⟨inp.fst, inp.dsts, inp.bytes, 0, inp.alloc.nextSlot⟩ ready.slots
+      (by
+        rw [ready.dstsEq, hShape.1]
+        simp [List.range_succ])
+  have w₁ :=
+    ResultSlots.bytes ⟨inp.fst, inp.dsts, inp.bytes, 1, inp.alloc.nextSlot + 1⟩ ready.slots
+      (by
+        rw [ready.dstsEq, hShape.1]
+        simp [List.range_succ])
+  rw [blen, hTy] at w₀ w₁
+  simp only [Ty.size, Ty.shape, sBytes, show Width.w32.bits / 8 = 4 from rfl, Nat.mul_zero,
+    Nat.sub_zero, Nat.mul_one] at w₀ w₁
+  have hEnc := ready.enc
+  rw [hTy] at hEnc
+  cases hVal : inp.val <;> simp only [hVal, Ty.encode, reduceCtorEq] at hEnc
+  split at hEnc <;> (try cases hEnc)
+  next cond =>
+    rename_i sc n
+    obtain ⟨rfl, lt⟩ := cond
+    have hBytesEq : Memory.natBytes n (s.bytes .w32) = inp.bytes := Option.some.inj hEnc
+    rw [← hBytesEq, sBytes] at w₀ w₁
+    have nLt64 : n < 2 ^ 64 := by
+      cases s <;> simp [Scalar.bytes, Scalar.size, Width.bytes, Width.w32] at wide lt ⊢ <;> omega
+    obtain ⟨slot0, slot1⟩ := wide_slots_of_natBytes nLt64 w₀ w₁
+    exact ⟨s, n, hTy, hVal, hShape.1, wide, lt, slot0, slot1⟩
+
+/-- A 64-bit scalar result on a 32-bit target is copied from its two result slots. -/
+private theorem resultCode_stored_wide (inp : ResultCodeInput .w32) (ready : ResultCodeReady inp)
+    (isWide : Lower.Ty.isWide .w32 inp.ty = true) :
+    ∃ fst',
+      Reaches inp.run.flat (.seq (maskOf .w32 inp.ty inp.dsts) inp.code) inp.fst fst' ∧
+        Stored (homeIn inp.run inp.scope) inp.alloc inp.ty inp.val inp.fst fst' inp.dest := by
+  obtain ⟨s, n, u⟩ := resultCode_unpack_wide inp ready isWide
+  have hLow := ready.lowered
+  rw [ready.dstsEq, u.countEq, u.tyEq] at hLow
+  have isWideS : Lower.Ty.isWide .w32 (.scalar s) = true := by
+    rw [← u.tyEq]
+    exact isWide
+  simp only [show
+        (List.range 2).map (inp.alloc.nextSlot + ·) = [inp.alloc.nextSlot, inp.alloc.nextSlot + 1]
+        by simp [List.range_succ],
+    resultCodeOf, isWideS, ↓reduceIte] at hLow
+  have hGrows := ready.grows
+  rw [u.countEq] at hGrows
+  have destBelow := ready.storeReady.dest.reads
+  have fits := ready.storeReady.dest.fits
+  rw [u.tyEq] at fits
+  obtain ⟨fst₂, reach, stored⟩ :=
+    copy_stored_flat (ctx := inp.run.flat) (alloc := inp.alloc) (mid := inp.mid) (fst := inp.fst)
+      (ty := .scalar s) (v := .scalar s n) (src :=
+      .wide (.slot inp.alloc.nextSlot) (.slot (inp.alloc.nextSlot + 1)))
+      { grows := by omega
+        holds :=
+          ⟨s, n, rfl, rfl, u.wide, by simp [Ty.admits, u.nLt], by
+            simp [u.slot0, show Width.w32.bits = 32 from rfl], by
+            simp [u.slot1, show Width.w32.bits = 32 from rfl]⟩
+        srcBelow := fun k hk => by
+          simp only [srcSlots, operandSlots, List.mem_append, List.mem_singleton] at hk
+          omega
+        destBelow := fun k hk => Nat.lt_of_lt_of_le (destBelow k hk) (by omega), fits
+        room := fun a o hd pos => by
+          have sReady :
+            StoreReady inp.run inp.scope inp.alloc inp.st inp.fst (.scalar s) (.mem a o) := by
+            rw [← hd, ← u.tyEq]
+            exact ready.storeReady
+          exact DestOk.room sReady pos
+        pairApart :=
+          ⟨nofun, fun lo hi g h₁ h₂ h₃ => by
+            cases h₁
+            cases h₃
+            have hlt :=
+              (ready.storeReady.dest.below (inp.alloc.nextSlot + 1)
+                  (by
+                    rw [h₂]
+                    simp [destSlots])).1
+            omega, nofun⟩
+        memApart := nofun } hLow (by simp)
+  rw [ready.dstsEq, u.countEq, u.tyEq, u.valEq]
+  simp only [maskOf, List.range_succ, List.range_zero, List.map_nil, List.map_cons, List.nil_append,
+    List.cons_append]
+  exact ⟨fst₂, (Reaches.skip inp.fst).seq reach, stored⟩
+
+/-- A type that is neither a single-word scalar nor a wide scalar is not a scalar, so `maskOf`
+emits `.skip`. -/
+private theorem maskOf_skip_nonScalar {width : Width} {ty : Ty} {dsts : List Nat}
+    (hWord : Ty.isWord width ty = false) (hWide : Lower.Ty.isWide width ty = false) :
+    maskOf width ty dsts = .skip := by
+  have notScalar : ∀ s, ty ≠ .scalar s := by
+    rintro s rfl
+    by_cases h : s.bytes width ≤ width.bytes
+    · simp [Ty.isWord, h] at hWord
+    · simp [Lower.Ty.isWide] at hWide
+      omega
+  unfold maskOf
+  split
+  · exact absurd rfl (notScalar _)
+  · rfl
+
+/-- Shape constraints for an aggregate result targeting memory `.mem addr offset`. This is
+proof-only evidence. -/
+private structure MemResultCase {width : Width} (inp : ResultCodeInput width) (addr offset : Nat)
+    (words lowBound highBound : Nat) : Prop where
+  /-- type is not a single-word scalar -/
+  notWord : Ty.isWord width inp.ty = false
+  /-- type is not a wide scalar -/
+  notWide : Lower.Ty.isWide width inp.ty = false
+  /-- destination is memory at `addr + offset` -/
+  destEq : inp.dest = .mem addr offset
+  /-- word count matches `words` -/
+  countEq : inp.count = words
+  /-- byte size matches `inp.ty.size width` -/
+  sizeEq : inp.size = inp.ty.size width
+  /-- type size strictly exceeds `lowBound` -/
+  sizeGt : lowBound < inp.ty.size width
+  /-- type size is at most `highBound` -/
+  sizeLe : inp.ty.size width ≤ highBound
+
+/-- A one-word aggregate result targeting memory is written by `wordToBytes`. -/
+private theorem resultCode_stored_mem_one {width : Width} (inp : ResultCodeInput width)
+    (ready : ResultCodeReady inp) {a o : Nat} (memCase : MemResultCase inp a o 1 0 width.bytes) :
+    ∃ fst',
+      Reaches inp.run.flat (.seq (maskOf width inp.ty inp.dsts) inp.code) inp.fst fst' ∧
+        Stored (homeIn inp.run inp.scope) inp.alloc inp.ty inp.val inp.fst fst' inp.dest := by
+  have wb : width.bits / 8 = width.bytes := by
+    rcases width.valid with h | h <;> simp [Width.bytes, h]
+  obtain ⟨noRef, _⟩ := ofTy_ok ready.cls
+  have blen := (Layout.roundTrip width inp.ty inp.val inp.bytes ready.enc).1
+  have maskSkip := maskOf_skip_nonScalar (dsts := inp.dsts) memCase.notWord memCase.notWide
+  have destMem : StoreReady inp.run inp.scope inp.alloc inp.st inp.fst inp.ty (.mem a o) := by
+    rw [← memCase.destEq]
+    exact ready.storeReady
+  obtain ⟨fits, writable⟩ := DestOk.room destMem memCase.sizeGt
+  have at_ := effectiveAddr_of_fits memCase.sizeGt fits
+  have aBelow : a < inp.alloc.nextSlot :=
+    ready.storeReady.dest.reads a
+      (by
+        rw [memCase.destEq]
+        simp [destReads])
+  have hGrows := ready.grows
+  rw [memCase.countEq] at hGrows
+  have hLow := ready.lowered
+  rw [ready.dstsEq, memCase.countEq, memCase.sizeEq, memCase.destEq] at hLow
+  simp only [List.range_one, List.map_cons, List.map_nil, Nat.add_zero, resultCodeOf,
+    memCase.notWord, Bool.false_eq_true, ↓reduceIte] at hLow
+  have lowered' :
+    wordToBytes (width.bits / 8) (inp.ty.size width) (.slot inp.alloc.nextSlot) a o inp.mid =
+      .ok (inp.code, inp.after) := by
+    simpa [wb] using hLow
+  obtain ⟨fst', reach, fresh⟩ :=
+    wordToBytes_reaches (ctx := inp.run.flat) (st := inp.fst) lowered'
+      { bits := width.valid,
+        small := by
+          rw [wb]
+          exact memCase.sizeLe
+        wordBelow := fun n h => by
+          cases h
+          omega
+        dstBelow := by omega, fits, writable }
+  have word₁ :
+    Memory.natBytes (inp.fst.frame.slots inp.alloc.nextSlot).toNat (inp.ty.size width) =
+      inp.bytes := by
+    have hb :=
+      ResultSlots.bytes ⟨inp.fst, inp.dsts, inp.bytes, 0, inp.alloc.nextSlot⟩ ready.slots
+        (by
+          rw [ready.dstsEq, memCase.countEq]
+          simp)
+    rw [wb, blen] at hb
+    have hSizeLe := memCase.sizeLe
+    simpa [Layout.window, show min width.bytes (inp.ty.size width) = inp.ty.size width by omega,
+      List.take_of_length_le (show inp.bytes.length ≤ width.bytes by omega)] using hb
+  rw [maskSkip, memCase.destEq]
+  refine
+    ⟨fst', (Reaches.skip inp.fst).seq reach, inp.bytes, by
+      rw [Ty.encodeIn_eq width _ _ noRef]
+      exact ready.enc, ?_⟩
+  rw [at_, ← word₁]
+  exact fresh.mono (by omega)
+
+/-- Two sequential `wordToBytes` chunks write the concatenation of their window slices. -/
+private theorem writeBytes_two_windows {mem : Memory} {addr wBytes : Nat} {bytes : List UInt8}
+    (hLow : wBytes < bytes.length) (hHigh : bytes.length ≤ 2 * wBytes) :
+    (mem.writeBytes addr (Layout.window bytes (wBytes * 0) wBytes)).writeBytes (addr + wBytes)
+        (Layout.window bytes (wBytes * 1) wBytes) =
+      mem.writeBytes addr bytes := by
+  have split :
+    bytes = Layout.window bytes (wBytes * 0) wBytes ++ Layout.window bytes (wBytes * 1) wBytes := by
+    simp only [Layout.window, Nat.mul_zero, List.drop_zero, Nat.mul_one]
+    rw [List.take_of_length_le (l := bytes.drop wBytes)
+        (by
+          simp
+          omega),
+      List.take_append_drop]
+  have len₀ : (Layout.window bytes (wBytes * 0) wBytes).length = wBytes := by
+    simp only [Layout.window, List.length_take, List.length_drop, Nat.mul_zero, Nat.sub_zero]
+    omega
+  have h :=
+    writeBytes_append mem addr (Layout.window bytes (wBytes * 0) wBytes)
+      (Layout.window bytes (wBytes * 1) wBytes)
+  rw [len₀, ← split] at h
+  exact h
+
+/-- Lowered code and intermediate allocator state for a two-word memory result. This is data. -/
+private structure MemTwoCode where
+  /-- base address slot of the memory destination -/
+  baseSlot : Nat
+  /-- byte offset from the base address slot -/
+  baseOff : Nat
+  /-- code storing the first word -/
+  lowCode : Flat.Stmt
+  /-- code storing the second word -/
+  highCode : Flat.Stmt
+  /-- allocator state between the two stores -/
+  midAlloc : Alloc
+
+/-- Unpacked two-word `resultCodeOf` lowering for a memory destination. This is proof-only
+evidence. -/
+private structure MemTwoLowered {width : Width} (inp : ResultCodeInput width) (a o : Nat)
+    (mc : MemTwoCode) : Prop where
+  /-- base slot matches `a` -/
+  baseEq : mc.baseSlot = a
+  /-- base offset matches `o` -/
+  offEq : mc.baseOff = o
+  /-- first `wordToBytes` lowers to `mc.lowCode` -/
+  lowOk :
+    wordToBytes width.bytes width.bytes (.slot inp.alloc.nextSlot) mc.baseSlot mc.baseOff inp.mid =
+      .ok (mc.lowCode, mc.midAlloc)
+  /-- second `wordToBytes` lowers to `mc.highCode` -/
+  highOk :
+    wordToBytes width.bytes (inp.ty.size width - width.bytes) (.slot (inp.alloc.nextSlot + 1))
+        mc.baseSlot (mc.baseOff + width.bytes) mc.midAlloc =
+      .ok (mc.highCode, inp.after)
+  /-- full code is the sequence of both stores -/
+  codeEq : mc.lowCode.seq mc.highCode = inp.code
+  /-- low result slot holds the first window of `inp.bytes` -/
+  win0 :
+    Memory.natBytes (inp.fst.frame.slots inp.alloc.nextSlot).toNat width.bytes =
+      Layout.window inp.bytes (width.bytes * 0) width.bytes
+  /-- high result slot holds the second window of `inp.bytes` -/
+  win1 :
+    Memory.natBytes (inp.fst.frame.slots (inp.alloc.nextSlot + 1)).toNat
+        (inp.ty.size width - width.bytes) =
+      Layout.window inp.bytes (width.bytes * 1) width.bytes
+
+/-- Unpack the two-word lowering and window equalities for `resultCode_stored_mem_two`. -/
+private theorem resultCode_unpack_mem_two {width : Width} (inp : ResultCodeInput width)
+    (ready : ResultCodeReady inp) {a o : Nat}
+    (memCase : MemResultCase inp a o 2 width.bytes (2 * width.bytes)) :
+    ∃ mc : MemTwoCode, MemTwoLowered inp a o mc := by
+  have wb : width.bits / 8 = width.bytes := by
+    rcases width.valid with h | h <;> simp [Width.bytes, h]
+  have blen := (Layout.roundTrip width inp.ty inp.val inp.bytes ready.enc).1
+  have hGt := memCase.sizeGt
+  have hLe := memCase.sizeLe
+  have w₀ :=
+    ResultSlots.bytes ⟨inp.fst, inp.dsts, inp.bytes, 0, inp.alloc.nextSlot⟩ ready.slots
+      (by
+        rw [ready.dstsEq, memCase.countEq]
+        simp [List.range_succ])
+  have w₁ :=
+    ResultSlots.bytes ⟨inp.fst, inp.dsts, inp.bytes, 1, inp.alloc.nextSlot + 1⟩ ready.slots
+      (by
+        rw [ready.dstsEq, memCase.countEq]
+        simp [List.range_succ])
+  rw [wb, blen,
+    show min width.bytes (inp.ty.size width - width.bytes * 0) = width.bytes by omega] at w₀
+  rw [wb, blen,
+    show min width.bytes (inp.ty.size width - width.bytes * 1) = inp.ty.size width - width.bytes by
+      omega] at w₁
+  have hLow := ready.lowered
+  rw [ready.dstsEq, memCase.countEq, memCase.sizeEq, memCase.destEq] at hLow
+  simp only [show
+        (List.range 2).map (inp.alloc.nextSlot + ·) = [inp.alloc.nextSlot, inp.alloc.nextSlot + 1]
+        by simp [List.range_succ],
+    resultCodeOf, memCase.notWide, Bool.false_eq_true, ↓reduceIte] at hLow
+  obtain ⟨lowCode, a₁, hLowStep⟩ := resBind_ok hLow
+  obtain ⟨highCode, a₂, hHighStep⟩ := resBind_ok hLowStep.2
+  obtain ⟨codeEq, afterEq⟩ := M.pure_ok.1 hHighStep.2
+  subst afterEq
+  exact ⟨⟨a, o, lowCode, highCode, a₁⟩, rfl, rfl, hLowStep.1, hHighStep.1, codeEq, w₀, w₁⟩
+
+/-- First `wordToBytes` step for a two-word memory result reaches an intermediate state whose base
+and second result slot are preserved. -/
+private theorem resultCode_mem_two_step1 {width : Width} {inp : ResultCodeInput width}
+    {mc : MemTwoCode} (ready : ResultCodeReady inp)
+    (memCase : MemResultCase inp mc.baseSlot mc.baseOff 2 width.bytes (2 * width.bytes))
+    (mt : MemTwoLowered inp mc.baseSlot mc.baseOff mc) :
+    ∃ fst₁,
+      Reaches inp.run.flat mc.lowCode inp.fst fst₁ ∧
+        OnlyFresh inp.mid
+          { inp.fst with
+            mem :=
+              inp.fst.mem.writeBytes (effectiveAddr (inp.fst.frame.slots mc.baseSlot) mc.baseOff)
+                (Memory.natBytes (inp.fst.frame.slots inp.alloc.nextSlot).toNat width.bytes) }
+          fst₁ := by
+  have wb : width.bits / 8 = width.bytes := by
+    rcases width.valid with h | h <;> simp [Width.bytes, h]
+  have destMem :
+    StoreReady inp.run inp.scope inp.alloc inp.st inp.fst inp.ty (.mem mc.baseSlot mc.baseOff) := by
+    rw [← memCase.destEq]
+    exact ready.storeReady
+  have hGt := memCase.sizeGt
+  obtain ⟨fits, writable⟩ := DestOk.room destMem (by omega)
+  have aBelow : mc.baseSlot < inp.alloc.nextSlot :=
+    ready.storeReady.dest.reads mc.baseSlot
+      (by
+        rw [memCase.destEq]
+        simp [destReads])
+  have hGrows := ready.grows
+  rw [memCase.countEq] at hGrows
+  obtain ⟨fst₁, reach₁, fresh₁⟩ :=
+    wordToBytes_reaches (ctx := inp.run.flat) (st := inp.fst) (by simpa [wb] using mt.lowOk)
+      { bits := width.valid, small := Nat.le_refl _
+        wordBelow := fun n h => by
+          cases h
+          omega
+        dstBelow := by omega,
+        fits := by
+          rw [wb]
+          omega
+        writable := by
+          rw [wb]
+          simpa using writable_within writable (start := 0) (len := width.bytes) (by omega) }
+  exact
+    ⟨fst₁, reach₁, by
+      simpa [wb, Operand.eval_slot, effectiveAddr_of_fits (by omega) fits] using fresh₁⟩
+
+/-- A two-word aggregate result targeting memory is written by two sequential `wordToBytes`
+calls. -/
+private theorem resultCode_stored_mem_two {width : Width} (inp : ResultCodeInput width)
+    (ready : ResultCodeReady inp) {a o : Nat}
+    (memCase : MemResultCase inp a o 2 width.bytes (2 * width.bytes)) :
+    ∃ fst',
+      Reaches inp.run.flat (.seq (maskOf width inp.ty inp.dsts) inp.code) inp.fst fst' ∧
+        Stored (homeIn inp.run inp.scope) inp.alloc inp.ty inp.val inp.fst fst' inp.dest := by
+  have wb : width.bits / 8 = width.bytes := by
+    rcases width.valid with h | h <;> simp [Width.bytes, h]
+  obtain ⟨noRef, _⟩ := ofTy_ok ready.cls
+  have blen := (Layout.roundTrip width inp.ty inp.val inp.bytes ready.enc).1
+  have maskSkip := maskOf_skip_nonScalar (dsts := inp.dsts) memCase.notWord memCase.notWide
+  have destMem : StoreReady inp.run inp.scope inp.alloc inp.st inp.fst inp.ty (.mem a o) := by
+    rw [← memCase.destEq]
+    exact ready.storeReady
+  have hGt := memCase.sizeGt
+  have hLe := memCase.sizeLe
+  obtain ⟨fits, writable⟩ := DestOk.room destMem (by omega)
+  have at_ := effectiveAddr_of_fits (by omega) fits
+  have aBelow : a < inp.alloc.nextSlot :=
+    ready.storeReady.dest.reads a
+      (by
+        rw [memCase.destEq]
+        simp [destReads])
+  have hGrows := ready.grows
+  rw [memCase.countEq] at hGrows
+  obtain ⟨mc, mt⟩ := resultCode_unpack_mem_two inp ready memCase
+  have hBase := mt.baseEq
+  have hOff := mt.offEq
+  subst hBase
+  subst hOff
+  obtain ⟨fst₁, reach₁, fresh₁⟩ := resultCode_mem_two_step1 ready memCase mt
+  have hG1 :=
+    (grows_wordToBytes width.bytes width.bytes (.slot inp.alloc.nextSlot) mc.baseSlot mc.baseOff _ _
+        _ mt.lowOk).slots
+  have aSame := fresh₁.slots mc.baseSlot (by omega)
+  have rSame := fresh₁.slots (inp.alloc.nextSlot + 1) (by omega)
+  simp only at aSame rSame
+  obtain ⟨fst₂, reach₂, fresh₂⟩ :=
+    wordToBytes_reaches (ctx := inp.run.flat) (st := fst₁) (by simpa [wb] using mt.highOk)
+      { bits := width.valid,
+        small := by
+          rw [wb]
+          omega
+        wordBelow := fun n h => by
+          cases h
+          omega
+        dstBelow := by omega,
+        fits := by
+          rw [aSame]
+          omega
+        writable := by
+          rw [aSame, ← Nat.add_assoc, fresh₁.mem]
+          simpa [Memory.writable, Memory.writeBytes] using
+            writable_within writable (start := width.bytes) (len := inp.ty.size width - width.bytes)
+              (by omega) }
+  rw [maskSkip, ← mt.codeEq, memCase.destEq]
+  refine
+    ⟨fst₂, (Reaches.skip inp.fst).seq (reach₁.seq reach₂), inp.bytes, by
+      rw [Ty.encodeIn_eq width _ _ noRef]
+      exact ready.enc, fun n h => by rw [fresh₂.slots n (by omega), fresh₁.slots n (by omega)],
+      fresh₂.dataAddr.trans fresh₁.dataAddr, ?_, fresh₂.world.trans fresh₁.world,
+      fresh₂.cost.trans fresh₁.cost⟩
+  simp only [fresh₂.mem, aSame, fresh₁.mem, Operand.eval_slot, rSame, at_, mt.win0, mt.win1,
+    ← Nat.add_assoc]
+  exact writeBytes_two_windows (by omega) (by omega)
+
+/-- Case conditions for a discarded non-scalar call result. This is proof-only evidence. -/
+private structure NonScalarDiscard {width : Width} (inp : ResultCodeInput width) : Prop where
+  /-- type is not a single-word scalar -/
+  notWord : Ty.isWord width inp.ty = false
+  /-- type is not a wide scalar -/
+  notWide : Lower.Ty.isWide width inp.ty = false
+  /-- destination is `.none` -/
+  destEq : inp.dest = .none
+
+/-- A discarded non-scalar one- or two-word call result emits `.skip` and leaves state intact. -/
+private theorem resultCode_stored_none {width : Width} (inp : ResultCodeInput width)
+    (ready : ResultCodeReady inp) (disc : NonScalarDiscard inp) :
+    ∃ fst',
+      Reaches inp.run.flat (.seq (maskOf width inp.ty inp.dsts) inp.code) inp.fst fst' ∧
+        Stored (homeIn inp.run inp.scope) inp.alloc inp.ty inp.val inp.fst fst' inp.dest := by
+  obtain ⟨_, shape⟩ := ofTy_ok ready.cls
+  have maskSkip := maskOf_skip_nonScalar (dsts := inp.dsts) disc.notWord disc.notWide
+  have hLow := ready.lowered
+  rw [ready.dstsEq, disc.destEq] at hLow
+  rw [maskSkip, disc.destEq]
+  rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;>
+    simp only [ResultClass.words.injEq, reduceCtorEq] at h <;>
+    obtain ⟨hC, hS⟩ := h <;>
+    simp [hC, hS, resultCodeOf, disc.notWord, disc.notWide, List.range_succ] at hLow <;>
+    obtain ⟨hCode, -⟩ := M.pure_ok.1 hLow
+  all_goals
+    refine ⟨inp.fst, ?_, OnlyFresh.refl _ _⟩
+    rw [← hCode]
+    exact (Reaches.skip inp.fst).seq (Reaches.skip inp.fst)
 
 /-- The code after a call that puts a result of one or two words at the destination, masking a
 narrow scalar first, stores the result there. -/
-public theorem resultCode_stored {width : Width} {run : Run width} {scope : Scope}
-    {alloc mid after : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val}
-    {dest : Dest} {count size : Nat} {bytes : List UInt8} {dsts : List Nat} {code : Flat.Stmt}
-    (ready : StoreReady run scope alloc st fst ty dest)
-    (cls : ResultClass.ofTy width ty = .ok (.words count size))
-    (enc : ty.encode width v = some bytes) (slots : ResultSlots fst dsts bytes)
-    (dstsOk :
-      dsts = (List.range count).map (alloc.nextSlot + ·) ∧ alloc.nextSlot + count ≤ mid.nextSlot)
-    (lowered : resultCodeOf width ty (.words count size) dsts dest mid = .ok (code, after)) :
+public theorem resultCode_stored {width : Width} (inp : ResultCodeInput width)
+    (ready : ResultCodeReady inp) :
     ∃ fst',
-      Reaches run.flat (.seq (maskOf width ty dsts) code) fst fst' ∧
-        Stored (homeIn run scope) alloc ty v fst fst' dest := by
-  have wb : width.bits / 8 = width.bytes := by
-    rcases width.valid with h | h <;> simp [Width.bytes, h]
-  have wbBits : 8 * width.bytes = width.bits := by
-    rcases width.valid with h | h <;> simp [Width.bytes, h]
-  obtain ⟨noRef, shape⟩ := ofTy_ok cls
-  have blen := (Layout.roundTrip width ty v bytes enc).1
-  obtain ⟨rfl, grows⟩ := dstsOk
-  have destBelow := ready.dest.reads; have fits := ready.dest.fits
-  -- the bytes word `k` carries are the `k`-th word-sized chunk of the result's
-  have word :
-    ∀ k,
-      k < count →
-        Memory.natBytes (fst.frame.slots (alloc.nextSlot + k)).toNat
-            (min width.bytes (ty.size width - width.bytes * k)) =
-          Layout.window bytes (width.bytes * k) width.bytes := by
-    intro k lt
-    have hb := slots.bytes (k := k) (d := alloc.nextSlot + k) (by simp [lt])
-    rwa [wb, blen] at hb
-  have word₁ :
-    count = 1 →
-      ty.size width ≤ width.bytes →
-      Memory.natBytes (fst.frame.slots alloc.nextSlot).toNat (ty.size width) = bytes := by
-    rintro rfl le
-    simpa [Layout.window, show min width.bytes (ty.size width) = ty.size width by omega,
-      List.take_of_length_le (show bytes.length ≤ width.bytes by omega)] using word 0 (by omega)
-  have pos : 0 < ty.size width := by
-    rcases shape with ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ | ⟨h, _⟩ <;> simp at h <;> omega
-  by_cases isWord : Ty.isWord width ty
-  · -- a scalar, masked to its size, is copied as a word
-    obtain ⟨s, rfl⟩ : ∃ s, ty = .scalar s := by
-      cases ty <;>
-        simp only [Ty.isWord, Lower.Ty.holdsRef, Bool.false_eq_true,
-          Bool.true_eq_false] at isWord noRef
-      exact ⟨_, rfl⟩
-    have small : s.bytes width ≤ width.bytes := by simpa [Ty.isWord] using isWord
-    obtain rfl : count = 1 := by
-      rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨-, gt, -⟩ | ⟨h, -⟩ <;> (try simp at h) <;>
-        (try simp [Ty.size, Ty.shape] at gt) <;>
-        omega
-    have w₀ :=
-      word₁ rfl (by simp [Ty.size, Ty.shape]; omega)
-    cases v <;> simp only [Ty.encode, reduceCtorEq] at enc
-    split at enc <;> cases enc;
-    next cond =>
-      obtain ⟨rfl, lt⟩ := cond
-      rename_i n
-      have nLt : n < 256 ^ s.bytes width := Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width s)
-      simp only [List.range_one, List.map_cons, List.map_nil, Nat.add_zero, resultCodeOf, isWord,
-        ↓reduceIte] at lowered ⊢
-      have rawMod : (fst.frame.slots alloc.nextSlot).toNat % 2 ^ (8 * s.bytes width) = n := by
-        simpa [Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt nLt, Ty.size, Ty.shape,
-          Nat.pow_mul] using congrArg Layout.bytesToNat w₀
-      obtain ⟨fst₂, reach, stored⟩ :=
-        copy_stored_flat (ctx := run.flat) (alloc := alloc) (mid := mid) (fst :=
-          { fst with frame := fst.frame.set alloc.nextSlot (BitVec.ofNat width.bits (s.word width n)) })
-          (ty := .scalar s) (v := .scalar s n) (src := .word (.slot alloc.nextSlot))
-          { grows := by omega,
-            holds := ⟨by simp [Ty.admits, lt], s.word width n, by simp [wordOf, small], by simp⟩
-            srcBelow := by
-              simp [srcSlots]; omega
-            destBelow := fun n h => Nat.lt_of_lt_of_le (destBelow n h) (by omega), fits
-            room := fun a o h pos => by
-              subst h;
-              simp only [Frame.set_slots,
-                show a ≠ alloc.nextSlot by
-                    have := destBelow a (by simp [destReads]); omega,
-                ite_false]
-              exact DestOk.room ready pos
-            pairApart := ⟨nofun, nofun, nofun⟩, memApart := nofun } lowered (by simp)
-      exact
-        ⟨fst₂, Reaches.seq ⟨2, exec_canonOf_word _ 0 s _ n fst rawMod⟩ reach,
-          Stored.prefix (OnlyFresh.set (Nat.le_refl _) _) destBelow stored⟩
-  · by_cases isWide : Lower.Ty.isWide width ty
-    · -- a wide scalar (64-bit on 32-bit target) is copied from its two slots
-      obtain ⟨s, rfl⟩ : ∃ s, ty = .scalar s := by
-        cases ty <;> simp [Lower.Ty.isWide] at isWide
-        exact ⟨_, rfl⟩
-      have wide : width.bytes < s.bytes width := by simpa [Lower.Ty.isWide] using isWide
-      have hw32 : width = .w32 := by
+      Reaches inp.run.flat (.seq (maskOf width inp.ty inp.dsts) inp.code) inp.fst fst' ∧
+        Stored (homeIn inp.run inp.scope) inp.alloc inp.ty inp.val inp.fst fst' inp.dest := by
+  by_cases isWord : Ty.isWord width inp.ty = true
+  · exact resultCode_stored_word inp ready isWord
+  · by_cases isWide : Lower.Ty.isWide width inp.ty = true
+    · have hw32 : width = .w32 := by
+        cases hTy : inp.ty <;> simp [hTy, Lower.Ty.isWide] at isWide
+        rename_i s
         have h32 : width.bits = 32 := by
           rcases width.valid with h | h
           · exact h
           · have := (Scalar.bytes_le width s).2.2
             have : width.bytes = 8 := by simp [Width.bytes, h]
             omega
-        cases width; subst h32; rfl
+        cases width
+        subst h32
+        rfl
       subst hw32
-      have sBytes : s.bytes .w32 = 8 := by
-        cases s <;> simp [Scalar.bytes, Width.bytes, Width.bits, Width.w32] at wide ⊢
-      have wb4 : Width.w32.bytes = 4 := rfl
-      obtain ⟨rfl, rfl⟩ : count = 2 ∧ size = 8 := by
-        rcases shape with ⟨h, -⟩ | ⟨h, -, le⟩ | ⟨h, -⟩ | ⟨h, gt⟩
-        · simp at h
-        · simp [Ty.size, Ty.shape, sBytes, wb4] at le
-        · simp [Ty.size, Ty.shape, sBytes] at h
-          exact h
-        · simp [Ty.size, Ty.shape, sBytes, wb4] at gt
-      have w₀ := word 0 (by omega); have w₁ := word 1 (by omega)
-      simp only [Ty.size, Ty.shape, sBytes, wb4, Nat.mul_zero, Nat.sub_zero, Nat.mul_one] at w₀ w₁
-      rw [show min 4 8 = 4 by decide] at w₀
-      rw [show min 4 (8 - 4) = 4 by decide] at w₁
-      cases v <;> simp only [Ty.encode, reduceCtorEq] at enc
-      split at enc <;> cases enc
-      next cond =>
-        obtain ⟨rfl, lt⟩ := cond
-        rename_i n
-        rw [sBytes] at w₀ w₁
-        have nLt64 : n < 2 ^ 64 := by
-          cases s <;> simp [Scalar.bytes, Scalar.size, wb4] at wide lt ⊢ <;> omega
-        have hcut :
-            Memory.natBytes n 8 =
-              Memory.natBytes (n % 2 ^ 32) 4 ++ Memory.natBytes (n / 2 ^ 32) 4 := by
-          rw [natBytes_mod 32 (.inl rfl) n 4 (Nat.le_refl 4),
-            show (2 : Nat) ^ 32 = 256 ^ 4 by decide, ← natBytes_add n 4 4]
-        have hlo : (fst.frame.slots alloc.nextSlot).toNat % 2 ^ 32 = n % 2 ^ 32 := by
-          have := congrArg Layout.bytesToNat w₀
-          rw [hcut, Layout.window] at this
-          simpa [List.take_left', Memory.natBytes_length, Layout.bytesToNat_natBytes,
-            show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
-            Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega)] using this
-        have hhi : (fst.frame.slots (alloc.nextSlot + 1)).toNat % 2 ^ 32 = n / 2 ^ 32 := by
-          have := congrArg Layout.bytesToNat w₁
-          rw [hcut, Layout.window] at this
-          simpa [List.drop_left', List.take_of_length_le, Memory.natBytes_length,
-            Layout.bytesToNat_natBytes, show (256 : Nat) ^ 4 = 2 ^ 32 by decide,
-            Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)] using this
-        have maskSkip :
-            maskOf .w32 (.scalar s) ((List.range 2).map (alloc.nextSlot + ·)) = .skip := by
-          simp [maskOf, List.range_succ]
-        rw [maskSkip]
-        simp only [show (List.range 2).map (alloc.nextSlot + ·) = [alloc.nextSlot, alloc.nextSlot + 1]
-            by simp [List.range_succ],
-          resultCodeOf, isWide, ↓reduceIte] at lowered
-        have slot0 :
-            fst.frame.slots alloc.nextSlot = BitVec.ofNat Width.w32.bits (n % 2 ^ Width.w32.bits) := by
-          apply BitVec.eq_of_toNat_eq
-          simp only [BitVec.toNat_ofNat, Width.bits, Width.w32,
-            Nat.mod_eq_of_lt (show n % 2 ^ 32 < 2 ^ 32 by omega)]
-          have hlt := (fst.frame.slots alloc.nextSlot).isLt
-          change (fst.frame.slots alloc.nextSlot).toNat < 2 ^ 32 at hlt
-          rw [Nat.mod_eq_of_lt hlt] at hlo
-          exact hlo
-        have slot1 :
-            fst.frame.slots (alloc.nextSlot + 1) = BitVec.ofNat Width.w32.bits (n / 2 ^ Width.w32.bits) := by
-          apply BitVec.eq_of_toNat_eq
-          simp only [BitVec.toNat_ofNat, Width.bits, Width.w32,
-            Nat.mod_eq_of_lt (show n / 2 ^ 32 < 2 ^ 32 by omega)]
-          have hlt := (fst.frame.slots (alloc.nextSlot + 1)).isLt
-          change (fst.frame.slots (alloc.nextSlot + 1)).toNat < 2 ^ 32 at hlt
-          rw [Nat.mod_eq_of_lt hlt] at hhi
-          exact hhi
-        obtain ⟨fst₂, reach, stored⟩ :=
-          copy_stored_flat (ctx := run.flat) (alloc := alloc) (mid := mid) (fst := fst)
-            (ty := .scalar s) (v := .scalar s n)
-            (src := .wide (.slot alloc.nextSlot) (.slot (alloc.nextSlot + 1)))
-            { grows := by omega,
-              holds := ⟨s, n, rfl, rfl, wide, by simp [Ty.admits, lt], by simp [slot0], by simp [slot1]⟩
-              srcBelow := by simp [srcSlots, operandSlots]; omega
-              destBelow := fun n h => Nat.lt_of_lt_of_le (destBelow n h) (by omega), fits
-              room := fun a o h pos => by subst h; exact DestOk.room ready pos
-              pairApart := ⟨nofun, fun lo hi g h₁ h₂ h₃ => by
-                cases h₁; cases h₂; cases h₃
-                have := (ready.dest.below (alloc.nextSlot + 1) (by simp [destSlots])).1; omega,
-                nofun⟩
-              memApart := nofun } lowered (by simp)
-        exact ⟨fst₂, (Reaches.skip fst).seq reach, stored⟩
-    · -- an aggregate is written as its words' low bytes, and nothing is masked
-      have notScalar : ∀ s, ty ≠ .scalar s := by
-        rintro s rfl
+      exact resultCode_stored_wide inp ready isWide
+    · have isWordF : Ty.isWord width inp.ty = false := Bool.eq_false_iff.2 isWord
+      have isWideF : Lower.Ty.isWide width inp.ty = false := Bool.eq_false_iff.2 isWide
+      obtain ⟨noRef, shape⟩ := ofTy_ok ready.cls
+      have fits := ready.storeReady.dest.fits
+      have notScalar : ∀ s, inp.ty ≠ .scalar s := by
+        rintro s hEq
         by_cases h : s.bytes width ≤ width.bytes
-        · exact isWord (by simpa [Ty.isWord] using h)
-        · exact isWide (by simp [Lower.Ty.isWide]; omega)
-      rw [show maskOf width ty ((List.range count).map (alloc.nextSlot + ·)) = .skip by
-          unfold maskOf; split
-          · exact absurd rfl (notScalar _)
-          · rfl]
-      cases dest with
+        · exact isWord (by simpa [hEq, Ty.isWord] using h)
+        · exact
+            isWide
+              (by
+                simp [hEq, Lower.Ty.isWide]
+                omega)
+      cases hDest : inp.dest with
       | slot n =>
-        obtain ⟨_, rfl⟩ := destFits_slot fits noRef
-        exact absurd rfl (notScalar _)
+        rw [hDest] at fits
+        obtain ⟨_, hSc⟩ := destFits_slot fits noRef
+        exact absurd hSc (notScalar _)
       | pair n =>
-        have := destFits_pair fits noRef
-        exact absurd this isWide
+        rw [hDest] at fits
+        exact absurd (destFits_pair fits noRef) isWide
       | wide _ _ =>
-        simp [destFits] at fits
+        rw [hDest] at fits
+        simp only [destFits] at fits
         exact absurd fits isWide
       | none =>
-        rcases shape with ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ | ⟨h, -⟩ <;>
-          simp only [ResultClass.words.injEq, reduceCtorEq] at h <;>
-          obtain ⟨rfl, rfl⟩ := h <;>
-          simp [resultCodeOf, isWord, isWide, List.range_succ] at lowered <;>
-          obtain ⟨rfl, rfl⟩ := lowered <;>
-          exact ⟨fst, (Reaches.skip fst).seq (Reaches.skip fst), OnlyFresh.refl _ _⟩
+        rw [← hDest]
+        exact resultCode_stored_none inp ready ⟨isWordF, isWideF, hDest⟩
       | mem a o =>
-        obtain ⟨fits, writable⟩ := DestOk.room ready pos
-        have at_ := effectiveAddr_of_fits pos fits
-        have aBelow := destBelow a (by simp [destReads])
-        rcases shape with ⟨h, -⟩ | ⟨h, -, le⟩ | ⟨h, gt, le⟩ | ⟨h, -⟩ <;>
+        rw [← hDest]
+        rcases shape with ⟨h, -⟩ | ⟨h, pos, le⟩ | ⟨h, gt, le⟩ | ⟨h, -⟩ <;>
           simp only [ResultClass.words.injEq, reduceCtorEq] at h <;>
-          obtain ⟨rfl, rfl⟩ := h
-        · -- one word: its low bytes
-          simp only [List.range_one, List.map_cons, List.map_nil, Nat.add_zero, resultCodeOf, isWord,
-            Bool.false_eq_true, ↓reduceIte] at lowered
-          have lowered' :
-              wordToBytes (width.bits / 8) (ty.size width) (.slot alloc.nextSlot) a o mid =
-                .ok (code, after) := by
-            simpa [wb] using lowered
-          obtain ⟨fst', reach, fresh⟩ :=
-            wordToBytes_reaches (ctx := run.flat) (st := fst) lowered'
-              { bits := width.valid, small := by rw [wb]; omega,
-                wordBelow := fun n h => by cases h; omega,
-                dstBelow := by omega, fits, writable }
-          refine
-            ⟨fst', (Reaches.skip fst).seq reach, bytes, by rwa [Ty.encodeIn_eq width _ _ noRef], ?_⟩
-          rw [at_, ← word₁ rfl le]; exact fresh.mono (by omega)
-        · -- two words: the first word's `width.bytes` bytes and the second's low bytes
-          have w₀ := word 0 (by omega); have w₁ := word 1 (by omega)
-          rw [show min width.bytes (ty.size width - width.bytes * 0) = width.bytes by omega,
-            Nat.add_zero] at w₀
-          rw [show min width.bytes (ty.size width - width.bytes * 1) =
-              ty.size width - width.bytes by omega] at w₁
-          obtain ⟨low, a₁, lowOk, high, a₂, highOk, rfl, rfl⟩ := by
-            simpa only [show
-                  (List.range 2).map (alloc.nextSlot + ·) = [alloc.nextSlot, alloc.nextSlot + 1] by
-                  simp [List.range_succ],
-              resultCodeOf, isWide, Bool.false_eq_true, ↓reduceIte, M.bind_ok, M.pure_ok] using lowered
-          have lowOk' :
-              wordToBytes (width.bits / 8) (width.bits / 8) (.slot alloc.nextSlot) a o mid =
-                .ok (low, a₁) := by
-            simpa [wb] using lowOk
-          have highOk' :
-              wordToBytes (width.bits / 8) (ty.size width - width.bytes) (.slot (alloc.nextSlot + 1))
-                  a (o + width.bytes) a₁ =
-                .ok (high, a₂) := by
-            simpa [wb] using highOk
-          obtain ⟨fst₁, reach₁, fresh₁⟩ :=
-            wordToBytes_reaches (ctx := run.flat) (st := fst) lowOk'
-              { bits := width.valid, small := Nat.le_refl _,
-                wordBelow := fun n h => by cases h; omega,
-                dstBelow := by omega, fits := by rw [wb]; omega
-                writable := by
-                  rw [wb]
-                  simpa using writable_within writable (start := 0) (len := width.bytes) (by omega) }
-          have grows₁ := grows_wordToBytes width.bytes width.bytes (.slot alloc.nextSlot) a o _ _ _ lowOk
-          have aSame := fresh₁.slots a (by omega)
-          have rSame := fresh₁.slots (alloc.nextSlot + 1) (by omega)
-          simp only at aSame rSame
-          obtain ⟨fst₂, reach₂, fresh₂⟩ :=
-            wordToBytes_reaches (ctx := run.flat) (st := fst₁) highOk'
-              { bits := width.valid, small := by rw [wb]; omega,
-                wordBelow := fun n h => by cases h; have := grows₁.slots; omega,
-                dstBelow := by have := grows₁.slots; omega,
-                fits := by rw [aSame]; omega
-                writable := by
-                  rw [aSame, ← Nat.add_assoc, fresh₁.mem]
-                  simpa [Memory.writable, Memory.writeBytes] using
-                    writable_within writable (start := width.bytes)
-                      (len := ty.size width - width.bytes) (by omega) }
-          refine
-            ⟨fst₂, (Reaches.skip fst).seq (reach₁.seq reach₂), bytes, by
-              rwa [Ty.encodeIn_eq width _ _ noRef], fun n h => by
-              rw [fresh₂.slots n (by have := grows₁.slots; omega), fresh₁.slots n (by omega)],
-              fresh₂.dataAddr.trans fresh₁.dataAddr, ?_, fresh₂.world.trans fresh₁.world,
-              fresh₂.cost.trans fresh₁.cost⟩
-          have split :
-              bytes =
-                Layout.window bytes (width.bytes * 0) width.bytes ++
-                  Layout.window bytes (width.bytes * 1) width.bytes := by
-            simp only [Layout.window, Nat.mul_zero, List.drop_zero, Nat.mul_one]
-            rw [List.take_of_length_le (l := bytes.drop width.bytes) (by simp; omega),
-              List.take_append_drop]
-          have len₀ : (Layout.window bytes (width.bytes * 0) width.bytes).length = width.bytes := by
-            simp [Layout.window]; omega
-          simp only [fresh₂.mem, aSame, fresh₁.mem, Operand.eval_slot, rSame, at_, wb]
-          rw [split, ← writeBytes_append, len₀, ← w₀, ← w₁, Nat.add_assoc]
+          obtain ⟨hC, hS⟩ := h
+        · exact resultCode_stored_mem_one inp ready ⟨isWordF, isWideF, hDest, hC, hS, pos, le⟩
+        · exact resultCode_stored_mem_two inp ready ⟨isWordF, isWideF, hDest, hC, hS, gt, le⟩
 
 end Millipede.Lower.Sim
