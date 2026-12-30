@@ -1147,72 +1147,91 @@ private structure TailRateSpec (rate off msgLen : Nat) : Prop where
   /-- Remaining tail fits strictly within one rate block. -/
   hrem : msgLen - off < rate
 
-/-- Each byte `i < rate` of `padTail (msg.drop off) rate dom` equals the byte-wise XOR of the
-tail, `dom` at `msg.length - off`, and `padFinalBit` at `rate - 1`. -/
-private theorem padTail_getD {msg : List UInt8} (off rate i : Nat) (dom : UInt8)
-    (hspec : TailRateSpec rate off msg.length) (hi : i < rate) :
-    let rem := msg.length - off
-    let g : Nat → UInt8 := fun idx => if idx < rem then msg.getD (off + idx) 0 else 0
-    let g1 : Nat → UInt8 := fun idx => if idx = rem then g idx ^^^ dom else g idx
-    (if i = rate - 1 then g1 i ^^^ padFinalBit else g1 i) =
-      (padTail (msg.drop off) rate dom).getD i 0 := by
-  have _ := hspec.hr1
+/-- Tail byte before domain separation at index `idx` within a rate block. -/
+private def padTailByte (msg : List UInt8) (off idx : Nat) : UInt8 :=
+  if idx < msg.length - off then msg.getD (off + idx) 0 else 0
+
+/-- Tail byte after XORing domain byte `dom` at `msg.length - off`. -/
+private def padTailDomByte (msg : List UInt8) (off : Nat) (dom : UInt8) (idx : Nat) : UInt8 :=
+  if idx = msg.length - off then padTailByte msg off idx ^^^ dom else padTailByte msg off idx
+
+/-- Tail byte after XORing both `dom` and `padFinalBit` at `rate - 1`. -/
+private def padTailFullByte (msg : List UInt8) (off rate : Nat) (dom : UInt8) (idx : Nat) : UInt8 :=
+  if idx = rate - 1 then padTailDomByte msg off dom idx ^^^ padFinalBit
+  else padTailDomByte msg off dom idx
+
+private theorem padTailBase_get {msg : List UInt8} (off rate k : Nat)
+    (hspec : TailRateSpec rate off msg.length) (hk : k < rate) :
+    (msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).getD k 0 =
+      padTailByte msg off k := by
   have _ := hspec.hoff
   have _ := hspec.hrem
-  dsimp only
-  let rem := msg.length - off
-  let g : Nat → UInt8 := fun idx => if idx < rem then msg.getD (off + idx) 0 else 0
-  let g1 : Nat → UInt8 := fun idx => if idx = rem then g idx ^^^ dom else g idx
+  have hlen : (msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).length = rate := by
+    simp only [List.length_append, List.length_drop, List.length_replicate]
+    omega
+  rw [getD_eq_getElem _ k 0 (by omega)]
+  dsimp only [padTailByte]
+  by_cases hkr : k < msg.length - off
+  · have hk_drop : k < (msg.drop off).length := by
+      simp only [List.length_drop]
+      omega
+    rw [List.getElem_append_left hk_drop, List.getElem_drop,
+      getD_eq_getElem msg (off + k) 0 (by omega), ite_eq_left_iff.mpr (fun h => False.elim (h hkr))]
+  · have hk_ge : (msg.drop off).length ≤ k := by
+      simp only [List.length_drop]
+      omega
+    rw [List.getElem_append_right hk_ge, List.getElem_replicate,
+      ite_eq_right_iff.mpr (fun h => False.elim (hkr h))]
+
+private theorem padTailDom_get {msg : List UInt8} (off rate k : Nat) (dom : UInt8)
+    (hspec : TailRateSpec rate off msg.length) (hk : k < rate) :
+    ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set (msg.drop off).length
+            dom).getD
+        k 0 =
+      padTailDomByte msg off dom k := by
+  have _ := hspec.hoff
+  have _ := hspec.hrem
   have hbase_len :
     (msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).length = rate := by
     simp only [List.length_append, List.length_drop, List.length_replicate]
     omega
-  have hbase_get :
-    ∀ k (hk : k < rate),
-      (msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0)[k]'(by omega) = g k := by
-    intro k hk
-    dsimp only [g]
-    by_cases hkr : k < rem
-    · have hk_drop : k < (msg.drop off).length := by
-        simp only [List.length_drop]
-        omega
-      rw [List.getElem_append_left hk_drop, List.getElem_drop,
-        getD_eq_getElem msg (off + k) 0 (by omega),
-        ite_eq_left_iff.mpr (fun h => False.elim (h hkr))]
-    · have hk_ge : (msg.drop off).length ≤ k := by
-        simp only [List.length_drop]
-        omega
-      rw [List.getElem_append_right hk_ge, List.getElem_replicate,
-        ite_eq_right_iff.mpr (fun h => False.elim (hkr h))]
   have hset1_len :
     ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set (msg.drop off).length
           dom).length =
       rate := by
     rw [List.length_set, hbase_len]
-  have hset1_get :
-    ∀ k (hk : k < rate),
-      ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set (msg.drop off).length
-            dom)[k]'(by omega) =
-        g1 k := by
-    intro k hk
-    rw [List.getElem_set]
-    dsimp only [g1]
-    by_cases hkrem : (msg.drop off).length = k
-    · have hkrem' : k = rem := by
-        simp only [List.length_drop] at hkrem
-        omega
-      dsimp only [g]
-      simp [hkrem, hkrem']
-    · have hne' : k ≠ rem := by
-        simp only [List.length_drop] at hkrem
-        omega
-      rw [ite_eq_right_iff.mpr (fun h => False.elim (hkrem h)), hbase_get k hk,
-        ite_eq_right_iff.mpr (fun h => False.elim (hne' h))]
-  dsimp only [padTail]
+  rw [getD_eq_getElem _ k 0 (by omega), List.getElem_set]
+  dsimp only [padTailDomByte]
+  by_cases hkrem : (msg.drop off).length = k
+  · have hkrem' : k = msg.length - off := by
+      simp only [List.length_drop] at hkrem
+      omega
+    dsimp only [padTailByte]
+    simp [hkrem, hkrem']
+  · have hne' : k ≠ msg.length - off := by
+      simp only [List.length_drop] at hkrem
+      omega
+    rw [ite_eq_right_iff.mpr (fun h => False.elim (hkrem h)), ← getD_eq_getElem _ k 0 (by omega),
+      padTailBase_get off rate k hspec hk, ite_eq_right_iff.mpr (fun h => False.elim (hne' h))]
+
+/-- Each byte `i < rate` of `padTail (msg.drop off) rate dom` equals `padTailFullByte`. -/
+private theorem padTail_getD {msg : List UInt8} (off rate i : Nat) (dom : UInt8)
+    (hspec : TailRateSpec rate off msg.length) (hi : i < rate) :
+    padTailFullByte msg off rate dom i = (padTail (msg.drop off) rate dom).getD i 0 := by
+  have _ := hspec.hr1
+  have _ := hspec.hoff
+  have _ := hspec.hrem
+  have hset1_len :
+    ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set (msg.drop off).length
+          dom).length =
+      rate := by
+    simp only [List.length_set, List.length_append, List.length_drop, List.length_replicate]
+    omega
+  dsimp only [padTail, padTailFullByte]
   have hpad_len :
     i <
-      ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set (msg.drop off).length
-            dom |>.set
+      (((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set (msg.drop off).length
+              dom).set
           (rate - 1)
           (((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set
                   (msg.drop off).length dom).getD
@@ -1222,17 +1241,12 @@ private theorem padTail_getD {msg : List UInt8} (off rate i : Nat) (dom : UInt8)
     exact hi
   rw [getD_eq_getElem _ i 0 hpad_len, List.getElem_set]
   by_cases hlast : rate - 1 = i
-  · have hg1 :
-      ((msg.drop off ++ List.replicate (rate - (msg.drop off).length) 0).set (msg.drop off).length
-              dom).getD
-          (rate - 1) 0 =
-        g1 (rate - 1) := by
-      rw [getD_eq_getElem _ (rate - 1) 0 (by omega), hset1_get (rate - 1) (by omega)]
-    rw [ite_eq_left_iff.mpr (fun h => False.elim (h hlast)),
-      ite_eq_left_iff.mpr (fun h => False.elim (h hlast.symm)), hg1, hlast]
+  · rw [ite_eq_left_iff.mpr (fun h => False.elim (h hlast)),
+      ite_eq_left_iff.mpr (fun h => False.elim (h hlast.symm)),
+      padTailDom_get off rate (rate - 1) dom hspec (by omega), hlast]
   · have hne' : i ≠ rate - 1 := by omega
-    rw [ite_eq_right_iff.mpr (fun h => False.elim (hlast h)), hset1_get i hi,
-      ite_eq_right_iff.mpr (fun h => False.elim (hne' h))]
+    rw [ite_eq_right_iff.mpr (fun h => False.elim (hlast h)), ← getD_eq_getElem _ i 0 (by omega),
+      padTailDom_get off rate i dom hspec hi, ite_eq_right_iff.mpr (fun h => False.elim (hne' h))]
 
 /-- Byte-wise XOR of the tail, domain byte, and final padding bit equals word-wise `xorBlockSpec`
 over `padTail`. -/
@@ -2058,14 +2072,26 @@ private theorem list_take_set_eq_take_append {α : Type} (xs : List α) (n : Nat
         omega
       rw [ih xs h']
 
+/-- Proof-only evidence that `rate` is a valid word-aligned block rate and `off + rate` lies
+within `msgLen`. -/
+private structure FullBlockRateSpec (rate off msgLen : Nat) : Prop where
+  /-- Rate is at least one 64-bit word. -/
+  hr1 : 8 ≤ rate
+  /-- Rate does not exceed `maxRate`. -/
+  hr2 : rate ≤ maxRate
+  /-- Rate is a multiple of 8 bytes. -/
+  hr8 : rate % 8 = 0
+  /-- Full block fits within the message. -/
+  hle : off + rate ≤ msgLen
+
 private theorem absorbTailBytes_full_eq_xorBlock {st : List UInt64} {msg : List UInt8}
     (off rate : Nat) (hst : st.length = stateWords)
-    (hspec : (8 ≤ rate ∧ rate ≤ maxRate ∧ rate % 8 = 0) ∧ off + rate ≤ msg.length) :
+    (hspec : FullBlockRateSpec rate off msg.length) :
     absorbTailBytes st msg off rate = xorBlockSpec st msg off (rate / 8) := by
-  have hr1 := hspec.1.1
-  have hr2 := hspec.1.2.1
-  have hr8 := hspec.1.2.2
-  have hle := hspec.2
+  have hr1 := hspec.hr1
+  have hr2 := hspec.hr2
+  have hr8 := hspec.hr8
+  have hle := hspec.hle
   apply List.ext_getElem (by simp [length_absorbTailBytes, xorBlockSpec, hst])
   intro j hj _
   simp only [length_absorbTailBytes, hst] at hj
@@ -2104,19 +2130,18 @@ private theorem absorbTailBytes_full_eq_xorBlock {st : List UInt64} {msg : List 
     rfl
 
 private theorem shakeAbsorbSliceSpec_partial {st : List UInt64} {msg : List UInt8}
-    (rate off n : Nat) (hbounds : n < rate ∧ off + n ≤ msg.length) :
+    (rate off n : Nat) (hn : n < rate) (hle : off + n ≤ msg.length) :
     shakeAbsorbSliceSpec rate { st := st, pos := 0 } ((msg.drop off).take n) =
       { st := absorbTailBytes st msg off n, pos := n } := by
   induction n with
   | zero => simp [shakeAbsorbSliceSpec, absorbTailBytes]
-  | succ k ih =>
-    have h1 := hbounds.1
-    have h2 := hbounds.2
+  | succ k
+    ih =>
     have hk_drop : k < (msg.drop off).length := by
       simp only [List.length_drop]
       omega
     rw [list_take_succ_eq_append (msg.drop off) k hk_drop, shakeAbsorbSliceSpec_append,
-      shakeAbsorbSliceSpec_singleton, ih ⟨by omega, by omega⟩]
+      shakeAbsorbSliceSpec_singleton, ih (by omega) (by omega)]
     have hne : (k + 1 == rate) = false := beq_false_of_ne (by omega)
     have hget : (msg.drop off)[k]'hk_drop = msg.getD (off + k) 0 := by
       rw [List.getElem_drop, getD_eq_getElem msg (off + k) 0 (by omega)]
@@ -2124,11 +2149,11 @@ private theorem shakeAbsorbSliceSpec_partial {st : List UInt64} {msg : List UInt
     simp only [shakeAbsorbByteSpec, hne, Bool.false_eq_true, ↓reduceIte, absorbTailBytes]
 
 private theorem shakeAbsorbSliceSpec_fullBlock {st : List UInt64} {msg : List UInt8}
-    (rate off : Nat) (hvalid : st.length = stateWords ∧ (rate = shake128Rate ∨ rate = shake256Rate))
+    (rate off : Nat) (hst : st.length = stateWords) (hr : rate = shake128Rate ∨ rate = shake256Rate)
     (hle : off + rate ≤ msg.length) :
     shakeAbsorbSliceSpec rate { st := st, pos := 0 } ((msg.drop off).take rate) =
       { st := keccakF1600Spec (xorBlockSpec st msg off (rate / 8)), pos := 0 } := by
-  have hr_pos : 0 < rate := by rcases hvalid.2 with rfl | rfl <;> decide
+  have hr_pos : 0 < rate := by rcases hr with rfl | rfl <;> decide
   have hrm1_drop : rate - 1 < (msg.drop off).length := by
     simp only [List.length_drop]
     omega
@@ -2138,7 +2163,7 @@ private theorem shakeAbsorbSliceSpec_fullBlock {st : List UInt64} {msg : List UI
     have h := list_take_succ_eq_append (msg.drop off) (rate - 1) hrm1_drop
     simpa [Nat.sub_add_cancel hr_pos] using h
   rw [htake, shakeAbsorbSliceSpec_append, shakeAbsorbSliceSpec_singleton,
-    shakeAbsorbSliceSpec_partial rate off (rate - 1) ⟨by omega, by omega⟩]
+    shakeAbsorbSliceSpec_partial rate off (rate - 1) (by omega) (by omega)]
   have hget : (msg.drop off)[rate - 1]'hrm1_drop = msg.getD (off + (rate - 1)) 0 := by
     rw [List.getElem_drop, getD_eq_getElem msg (off + (rate - 1)) 0 (by omega)]
   have hbeq : (rate - 1 + 1 == rate) = true := beq_iff_eq.mpr (by omega)
@@ -2148,12 +2173,12 @@ private theorem shakeAbsorbSliceSpec_fullBlock {st : List UInt64} {msg : List UI
     have hr1 : rate - 1 + 1 = rate := by omega
     rw [← hr1]
     rfl
-  have hrate : 8 ≤ rate ∧ rate ≤ maxRate ∧ rate % 8 = 0 := by
-    rcases hvalid.2 with rfl | rfl
-    · exact ⟨by decide, by decide, by decide⟩
-    · exact ⟨by decide, by decide, by decide⟩
+  have hspec : FullBlockRateSpec rate off msg.length := by
+    rcases hr with rfl | rfl
+    · exact ⟨by decide, by decide, by decide, hle⟩
+    · exact ⟨by decide, by decide, by decide, hle⟩
   simp only [shakeAbsorbByteSpec, hget, hbeq, ↓reduceIte, hstep]
-  rw [absorbTailBytes_full_eq_xorBlock off rate hvalid.1 ⟨hrate, hle⟩]
+  rw [absorbTailBytes_full_eq_xorBlock off rate hst hspec]
 
 private theorem shakeAbsorbSliceSpec_blocks {msg : List UInt8} (rate b : Nat)
     (hr : rate = shake128Rate ∨ rate = shake256Rate) (hle : b * rate ≤ msg.length) :
@@ -2173,7 +2198,7 @@ private theorem shakeAbsorbSliceSpec_blocks {msg : List UInt8} (rate b : Nat)
     have hlen : (absorbFullSpec rate msg k (List.replicate stateWords 0)).length = stateWords :=
       length_absorbFullSpec rate msg k _ (by simp)
     rw [hsplit, shakeAbsorbSliceSpec_append, ih hkle,
-      shakeAbsorbSliceSpec_fullBlock rate (k * rate) ⟨hlen, hr⟩ hle']
+      shakeAbsorbSliceSpec_fullBlock rate (k * rate) hlen hr hle']
     rfl
 
 private theorem shakeFinal_absorb_eq_absorbSpec (rate : Nat) (msg : List UInt8)
@@ -2207,7 +2232,7 @@ private theorem shakeFinal_absorb_eq_absorbSpec (rate : Nat) (msg : List UInt8)
     dsimp only [blocks, rem]
     omega
   rw [habs, shakeAbsorbSliceSpec_append, shakeAbsorbSliceSpec_blocks rate blocks hr hdiv1,
-    shakeAbsorbSliceSpec_partial rate (blocks * rate) rem ⟨hdiv2, hsum⟩]
+    shakeAbsorbSliceSpec_partial rate (blocks * rate) rem hdiv2 hsum]
   simp only [shakeFinalSpec, absorbSpec]
   congr 2
   exact absorbTail_eq_xorBlock (blocks * rate) rate shakeDomain hst_len hts
@@ -2234,20 +2259,14 @@ private theorem shakeSqueezeSpec_within_rate (rate n : Nat) (st : List UInt64) (
     have hne : (k == rate) = false := beq_false_of_ne (by omega)
     simp [shakeSqueezeByteSpec, hne, stateBytes_succ]
 
-private theorem shakeSqueezeSpec_at_rate (rate n : Nat) (st : List UInt64)
-    (hpos : 0 < rate ∧ 0 < n) :
+private theorem shakeSqueezeSpec_at_rate (rate n : Nat) (st : List UInt64) (hr : 0 < rate)
+    (hn : 0 < n) :
     shakeSqueezeSpec rate n { st := st, pos := rate } =
       shakeSqueezeSpec rate n { st := keccakF1600Spec st, pos := 0 } := by
   cases n with
-  | zero =>
-    have := hpos.2
-    omega
-  | succ
-    k =>
-    have h0ne : (0 : Nat) ≠ rate := by
-      have := hpos.1
-      omega
-    have hne : (0 == rate) = false := beq_false_of_ne h0ne
+  | zero => omega
+  | succ k =>
+    have hne : (0 == rate) = false := beq_false_of_ne (by omega)
     simp [shakeSqueezeSpec, shakeSqueezeByteSpec, hne]
 
 private theorem shakeSqueezeSpec_blocks (rate b : Nat) (st : List UInt64) (hr : 0 < rate) :
@@ -2266,7 +2285,7 @@ private theorem shakeSqueezeSpec_blocks (rate b : Nat) (st : List UInt64) (hr : 
       simp [squeezeStream, Nat.repeat]
     | succ m =>
       simp only [Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel]
-      rw [shakeSqueezeSpec_at_rate rate rate _ ⟨hr, hr⟩,
+      rw [shakeSqueezeSpec_at_rate rate rate _ hr hr,
         shakeSqueezeSpec_within_rate rate rate _ (Nat.le_refl rate),
         apply_repeat_succ keccakF1600Spec]
       simp [squeezeStream_succ]
@@ -2301,7 +2320,7 @@ public theorem shakeXofSpec_eq_spongeSpec (rate outLen : Nat) (inp : List UInt8)
       rfl
     | succ m =>
       simp only [Nat.succ_ne_zero, ↓reduceIte, Nat.add_sub_cancel]
-      rw [shakeSqueezeSpec_at_rate rate rem _ ⟨hr_pos, hrem⟩,
+      rw [shakeSqueezeSpec_at_rate rate rem _ hr_pos hrem,
         shakeSqueezeSpec_within_rate rate rem _ (Nat.le_of_lt hdiv2),
         apply_repeat_succ keccakF1600Spec]
   · have hrem0 : rem = 0 := by omega
@@ -2556,6 +2575,31 @@ public mp def shakeSqueezeSlice (st : &mut Arr (Labeled ℓ UInt64) stateWords) 
           (shakeSqueezeSpec rate (min pref.length out.len) { st := st.toList, pos := pos }).1 do
     out[i] := shakeSqueezeByte (&mut st) (&mut pos) rate
 
+/-- Proof-only evidence for one active output-byte step of `shakeSqueezeSlice`. -/
+private structure SqueezeStepHyps (rate k : Nat) (s0 s1 s2 : ShakeState) (outList : List UInt8)
+    (b : UInt8) : Prop where
+  /-- Current index fits in `outList`. -/
+  hk : k < outList.length
+  /-- Sponge state matches `k` squeezed bytes. -/
+  hst : s1 = (shakeSqueezeSpec rate k s0).2
+  /-- Prefix matches the first `k` squeezed bytes. -/
+  hout : outList.take k = (shakeSqueezeSpec rate k s0).1
+  /-- Next byte and state match `shakeSqueezeByteSpec`. -/
+  hstep : (b, s2) = shakeSqueezeByteSpec rate s1
+
+private theorem shakeSqueezeSlice_step {rate k : Nat} {s0 s1 s2 : ShakeState} {outList : List UInt8}
+    {b : UInt8} (h : SqueezeStepHyps rate k s0 s1 s2 outList b) :
+    s2 = (shakeSqueezeSpec rate (k + 1) s0).2 ∧
+      (outList.set k b).take (k + 1) = (shakeSqueezeSpec rate (k + 1) s0).1 := by
+  have hsq := shakeSqueezeSpec_succ_right rate k s0
+  have hsb := h.hstep
+  rw [h.hst] at hsb
+  refine ⟨?_, ?_⟩
+  · rw [hsq]
+    simpa using congrArg Prod.snd hsb
+  · rw [hsq, list_take_set_eq_take_append outList k b h.hk, h.hout]
+    simpa using congrArg (fun x => (shakeSqueezeSpec rate k s0).1 ++ [x]) (congrArg Prod.fst hsb)
+
 mp prove shakeSqueezeSlice by
   intro st pos rate out
   mp_vcgen
@@ -2594,24 +2638,19 @@ mp prove shakeSqueezeSlice by
       exact Nat.min_eq_left (by omega)
     rw [hmin1] at hinv
     rw [hmin2]
-    have hsq := shakeSqueezeSpec_succ_right rate pref.length { st := st.toList, pos := pos }
-    have hsb := h_shakeSqueezeByte.2
-    rw [hinv.2.1] at hsb
-    refine ⟨h_shakeSqueezeByte.1, ?_, ?_⟩
-    · rw [hsq]
-      simpa using congrArg Prod.snd hsb
-    · have ha := congrArg Prod.fst hsb
-      simp only [UInt8.ofNat_toNat] at ha
-      rw [hsq, Vector.toList_set, Nat.zero_add,
-        list_take_set_eq_take_append _ _ _
-          (by
-            simp [Vector.length_toList]; omega),
-        hinv.2.2, ha]
+    have hstep :=
+      shakeSqueezeSlice_step
+        ⟨by
+          simp only [Vector.length_toList]
+          omega, hinv.2.1, hinv.2.2, by simpa only [UInt8.ofNat_toNat] using h_shakeSqueezeByte.2⟩
+    rw [Vector.toList_set, Nat.zero_add]
+    exact ⟨h_shakeSqueezeByte.1, hstep.1, hstep.2⟩
   mp_case
     loop_exit.i =>
     simp only [shakeSqueezeSlice.Pre, shakeSqueezeSlice.Post, Slice.len] at *
     simp only [Range.toList, List.length_map, List.length_range', Scalar.toNat, id_eq] at hinv
-    have hmin : min maxOutLen out.toList.length = out.toList.length := Nat.min_eq_right h_pre.2.2.1
+    rcases h_pre with ⟨_, _, hrest⟩
+    have hmin : min maxOutLen out.toList.length = out.toList.length := Nat.min_eq_right hrest.1
     rw [hmin] at hinv
     have htake : out'.toList.take out.toList.length = out'.toList :=
       List.take_of_length_le (by simp [Vector.length_toList])
