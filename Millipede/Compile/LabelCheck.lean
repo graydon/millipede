@@ -536,113 +536,105 @@ public abbrev checkArmsCons (headRes tailRes : Result Out) : Result Out := do
   let os ← tailRes
   return ⟨o.tree.join os.tree, o.exit || os.exit⟩
 
-mutual
-/-- Check a term run in a store whose cells have the labels `cells`, innermost first, under the
-program counter `pc`. -/
+/-- Push one fixed-length flag onto the checking mode when fixed-length tracking is active. -/
 @[expose]
-public def check (scope : Scope) : List Cell → Bool → Exp → Result Out
-  | cells, pc, .atom a => do
-    return .at pc (← atomLabel cells a) false
-  | cells, pc, .bin _ _ a b => do
-    return .at pc (.leaf ((← atomLabel cells a).isSecret || (← atomLabel cells b).isSecret)) false
-  | cells, pc, .checked _ _ a b => checkBinOp cells pc a b
-  | cells, pc, .un _ _ a => checkUnOp cells pc a
-  | cells, pc, .read p => do
-    let l ← placeLabel cells p;
-    return .at pc (l.tree.raise l.index) false
-  | _, _, .borrow .. | _, _, .borrow2 .. | _, _, .slice .. =>
-    refuse "a reference is made only to be bound by a `let`"
-  | cells, pc, .len p => do
-    return .at pc (.leaf (← lenLabel cells p)) false
-  | cells, pc, .mk ty args => checkMk cells pc ty args
-  | cells, pc, .ctor _ _ a => checkUnOp cells pc a
-  | cells, pc, .call callee sig args => do
-    return .at pc (← callLabel scope.labels cells pc callee sig args) false
-  | cells, pc, .letIn ty bound body =>
-    match refBound cells bound with
-    | some label => checkLetRef label (fun cell => check scope (cell :: cells) pc body)
-    | none =>
-      checkLetVal pc ty (check scope cells pc bound)
-        (fun after t => check scope (⟨t, false⟩ :: cells) after body)
-  | cells, pc, .assign p rhs => checkAssignWith cells pc p (check scope cells pc rhs)
-  | cells, pc, .seq first second =>
-    checkSeqWith pc (check scope cells pc first) (fun nextPc => check scope cells nextPc second)
-  | cells, pc, .ite c t e =>
-    checkIteWith cells pc c (fun inner => check scope cells inner t)
-      (fun inner => check scope cells inner e)
-  | cells, pc, .matchEnum p arms =>
-    checkMatchEnumWith cells pc p
-      (fun inner => checkArms scope (⟨.leaf inner, false⟩ :: cells) inner arms)
-  | cells, pc, .switch a _ arms dflt =>
-    checkSwitchWith cells pc a (fun inner => checkArms scope cells inner arms)
-      (fun inner => check scope cells inner dflt)
-  | cells, pc, .loop _ lo hi _ body =>
-    checkLoopWith cells pc lo hi
-      (fun inner => check scope (⟨.leaf inner, false⟩ :: cells) inner body)
-  | _, pc, .brk | _, pc, .cont => checkExit scope pc
-  | cells, pc, .ret a => checkRet scope cells pc a
-/-- Check each arm of a `match`. -/
+public def pushMode : Option (List Bool) → Bool → Option (List Bool)
+  | none, _ => none
+  | some lens, b => some (b :: lens)
+
+/-- Compute the fixed-length flag for a reference-binding expression in the active checking
+mode. -/
 @[expose]
-public def checkArms (scope : Scope) : List Cell → Bool → ExpList → Result Out
-  | _, pc, .nil => .ok (.at pc (.leaf false) false)
-  | cells, pc, .cons e es => checkArmsCons (check scope cells pc e) (checkArms scope cells pc es)
-end
+public def refBoundMode (cells : List Cell) : Option (List Bool) → Exp → Bool
+  | none, _ => false
+  | some lens, bound => refBoundFixedLen cells lens bound
+
+/-- The label of the length of a place seen as an array or a slice in the active checking
+mode. -/
+@[expose]
+public def lenLabelMode (cells : List Cell) : Option (List Bool) → Place → Result Bool
+  | none, p => lenLabel cells p
+  | some lens, p => lenLabelLens cells lens p
 
 mutual
-/-- Check a term run in a store whose cells have the labels `cells` and fixed-length flags
-`lens`, innermost first, under the program counter `pc`. -/
+/-- Check a term run in a store whose cells have the labels `cells`, innermost first, with
+optional fixed-length flags `mode`, under the program counter `pc`. -/
 @[expose]
-public def checkLens (scope : Scope) : List Cell → List Bool → Bool → Exp → Result Out
+public def checkMode (scope : Scope) : List Cell → Option (List Bool) → Bool → Exp → Result Out
   | cells, _, pc, .atom a => do
     return .at pc (← atomLabel cells a) false
   | cells, _, pc, .bin _ _ a b => checkBinOp cells pc a b
   | cells, _, pc, .checked _ _ a b => checkBinOp cells pc a b
   | cells, _, pc, .un _ _ a => checkUnOp cells pc a
   | cells, _, pc, .read p => do
-    let l ← placeLabel cells p;
+    let l ← placeLabel cells p
     return .at pc (l.tree.raise l.index) false
   | _, _, _, .borrow .. | _, _, _, .borrow2 .. | _, _, _, .slice .. =>
     refuse "a reference is made only to be bound by a `let`"
-  | cells, lens, pc, .len p => do
-    return .at pc (.leaf (← lenLabelLens cells lens p)) false
+  | cells, mode, pc, .len p => do
+    return .at pc (.leaf (← lenLabelMode cells mode p)) false
   | cells, _, pc, .mk ty args => checkMk cells pc ty args
   | cells, _, pc, .ctor _ _ a => checkUnOp cells pc a
   | cells, _, pc, .call callee sig args => do
     return .at pc (← callLabel scope.labels cells pc callee sig args) false
-  | cells, lens, pc, .letIn ty bound body =>
+  | cells, mode, pc, .letIn ty bound body =>
     match refBound cells bound with
     | some label =>
       checkLetRef label
         (fun cell =>
-          checkLens scope (cell :: cells) (refBoundFixedLen cells lens bound :: lens) pc body)
+          checkMode scope (cell :: cells) (pushMode mode (refBoundMode cells mode bound)) pc body)
     | none =>
-      checkLetVal pc ty (checkLens scope cells lens pc bound)
-        (fun after t => checkLens scope (⟨t, false⟩ :: cells) (ty.isArr :: lens) after body)
-  | cells, lens, pc, .assign p rhs => checkAssignWith cells pc p (checkLens scope cells lens pc rhs)
-  | cells, lens, pc, .seq first second =>
-    checkSeqWith pc (checkLens scope cells lens pc first)
-      (fun nextPc => checkLens scope cells lens nextPc second)
-  | cells, lens, pc, .ite c t e =>
-    checkIteWith cells pc c (fun inner => checkLens scope cells lens inner t)
-      (fun inner => checkLens scope cells lens inner e)
-  | cells, lens, pc, .matchEnum p arms =>
+      checkLetVal pc ty (checkMode scope cells mode pc bound)
+        (fun after t => checkMode scope (⟨t, false⟩ :: cells) (pushMode mode ty.isArr) after body)
+  | cells, mode, pc, .assign p rhs => checkAssignWith cells pc p (checkMode scope cells mode pc rhs)
+  | cells, mode, pc, .seq first second =>
+    checkSeqWith pc (checkMode scope cells mode pc first)
+      (fun nextPc => checkMode scope cells mode nextPc second)
+  | cells, mode, pc, .ite c t e =>
+    checkIteWith cells pc c (fun inner => checkMode scope cells mode inner t)
+      (fun inner => checkMode scope cells mode inner e)
+  | cells, mode, pc, .matchEnum p arms =>
     checkMatchEnumWith cells pc p
-      (fun inner => checkArmsLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner arms)
-  | cells, lens, pc, .switch a _ arms dflt =>
-    checkSwitchWith cells pc a (fun inner => checkArmsLens scope cells lens inner arms)
-      (fun inner => checkLens scope cells lens inner dflt)
-  | cells, lens, pc, .loop _ lo hi _ body =>
+      (fun inner =>
+        checkArmsMode scope (⟨.leaf inner, false⟩ :: cells) (pushMode mode false) inner arms)
+  | cells, mode, pc, .switch a _ arms dflt =>
+    checkSwitchWith cells pc a (fun inner => checkArmsMode scope cells mode inner arms)
+      (fun inner => checkMode scope cells mode inner dflt)
+  | cells, mode, pc, .loop _ lo hi _ body =>
     checkLoopWith cells pc lo hi
-      (fun inner => checkLens scope (⟨.leaf inner, false⟩ :: cells) (false :: lens) inner body)
+      (fun inner =>
+        checkMode scope (⟨.leaf inner, false⟩ :: cells) (pushMode mode false) inner body)
   | _, _, pc, .brk | _, _, pc, .cont => checkExit scope pc
   | cells, _, pc, .ret a => checkRet scope cells pc a
-/-- Check each arm of a `match`, tracking fixed-length flags `lens`. -/
+/-- Check each arm of a `match`, with optional fixed-length flags `mode`. -/
 @[expose]
-public def checkArmsLens (scope : Scope) : List Cell → List Bool → Bool → ExpList → Result Out
+public def checkArmsMode (scope : Scope) :
+    List Cell → Option (List Bool) → Bool → ExpList → Result Out
   | _, _, pc, .nil => .ok (.at pc (.leaf false) false)
-  | cells, lens, pc, .cons e es =>
-    checkArmsCons (checkLens scope cells lens pc e) (checkArmsLens scope cells lens pc es)
+  | cells, mode, pc, .cons e es =>
+    checkArmsCons (checkMode scope cells mode pc e) (checkArmsMode scope cells mode pc es)
 end
+
+/-- Check a term run in a store whose cells have the labels `cells`, innermost first, under the
+program counter `pc`. -/
+public abbrev check (scope : Scope) (cells : List Cell) (pc : Bool) (e : Exp) : Result Out :=
+  checkMode scope cells none pc e
+
+/-- Check each arm of a `match`. -/
+public abbrev checkArms (scope : Scope) (cells : List Cell) (pc : Bool) (arms : ExpList) :
+    Result Out :=
+  checkArmsMode scope cells none pc arms
+
+/-- Check a term run in a store whose cells have the labels `cells` and fixed-length flags
+`lens`, innermost first, under the program counter `pc`. -/
+public abbrev checkLens (scope : Scope) (cells : List Cell) (lens : List Bool) (pc : Bool)
+    (e : Exp) : Result Out :=
+  checkMode scope cells (some lens) pc e
+
+/-- Check each arm of a `match`, tracking fixed-length flags `lens`. -/
+public abbrev checkArmsLens (scope : Scope) (cells : List Cell) (lens : List Bool) (pc : Bool)
+    (arms : ExpList) : Result Out :=
+  checkArmsMode scope cells (some lens) pc arms
 
 /-! ## Functions -/
 

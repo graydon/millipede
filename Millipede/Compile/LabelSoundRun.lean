@@ -38,33 +38,6 @@ private theorem unbind_ok {α : Type} {r : Result α} {a : α} (h : unbind r = .
   unfold unbind at h
   split at h <;> simp_all [refuse]
 
-/-- `checkMode` checks an expression in plain mode or fixed-length-tracking mode. -/
-@[expose]
-public def checkMode (scope : Scope) (cells : List Cell) :
-    Option (List Bool) → Bool → Exp → Result Out
-  | none, pc, e => check scope cells pc e
-  | some lens, pc, e => checkLens scope cells lens pc e
-
-/-- `checkArmsMode` checks an arm list in plain mode or fixed-length-tracking mode. -/
-@[expose]
-public def checkArmsMode (scope : Scope) (cells : List Cell) :
-    Option (List Bool) → Bool → ExpList → Result Out
-  | none, pc, arms => checkArms scope cells pc arms
-  | some lens, pc, arms => checkArmsLens scope cells lens pc arms
-
-/-- `pushMode` adds one fixed-length flag onto the checking mode when tracking is active. -/
-@[expose]
-public def pushMode : Option (List Bool) → Bool → Option (List Bool)
-  | none, _ => none
-  | some lens, b => some (b :: lens)
-
-/-- `refBoundMode` computes the fixed-length flag for a reference-binding expression in the active
-mode. -/
-@[expose]
-public def refBoundMode (cells : List Cell) : Option (List Bool) → Exp → Bool
-  | none, _ => false
-  | some lens, bound => refBoundFixedLen cells lens bound
-
 /-- The checking environment for `checkMode` and `checkArmsMode`. This is data. -/
 public structure CheckEnv where
   /-- the function scope of labels and result tree -/
@@ -120,19 +93,10 @@ public structure SeqCheckedOk (ce : CheckEnv) (first second : Exp) (out : Out) (
 public theorem checkMode_seq {ce : CheckEnv} {first second : Exp} {out : Out}
     (h : ce.check (.seq first second) = .ok out) :
     ∃ res : SeqChecked, SeqCheckedOk ce first second out res := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨a, ha, h⟩ := bind_eq_ok h
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨a, b⟩,
-        ⟨by simp [CheckEnv.check, hmode, checkMode, ha], by
-          simp [CheckEnv.check, hmode, checkMode, hb], (Except.ok.inj h).symm⟩⟩
-  · obtain ⟨a, ha, h⟩ := bind_eq_ok h
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨a, b⟩,
-        ⟨by simp [CheckEnv.check, hmode, checkMode, ha], by
-          simp [CheckEnv.check, hmode, checkMode, hb], (Except.ok.inj h).symm⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨a, ha, h⟩ := bind_eq_ok h
+  obtain ⟨b, hb, h⟩ := bind_eq_ok h
+  exact ⟨⟨a, b⟩, ⟨ha, hb, (Except.ok.inj h).symm⟩⟩
 
 /-- Unpacking `retryBody` for a `let` body yields a raised label tree accepting the body. -/
 private theorem checkMode_letIn_retry {ce : CheckEnv} {body : Exp} :
@@ -219,54 +183,22 @@ public theorem checkMode_letIn {ce : CheckEnv} {ty : Ty} {bound body : Exp} {out
     (h : ce.check (.letIn ty bound body) = .ok out) :
     (∃ info : LetInRefInfo, LetInRefOk ce bound body out info) ∨
       (∃ info : LetInValInfo, LetInValOk ce ty bound body out info) := by
-  cases hmode : ce.mode with
-  | none =>
-    simp only [CheckEnv.check, hmode, checkMode, check] at h
-    split at h
-    · rename_i label hl
-      obtain ⟨cd, hlabel, h⟩ := bind_eq_ok h
-      refine .inl ⟨⟨cd.1, cd.2⟩, ⟨by rw [hl, hlabel], ?_⟩⟩
-      simp only [CheckEnv.check, hmode, pushMode, checkMode]
-      split at h <;>
-        first
-        | cases h
-        | exact unbind_ok h
-    · rename_i hl
-      obtain ⟨b, hb, h⟩ := bind_eq_ok h
-      obtain ⟨o, ho, h⟩ := bind_eq_ok h
-      obtain ⟨t, hmono, hbody⟩ :=
-        checkMode_letIn_retry (ce := ⟨ce.scope, ce.cells, none, ce.pc || b.exit⟩) ho
-      exact
-        .inr
-          ⟨⟨b, t, o⟩,
-            ⟨hl, by simp [CheckEnv.check, hmode, checkMode, hb], hmono, by
-              simpa [CheckEnv.check, CheckEnv.raise, CheckEnv.push, hmode, pushMode,
-                checkMode] using hbody,
-              (Except.ok.inj h).symm⟩⟩
-  | some lens =>
-    simp only [CheckEnv.check, hmode, checkMode, checkLens] at h
-    split at h
-    · rename_i label hl
-      obtain ⟨cd, hlabel, h⟩ := bind_eq_ok h
-      refine .inl ⟨⟨cd.1, cd.2⟩, ⟨by rw [hl, hlabel], ?_⟩⟩
-      simp only [CheckEnv.check, hmode, pushMode, refBoundMode, checkMode]
-      split at h <;>
-        first
-        | cases h
-        | exact unbind_ok h
-    · rename_i hl
-      obtain ⟨b, hb, h⟩ := bind_eq_ok h
-      obtain ⟨o, ho, h⟩ := bind_eq_ok h
-      obtain ⟨t, hmono, hbody⟩ :=
-        checkMode_letIn_retry (ce := ⟨ce.scope, ce.cells, some (ty.isArr :: lens), ce.pc || b.exit⟩)
-          ho
-      exact
-        .inr
-          ⟨⟨b, t, o⟩,
-            ⟨hl, by simp [CheckEnv.check, hmode, checkMode, hb], hmono, by
-              simpa [CheckEnv.check, CheckEnv.raise, CheckEnv.push, hmode, pushMode,
-                checkMode] using hbody,
-              (Except.ok.inj h).symm⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  split at h
+  · rename_i label hl
+    obtain ⟨cd, hlabel, h⟩ := bind_eq_ok h
+    refine .inl ⟨⟨cd.1, cd.2⟩, ⟨by rw [hl, hlabel], ?_⟩⟩
+    split at h <;>
+      first
+      | cases h
+      | exact unbind_ok h
+  · rename_i hl
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    obtain ⟨t, hmono, hbody⟩ :=
+      checkMode_letIn_retry (ce := ⟨ce.scope, ce.cells, pushMode ce.mode ty.isArr, ce.pc || b.exit⟩)
+        ho
+    exact .inr ⟨⟨b, t, o⟩, ⟨hl, hb, hmono, hbody, (Except.ok.inj h).symm⟩⟩
 
 /-- Unpacked components of a checked assignment `.assign p rhs`. This is data. -/
 public structure AssignChecked where
@@ -292,19 +224,13 @@ public structure AssignCheckedOk (ce : CheckEnv) (p : Place) (rhs : Exp) (out : 
 public theorem checkMode_assign {ce : CheckEnv} {p : Place} {rhs : Exp} {out : Out}
     (h : ce.check (.assign p rhs) = .ok out) :
     ∃ res : AssignChecked, AssignCheckedOk ce p rhs out res := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨r, hr, h⟩ := bind_eq_ok h
-    obtain ⟨l, hl, h⟩ := bind_eq_ok h
-    split at h
-    · split at h <;> cases h
-    · simp only [pure, Except.pure, Except.ok.injEq] at h
-      exact ⟨⟨r, l⟩, ⟨by simp [CheckEnv.check, hmode, checkMode, hr], hl, by simp_all, h.symm⟩⟩
-  · obtain ⟨r, hr, h⟩ := bind_eq_ok h
-    obtain ⟨l, hl, h⟩ := bind_eq_ok h
-    split at h
-    · split at h <;> cases h
-    · simp only [pure, Except.pure, Except.ok.injEq] at h
-      exact ⟨⟨r, l⟩, ⟨by simp [CheckEnv.check, hmode, checkMode, hr], hl, by simp_all, h.symm⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨r, hr, h⟩ := bind_eq_ok h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
+  split at h
+  · split at h <;> cases h
+  · simp only [pure, Except.pure, Except.ok.injEq] at h
+    exact ⟨⟨r, l⟩, ⟨hr, hl, by simp_all, h.symm⟩⟩
 
 /-- Unpacked components of a checked conditional `.ite c t e`. This is data. -/
 public structure IteChecked where
@@ -334,21 +260,11 @@ public structure IteCheckedOk (ce : CheckEnv) (c : Atom) (t e : Exp) (out : Out)
 /-- Inversion lemma for `checkMode` on `.ite`. -/
 public theorem checkMode_ite {ce : CheckEnv} {c : Atom} {t e : Exp} {out : Out}
     (h : ce.check (.ite c t e) = .ok out) : ∃ res : IteChecked, IteCheckedOk ce c t e out res := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨lct, hc, h⟩ := bind_eq_ok h
-    obtain ⟨ot, ht, h⟩ := bind_eq_ok h
-    obtain ⟨oe, he, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨lct, ot, oe⟩,
-        ⟨hc, by simp [CheckEnv.check, hmode, checkMode, ht], by
-          simp [CheckEnv.check, hmode, checkMode, he], (Except.ok.inj h).symm⟩⟩
-  · obtain ⟨lct, hc, h⟩ := bind_eq_ok h
-    obtain ⟨ot, ht, h⟩ := bind_eq_ok h
-    obtain ⟨oe, he, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨lct, ot, oe⟩,
-        ⟨hc, by simp [CheckEnv.check, hmode, checkMode, ht], by
-          simp [CheckEnv.check, hmode, checkMode, he], (Except.ok.inj h).symm⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨lct, hc, h⟩ := bind_eq_ok h
+  obtain ⟨ot, ht, h⟩ := bind_eq_ok h
+  obtain ⟨oe, he, h⟩ := bind_eq_ok h
+  exact ⟨⟨lct, ot, oe⟩, ⟨hc, ht, he, (Except.ok.inj h).symm⟩⟩
 
 /-- Unpacked components of a checked enum match `.matchEnum p arms`. This is data. -/
 public structure MatchChecked where
@@ -376,23 +292,10 @@ public structure MatchCheckedOk (ce : CheckEnv) (p : Place) (arms : ExpList) (ou
 public theorem checkMode_matchEnum {ce : CheckEnv} {p : Place} {arms : ExpList} {out : Out}
     (h : ce.check (.matchEnum p arms) = .ok out) :
     ∃ res : MatchChecked, MatchCheckedOk ce p arms out res := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨l, hl, h⟩ := bind_eq_ok h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨l, o⟩,
-        ⟨hl, by
-          simpa [CheckEnv.checkArms, CheckEnv.enter, hmode, pushMode, checkArmsMode] using
-            unbind_ok ho,
-          (Except.ok.inj h).symm⟩⟩
-  · obtain ⟨l, hl, h⟩ := bind_eq_ok h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨l, o⟩,
-        ⟨hl, by
-          simpa [CheckEnv.checkArms, CheckEnv.enter, hmode, pushMode, checkArmsMode] using
-            unbind_ok ho,
-          (Except.ok.inj h).symm⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨l, hl, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  exact ⟨⟨l, o⟩, ⟨hl, unbind_ok ho, (Except.ok.inj h).symm⟩⟩
 
 /-- Unpacked components of a checked `switch`. This is data. -/
 public structure SwitchChecked where
@@ -423,21 +326,11 @@ public structure SwitchCheckedOk (ce : CheckEnv) (hd : TypeSound.SwitchHead) (ar
 public theorem checkMode_switch {ce : CheckEnv} {hd : TypeSound.SwitchHead} {arms : ExpList}
     {dflt : Exp} {out : Out} (h : ce.check (.switch hd.scrut hd.cases arms dflt) = .ok out) :
     ∃ res : SwitchChecked, SwitchCheckedOk ce hd arms dflt out res := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨lat, ha, h⟩ := bind_eq_ok h
-    obtain ⟨oa, hoa, h⟩ := bind_eq_ok h
-    obtain ⟨od, hod, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨lat, oa, od⟩,
-        ⟨ha, by simp [CheckEnv.checkArms, hmode, checkArmsMode, hoa], by
-          simp [CheckEnv.check, hmode, checkMode, hod], (Except.ok.inj h).symm⟩⟩
-  · obtain ⟨lat, ha, h⟩ := bind_eq_ok h
-    obtain ⟨oa, hoa, h⟩ := bind_eq_ok h
-    obtain ⟨od, hod, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨lat, oa, od⟩,
-        ⟨ha, by simp [CheckEnv.checkArms, hmode, checkArmsMode, hoa], by
-          simp [CheckEnv.check, hmode, checkMode, hod], (Except.ok.inj h).symm⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨lat, ha, h⟩ := bind_eq_ok h
+  obtain ⟨oa, hoa, h⟩ := bind_eq_ok h
+  obtain ⟨od, hod, h⟩ := bind_eq_ok h
+  exact ⟨⟨lat, oa, od⟩, ⟨ha, hoa, hod, (Except.ok.inj h).symm⟩⟩
 
 /-- Header parameters of a `loop` expression. This is data. -/
 public structure LoopHead where
@@ -492,45 +385,19 @@ public structure LoopCheckedOk (ce : CheckEnv) (hd : LoopHead) (body : Exp) (out
 public theorem checkMode_loop {ce : CheckEnv} {hd : LoopHead} {body : Exp} {out : Out}
     (h : ce.check (.loop hd.ty hd.lo hd.hi hd.limit body) = .ok out) :
     ∃ res : LoopChecked, LoopCheckedOk ce hd body out res := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨llo, hll, h⟩ := bind_eq_ok h
-    obtain ⟨lhi, hlh, h⟩ := bind_eq_ok h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨o', ho', h⟩ := bind_eq_ok h
-      exact
-        ⟨⟨llo, lhi, o⟩,
-          ⟨hll, hlh, by
-            simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .recheck o' (by simp_all)
-              (by
-                simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using
-                  unbind_ok ho')
-              (Except.ok.inj h).symm⟩⟩
-    · exact
-        ⟨⟨llo, lhi, o⟩,
-          ⟨hll, hlh, by
-            simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .quiet (Except.ok.inj h).symm fun hin => by cases hx : o.exit <;> simp_all⟩⟩
-  · obtain ⟨llo, hll, h⟩ := bind_eq_ok h
-    obtain ⟨lhi, hlh, h⟩ := bind_eq_ok h
-    obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    split at h
-    · obtain ⟨o', ho', h⟩ := bind_eq_ok h
-      exact
-        ⟨⟨llo, lhi, o⟩,
-          ⟨hll, hlh, by
-            simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .recheck o' (by simp_all)
-              (by
-                simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using
-                  unbind_ok ho')
-              (Except.ok.inj h).symm⟩⟩
-    · exact
-        ⟨⟨llo, lhi, o⟩,
-          ⟨hll, hlh, by
-            simpa [CheckEnv.check, CheckEnv.enter, hmode, pushMode, checkMode] using unbind_ok ho,
-            .quiet (Except.ok.inj h).symm fun hin => by cases hx : o.exit <;> simp_all⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨llo, hll, h⟩ := bind_eq_ok h
+  obtain ⟨lhi, hlh, h⟩ := bind_eq_ok h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨o', ho', h⟩ := bind_eq_ok h
+    exact
+      ⟨⟨llo, lhi, o⟩,
+        ⟨hll, hlh, unbind_ok ho, .recheck o' (by simp_all) (unbind_ok ho') (Except.ok.inj h).symm⟩⟩
+  · exact
+      ⟨⟨llo, lhi, o⟩,
+        ⟨hll, hlh, unbind_ok ho,
+          .quiet (Except.ok.inj h).symm fun hin => by cases hx : o.exit <;> simp_all⟩⟩
 
 /-- Header components of a `.call` expression. This is data. -/
 public structure CallHead where
@@ -547,11 +414,9 @@ public theorem checkMode_call {ce : CheckEnv} {hd : CallHead} {out : Out}
     ∃ value,
       callLabel ce.scope.labels ce.cells ce.pc hd.callee hd.sig hd.args = .ok value ∧
         out = .at ce.pc value false := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨value, hv, h⟩ := bind_eq_ok h
-    exact ⟨value, hv, (Except.ok.inj h).symm⟩
-  · obtain ⟨value, hv, h⟩ := bind_eq_ok h
-    exact ⟨value, hv, (Except.ok.inj h).symm⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨value, hv, h⟩ := bind_eq_ok h
+  exact ⟨value, hv, (Except.ok.inj h).symm⟩
 
 /-- Evidence unpacked from a checked `.ret a`. This is proof-only evidence. -/
 public structure RetCheckedOk (ce : CheckEnv) (a : Atom) (out : Out) (la : LabelTree) : Prop where
@@ -565,22 +430,17 @@ public structure RetCheckedOk (ce : CheckEnv) (a : Atom) (out : Out) (la : Label
 /-- Inversion lemma for `checkMode` on `.ret`. -/
 public theorem checkMode_ret {ce : CheckEnv} {a : Atom} {out : Out}
     (h : ce.check (.ret a) = .ok out) : ∃ la, RetCheckedOk ce a out la := by
-  cases hmode : ce.mode <;> simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h
-  · obtain ⟨la, ha, h⟩ := bind_eq_ok h
-    split at h
-    · cases h
-    · exact ⟨la, ⟨ha, by simp_all, (Except.ok.inj h).symm⟩⟩
-  · obtain ⟨la, ha, h⟩ := bind_eq_ok h
-    split at h
-    · cases h
-    · exact ⟨la, ⟨ha, by simp_all, (Except.ok.inj h).symm⟩⟩
+  simp only [CheckEnv.check, checkMode] at h
+  obtain ⟨la, ha, h⟩ := bind_eq_ok h
+  split at h
+  · cases h
+  · exact ⟨la, ⟨ha, by simp_all, (Except.ok.inj h).symm⟩⟩
 
 /-- Inversion lemma for `checkMode` on `.brk` and `.cont`. -/
 public theorem checkMode_exit {ce : CheckEnv} {e : Exp} {out : Out} (leaves : e = .brk ∨ e = .cont)
     (h : ce.check e = .ok out) :
     (ce.pc = true → ce.scope.result.allSecret = true) ∧ out = .at ce.pc (.leaf false) ce.pc := by
-  cases hmode : ce.mode <;> rcases leaves with rfl | rfl <;>
-    simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
+  rcases leaves with rfl | rfl <;> simp only [CheckEnv.check, checkMode] at h <;>
     obtain ⟨u, hu, h⟩ := bind_eq_ok h <;>
     simp only [exitOk] at hu <;>
     split at hu
@@ -609,20 +469,10 @@ public structure ConsCheckedOk (ce : CheckEnv) (e : Exp) (es : ExpList) (out : O
 public theorem checkArmsMode_cons {ce : CheckEnv} {e : Exp} {es : ExpList} {out : Out}
     (h : ce.checkArms (.cons e es) = .ok out) :
     ∃ res : ConsChecked, ConsCheckedOk ce e es out res := by
-  cases hmode : ce.mode <;>
-    simp only [CheckEnv.checkArms, hmode, checkArmsMode, checkArms, checkArmsLens] at h
-  · obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    obtain ⟨os, hos, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨o, os⟩,
-        ⟨by simp [CheckEnv.check, hmode, checkMode, ho], by
-          simp [CheckEnv.checkArms, hmode, checkArmsMode, hos], (Except.ok.inj h).symm⟩⟩
-  · obtain ⟨o, ho, h⟩ := bind_eq_ok h
-    obtain ⟨os, hos, h⟩ := bind_eq_ok h
-    exact
-      ⟨⟨o, os⟩,
-        ⟨by simp [CheckEnv.check, hmode, checkMode, ho], by
-          simp [CheckEnv.checkArms, hmode, checkArmsMode, hos], (Except.ok.inj h).symm⟩⟩
+  simp only [CheckEnv.checkArms, checkArmsMode] at h
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  obtain ⟨os, hos, h⟩ := bind_eq_ok h
+  exact ⟨⟨o, os⟩, ⟨ho, hos, (Except.ok.inj h).symm⟩⟩
 
 /-! ## Labels the check gives -/
 
@@ -675,16 +525,14 @@ mutual
 public theorem checkMode_bounded :
     ∀ (e : Exp) (ce : CheckEnv) (out : Out), ce.check e = .ok out → Bounded ce.scope ce.pc out
   | .borrow .., ce, _, h | .borrow2 .., ce, _, h | .slice .., ce, _, h => by
-    cases hmode : ce.mode <;>
-      simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-      cases h
+    simp only [CheckEnv.check, checkMode] at h
+    cases h
   | .atom _, ce, _, h | .bin .., ce, _, h | .checked .., ce, _, h | .un .., ce, _, h | .read _, ce,
     _, h | .len _, ce, _, h | .mk .., ce, _, h | .ctor .., ce, _, h => by
-    cases hmode : ce.mode <;>
-      simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-      (repeat obtain ⟨_, -, h⟩ := bind_eq_ok h) <;>
-      cases h <;>
-      exact Bounded.at nofun
+    simp only [CheckEnv.check, checkMode] at h
+    repeat obtain ⟨_, -, h⟩ := bind_eq_ok h
+    cases h
+    exact Bounded.at nofun
   | .call callee sig args, ce, _, h => by
     obtain ⟨_, -, rfl⟩ := checkMode_call (hd := ⟨callee, sig, args⟩) h
     exact Bounded.at nofun
@@ -739,10 +587,9 @@ private theorem checkArmsMode_bounded :
     ∀ (arms : ExpList) (ce : CheckEnv) (out : Out),
       ce.checkArms arms = .ok out → Bounded ce.scope ce.pc out
   | .nil, ce, _, h => by
-    cases hmode : ce.mode <;>
-      simp only [CheckEnv.checkArms, hmode, checkArmsMode, checkArms, checkArmsLens] at h <;>
-      cases h <;>
-      exact Bounded.at nofun
+    simp only [CheckEnv.checkArms, checkArmsMode] at h
+    cases h
+    exact Bounded.at nofun
   | .cons e es, ce, _, h => by
     obtain ⟨res, ok⟩ := checkArmsMode_cons h
     rw [ok.outEq]
@@ -879,12 +726,7 @@ private def ArmsRunOk (scope : Scope) (ctx : Ctx) (arms : ExpList) : Prop :=
 /-- Evaluating a checked atom preserves `Ran`. -/
 private theorem atom_run (scope : Scope) (ctx : Ctx) (a : Atom) : RunOk scope ctx (.atom a) := by
   intro ce out st r _ h holds ev
-  obtain ⟨l, hl, -⟩ :=
-    bind_eq_ok
-      (by
-        cases hmode : ce.mode <;>
-          simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-          exact h)
+  obtain ⟨l, hl, -⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact Ran.value holds (holds.atom_free (q := ⟨ctx.width, a, l⟩) ⟨hl, hv⟩)
 
@@ -931,12 +773,7 @@ private theorem arith_run (scope : Scope) (ctx : Ctx) (e : Exp) (arith : ArithEx
 /-- Evaluating a checked place read preserves `Ran`. -/
 private theorem read_run (scope : Scope) (ctx : Ctx) (p : Place) : RunOk scope ctx (.read p) := by
   intro ce out st r _ h holds ev
-  obtain ⟨l, hl, -⟩ :=
-    bind_eq_ok
-      (by
-        cases hmode : ce.mode <;>
-          simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-          exact h)
+  obtain ⟨l, hl, -⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   dsimp only [Exp.eval] at ev
   split at ev <;> try cases ev
   rename_i path hpath
@@ -968,12 +805,7 @@ private theorem mapM_ok {α β ε : Type} {f : α → Except ε β} :
 private theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) :
     RunOk scope ctx (.mk ty args) := by
   intro ce out st r _ h holds ev
-  obtain ⟨_, hls, -⟩ :=
-    bind_eq_ok
-      (by
-        cases hmode : ce.mode <;>
-          simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-          exact h)
+  obtain ⟨_, hls, -⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   obtain ⟨_, hvs, rfl⟩ := Option.map_eq_some_iff.mp ev
   refine Ran.value holds (allPointBelow_iff.mpr fun v hv => ?_)
   obtain ⟨i, hi⟩ := List.mem_iff_getElem?.mp hv
@@ -985,12 +817,7 @@ private theorem mk_run (scope : Scope) (ctx : Ctx) (ty : Ty) (args : List Atom) 
 private theorem ctor_run {scope : Scope} {ctx : Ctx} (ty : Ty) (tag : Nat) (a : Atom) :
     RunOk scope ctx (.ctor ty tag a) := by
   intro ce out st r _ h holds ev
-  obtain ⟨l, hl, -⟩ :=
-    bind_eq_ok
-      (by
-        cases hmode : ce.mode <;>
-          simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-          exact h)
+  obtain ⟨l, hl, -⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   obtain ⟨v, hv, rfl⟩ := Option.map_eq_some_iff.mp ev
   exact
     Ran.value holds (by simpa [pointsBelow] using holds.atom_free (q := ⟨ctx.width, a, l⟩) ⟨hl, hv⟩)
@@ -1008,10 +835,7 @@ public inductive RefExp : Exp → Prop where
 private theorem ref_run (scope : Scope) (ctx : Ctx) (e : Exp) (ref : RefExp e) :
     RunOk scope ctx e := by
   intro ce out st r hsc h
-  cases ref <;>
-    (cases hmode : ce.mode <;>
-        simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-        cases h)
+  cases ref <;> simp only [CheckEnv.check, checkMode] at h <;> cases h
 
 /-- Evaluating a checked `.brk` or `.cont` preserves `Ran`. -/
 private theorem exit_run (scope : Scope) (ctx : Ctx) (e : Exp) (leaves : e = .brk ∨ e = .cont) :

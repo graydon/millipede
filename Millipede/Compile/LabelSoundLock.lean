@@ -113,11 +113,6 @@ private theorem getElem?_eq_some_true_of_getD {xs : List Bool} {idx : Nat}
   simp only [List.getD_eq_getElem?_getD] at h
   cases hg : xs[idx]? <;> simp_all
 
-/-- Pushing onto a checking mode preserves `isSome = true` in reverse. -/
-private theorem isSome_of_pushMode {mode : Option (List Bool)} {b : Bool}
-    (h : (pushMode mode b).isSome = true) : mode.isSome = true := by
-  cases mode <;> simp_all [pushMode]
-
 /-- Labels, active cells, and optional fixed-length tracking mode for `RelMode`. This is data. -/
 private structure ModeEnv where
   /-- the function-label map -/
@@ -201,10 +196,10 @@ private structure ModeRelUpgradeOk (me : ModeEnv) (st₁ st₂ st₁' st₂' : S
   ref₁ : RefsKept me.cells st₁ st₁'
   /-- reference cells in the second store are unchanged -/
   ref₂ : RefsKept me.cells st₂ st₂'
-  /-- under fixed-length mode, aggregate cell lengths in the first store are kept -/
-  agg₁ : me.mode.isSome = true → AggLenKept st₁ st₁'
-  /-- under fixed-length mode, aggregate cell lengths in the second store are kept -/
-  agg₂ : me.mode.isSome = true → AggLenKept st₂ st₂'
+  /-- aggregate cell lengths in the first store are kept -/
+  agg₁ : AggLenKept st₁ st₁'
+  /-- aggregate cell lengths in the second store are kept -/
+  agg₂ : AggLenKept st₂ st₂'
 
 /-- A plain `Rel` on updated stores lifts to `RelMode` when reference cells and aggregate lengths
 are preserved. -/
@@ -216,8 +211,8 @@ private theorem RelMode.of_rel {me : ModeEnv} {st₁ st₂ st₁' st₂' : State
   | some lens =>
     refine ⟨ok.rel', ?_, ?_, ?_⟩
     · intro idx c es₁' es₂' hc hl nr g₁' g₂'
-      obtain ⟨es₁, g₁, h1⟩ := ok.agg₁ rfl idx es₁' g₁'
-      obtain ⟨es₂, g₂, h2⟩ := ok.agg₂ rfl idx es₂' g₂'
+      obtain ⟨es₁, g₁, h1⟩ := ok.agg₁ idx es₁' g₁'
+      obtain ⟨es₂, g₂, h2⟩ := ok.agg₂ idx es₂' g₂'
       have heq := RelLens.arrLen r idx c es₁ es₂ hc hl nr g₁ g₂
       omega
     · intro idx c p₁ p₂ hc hl hr g₁' g₂'
@@ -243,10 +238,10 @@ private structure ModeKeepsOk (me : ModeEnv) (st₁ st₂ st₁' st₂' : State)
   holds₁ : Holds me.cells st₁'
   /-- the second updated store satisfies `Holds` -/
   holds₂ : Holds me.cells st₂'
-  /-- under fixed-length mode, aggregate cell lengths in the first store are kept -/
-  agg₁ : me.mode.isSome = true → AggLenKept st₁ st₁'
-  /-- under fixed-length mode, aggregate cell lengths in the second store are kept -/
-  agg₂ : me.mode.isSome = true → AggLenKept st₂ st₂'
+  /-- aggregate cell lengths in the first store are kept -/
+  agg₁ : AggLenKept st₁ st₁'
+  /-- aggregate cell lengths in the second store are kept -/
+  agg₂ : AggLenKept st₂ st₂'
 
 /-- Two confined store updates that preserve aggregate lengths preserve `RelMode`. -/
 private theorem RelMode.keeps {me : ModeEnv} {st₁ st₂ st₁' st₂' : State} (r : RelMode me st₁ st₂)
@@ -299,20 +294,18 @@ private structure HalfKeepOk (me : ModeEnv) (st st' : State) : Prop where
   keeps : Keeps me.cells st st'
   /-- the updated store satisfies `Holds` -/
   holds : Holds me.cells st'
-  /-- under fixed-length mode, aggregate cell lengths are kept -/
-  agg : me.mode.isSome = true → AggLenKept st st'
+  /-- aggregate cell lengths are kept -/
+  agg : AggLenKept st st'
 
 /-- Updating only the first store with a confined step preserves `RelMode`. -/
 private theorem RelMode.keep₁ {me : ModeEnv} {st₁ st₂ st : State} (rel : RelMode me st₁ st₂)
     (ok : HalfKeepOk me st₁ st) : RelMode me st st₂ :=
-  RelMode.keeps rel
-    ⟨ok.keeps, Keeps.refl _ _, ok.holds, (RelMode.rel rel).holds₂, ok.agg, fun _ => .refl _⟩
+  RelMode.keeps rel ⟨ok.keeps, Keeps.refl _ _, ok.holds, (RelMode.rel rel).holds₂, ok.agg, .refl _⟩
 
 /-- Updating only the second store with a confined step preserves `RelMode`. -/
 private theorem RelMode.keep₂ {me : ModeEnv} {st₁ st₂ st : State} (rel : RelMode me st₁ st₂)
     (ok : HalfKeepOk me st₂ st) : RelMode me st₁ st :=
-  RelMode.keeps rel
-    ⟨Keeps.refl _ _, ok.keeps, (RelMode.rel rel).holds₁, ok.holds, fun _ => .refl _, ok.agg⟩
+  RelMode.keeps rel ⟨Keeps.refl _ _, ok.keeps, (RelMode.rel rel).holds₁, ok.holds, .refl _, ok.agg⟩
 
 /-! ## Typed visits and aggregate lengths -/
 
@@ -406,71 +399,14 @@ private theorem storeOk_aggLenKept {env : TypeSound.TyEnv} {st₁ st₂ : State}
   rw [heq] at hv₁
   exact ⟨es, hv₁, hlen⟩
 
-/-- Evidence that a visit `visit` has a typing `Run` and `Check.typeOf` derivation at `scope` and
-`ty`. This is proof-only evidence. -/
-public structure VisitRunAt (ctx : Ctx) (visit : Visit) (scope : TypeSound.Scope) (ty : Option Ty) :
-    Prop where
-  /-- the visit satisfies `TypeSound.Run` in `scope` -/
-  run : TypeSound.Run ctx scope visit.exp visit.state
-  /-- the visit's expression type-checks to `ty` in `scope` -/
-  typed : Check.typeOf scope.check visit.exp = .ok ty
-
-/-- A visit paired with its typing `Run` and `Check.typeOf` witness, used by `lockLens` to
-preserve array lengths across whole writes and calls. -/
-@[expose]
-public def VisitRun (ctx : Ctx) (visit : Visit) : Prop :=
-  ∃ scope ty, VisitRunAt ctx visit scope ty
-
-/-- Evaluating a visit with a `VisitRun` witness preserves aggregate cell lengths. -/
-private theorem typed_agg_len_eq {ctx : Ctx} {e : Exp} {st : State} {r : Outcome}
-    (typed : VisitRun ctx ⟨e, st⟩) (ev : e.eval ctx st = some r) : AggLenKept st r.state := by
+/-- Evaluating a typed visit preserves aggregate cell lengths. -/
+private theorem _root_.Millipede.TypeSound.Typed.aggLenKept {ctx : Ctx} {e : Exp} {st : State}
+    {r : Outcome} (typed : Typed ctx ⟨e, st⟩) (ev : e.eval ctx st = some r) :
+    AggLenKept st r.state := by
   obtain ⟨scope, ty, at_⟩ := typed
   exact
     storeOk_aggLenKept at_.run.ok.store
-      (TypeSound.exp_ok ctx e scope st ty r at_.run at_.typed ev).1
-
-/-- Every visit of a run of a term the checks accept has a `VisitRun` witness. -/
-@[expose]
-public def VisitsRun (ctx : Ctx) (e : Exp) : Prop :=
-  ∀ scope st ty,
-    TypeSound.Run ctx scope e st →
-      Check.typeOf scope.check e = .ok ty → ∀ x ∈ visits ctx e st, VisitRun ctx x
-
-/-- Every visit of an arm has a `VisitRun` witness. -/
-@[expose]
-public def ArmsRun (ctx : Ctx) : ExpList → Prop
-  | .nil => True
-  | .cons arm rest => VisitsRun ctx arm ∧ ArmsRun ctx rest
-
-/-- Selecting an arm from an `ArmsRun` list gives `VisitsRun` for that arm. -/
-private theorem ArmsRun.at {ctx : Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
-      ArmsRun ctx arms → Lower.Sim.armAt arms k = some arm → VisitsRun ctx arm
-  | .cons _ _, 0, _, ok, found => by
-    cases found
-    exact ok.1
-  | .cons _ rest, k + 1, _, ok, found => ArmsRun.at (arms := rest) (k := k) ok.2 found
-  | .nil, _, _, _, found => by simp [Lower.Sim.armAt] at found
-
-/-- `visitArm` at a valid arm index equals `visits` of the selected arm. -/
-private theorem visitArm_of_armAt {ctx : Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp} {st : State},
-      Lower.Sim.armAt arms k = some arm → visitArm ctx arms k st = visits ctx arm st
-  | .cons _ _, 0, _, _, found => by
-    cases found
-    rfl
-  | .cons _ rest, k + 1, _, _, found => by
-    simpa [visitArm] using visitArm_of_armAt (arms := rest) (k := k) found
-  | .nil, _, _, _, found => by simp [Lower.Sim.armAt] at found
-
-/-- `visitArm` at an out-of-bounds arm index is empty. -/
-private theorem visitArm_none {ctx : Ctx} :
-    ∀ {arms : ExpList} {k : Nat} {st : State},
-      Lower.Sim.armAt arms k = none → visitArm ctx arms k st = []
-  | .nil, _, _, _ => by simp [visitArm]
-  | .cons _ _, 0, _, found => by simp [Lower.Sim.armAt] at found
-  | .cons _ rest, k + 1, _, found => by
-    simpa [visitArm] using visitArm_none (arms := rest) (k := k) found
+      (TypeSound.exp_ok ctx e scope st ty r at_.run at_.typeOf ev).1
 
 /-- Unpacked typing facts for a `let` binding's initializer and body. This is proof-only
 evidence. -/
@@ -501,252 +437,6 @@ private theorem typeOf_assign_rhs {ctx : Check.Ctx} {p : Place} {rhs : Exp} {ty 
   · exact absurd h Borrow.NoAlias.throw_ne_ok
   obtain ⟨tyR, hRhs, -⟩ := bind_eq_ok h
   exact ⟨tyR, hRhs⟩
-
-/-- Unpacked branch typings from `Check.typeOf` on `.switch`. This is proof-only evidence. -/
-private structure SwitchBranchesTyped (ctx : Check.Ctx) (cs : List Nat) (arms : ExpList)
-    (dflt : Exp) (armsTy dfltTy : Option Ty) : Prop where
-  /-- the switch arms type-check to `armsTy` -/
-  armsOk : Check.casesTy ctx cs.length arms = .ok armsTy
-  /-- the default branch type-checks to `dfltTy` -/
-  dfltOk : Check.typeOf ctx dflt = .ok dfltTy
-
-/-- A checked `.switch` expression yields `SwitchBranchesTyped` for its arms and default
-branch. -/
-private theorem typeOf_switch_branches {ctx : Check.Ctx} {hd : TypeSound.SwitchHead}
-    {arms : ExpList} {dflt : Exp} {ty : Option Ty}
-    (h : Check.typeOf ctx (.switch hd.scrut hd.cases arms dflt) = .ok ty) :
-    ∃ armsTy dfltTy, SwitchBranchesTyped ctx hd.cases arms dflt armsTy dfltTy := by
-  simp only [Check.typeOf] at h
-  obtain ⟨t, _, h⟩ := bind_eq_ok h
-  cases t with
-  | scalar s =>
-    simp only at h
-    split at h
-    · obtain ⟨armsTy, hArms, h⟩ := bind_eq_ok h
-      obtain ⟨dfltTy, hDflt, _⟩ := bind_eq_ok h
-      exact ⟨armsTy, dfltTy, ⟨hArms, hDflt⟩⟩
-    · simp [throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at h
-  | _ => simp [throw, throwThe, MonadExceptOf.throw] at h
-
-/-- Every visit produced by `visitIterate` for a typed loop body has a `VisitRun` witness. -/
-private theorem visits_run_iterate {s : TypeSound.LoopIterCtx} (okBody : VisitsRun s.ctx s.body)
-    (bodyOk : TypeSound.LoopIterBodyOk s) :
-    ∀ count counter st,
-      count = 0 ∨ counter + count ≤ s.hi →
-        TypeSound.StoreOk s.scope.env st →
-        (∀
-          x ∈
-            visitIterate (fun i s' => visits s.ctx s.body (s'.push (.scalar s.scalar i)))
-              (fun i s' => (s.body.eval s.ctx (s'.push (.scalar s.scalar i))).map Outcome.pop) count
-              counter st,
-          x.valueBelow s.ctx) →
-        ∀
-          x ∈
-            visitIterate (fun i s' => visits s.ctx s.body (s'.push (.scalar s.scalar i)))
-              (fun i s' => (s.body.eval s.ctx (s'.push (.scalar s.scalar i))).map Outcome.pop) count
-              counter st,
-          VisitRun s.ctx x
-  | 0, _, _, _, _, _, x, member => by simp [visitIterate] at member
-  | count + 1, counter, st, within, store, below, x, member => by
-    obtain ⟨tb, typed⟩ := bodyOk.typedBody
-    simp only [visitIterate, List.mem_append] at below member
-    have run := bodyOk.runBody counter st (by omega) store (fun x member => below x (.inl member))
-    rcases member with member | member
-    · exact okBody _ _ tb run typed x member
-    cases evalBody : s.body.eval s.ctx (st.push (.scalar s.scalar counter)) with
-    | none => simp [evalBody] at member
-    | some
-      outBody =>
-      obtain ⟨store', -⟩ := TypeSound.exp_ok s.ctx s.body _ _ tb outBody run typed evalBody
-      rcases outBody with ⟨signal, st'⟩
-      cases signal with
-      | normal _
-      | cont =>
-        simp only [evalBody, Option.map_some, Outcome.pop] at below member
-        exact
-          visits_run_iterate okBody bodyOk count (counter + 1) _ (by omega) store'.pop
-            (fun x member => below x (.inr member)) x member
-      | brk
-      | ret _ => simp only [evalBody, Option.map_some, Outcome.pop, List.not_mem_nil] at member
-
-/-- `VisitsRun` holds for `.letIn` when it holds for the initializer and the body. -/
-private theorem visits_run_letIn {ctx : Ctx} {ty : Ty} {bound body : Exp}
-    (okBound : VisitsRun ctx bound) (okBody : VisitsRun ctx body) :
-    VisitsRun ctx (.letIn ty bound body) := by
-  intro scope st t run typed x member
-  obtain ⟨tb, lb⟩ := typeOf_let_bound typed
-  have runB : TypeSound.Run ctx scope bound st.tick :=
-    run.tickSub ⟨fun _ m => by simp [visits, m], fun _ m => by simp [Lower.callSites, m]⟩
-  simp only [visits, List.mem_cons, List.mem_append] at member
-  rcases member with (rfl | member) | member
-  · exact ⟨scope, t, ⟨run, typed⟩⟩
-  · exact okBound scope st.tick tb runB lb.boundOk x member
-  cases evalB : bound.eval ctx st.tick with
-  | none => simp [evalB] at member
-  | some outB =>
-    rcases outB with ⟨signal, st'⟩
-    cases signal <;> simp only [evalB, List.not_mem_nil] at member
-    rename_i v
-    have ready :=
-      TypeSound.letIn_body_run (s := ⟨ctx, scope, ty, bound, body, st, t, tb, v, st'⟩)
-        ⟨run, typed, lb.someBound, evalB,
-          TypeSound.exp_ok ctx bound scope st.tick tb _ runB lb.boundOk evalB⟩
-    exact okBody _ _ t ready.bodyRun ready.bodyTyped x member
-
-/-- `VisitsRun` holds for `.seq` when it holds for both subexpressions. -/
-private theorem visits_run_seq {ctx : Ctx} {first second : Exp} (okFirst : VisitsRun ctx first)
-    (okSecond : VisitsRun ctx second) : VisitsRun ctx (.seq first second) := by
-  intro scope st ty run typed x member
-  obtain ⟨⟨tf, typedF⟩, same⟩ := Borrow.NoAlias.typeOf_seq typed
-  have runF : TypeSound.Run ctx scope first st.tick :=
-    run.tickSub ⟨fun _ m => by simp [visits, m], fun _ m => by simp [Lower.callSites, m]⟩
-  simp only [visits, List.mem_cons, List.mem_append] at member
-  rcases member with (rfl | member) | member
-  · exact ⟨scope, ty, ⟨run, typed⟩⟩
-  · exact okFirst scope st.tick tf runF typedF x member
-  cases evalF : first.eval ctx st.tick with
-  | none => simp [evalF] at member
-  | some outF =>
-    rcases outF with ⟨signal, st'⟩
-    cases signal <;> simp only [evalF, List.not_mem_nil] at member
-    have postF := TypeSound.exp_ok ctx first scope st.tick tf _ runF typedF evalF
-    obtain ⟨t, htf, -⟩ := postF.2
-    have typedF' : Check.typeOf scope.check first = .ok (some t) := by
-      rw [← htf]
-      exact typedF
-    rw [same t typedF'] at typed
-    have runS :=
-      run.sub (parent := ⟨scope, .seq first second, st⟩) (child := ⟨scope, second, st'⟩)
-        ⟨⟨run.ok.vars, postF.1⟩, rfl, rfl, fun _ m => by simp [visits, evalF, m], fun _ m => by
-          simp [Lower.callSites, m]⟩
-    exact okSecond scope st' ty runS typed x member
-
-/-- `VisitsRun` holds for `.ite` when it holds for both branches. -/
-private theorem visits_run_ite {ctx : Ctx} {cond : Atom} {thenBranch elseBranch : Exp}
-    (okThen : VisitsRun ctx thenBranch) (okElse : VisitsRun ctx elseBranch) :
-    VisitsRun ctx (.ite cond thenBranch elseBranch) := by
-  intro scope st ty run typed x member
-  have typed' := typed
-  obtain ⟨_, -, typed'⟩ := bind_eq_ok typed'
-  obtain ⟨tt, typedT, typed'⟩ := bind_eq_ok typed'
-  obtain ⟨te, typedE, -⟩ := bind_eq_ok typed'
-  simp only [visits, List.mem_cons] at member
-  rcases member with rfl | member
-  · exact ⟨scope, ty, ⟨run, typed⟩⟩
-  split at member
-  · rename_i chosen
-    have runT : TypeSound.Run ctx scope thenBranch st.tick :=
-      run.tickSub ⟨fun _ m => by simp [visits, chosen, m], fun _ m => by simp [Lower.callSites, m]⟩
-    exact okThen scope st.tick tt runT typedT x member
-  · rename_i chosen
-    have runE : TypeSound.Run ctx scope elseBranch st.tick :=
-      run.tickSub ⟨fun _ m => by simp [visits, chosen, m], fun _ m => by simp [Lower.callSites, m]⟩
-    exact okElse scope st.tick te runE typedE x member
-  · simp at member
-
-/-- `VisitsRun` holds for `.matchEnum` when `ArmsRun` holds for its arms. -/
-private theorem visits_run_matchEnum {ctx : Ctx} {scrut : Place} {arms : ExpList}
-    (okArms : ArmsRun ctx arms) : VisitsRun ctx (.matchEnum scrut arms) := by
-  intro scope st ty run typed x member
-  simp only [visits, List.mem_cons] at member
-  rcases member with rfl | member
-  · exact ⟨scope, ty, ⟨run, typed⟩⟩
-  rw [run.width] at member
-  split at member <;> try simp at member
-  rename_i path resolved
-  split at member <;> try simp at member
-  rename_i tag payload got
-  cases found : Lower.Sim.armAt arms tag with
-  | none => simp [visitArm_none found] at member
-  | some arm =>
-    rw [visitArm_of_armAt found] at member
-    obtain ⟨pty, tk, ready⟩ :=
-      TypeSound.matchEnum_arm_run (s := ⟨ctx, scope, scrut, arms, st, ty, path, tag, payload, arm⟩)
-        ⟨run, typed, resolved, got, found⟩
-    exact okArms.at found _ _ tk ready.armRun ready.armTyped x member
-
-/-- `VisitsRun` holds for `.switch` when `ArmsRun` holds for its arms and `VisitsRun` holds for
-its default branch. -/
-private theorem visits_run_switch {ctx : Ctx} {hd : TypeSound.SwitchHead} {arms : ExpList}
-    {dflt : Exp} (okArms : ArmsRun ctx arms) (okDflt : VisitsRun ctx dflt) :
-    VisitsRun ctx (.switch hd.scrut hd.cases arms dflt) := by
-  intro scope st ty run typed x member
-  obtain ⟨_, dfltT, sb⟩ := typeOf_switch_branches (hd := hd) typed
-  simp only [visits, List.mem_cons] at member
-  rcases member with rfl | member
-  · exact ⟨scope, ty, ⟨run, typed⟩⟩
-  split at member <;> try simp at member
-  rename_i n gotN
-  split at member
-  · rename_i k first
-    cases found : Lower.Sim.armAt arms k with
-    | none => simp [visitArm_none found] at member
-    | some arm =>
-      rw [visitArm_of_armAt found] at member
-      have at_ := Lower.Sim.armAt_some found
-      obtain ⟨tk, typedArm, -⟩ := Lower.Sim.casesTy_at sb.armsOk found
-      have runArm : TypeSound.Run ctx scope arm st.tick :=
-        run.tickSub
-          ⟨fun v m => by simp [visits, gotN, first, at_.visit, m], fun c m => by
-            simp [Lower.callSites, at_.calls c m]⟩
-      exact okArms.at found scope st.tick tk runArm typedArm x member
-  · rename_i none
-    have runD : TypeSound.Run ctx scope dflt st.tick :=
-      run.tickSub
-        ⟨fun v m => by simp [visits, gotN, none, m], fun c m => by simp [Lower.callSites, m]⟩
-    exact okDflt scope st.tick dfltT runD sb.dfltOk x member
-
-/-- `VisitsRun` holds for `.loop` when it holds for the loop body. -/
-private theorem visits_run_loop {ctx : Ctx} {hd : LoopHead} {body : Exp}
-    (okBody : VisitsRun ctx body) : VisitsRun ctx (.loop hd.ty hd.lo hd.hi hd.limit body) := by
-  intro scope st ty run typed x member
-  simp only [visits, List.mem_cons] at member
-  rcases member with rfl | member
-  · exact ⟨scope, ty, ⟨run, typed⟩⟩
-  rw [run.width] at member
-  split at member <;> try simp at member
-  rename_i l h gotL gotH
-  obtain ⟨small, member⟩ := member
-  have ready :=
-    TypeSound.loop_body_run (s := ⟨ctx, scope, hd.ty, hd.lo, hd.hi, hd.limit, body, st, ty, h⟩)
-      ⟨run, typed, gotH⟩
-  have hwithin : h - l = 0 ∨ l + (h - l) ≤ h := by omega
-  exact
-    visits_run_iterate (s := ⟨ctx, scope, hd.ty, body, h⟩) okBody ⟨ready.runBody, ready.typedBody⟩
-      (h - l) l st.tick hwithin (run.ok.cells (st' := st.tick) rfl).store
-      (fun x member => run.below x (by simp [visits, run.width, gotL, gotH, small, member])) x
-      member
-
-mutual
-/-- Every visit of any expression accepted by the type checker has a `VisitRun` witness. -/
-public theorem visits_run (ctx : Ctx) : (e : Exp) → VisitsRun ctx e
-  | .letIn _ bound body => visits_run_letIn (visits_run ctx bound) (visits_run ctx body)
-  | .assign _ rhs => fun scope st ty run typed x member => by
-    obtain ⟨tyR, typedR⟩ := typeOf_assign_rhs typed
-    simp only [visits, List.mem_cons] at member
-    rcases member with rfl | member
-    · exact ⟨scope, ty, ⟨run, typed⟩⟩
-    have runR : TypeSound.Run ctx scope rhs st.tick :=
-      run.tickSub ⟨fun _ m => by simp [visits, m], fun _ m => by simp [Lower.callSites, m]⟩
-    exact visits_run ctx rhs scope st.tick tyR runR typedR x member
-  | .seq first second => visits_run_seq (visits_run ctx first) (visits_run ctx second)
-  | .ite _ thenBranch elseBranch =>
-    visits_run_ite (visits_run ctx thenBranch) (visits_run ctx elseBranch)
-  | .matchEnum _ arms => visits_run_matchEnum (arms_run ctx arms)
-  | .switch a cs arms dflt =>
-    visits_run_switch (hd := ⟨a, cs⟩) (arms_run ctx arms) (visits_run ctx dflt)
-  | .loop s lo hi limit body => visits_run_loop (hd := ⟨s, lo, hi, limit⟩) (visits_run ctx body)
-  | .atom _ | .bin .. | .checked .. | .un .. | .read _ | .borrow .. | .borrow2 .. | .slice .. |
-    .len _ | .mk .. | .ctor .. | .call .. | .brk | .cont | .ret _ =>
-    fun scope st ty run typed x member => by
-    simp only [visits, List.mem_singleton] at member
-    subst member
-    exact ⟨scope, ty, ⟨run, typed⟩⟩
-/-- Every visit of every arm in an `ExpList` has a `VisitRun` witness. -/
-public theorem arms_run (ctx : Ctx) : (arms : ExpList) → ArmsRun ctx arms
-  | .nil => trivial
-  | .cons arm rest => ⟨visits_run ctx arm, arms_run ctx rest⟩
-end
 
 /-! ## Lock environments and contexts -/
 
@@ -832,35 +522,22 @@ private theorem LockMode.pop {le : LockEnv} {c : Cell} {b : Bool} {r₁ r₂ : O
     (l : LockMode (le.push c b) r₁ r₂) : LockMode le r₁.pop r₂.pop :=
   ⟨l.rel.pop, l.agree⟩
 
-/-- Per-run typing and `VisitRun` witnesses over a list of visits. This is proof-only evidence. -/
-private structure VisitsOk (ctx : Ctx) (mode : Option (List Bool)) (vs : List Visit) : Prop where
-  /-- every visit is typed -/
-  typed : ∀ x ∈ vs, Typed ctx x
-  /-- under fixed-length mode, every visit has a `VisitRun` witness -/
-  run : mode.isSome = true → ∀ x ∈ vs, VisitRun ctx x
+/-- Every visit in `vs` satisfies `TypeSound.Typed`. -/
+private abbrev VisitsTyped (ctx : Ctx) (vs : List Visit) : Prop :=
+  ∀ x ∈ vs, Typed ctx x
 
-/-- `VisitsOk` restricts to any subset of visits. -/
-private theorem VisitsOk.mono {ctx : Ctx} {mode : Option (List Bool)} {vs₁ vs₂ : List Visit}
-    (ok : VisitsOk ctx mode vs₂) (sub : ∀ x ∈ vs₁, x ∈ vs₂) : VisitsOk ctx mode vs₁ :=
-  ⟨fun x m => ok.typed x (sub x m), fun hm x m => ok.run hm x (sub x m)⟩
+/-- A `VisitsTyped` witness for `visits ctx e st` yields typing for the root visit. -/
+private theorem visits_root {ctx : Ctx} {e : Exp} {st : State}
+    (ok : VisitsTyped ctx (visits ctx e st)) : Typed ctx ⟨e, st⟩ :=
+  ok _ (by cases e <;> exact .head _)
 
-/-- `VisitsOk.push` pushes a fixed-length flag onto the mode of `VisitsOk`. -/
-private theorem VisitsOk.push {ctx : Ctx} {mode : Option (List Bool)} {b : Bool} {vs : List Visit}
-    (ok : VisitsOk ctx mode vs) : VisitsOk ctx (pushMode mode b) vs :=
-  ⟨ok.typed, fun hm => ok.run (isSome_of_pushMode hm)⟩
+/-- Evaluating a visit whose visit list satisfies `VisitsTyped` preserves aggregate lengths. -/
+private theorem visits_agg {ctx : Ctx} {e : Exp} {st : State} {r : Outcome}
+    (ok : VisitsTyped ctx (visits ctx e st)) (ev : e.eval ctx st = some r) :
+    AggLenKept st r.state :=
+  (visits_root ok).aggLenKept ev
 
-/-- `VisitsOk.root` yields typing and `VisitRun` for the root expression of `visits ctx e st`. -/
-private theorem VisitsOk.root {ctx : Ctx} {mode : Option (List Bool)} {e : Exp} {st : State}
-    (ok : VisitsOk ctx mode (visits ctx e st)) :
-    Typed ctx ⟨e, st⟩ ∧ (mode.isSome = true → VisitRun ctx ⟨e, st⟩) :=
-  ⟨ok.typed _ (by cases e <;> exact .head _), fun hm => ok.run hm _ (by cases e <;> exact .head _)⟩
-
-/-- Under fixed-length mode, evaluating a visited expression preserves aggregate lengths. -/
-private theorem VisitsOk.agg {ctx : Ctx} {mode : Option (List Bool)} {v : Visit} {r : Outcome}
-    (ok : VisitsOk ctx mode (visits ctx v.exp v.state)) (ev : v.exp.eval ctx v.state = some r) :
-    mode.isSome = true → AggLenKept v.state r.state := fun hm => typed_agg_len_eq (ok.root.2 hm) ev
-
-/-- Data identifying the first normal step of a `.seq` expression for `VisitsOk.seqSnd`. This is
+/-- Data identifying the first normal step of a `.seq` expression for `visits_seqSnd`. This is
 data. -/
 private structure SeqStepData where
   /-- the first subexpression -/
@@ -874,13 +551,13 @@ private structure SeqStepData where
   /-- the normal value produced by `first` -/
   val : Val
 
-/-- A `VisitsOk` witness for a `.seq` restricts to its second subexpression after a normal first
+/-- A `VisitsTyped` witness for a `.seq` restricts to its second subexpression after a normal first
 step. -/
-private theorem VisitsOk.seqSnd {ctx : Ctx} {mode : Option (List Bool)} {s : SeqStepData}
-    (ok : VisitsOk ctx mode (visits ctx (.seq s.first s.second) s.st))
+private theorem visits_seqSnd {ctx : Ctx} {s : SeqStepData}
+    (ok : VisitsTyped ctx (visits ctx (.seq s.first s.second) s.st))
     (ev : s.first.eval ctx s.st.tick = some s.out) (sx : s.out.signal = .normal s.val) :
-    VisitsOk ctx mode (visits ctx s.second s.out.state) :=
-  ok.mono fun _ m => by
+    VisitsTyped ctx (visits ctx s.second s.out.state) := fun _ m =>
+  ok _ <| by
     cases ho : s.out with
     | mk sig st' =>
       rw [ho] at sx ev m
@@ -890,7 +567,7 @@ private theorem VisitsOk.seqSnd {ctx : Ctx} {mode : Option (List Bool)} {s : Seq
       rw [ev]
       exact .tail _ (List.mem_append_right _ m)
 
-/-- Data identifying the initializer step of a `.letIn` expression for `VisitsOk.letBody`. This
+/-- Data identifying the initializer step of a `.letIn` expression for `visits_letBody`. This
 is data. -/
 private structure LetStepData where
   /-- the declared type of the bound variable -/
@@ -906,13 +583,13 @@ private structure LetStepData where
   /-- the normal value produced by `bound` -/
   val : Val
 
-/-- A `VisitsOk` witness for a `.letIn` restricts to its body after a normal initializer
+/-- A `VisitsTyped` witness for a `.letIn` restricts to its body after a normal initializer
 evaluation. -/
-private theorem VisitsOk.letBody {ctx : Ctx} {mode : Option (List Bool)} {s : LetStepData}
-    (ok : VisitsOk ctx mode (visits ctx (.letIn s.ty s.bound s.body) s.st))
+private theorem visits_letBody {ctx : Ctx} {s : LetStepData}
+    (ok : VisitsTyped ctx (visits ctx (.letIn s.ty s.bound s.body) s.st))
     (ev : s.bound.eval ctx s.st.tick = some s.out) (sx : s.out.signal = .normal s.val) :
-    VisitsOk ctx mode (visits ctx s.body (s.out.state.push s.val)) :=
-  ok.mono fun _ m => by
+    VisitsTyped ctx (visits ctx s.body (s.out.state.push s.val)) := fun _ m =>
+  ok _ <| by
     cases ho : s.out with
     | mk sig st' =>
       rw [ho] at sx ev m
@@ -999,10 +676,10 @@ private structure SecretLockOk (le : LockEnv) (st₁ st₂ : State) (r₁ r₂ :
   ran₁ : Ran ⟨le.cells, true, le.out⟩ st₁ r₁
   /-- the second run is confined under a secret program counter -/
   ran₂ : Ran ⟨le.cells, true, le.out⟩ st₂ r₂
-  /-- under fixed-length mode, the first run preserves aggregate lengths -/
-  agg₁ : le.mode.isSome = true → AggLenKept st₁ r₁.state
-  /-- under fixed-length mode, the second run preserves aggregate lengths -/
-  agg₂ : le.mode.isSome = true → AggLenKept st₂ r₂.state
+  /-- the first run preserves aggregate lengths -/
+  agg₁ : AggLenKept st₁ r₁.state
+  /-- the second run preserves aggregate lengths -/
+  agg₂ : AggLenKept st₂ r₂.state
   /-- normal results agree at `le.out.tree` whenever no early exit is allowed -/
   value :
     le.out.exit = false →
@@ -1361,8 +1038,8 @@ private def LockOk (lc : LockCtx) (e : Exp) : Prop :=
     le.scope = lc.scope →
       (le.checkEnv false).check e = .ok le.out →
       RelMode le.modeEnv st₁ st₂ →
-      VisitsOk lc.ctx₁ le.mode (visits lc.ctx₁ e st₁) →
-      VisitsOk lc.ctx₂ le.mode (visits lc.ctx₂ e st₂) →
+      VisitsTyped lc.ctx₁ (visits lc.ctx₁ e st₁) →
+      VisitsTyped lc.ctx₂ (visits lc.ctx₂ e st₂) →
       CallsOk lc.scope lc.env lc.width (Lower.callSites e) →
       e.eval lc.ctx₁ st₁ = some r₁ → e.eval lc.ctx₂ st₂ = some r₂ → LockMode le r₁ r₂
 
@@ -1373,8 +1050,8 @@ private def ArmsLockOk (lc : LockCtx) (arms : ExpList) : Prop :=
     le.scope = lc.scope →
       (le.checkEnv false).checkArms arms = .ok le.out →
       RelMode le.modeEnv st₁ st₂ →
-      VisitsOk lc.ctx₁ le.mode (visitArm lc.ctx₁ arms k st₁) →
-      VisitsOk lc.ctx₂ le.mode (visitArm lc.ctx₂ arms k st₂) →
+      VisitsTyped lc.ctx₁ (visitArm lc.ctx₁ arms k st₁) →
+      VisitsTyped lc.ctx₂ (visitArm lc.ctx₂ arms k st₂) →
       CallsOk lc.scope lc.env lc.width (Lower.callSites.armSites arms) →
       arms.evalArm lc.ctx₁ k st₁ = some r₁ →
       arms.evalArm lc.ctx₂ k st₂ = some r₂ → LockMode le r₁ r₂
@@ -1382,11 +1059,7 @@ private def ArmsLockOk (lc : LockCtx) (arms : ExpList) : Prop :=
 /-- Atoms lock because related stores evaluate checked atoms to agreeing values. -/
 private theorem atom_lock (lc : LockCtx) (a : Atom) : LockOk lc (.atom a) := by
   intro le st₁ st₂ r₁ r₂ hsc h rel _ _ _ ev₁ ev₂
-  have h' : atomLabel le.cells a >>= (fun l => pure (.at false l false)) = .ok le.out := by
-    cases hmode : le.mode <;>
-      simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-      exact h
-  obtain ⟨l, hl, h⟩ := bind_eq_ok h'
+  obtain ⟨l, hl, h⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   rw [le.eq_withOut (Except.ok.inj h).symm]
   obtain ⟨v₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨v₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -1400,11 +1073,7 @@ private theorem arith_lock (lc : LockCtx) (e : Exp) (arith : ArithExp e) : LockO
   | bin op ty a b
   | checked op ty a b =>
     simp only [Exp.eval] at ev₁ ev₂
-    have h' : checkBinOp le.cells false a b = .ok le.out := by
-      cases hmode : le.mode <;>
-        simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-        exact h
-    obtain ⟨la, ha, h'⟩ := bind_eq_ok h'
+    obtain ⟨la, ha, h'⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
     obtain ⟨lb, hb, h'⟩ := bind_eq_ok h'
     rw [le.eq_withOut (Except.ok.inj h').symm]
     split at ev₁ <;> try cases ev₁
@@ -1418,11 +1087,7 @@ private theorem arith_lock (lc : LockCtx) (e : Exp) (arith : ArithExp e) : LockO
     simp_all
   | un op ty a =>
     simp only [Exp.eval] at ev₁ ev₂
-    have h' : checkUnOp le.cells false a = .ok le.out := by
-      cases hmode : le.mode <;>
-        simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-        exact h
-    obtain ⟨la, ha, h'⟩ := bind_eq_ok h'
+    obtain ⟨la, ha, h'⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
     rw [le.eq_withOut (Except.ok.inj h').symm]
     split at ev₁ <;> try cases ev₁
     split at ev₂ <;> try cases ev₂
@@ -1435,13 +1100,7 @@ private theorem arith_lock (lc : LockCtx) (e : Exp) (arith : ArithExp e) : LockO
 /-- Reading a checked place locks. -/
 private theorem read_lock (lc : LockCtx) (p : Place) : LockOk lc (.read p) := by
   intro le st₁ st₂ r₁ r₂ _ h rel _ _ _ ev₁ ev₂
-  have h' :
-    placeLabel le.cells p >>= (fun l => pure (.at false (l.tree.raise l.index) false)) =
-      .ok le.out := by
-    cases hmode : le.mode <;>
-      simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-      exact h
-  obtain ⟨l, hl, h⟩ := bind_eq_ok h'
+  obtain ⟨l, hl, h⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   rw [le.eq_withOut (Except.ok.inj h).symm]
   dsimp only [Exp.eval] at ev₁ ev₂
   split at ev₁ <;> try cases ev₁
@@ -1820,14 +1479,11 @@ private theorem len_fixed_lock {c : LenCase} {lens : List Bool} {l : PlaceLabel}
 /-- Length queries `.len p` lock in both plain and fixed-length modes. -/
 private theorem len_lock (lc : LockCtx) (p : Place) : LockOk lc (.len p) := by
   intro le st₁ st₂ r₁ r₂ _ h rel _ _ _ ev₁ ev₂
+  obtain ⟨b, hb, h⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
+  rw [le.eq_withOut (Except.ok.inj h).symm]
   cases hmode : le.mode with
   | none =>
-    have h' : lenLabel le.cells p >>= (fun b => pure (.at false (.leaf b) false)) = .ok le.out := by
-      simp only [CheckEnv.check, hmode, checkMode, check] at h
-      exact h
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h'
-    rw [le.eq_withOut (Except.ok.inj h).symm]
-    dsimp only [lenLabel] at hb
+    simp only [hmode, lenLabelMode, lenLabel] at hb
     obtain ⟨l, hl, hb⟩ := bind_eq_ok hb
     cases hb
     by_cases refVar : isRefVar le.cells p = true
@@ -1835,16 +1491,8 @@ private theorem len_lock (lc : LockCtx) (p : Place) : LockOk lc (.len p) := by
     · exact
         len_view_lock (c := ⟨lc, le, p, st₁, st₂, r₁, r₂⟩) ⟨rel, ev₁, ev₂⟩ hl
           (fun e' => by simpa [refVar] using e')
-  | some
-    lens =>
-    have h' :
-      lenLabelLens le.cells lens p >>= (fun b => pure (.at false (.leaf b) false)) =
-        .ok le.out := by
-      simp only [CheckEnv.check, hmode, checkMode, checkLens] at h
-      exact h
-    obtain ⟨b, hb, h⟩ := bind_eq_ok h'
-    rw [le.eq_withOut (Except.ok.inj h).symm]
-    dsimp only [lenLabelLens] at hb
+  | some lens =>
+    simp only [hmode, lenLabelMode, lenLabelLens] at hb
     obtain ⟨l, hl, hb⟩ := bind_eq_ok hb
     cases hb
     by_cases refVar : isRefVar le.cells p = true
@@ -1912,12 +1560,7 @@ private theorem mapM_atom_agree {env : RelEnv} {width : Width} {st₁ st₂ : St
 /-- Aggregate constructors `.mk ty args` lock. -/
 private theorem mk_lock (lc : LockCtx) (ty : Ty) (args : List Atom) : LockOk lc (.mk ty args) := by
   intro le st₁ st₂ r₁ r₂ _ h rel _ _ _ ev₁ ev₂
-  have h' : checkMk le.cells false ty args = .ok le.out := by
-    cases hmode : le.mode <;>
-      simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-      exact h
-  dsimp only [checkMk] at h'
-  obtain ⟨ls, hls, h⟩ := bind_eq_ok h'
+  obtain ⟨ls, hls, h⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   rw [le.eq_withOut (Except.ok.inj h).symm]
   obtain ⟨vs₁, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨vs₂, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -1944,12 +1587,7 @@ private theorem mk_lock (lc : LockCtx) (ty : Ty) (args : List Atom) : LockOk lc 
 private theorem ctor_lock (lc : LockCtx) (ty : Ty) (tag : Nat) (a : Atom) :
     LockOk lc (.ctor ty tag a) := by
   intro le st₁ st₂ r₁ r₂ _ h rel _ _ _ ev₁ ev₂
-  have h' :
-    atomLabel le.cells a >>= (fun l => pure (.at false (.leaf l.isSecret) false)) = .ok le.out := by
-    cases hmode : le.mode <;>
-      simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-      exact h
-  obtain ⟨l, hl, h⟩ := bind_eq_ok h'
+  obtain ⟨l, hl, h⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   rw [le.eq_withOut (Except.ok.inj h).symm]
   obtain ⟨_, hv₁, rfl⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨_, hv₂, rfl⟩ := Option.map_eq_some_iff.mp ev₂
@@ -1960,10 +1598,7 @@ private theorem ctor_lock (lc : LockCtx) (ty : Ty) (tag : Nat) (a : Atom) :
 /-- A reference made outside a `let` is refused by the check. -/
 private theorem ref_lock (lc : LockCtx) (e : Exp) (ref : RefExp e) : LockOk lc e := by
   intro le st₁ st₂ r₁ r₂ hsc h rel vis₁ vis₂ calls ev₁ ev₂
-  cases ref <;>
-    (cases hmode : le.mode <;>
-        simp only [CheckEnv.check, hmode, checkMode, check, checkLens] at h <;>
-        cases h)
+  cases ref <;> simp only [CheckEnv.check, checkMode] at h <;> cases h
 
 /-- Loop-exit terms `.brk` and `.cont` lock. -/
 private theorem exit_lock (lc : LockCtx) (e : Exp) (leaves : e = .brk ∨ e = .cont) :
@@ -2105,12 +1740,9 @@ private theorem seq_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
   have hfirst :=
     okFirst (le.withOut sq.firstOut) st₁.tick st₂.tick x₁ x₂ hsc sqOk.firstOk rel.tick
-      (vis₁.mono fun _ m => .tail _ (List.mem_append_left _ m))
-      (vis₂.mono fun _ m => .tail _ (List.mem_append_left _ m))
+      (fun _ m => vis₁ _ (.tail _ (List.mem_append_left _ m)))
+      (fun _ m => vis₂ _ (.tail _ (List.mem_append_left _ m)))
       (fun sym sig m => calls sym sig (List.mem_append_left _ m)) hx₁ hx₂
-  have envOk' : EnvLabelled le.scope.labels lc.env := by
-    rw [hsc]
-    exact envOk
   have conf :
     sq.firstOut.exit = true →
       ∀ {o : Oracle} {x r : Outcome},
@@ -2120,6 +1752,9 @@ private theorem seq_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.
     fun ae {o} {x} {r} hh ev => by
     have hb := sqOk.secondOk
     simp only [CheckEnv.raise, ae, Bool.false_or] at hb
+    have envOk' : EnvLabelled le.scope.labels lc.env := by
+      rw [hsc]
+      exact envOk
     have ran :=
       runMode (env := lc.env) (s :=
         ⟨lc.width, o, le.checkEnv true, second, sq.secondOut, x.state, r⟩) envOk' hb hh ev
@@ -2133,12 +1768,10 @@ private theorem seq_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.
         second.eval lc.ctx₂ st⟩)
       ⟨hfirst, exitFirst, fun v₁ v₂ s₁ s₂ k₁ k₂ => ?_, fun ae v s k =>
         let c := conf ae hfirst.rel.rel.holds₁ k
-        ⟨c.2, c.1,
-          (vis₁.seqSnd (s := ⟨first, second, st₁, x₁, v⟩) hx₁ s).agg (v := ⟨second, x₁.state⟩) k⟩,
+        ⟨c.2, c.1, visits_agg (visits_seqSnd (s := ⟨first, second, st₁, x₁, v⟩) vis₁ hx₁ s) k⟩,
         fun ae v s k =>
         let c := conf ae hfirst.rel.rel.holds₂ k
-        ⟨c.2, c.1,
-          (vis₂.seqSnd (s := ⟨first, second, st₂, x₂, v⟩) hx₂ s).agg (v := ⟨second, x₂.state⟩) k⟩,
+        ⟨c.2, c.1, visits_agg (visits_seqSnd (s := ⟨first, second, st₂, x₂, v⟩) vis₂ hx₂ s) k⟩,
         ev₁, ev₂⟩
   rw [le.eq_withOut sqOk.outEq]
   cases ae : sq.firstOut.exit
@@ -2146,8 +1779,8 @@ private theorem seq_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.
     simp only [CheckEnv.raise, ae, Bool.or_false] at hb
     exact
       (okSecond (le.withOut sq.secondOut) x₁.state x₂.state r₁ r₂ hsc hb hfirst.rel
-            (vis₁.seqSnd (s := ⟨first, second, st₁, x₁, v₁⟩) hx₁ s₁)
-            (vis₂.seqSnd (s := ⟨first, second, st₂, x₂, v₂⟩) hx₂ s₂)
+            (visits_seqSnd (s := ⟨first, second, st₁, x₁, v₁⟩) vis₁ hx₁ s₁)
+            (visits_seqSnd (s := ⟨first, second, st₂, x₂, v₂⟩) vis₂ hx₂ s₂)
             (fun sym sig m => calls sym sig (List.mem_append_right _ m)) k₁ k₂).mono_at
         ⟨fun e => (Bool.or_eq_false_iff.mp e).2, fun _ _ _ hv => hv⟩
   · have c₁ := conf ae hfirst.rel.rel.holds₁ k₁
@@ -2156,8 +1789,8 @@ private theorem seq_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.
       lock_keeps (le := le.withOut (.at false sq.secondOut.tree (true || sq.secondOut.exit)))
         hfirst.rel
         ⟨c₁.2, c₂.2, c₁.1, c₂.1,
-          (vis₁.seqSnd (s := ⟨first, second, st₁, x₁, v₁⟩) hx₁ s₁).agg (v := ⟨second, x₁.state⟩) k₁,
-          (vis₂.seqSnd (s := ⟨first, second, st₂, x₂, v₂⟩) hx₂ s₂).agg (v := ⟨second, x₂.state⟩) k₂⟩
+          visits_agg (visits_seqSnd (s := ⟨first, second, st₁, x₁, v₁⟩) vis₁ hx₁ s₁) k₁,
+          visits_agg (visits_seqSnd (s := ⟨first, second, st₂, x₂, v₂⟩) vis₂ hx₂ s₂) k₂⟩
         (by simp [Out.at])
 
 /-- The store update an assignment performs once its right-hand side finishes with value `v` by
@@ -2185,8 +1818,7 @@ private structure AssignAggSite where
   res : Outcome
 
 /-- Evaluating the write step of a typed assignment preserves aggregate cell lengths. -/
-private theorem assign_agg_len {s : AssignAggSite}
-    (typ : VisitRun s.ctx ⟨.assign s.place s.rhs, s.st⟩)
+private theorem assign_agg_len {s : AssignAggSite} (typ : Typed s.ctx ⟨.assign s.place s.rhs, s.st⟩)
     (hx : s.rhs.eval s.ctx s.st.tick = some s.rhsOut) (sx : s.rhsOut.signal = .normal s.val)
     (kr : assignRest s.ctx.width s.place s.val s.rhsOut.state = some s.res) :
     AggLenKept s.rhsOut.state s.res.state := by
@@ -2202,11 +1834,11 @@ private theorem assign_agg_len {s : AssignAggSite}
   obtain ⟨scopeR, tyR, at_⟩ := typ
   have runRhs : TypeSound.Run s.ctx scopeR s.rhs s.st.tick :=
     at_.run.tickSub ⟨fun _ m => by simp [visits, m], fun _ m => by simpa [Lower.callSites] using m⟩
-  obtain ⟨tyRhs, htyRhs⟩ := typeOf_assign_rhs at_.typed
+  obtain ⟨tyRhs, htyRhs⟩ := typeOf_assign_rhs at_.typeOf
   exact
     storeOk_aggLenKept
       (TypeSound.exp_ok s.ctx s.rhs scopeR s.st.tick tyRhs s.rhsOut runRhs htyRhs hx).1
-      (TypeSound.exp_ok s.ctx (.assign s.place s.rhs) scopeR s.st tyR s.res at_.run at_.typed
+      (TypeSound.exp_ok s.ctx (.assign s.place s.rhs) scopeR s.st tyR s.res at_.run at_.typeOf
           ev_full).1
 
 /-- Data for unpacking a single assignment write step. This is data. -/
@@ -2319,10 +1951,10 @@ private structure AssignBothOk (le : LockEnv) (asg : AssignChecked) (s : AssignB
   write₁ : assignRest s.width s.place s.val₁ s.x₁.state = some s.r₁
   /-- the second write produces `s.r₂` -/
   write₂ : assignRest s.width s.place s.val₂ s.x₂.state = some s.r₂
-  /-- under fixed-length mode, the first write preserves aggregate lengths -/
-  agg₁ : le.mode.isSome = true → AggLenKept s.x₁.state s.r₁.state
-  /-- under fixed-length mode, the second write preserves aggregate lengths -/
-  agg₂ : le.mode.isSome = true → AggLenKept s.x₂.state s.r₂.state
+  /-- the first write preserves aggregate lengths -/
+  agg₁ : AggLenKept s.x₁.state s.r₁.state
+  /-- the second write preserves aggregate lengths -/
+  agg₂ : AggLenKept s.x₂.state s.r₂.state
 
 /-- The final write step of an assignment locks when both right-hand sides finish normally. -/
 private theorem assign_both_lock {le : LockEnv} {asg : AssignChecked} {s : AssignBothData}
@@ -2389,7 +2021,7 @@ private theorem assign_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels 
   obtain ⟨x₂, hx₂, ev₂⟩ := eval_then ev₂
   have first :=
     okRhs (le.withOut asg.rhsOut) st₁.tick st₂.tick x₁ x₂ hsc asgOk.rhsOk rel.tick
-      (vis₁.mono fun _ m => .tail _ m) (vis₂.mono fun _ m => .tail _ m) calls hx₁ hx₂
+      (fun _ m => vis₁ _ (.tail _ m)) (fun _ m => vis₂ _ (.tail _ m)) calls hx₁ hx₂
   have envOk' : EnvLabelled le.scope.labels lc.env := by
     rw [hsc]
     exact envOk
@@ -2415,22 +2047,21 @@ private theorem assign_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels 
         exact
           assign_both_lock (s := ⟨lc.width, p, x₁, x₂, r₁, r₂, v₁, v₂⟩)
             ⟨asgOk.placeOk, asgOk.flows, bounded.exitValue, first, free₁, free₂, s₁, s₂, k₁, k₂,
-              fun hm =>
-              assign_agg_len (s := ⟨lc.ctx₁, p, rhs, st₁, x₁, v₁, r₁⟩) (vis₁.root.2 hm) hx₁ s₁ k₁,
-              fun hm =>
-              assign_agg_len (s := ⟨lc.ctx₂, p, rhs, st₂, x₂, v₂, r₂⟩) (vis₂.root.2 hm) hx₂ s₂ k₂⟩,
+              assign_agg_len (s := ⟨lc.ctx₁, p, rhs, st₁, x₁, v₁, r₁⟩) (visits_root vis₁) hx₁ s₁ k₁,
+              assign_agg_len (s := ⟨lc.ctx₂, p, rhs, st₂, x₂, v₂, r₂⟩) (visits_root vis₂) hx₂ s₂
+                k₂⟩,
         fun ae v s k =>
         let ⟨_, w⟩ :=
           assign_write_step (s := ⟨lc.width, p, asg.place, x₁, r₁, v⟩) first.rel.rel.holds₁
             ⟨asgOk.placeOk, free₁, s, k⟩
-        ⟨w.keeps (secret ae), w.holds, fun hm =>
-          assign_agg_len (s := ⟨lc.ctx₁, p, rhs, st₁, x₁, v, r₁⟩) (vis₁.root.2 hm) hx₁ s k⟩,
+        ⟨w.keeps (secret ae), w.holds,
+          assign_agg_len (s := ⟨lc.ctx₁, p, rhs, st₁, x₁, v, r₁⟩) (visits_root vis₁) hx₁ s k⟩,
         fun ae v s k =>
         let ⟨_, w⟩ :=
           assign_write_step (s := ⟨lc.width, p, asg.place, x₂, r₂, v⟩) first.rel.rel.holds₂
             ⟨asgOk.placeOk, free₂, s, k⟩
-        ⟨w.keeps (secret ae), w.holds, fun hm =>
-          assign_agg_len (s := ⟨lc.ctx₂, p, rhs, st₂, x₂, v, r₂⟩) (vis₂.root.2 hm) hx₂ s k⟩,
+        ⟨w.keeps (secret ae), w.holds,
+          assign_agg_len (s := ⟨lc.ctx₂, p, rhs, st₂, x₂, v, r₂⟩) (visits_root vis₂) hx₂ s k⟩,
         ev₁, ev₂⟩
 
 /-! ## Reference bindings and `let` -/
@@ -2655,7 +2286,7 @@ public theorem Rel.refBound_eq_view {env : RelEnv} {st₁ st₂ : State} {s : Re
     cases h
 
 /-- Premises for `Rel.refBound_sliceLen`. This is proof-only evidence. -/
-private structure RefBoundEvalPairOk (cells : List Cell) (s : RefBoundViewSite)
+public structure RefBoundEvalPairOk (cells : List Cell) (s : RefBoundViewSite)
     (st₁ st₂ st₁' st₂' : State) (w₁ w₂ : Val) : Prop where
   /-- `refBound` accepts `s.bound` with `(s.cell, s.direct)` -/
   refOk : refBound cells s.bound = some (.ok (s.cell, s.direct))
@@ -2736,7 +2367,7 @@ private theorem Rel.refBound_sliceLen_slice {env : RelEnv} {s : RefBoundViewSite
 
 /-- When `refBound` gives a slice, both runs produce slices of the same length even for a secret
 target because a cut slice uses public bounds and a copy reads the variable's cell. -/
-private theorem Rel.refBound_sliceLen {env : RelEnv} {st₁ st₂ st₁' st₂' : State}
+public theorem Rel.refBound_sliceLen {env : RelEnv} {st₁ st₂ st₁' st₂' : State}
     {s : RefBoundViewSite} {w₁ w₂ : Val} (rel : Rel env st₁ st₂)
     (ok : RefBoundEvalPairOk env.cells s st₁ st₂ st₁' st₂' w₁ w₂) :
     ∀ a₁ a₂ s₁ s₂ n₁ n₂, w₁ = .slice a₁ s₁ n₁ → w₂ = .slice a₂ s₂ n₂ → n₁ = n₂ := by
@@ -3091,13 +2722,12 @@ private structure LetAggOk (ctx : Ctx) (s : LetStepData) (r : Outcome) : Prop wh
   /-- evaluating `s.body` with `s.val` pushed and popping yields `r` -/
   evalBody : (s.body.eval ctx (s.out.state.push s.val)).map Outcome.pop = some r
 
-/-- Under fixed-length mode, evaluating a `let` body and popping its cell preserves aggregate
-lengths. -/
-private theorem letIn_agg_body {ctx : Ctx} {mode : Option (List Bool)} {s : LetStepData}
-    {r : Outcome} (vis : VisitsOk ctx mode (visits ctx (.letIn s.ty s.bound s.body) s.st))
-    (ok : LetAggOk ctx s r) : mode.isSome = true → AggLenKept s.out.state r.state := fun hm => by
+/-- Evaluating a `let` body and popping its cell preserves aggregate lengths. -/
+private theorem letIn_agg_body {ctx : Ctx} {s : LetStepData} {r : Outcome}
+    (vis : VisitsTyped ctx (visits ctx (.letIn s.ty s.bound s.body) s.st)) (ok : LetAggOk ctx s r) :
+    AggLenKept s.out.state r.state := by
   obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp ok.evalBody
-  exact ((vis.letBody ok.evalBound ok.sig).agg (v := ⟨s.body, s.out.state.push s.val⟩) ev hm).of_pop
+  exact (visits_agg (visits_letBody vis ok.evalBound ok.sig) ev).of_pop
 
 /-- Evaluation inputs for `letIn_arr_len`. This is data. -/
 private structure LetArrSite where
@@ -3114,14 +2744,14 @@ private structure LetArrSite where
   /-- the initializer's outcome -/
   out : Outcome
 
-/-- An array-typed `let` initializer evaluated from a `VisitRun` produces an aggregate of the
+/-- An array-typed `let` initializer evaluated from a typed visit produces an aggregate of the
 declared array length. -/
 private theorem letIn_arr_len {ctx : Ctx} {s : LetArrSite} {es : List Val}
-    (run : VisitRun ctx ⟨.letIn (.arr s.elem s.len) s.bound s.body, s.st⟩)
+    (typed : Typed ctx ⟨.letIn (.arr s.elem s.len) s.bound s.body, s.st⟩)
     (hx : s.bound.eval ctx s.st.tick = some s.out) (sx : s.out.signal = .normal (.agg es)) :
     es.length = s.len := by
-  obtain ⟨scope, _, at_⟩ := run
-  obtain ⟨tb, lb⟩ := typeOf_let_bound at_.typed
+  obtain ⟨scope, _, at_⟩ := typed
+  obtain ⟨tb, lb⟩ := typeOf_let_bound at_.typeOf
   have runB : TypeSound.Run ctx scope s.bound s.st.tick :=
     at_.run.tickSub ⟨fun _ m => by simp [visits, m], fun _ m => by simp [Lower.callSites, m]⟩
   have pv := (TypeSound.exp_ok ctx s.bound scope s.st.tick tb s.out runB lb.boundOk hx).2
@@ -3130,7 +2760,7 @@ private theorem letIn_arr_len {ctx : Ctx} {s : LetArrSite} {es : List Val}
   obtain rfl : t = .arr s.elem s.len := (lb.someBound t ht).1
   have locOk : Check.localTyOk (s.elem.arr s.len) = true := by
     cases hloc : Check.localTyOk (s.elem.arr s.len)
-    · have hty := at_.typed
+    · have hty := at_.typeOf
       simp [Check.typeOf, hloc, throw, throwThe, MonadExceptOf.throw, bind, Except.bind] at hty
     · rfl
   obtain ⟨_, arr⟩ :=
@@ -3172,9 +2802,9 @@ private structure LetInLockRunOk (c : LetInLockCase) : Prop where
   /-- the starting stores are related -/
   rel : RelMode c.le.modeEnv c.st₁ c.st₂
   /-- the first run's visits are well-typed -/
-  vis₁ : VisitsOk c.lc.ctx₁ c.le.mode (visits c.lc.ctx₁ (.letIn c.ty c.bound c.body) c.st₁)
+  vis₁ : VisitsTyped c.lc.ctx₁ (visits c.lc.ctx₁ (.letIn c.ty c.bound c.body) c.st₁)
   /-- the second run's visits are well-typed -/
-  vis₂ : VisitsOk c.lc.ctx₂ c.le.mode (visits c.lc.ctx₂ (.letIn c.ty c.bound c.body) c.st₂)
+  vis₂ : VisitsTyped c.lc.ctx₂ (visits c.lc.ctx₂ (.letIn c.ty c.bound c.body) c.st₂)
   /-- every call site inside the `letIn` noninterferes -/
   calls : CallsOk c.lc.scope c.lc.env c.lc.width (Lower.callSites (.letIn c.ty c.bound c.body))
   /-- the first initializer evaluates to `c.x₁` -/
@@ -3188,10 +2818,10 @@ private structure LetInLockRunOk (c : LetInLockCase) : Prop where
 
 /-- Premises for `letIn_arrB`. This is proof-only evidence. -/
 private structure LetInArrOk (c : LetInLockCase) (v₁ v₂ : Val) : Prop where
-  /-- the first run has a `VisitRun` witness -/
-  run₁ : VisitRun c.lc.ctx₁ ⟨.letIn c.ty c.bound c.body, c.st₁⟩
-  /-- the second run has a `VisitRun` witness -/
-  run₂ : VisitRun c.lc.ctx₂ ⟨.letIn c.ty c.bound c.body, c.st₂⟩
+  /-- the first run's root visit is typed -/
+  typed₁ : Typed c.lc.ctx₁ ⟨.letIn c.ty c.bound c.body, c.st₁⟩
+  /-- the second run's root visit is typed -/
+  typed₂ : Typed c.lc.ctx₂ ⟨.letIn c.ty c.bound c.body, c.st₂⟩
   /-- the first initializer finished normally with `v₁` -/
   sig₁ : c.x₁.signal = .normal v₁
   /-- the second initializer finished normally with `v₂` -/
@@ -3208,8 +2838,8 @@ private theorem letIn_arrB {c : LetInLockCase} {v₁ v₂ : Val} (run : LetInLoc
   have hty := ok.isArr
   cases hct : c.ty with
   | arr elem len =>
-    have hr₁ := ok.run₁
-    have hr₂ := ok.run₂
+    have hr₁ := ok.typed₁
+    have hr₂ := ok.typed₂
     rw [hct] at hr₁ hr₂
     exact
       (letIn_arr_len (s := ⟨elem, len, c.bound, c.body, c.st₁, c.x₁⟩) hr₁ run.hx₁ ok.sig₁).trans
@@ -3322,10 +2952,10 @@ private theorem letIn_ref_lock {c : LetInLockCase} {info : LetInRefInfo}
         (okBody (c.le.push info.cell (refBoundMode c.le.cells c.le.mode c.bound))
             (c.st₁.tick.tick.push w₁) (c.st₂.tick.tick.push w₂) r₁' r₂' run.scopeEq ref.bodyOk
             (RelMode.push run.rel.tick.tick pushOk)
-            (run.vis₁.letBody (s := ⟨c.ty, c.bound, c.body, c.st₁, .value w₁ c.st₁.tick.tick, w₁⟩)
-                hx₁' rfl).push
-            (run.vis₂.letBody (s := ⟨c.ty, c.bound, c.body, c.st₂, .value w₂ c.st₂.tick.tick, w₂⟩)
-                hx₂' rfl).push
+            (visits_letBody (s := ⟨c.ty, c.bound, c.body, c.st₁, .value w₁ c.st₁.tick.tick, w₁⟩)
+              run.vis₁ hx₁' rfl)
+            (visits_letBody (s := ⟨c.ty, c.bound, c.body, c.st₂, .value w₂ c.st₂.tick.tick, w₂⟩)
+              run.vis₂ hx₂' rfl)
             (fun sym sig m => run.calls sym sig (List.mem_append_right _ m)) ey₁' ey₂').pop
       rw [← hr₁, ← hr₂]
       exact lk
@@ -3437,13 +3067,13 @@ private theorem letIn_val_both {c : LetInLockCase} {info : LetInValInfo} {v₁ v
           (c.x₁.state.push v₁) (c.x₂.state.push v₂) r₁' r₂' ok.run.scopeEq hb
           (RelMode.push_free (p := ⟨info.cellTree, c.ty.isArr, v₁, v₂⟩) ok.first.rel
             ⟨by simpa [ok.sig₁, Signal.free] using ok.free₁, by
-              simpa [ok.sig₂, Signal.free] using ok.free₂, same, fun hm hty =>
+              simpa [ok.sig₂, Signal.free] using ok.free₂, same, fun _ hty =>
               letIn_arrB ok.run
-                ⟨ok.run.vis₁.root.2 hm, ok.run.vis₂.root.2 hm, ok.sig₁, ok.sig₂, hty⟩⟩)
-          (ok.run.vis₁.letBody (s := ⟨c.ty, c.bound, c.body, c.st₁, c.x₁, v₁⟩) ok.run.hx₁
-              ok.sig₁).push
-          (ok.run.vis₂.letBody (s := ⟨c.ty, c.bound, c.body, c.st₂, c.x₂, v₂⟩) ok.run.hx₂
-              ok.sig₂).push
+                ⟨visits_root ok.run.vis₁, visits_root ok.run.vis₂, ok.sig₁, ok.sig₂, hty⟩⟩)
+          (visits_letBody (s := ⟨c.ty, c.bound, c.body, c.st₁, c.x₁, v₁⟩) ok.run.vis₁ ok.run.hx₁
+            ok.sig₁)
+          (visits_letBody (s := ⟨c.ty, c.bound, c.body, c.st₂, c.x₂, v₂⟩) ok.run.vis₂ ok.run.hx₂
+            ok.sig₂)
           (fun sym sig m => ok.run.calls sym sig (List.mem_append_right _ m)) ey₁ ey₂).pop
     have lk :=
       lkBody.mono_at (val := info.bodyOut.tree) (exit := false || info.bodyOut.exit)
@@ -3474,8 +3104,8 @@ private theorem letIn_val_lock {c : LetInLockCase} {info : LetInValInfo}
     LockMode c.le c.r₁ c.r₂ := by
   have first :=
     sub.okBound (c.le.withOut info.boundOut) c.st₁.tick c.st₂.tick c.x₁ c.x₂ run.scopeEq val.boundOk
-      run.rel.tick (run.vis₁.mono fun _ m => .tail _ (List.mem_append_left _ m))
-      (run.vis₂.mono fun _ m => .tail _ (List.mem_append_left _ m))
+      run.rel.tick (fun _ m => run.vis₁ _ (.tail _ (List.mem_append_left _ m)))
+      (fun _ m => run.vis₂ _ (.tail _ (List.mem_append_left _ m)))
       (fun sym sig m => run.calls sym sig (List.mem_append_left _ m)) run.hx₁ run.hx₂
   have envOk' : EnvLabelled c.le.scope.labels c.lc.env := by
     rw [run.scopeEq]
@@ -3553,9 +3183,9 @@ private structure LockRaisedOk (lc : LockCtx) (le : LockEnv) (s : LockRaisedSite
   /-- `s.out'` has the same early-exit flag as `le.out` -/
   exitEq : s.out'.exit = le.out.exit
   /-- the first run's visits are well-typed -/
-  vis₁ : VisitsOk lc.ctx₁ le.mode (visits lc.ctx₁ s.exp s.st₁)
+  vis₁ : VisitsTyped lc.ctx₁ (visits lc.ctx₁ s.exp s.st₁)
   /-- the second run's visits are well-typed -/
-  vis₂ : VisitsOk lc.ctx₂ le.mode (visits lc.ctx₂ s.exp s.st₂)
+  vis₂ : VisitsTyped lc.ctx₂ (visits lc.ctx₂ s.exp s.st₂)
   /-- the first run evaluates `s.exp` to `s.r₁` -/
   ev₁ : s.exp.eval lc.ctx₁ s.st₁ = some s.r₁
   /-- the second run evaluates `s.exp` to `s.r₂` -/
@@ -3586,10 +3216,67 @@ private theorem lock_raised {lc : LockCtx} {le : LockEnv} {s : LockRaisedSite}
           ⟨lc.width, lc.oracle₂, le.checkEnv true, s.exp, s.out', s.st₂, s.r₂⟩) envOk' ok.checked
           rel.rel.holds₂ ok.ev₂).sub
       (outer := ⟨le.cells, true, le.out⟩) ⟨rfl, fun _ => Keeps.refl _ _, id, exitSub⟩
-  exact
-    lock_secret rel
-      ⟨ran₁, ran₂, ok.vis₁.agg (v := ⟨s.exp, s.st₁⟩) ok.ev₁,
-        ok.vis₂.agg (v := ⟨s.exp, s.st₂⟩) ok.ev₂, ok.value⟩
+  exact lock_secret rel ⟨ran₁, ran₂, visits_agg ok.vis₁ ok.ev₁, visits_agg ok.vis₂ ok.ev₂, ok.value⟩
+
+/-- Expression, secrecy flag, and two-run evaluation data for `lock_branch`. This is data. -/
+private structure LockBranchSite where
+  /-- the branching expression -/
+  exp : Exp
+  /-- the secrecy guard that determines whether the branch runs publicly or confined -/
+  secret : Bool
+  /-- the first starting store -/
+  st₁ : State
+  /-- the second starting store -/
+  st₂ : State
+  /-- the first evaluation outcome -/
+  r₁ : Outcome
+  /-- the second evaluation outcome -/
+  r₂ : Outcome
+
+/-- Premises for `lock_branch`, splitting a branching expression on `s.secret`. This is proof-only
+evidence. -/
+private structure LockBranchOk (lc : LockCtx) (le : LockEnv) (s : LockBranchSite) : Prop where
+  /-- the lock environment's scope matches `lc.scope` -/
+  scopeEq : le.scope = lc.scope
+  /-- the first run's visits are well-typed -/
+  vis₁ : VisitsTyped lc.ctx₁ (visits lc.ctx₁ s.exp s.st₁)
+  /-- the second run's visits are well-typed -/
+  vis₂ : VisitsTyped lc.ctx₂ (visits lc.ctx₂ s.exp s.st₂)
+  /-- the first run evaluates `s.exp` to `s.r₁` -/
+  ev₁ : s.exp.eval lc.ctx₁ s.st₁ = some s.r₁
+  /-- the second run evaluates `s.exp` to `s.r₂` -/
+  ev₂ : s.exp.eval lc.ctx₂ s.st₂ = some s.r₂
+  /-- when `s.secret = false`, the public branch locks -/
+  onPublic : s.secret = false → LockMode le s.r₁ s.r₂
+  /-- when `s.secret = true`, `s.exp` re-checks under a secret program counter with matching exit
+  flag -/
+  onSecretCheck :
+    s.secret = true → ∃ out', (le.checkEnv true).check s.exp = .ok out' ∧ out'.exit = le.out.exit
+  /-- when `s.secret = true`, normal results agree at `le.out.tree` whenever no early exit is
+  allowed -/
+  onSecretVal :
+    s.secret = true →
+      le.out.exit = false →
+      ∀ v₁ v₂, s.r₁.signal = .normal v₁ → s.r₂.signal = .normal v₂ → ValAgree le.out.tree v₁ v₂
+
+/-- Lock a branching expression by splitting on `s.secret`: run the public branch when `s.secret`
+is false, and confine both runs via `lock_raised` when `s.secret` is true. -/
+private theorem lock_branch {lc : LockCtx} {le : LockEnv} {s : LockBranchSite}
+    (envOk : EnvLabelled lc.scope.labels lc.env) (rel : RelMode le.modeEnv s.st₁ s.st₂)
+    (ok : LockBranchOk lc le s) : LockMode le s.r₁ s.r₂ := by
+  cases hsec : s.secret with
+  | false => exact ok.onPublic hsec
+  | true =>
+    obtain ⟨out', hchk, hexit⟩ := ok.onSecretCheck hsec
+    exact
+      lock_raised (s := ⟨s.exp, out', s.st₁, s.st₂, s.r₁, s.r₂⟩) envOk rel
+        ⟨ok.scopeEq, hchk, hexit, ok.vis₁, ok.vis₂, ok.ev₁, ok.ev₂, ok.onSecretVal hsec⟩
+
+/-- Any two values agree at an outcome whose tree is raised by `secret = true`. -/
+private theorem valAgree_of_raised_secret {tree : LabelTree} {secret exit : Bool}
+    (hsec : secret = true) (v₁ v₂ : Val) :
+    ValAgree (Out.at false (tree.raise secret) exit).tree v₁ v₂ :=
+  ValAgree.of_allSecret (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ hsec))
 
 /-- A `LockMode` outcome widens on the left of a branch join. -/
 private theorem LockMode.join_left {le : LockEnv} {o₂ : Out} {r₁ r₂ : Outcome}
@@ -3607,29 +3294,19 @@ private theorem LockMode.join_right {le : LockEnv} {o₁ : Out} {r₁ r₂ : Out
     ⟨fun e => (Bool.or_eq_false_iff.mp e).2, fun _ _ _ hv =>
       ValAgree.mono (LabelTree.le_join_right o₁.tree le.out.tree) hv⟩
 
-/-- A conditional with a secret condition also checks under a secret program counter. -/
-private theorem ite_raised_check {le : LockEnv} {c : Atom} {t f : Exp} {ic : IteChecked}
-    (icOk : IteCheckedOk (le.checkEnv false) c t f le.out ic) (hsec : ic.condTree.isSecret = true) :
-    (le.checkEnv true).check (.ite c t f) =
-      .ok
-        (.at true ((ic.thenOut.tree.join ic.elseOut.tree).raise true)
-          (ic.thenOut.exit || ic.elseOut.exit)) := by
-  have ht := icOk.thenOk
-  have hf := icOk.elseOk
-  simp only [CheckEnv.raise, hsec, Bool.false_or] at ht hf
-  have hcond := icOk.condOk
-  cases hmode : le.mode <;>
-    simp only [CheckEnv.check, hmode, checkMode, check, checkLens, checkIteWith] at ht hf ⊢ <;>
-    simp [hcond, hsec, ht, hf, bind, Except.bind, pure, Except.pure]
-
 /-- Conditional expressions `.ite c t f` lock. -/
 private theorem ite_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.env) {c : Atom}
     {t f : Exp} (okThen : LockOk lc t) (okElse : LockOk lc f) : LockOk lc (.ite c t f) := by
   intro le st₁ st₂ r₁ r₂ hsc h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨ic, icOk⟩ := checkMode_ite h
   rw [le.eq_withOut icOk.outEq]
-  cases hsec : ic.condTree.isSecret
-  · simp only [Exp.eval] at ev₁ ev₂
+  refine
+    lock_branch (le := le.withOut _) (s := ⟨.ite c t f, ic.condTree.isSecret, st₁, st₂, r₁, r₂⟩)
+      envOk rel
+      ⟨hsc, vis₁, vis₂, ev₁, ev₂, fun hsec => ?_, fun hsec => ?_, fun hsec _ v₁ v₂ _ _ =>
+        valAgree_of_raised_secret hsec v₁ v₂⟩
+  · dsimp only at hsec
+    simp only [Exp.eval] at ev₁ ev₂
     have sc :=
       rel.rel.atom_scalar (q := ⟨lc.width, c, ic.condTree⟩) (ty := .bool) ⟨icOk.condOk, hsec⟩
     rw [sc] at ev₁
@@ -3638,44 +3315,34 @@ private theorem ite_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.
       simp only [hv] at ev₁
       have ht := icOk.thenOk
       simp only [CheckEnv.raise, hsec, Bool.or_false] at ht
-      rw [LabelTree.raise_false]
+      rw [hsec, LabelTree.raise_false]
       exact
         (okThen (le.withOut ic.thenOut) st₁.tick st₂.tick r₁ r₂ hsc ht rel.tick
-            (vis₁.mono fun _ m => by simpa [visits, sc, hv] using Or.inr m)
-            (vis₂.mono fun _ m => by simpa [visits, hv] using Or.inr m)
+            (fun _ m => vis₁ _ (by simpa [visits, sc, hv] using Or.inr m))
+            (fun _ m => vis₂ _ (by simpa [visits, hv] using Or.inr m))
             (fun _ _ m => calls _ _ (List.mem_append_left _ m)) ev₁ ev₂).join_left
     · rename_i hv
       simp only [hv] at ev₁
       have hf := icOk.elseOk
       simp only [CheckEnv.raise, hsec, Bool.or_false] at hf
-      rw [LabelTree.raise_false]
+      rw [hsec, LabelTree.raise_false]
       exact
         (okElse (le.withOut ic.elseOut) st₁.tick st₂.tick r₁ r₂ hsc hf rel.tick
-            (vis₁.mono fun _ m => by simpa [visits, sc, hv] using Or.inr m)
-            (vis₂.mono fun _ m => by simpa [visits, hv] using Or.inr m)
+            (fun _ m => vis₁ _ (by simpa [visits, sc, hv] using Or.inr m))
+            (fun _ m => vis₂ _ (by simpa [visits, hv] using Or.inr m))
             (fun _ _ m => calls _ _ (List.mem_append_right _ m)) ev₁ ev₂).join_right
-  · exact
-      lock_raised (le := le.withOut _) (s := ⟨.ite c t f, _, st₁, st₂, r₁, r₂⟩) envOk rel
-        ⟨hsc, ite_raised_check (le := le) icOk hsec, rfl, vis₁, vis₂, ev₁, ev₂, fun _ v₁ v₂ _ _ =>
-          ValAgree.of_allSecret
-            (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ rfl))⟩
-
-/-- A switch expression with a secret scrutinee also checks under a secret program counter. -/
-private theorem switch_raised_check {le : LockEnv} {sw : TypeSound.SwitchExpr} {sc : SwitchChecked}
-    (scOk : SwitchCheckedOk (le.checkEnv false) sw.head sw.arms sw.dflt le.out sc)
-    (hsec : sc.scrutTree.isSecret = true) :
-    (le.checkEnv true).check (.switch sw.head.scrut sw.head.cases sw.arms sw.dflt) =
-      .ok
-        (.at true ((sc.armsOut.tree.join sc.dfltOut.tree).raise true)
-          (sc.armsOut.exit || sc.dfltOut.exit)) := by
-  have harms := scOk.armsOk
-  have hdflt := scOk.dfltOk
-  simp only [CheckEnv.raise, hsec, Bool.false_or] at harms hdflt
-  have hscrut := scOk.scrutOk
-  cases hmode : le.mode <;>
-    simp only [CheckEnv.check, CheckEnv.checkArms, hmode, checkMode, checkArmsMode, check,
-      checkLens, checkSwitchWith] at harms hdflt ⊢ <;>
-    simp [hscrut, hsec, harms, hdflt, bind, Except.bind, pure, Except.pure]
+  · dsimp only at hsec
+    have ht := icOk.thenOk
+    have hf := icOk.elseOk
+    simp only [CheckEnv.raise, hsec, Bool.false_or] at ht hf
+    refine
+      ⟨.at true ((ic.thenOut.tree.join ic.elseOut.tree).raise true)
+          (ic.thenOut.exit || ic.elseOut.exit),
+        ?_, rfl⟩
+    simp only [CheckEnv.check, checkMode, checkIteWith, icOk.condOk, hsec, Bool.or_true, bind,
+      Except.bind, pure, Except.pure]
+    simp only [CheckEnv.check] at ht hf
+    simp [ht, hf]
 
 /-- Switch expressions `.switch a cases arms dflt` lock. -/
 private theorem switch_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.env)
@@ -3684,8 +3351,15 @@ private theorem switch_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels 
   intro le st₁ st₂ r₁ r₂ hsc h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨sc, scOk⟩ := checkMode_switch (hd := sw.head) h
   rw [le.eq_withOut scOk.outEq]
-  cases hsec : sc.scrutTree.isSecret
-  · simp only [Exp.eval] at ev₁ ev₂
+  refine
+    lock_branch (le := le.withOut _) (s :=
+      ⟨.switch sw.head.scrut sw.head.cases sw.arms sw.dflt, sc.scrutTree.isSecret, st₁, st₂, r₁,
+        r₂⟩)
+      envOk rel
+      ⟨hsc, vis₁, vis₂, ev₁, ev₂, fun hsec => ?_, fun hsec => ?_, fun hsec _ v₁ v₂ _ _ =>
+        valAgree_of_raised_secret hsec v₁ v₂⟩
+  · dsimp only at hsec
+    simp only [Exp.eval] at ev₁ ev₂
     have sn := rel.rel.atom_nat (q := ⟨lc.width, sw.head.scrut, sc.scrutTree⟩) ⟨scOk.scrutOk, hsec⟩
     rw [sn] at ev₁
     split at ev₂ <;> try cases ev₂
@@ -3696,43 +3370,34 @@ private theorem switch_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels 
       simp only [hk] at ev₁
       have harms := scOk.armsOk
       simp only [CheckEnv.raise, hsec, Bool.or_false] at harms
-      rw [LabelTree.raise_false]
+      rw [hsec, LabelTree.raise_false]
       exact
         (okArms (le.withOut sc.armsOut) k st₁.tick st₂.tick r₁ r₂ hsc harms rel.tick
-            (vis₁.mono fun _ m => by simpa [visits, sn, hn, hk] using Or.inr m)
-            (vis₂.mono fun _ m => by simpa [visits, hn, hk] using Or.inr m)
+            (fun _ m => vis₁ _ (by simpa [visits, sn, hn, hk] using Or.inr m))
+            (fun _ m => vis₂ _ (by simpa [visits, hn, hk] using Or.inr m))
             (fun _ _ m => calls _ _ (List.mem_append_left _ m)) ev₁ ev₂).join_left
     · rename_i hk
       simp only [hk] at ev₁
       have hdflt := scOk.dfltOk
       simp only [CheckEnv.raise, hsec, Bool.or_false] at hdflt
-      rw [LabelTree.raise_false]
+      rw [hsec, LabelTree.raise_false]
       exact
         (okDflt (le.withOut sc.dfltOut) st₁.tick st₂.tick r₁ r₂ hsc hdflt rel.tick
-            (vis₁.mono fun _ m => by simpa [visits, sn, hn, hk] using Or.inr m)
-            (vis₂.mono fun _ m => by simpa [visits, hn, hk] using Or.inr m)
+            (fun _ m => vis₁ _ (by simpa [visits, sn, hn, hk] using Or.inr m))
+            (fun _ m => vis₂ _ (by simpa [visits, hn, hk] using Or.inr m))
             (fun _ _ m => calls _ _ (List.mem_append_right _ m)) ev₁ ev₂).join_right
-  · exact
-      lock_raised (le := le.withOut _) (s :=
-        ⟨.switch sw.head.scrut sw.head.cases sw.arms sw.dflt, _, st₁, st₂, r₁, r₂⟩) envOk rel
-        ⟨hsc, switch_raised_check (le := le) scOk hsec, rfl, vis₁, vis₂, ev₁, ev₂,
-          fun _ v₁ v₂ _ _ =>
-          ValAgree.of_allSecret
-            (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ rfl))⟩
-
-/-- An enum match with a secret scrutinee or index also checks under a secret program counter. -/
-private theorem matchEnum_raised_check {le : LockEnv} {p : Place} {arms : ExpList}
-    {mc : MatchChecked} (mcOk : MatchCheckedOk (le.checkEnv false) p arms le.out mc)
-    (inner : (mc.scrut.tree.isSecret || mc.scrut.index) = true) :
-    (le.checkEnv true).check (.matchEnum p arms) =
-      .ok (.at true (mc.armsOut.tree.raise true) mc.armsOut.exit) := by
-  have harms := mcOk.armsOk
-  simp only [CheckEnv.enter, Bool.false_or, inner] at harms
-  have hplace := mcOk.scrutOk
-  cases hmode : le.mode <;>
-    simp only [CheckEnv.check, CheckEnv.checkArms, hmode, checkMode, checkArmsMode, check,
-      checkLens, checkMatchEnumWith, pushMode] at harms ⊢ <;>
-    simp [hplace, harms, unbind, bind, Except.bind, pure, Except.pure]
+  · dsimp only at hsec
+    have harms := scOk.armsOk
+    have hdflt := scOk.dfltOk
+    simp only [CheckEnv.raise, hsec, Bool.false_or] at harms hdflt
+    refine
+      ⟨.at true ((sc.armsOut.tree.join sc.dfltOut.tree).raise true)
+          (sc.armsOut.exit || sc.dfltOut.exit),
+        ?_, rfl⟩
+    simp only [CheckEnv.check, checkMode, checkSwitchWith, scOk.scrutOk, hsec, Bool.or_true, bind,
+      Except.bind, pure, Except.pure]
+    simp only [CheckEnv.check, CheckEnv.checkArms] at harms hdflt
+    simp [harms, hdflt]
 
 /-- Enum pattern matches `.matchEnum p arms` lock. -/
 private theorem matchEnum_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.env)
@@ -3740,8 +3405,13 @@ private theorem matchEnum_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labe
   intro le st₁ st₂ r₁ r₂ hsc h rel vis₁ vis₂ calls ev₁ ev₂
   obtain ⟨mc, mcOk⟩ := checkMode_matchEnum h
   rw [le.eq_withOut mcOk.outEq]
-  cases inner : (mc.scrut.tree.isSecret || mc.scrut.index)
-  · simp only [Bool.or_eq_false_iff] at inner
+  refine
+    lock_branch (le := le.withOut _) (s :=
+      ⟨.matchEnum p arms, mc.scrut.tree.isSecret || mc.scrut.index, st₁, st₂, r₁, r₂⟩) envOk rel
+      ⟨hsc, vis₁, vis₂, ev₁, ev₂, fun inner => ?_, fun inner => ?_, fun inner _ v₁ v₂ _ _ =>
+        valAgree_of_raised_secret (by simpa [Bool.false_or] using inner) v₁ v₂⟩
+  · dsimp only at inner
+    simp only [Bool.or_eq_false_iff] at inner
     simp only [Exp.eval] at ev₁ ev₂
     have hr :=
       rel.rel.resolve_eq (pc := ⟨lc.width, p, mc.scrut⟩)
@@ -3774,16 +3444,18 @@ private theorem matchEnum_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labe
     exact
       (okArms ((le.withOut mc.armsOut).push ⟨.leaf false, false⟩ false) tag (st₁.tick.push payload)
             (st₂.tick.push payload) r₁' r₂' hsc harms pushRel
-            (vis₁.mono fun _ m => by simpa [visits, hp₁, hget, got] using Or.inr m).push
-            (vis₂.mono fun _ m => by simpa [visits, hp, got] using Or.inr m).push calls ey₁
+            (fun _ m => vis₁ _ (by simpa [visits, hp₁, hget, got] using Or.inr m))
+            (fun _ m => vis₂ _ (by simpa [visits, hp, got] using Or.inr m)) calls ey₁
             ey₂).pop.mono_at
         ⟨id, fun _ _ _ hv => by simpa [inner.1, inner.2, LabelTree.raise_false] using hv⟩
-  · exact
-      lock_raised (le := le.withOut _) (s := ⟨.matchEnum p arms, _, st₁, st₂, r₁, r₂⟩) envOk rel
-        ⟨hsc, matchEnum_raised_check (le := le) mcOk inner, rfl, vis₁, vis₂, ev₁, ev₂,
-          fun _ v₁ v₂ _ _ =>
-          ValAgree.of_allSecret
-            (LabelTree.allSecret_raise_tree _ _ (LabelTree.allSecret_raise _ (by simp [inner])))⟩
+  · dsimp only at inner
+    have harms := mcOk.armsOk
+    simp only [CheckEnv.enter, Bool.false_or, inner] at harms
+    refine ⟨.at true (mc.armsOut.tree.raise true) mc.armsOut.exit, ?_, rfl⟩
+    simp only [CheckEnv.check, checkMode, checkMatchEnumWith, mcOk.scrutOk, Bool.true_or, unbind,
+      bind, Except.bind, pure, Except.pure]
+    simp only [CheckEnv.checkArms] at harms
+    simp [harms]
 
 /-- Cons of an arm list locks when both the head arm and the tail lock. -/
 private theorem cons_lock {lc : LockCtx} {e : Exp} {es : ExpList} (okArm : LockOk lc e)
@@ -3808,18 +3480,20 @@ private theorem cons_lock {lc : LockCtx} {e : Exp} {es : ExpList} (okArm : LockO
 /-! ## Loops -/
 
 /-- Whether a loop continues after an iteration that ends with a normal signal or `continue`. -/
-private def _root_.Millipede.Core.Signal.goesOn : Signal → Bool
+@[expose]
+public def _root_.Millipede.Core.Signal.goesOn : Signal → Bool
   | .normal _ | .cont => true
   | .brk | .ret _ => false
 
 /-- The signal a loop leaves with after an iteration that stops it with a signal. -/
-private def _root_.Millipede.Core.Signal.leave : Signal → Signal
+@[expose]
+public def _root_.Millipede.Core.Signal.leave : Signal → Signal
   | .brk => .normal .unit
   | s => s
 
 /-- An iteration of a loop either goes on to the rest of the iterations or stops the loop. -/
-private theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : Nat}
-    {st : State} {r : Outcome} (ev : Exp.iterate body (count + 1) counter st = some r) :
+public theorem iterate_succ {body : Nat → State → Option Outcome} {count counter : Nat} {st : State}
+    {r : Outcome} (ev : Exp.iterate body (count + 1) counter st = some r) :
     ∃ y,
       body counter st = some y ∧
         (y.signal.goesOn = true ∧ Exp.iterate body count (counter + 1) y.state = some r ∨
@@ -3872,7 +3546,7 @@ private theorem loop_unit {s : LoopUnitSite}
   · cases ev
 
 /-- Signals that agree continue or stop a loop together. -/
-private theorem Agree.goesOn {scope : Scope} {v : LabelTree} {s₁ s₂ : Signal}
+public theorem Agree.goesOn {scope : Scope} {v : LabelTree} {s₁ s₂ : Signal}
     (h : Agree scope v s₁ s₂) : s₁.goesOn = s₂.goesOn := by
   cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.goesOn]
 
@@ -3883,14 +3557,14 @@ private theorem Agree.leave {scope : Scope} {s₁ s₂ : Signal} (h : Agree scop
   exact ValAgree.refl _ _
 
 /-- Single-run iteration visit and step functions for `visitIterate_tail`. This is data. -/
-private structure IterFns where
+public structure IterFns where
   /-- the visit generator for each iteration -/
   vis : Nat → State → List Visit
   /-- the evaluation step function for each iteration -/
   step : Nat → State → Option Outcome
 
 /-- Iteration counter, store, and step outcome for `visitIterate_tail`. This is data. -/
-private structure IterPoint where
+public structure IterPoint where
   /-- the remaining iteration count after the current step -/
   count : Nat
   /-- the current counter value -/
@@ -3902,20 +3576,20 @@ private structure IterPoint where
 
 /-- Evidence that an iteration step succeeded and continues the loop. This is proof-only
 evidence. -/
-private structure IterContOk (fns : IterFns) (pt : IterPoint) : Prop where
+public structure IterContOk (fns : IterFns) (pt : IterPoint) : Prop where
   /-- the current step evaluates to `pt.stepOut` -/
   stepEq : fns.step pt.counter pt.st = some pt.stepOut
   /-- `pt.stepOut.signal` continues the loop -/
   goesOn : pt.stepOut.signal.goesOn = true
 
-/-- A `VisitsOk` witness for `visitIterate` restricts to the remaining iterations after one
+/-- A typed visit list for `visitIterate` restricts to the remaining iterations after one
 continuing iteration. -/
-private theorem visitIterate_tail {ctx : Ctx} {mode : Option (List Bool)} {fns : IterFns}
-    {pt : IterPoint}
-    (h : VisitsOk ctx mode (visitIterate fns.vis fns.step (pt.count + 1) pt.counter pt.st))
+public theorem visitIterate_tail {ctx : Ctx} {fns : IterFns} {pt : IterPoint}
+    (h : ∀ x ∈ visitIterate fns.vis fns.step (pt.count + 1) pt.counter pt.st, Typed ctx x)
     (ok : IterContOk fns pt) :
-    VisitsOk ctx mode (visitIterate fns.vis fns.step pt.count (pt.counter + 1) pt.stepOut.state) :=
-  h.mono fun _ mv => by
+    ∀ x ∈ visitIterate fns.vis fns.step pt.count (pt.counter + 1) pt.stepOut.state, Typed ctx x :=
+  fun _ mv =>
+  h _ <| by
     have hb := ok.stepEq
     have go := ok.goesOn
     cases ho : pt.stepOut with
@@ -3923,20 +3597,140 @@ private theorem visitIterate_tail {ctx : Ctx} {mode : Option (List Bool)} {fns :
       rw [ho] at hb go
       cases sig <;> simp_all [Signal.goesOn, visitIterate]
 
+/-- Counter, starting stores, and one-step outcomes for a paired loop iteration. This is data. -/
+public structure IterStepPair where
+  /-- the remaining iteration count after the current step -/
+  count : Nat
+  /-- the current loop counter value -/
+  counter : Nat
+  /-- the first run's starting store -/
+  st₁ : State
+  /-- the second run's starting store -/
+  st₂ : State
+  /-- the first run's single-step outcome -/
+  out₁ : Outcome
+  /-- the second run's single-step outcome -/
+  out₂ : Outcome
+
+/-- Iteration count, counter, and starting stores for `IterateRelSpec`. This is data. -/
+public structure IterRunPair where
+  /-- the remaining iteration count -/
+  count : Nat
+  /-- the current loop counter value -/
+  counter : Nat
+  /-- the first run's starting store -/
+  st₁ : State
+  /-- the second run's starting store -/
+  st₂ : State
+
+/-- Parametric relational loop-iteration specification for `lock_iterate_rel`. This is a mix of
+step functions and proof-only relation fields. -/
+public structure IterateRelSpec where
+  /-- the first run's iteration step function -/
+  step₁ : Nat → State → Option Outcome
+  /-- the second run's iteration step function -/
+  step₂ : Nat → State → Option Outcome
+  /-- the loop-carried invariant on remaining count, counter, and starting stores -/
+  inv : IterRunPair → Prop
+  /-- the per-step relation produced after one paired iteration -/
+  mid : IterStepPair → Prop
+  /-- the relational postcondition on run pair and outcomes -/
+  post : IterRunPair → Outcome → Outcome → Prop
+
+/-- Base-case and inductive-step premises for `lock_iterate_rel`. This is proof-only evidence. -/
+public structure IterateRelOk (s : IterateRelSpec) : Prop where
+  /-- zero iterations establish `s.post` on the unit outcomes -/
+  base :
+    ∀ counter st₁ st₂,
+      s.inv ⟨0, counter, st₁, st₂⟩ →
+        s.post ⟨0, counter, st₁, st₂⟩ (.value .unit st₁) (.value .unit st₂)
+  /-- one paired iteration establishes `s.mid` -/
+  oneStep :
+    ∀ p : IterStepPair,
+      s.inv ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ →
+        s.step₁ p.counter p.st₁ = some p.out₁ → s.step₂ p.counter p.st₂ = some p.out₂ → s.mid p
+  /-- when both runs continue, `s.post` follows from the inductive hypothesis on the tail -/
+  bothGo :
+    ∀ (p : IterStepPair) (r₁ r₂ : Outcome),
+      s.inv ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ →
+        s.mid p →
+        s.step₁ p.counter p.st₁ = some p.out₁ →
+        s.step₂ p.counter p.st₂ = some p.out₂ →
+        p.out₁.signal.goesOn = true →
+        p.out₂.signal.goesOn = true →
+        Exp.iterate s.step₁ p.count (p.counter + 1) p.out₁.state = some r₁ →
+        Exp.iterate s.step₂ p.count (p.counter + 1) p.out₂.state = some r₂ →
+        (s.inv ⟨p.count, p.counter + 1, p.out₁.state, p.out₂.state⟩ →
+          s.post ⟨p.count, p.counter + 1, p.out₁.state, p.out₂.state⟩ r₁ r₂) →
+        s.post ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ r₁ r₂
+  /-- when only the first run continues, `s.post` holds on the remaining first-run tail -/
+  onlyFirst :
+    ∀ (p : IterStepPair) (r₁ : Outcome),
+      s.inv ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ →
+        s.mid p →
+        s.step₁ p.counter p.st₁ = some p.out₁ →
+        s.step₂ p.counter p.st₂ = some p.out₂ →
+        p.out₁.signal.goesOn = true →
+        p.out₂.signal.goesOn = false →
+        Exp.iterate s.step₁ p.count (p.counter + 1) p.out₁.state = some r₁ →
+        s.post ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ r₁ ⟨p.out₂.signal.leave, p.out₂.state⟩
+  /-- when only the second run continues, `s.post` holds on the remaining second-run tail -/
+  onlySecond :
+    ∀ (p : IterStepPair) (r₂ : Outcome),
+      s.inv ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ →
+        s.mid p →
+        s.step₁ p.counter p.st₁ = some p.out₁ →
+        s.step₂ p.counter p.st₂ = some p.out₂ →
+        p.out₁.signal.goesOn = false →
+        p.out₂.signal.goesOn = true →
+        Exp.iterate s.step₂ p.count (p.counter + 1) p.out₂.state = some r₂ →
+        s.post ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ ⟨p.out₁.signal.leave, p.out₁.state⟩ r₂
+  /-- when both runs stop, `s.post` holds on their leaving outcomes -/
+  bothStop :
+    ∀ p : IterStepPair,
+      s.inv ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ →
+        s.mid p →
+        s.step₁ p.counter p.st₁ = some p.out₁ →
+        s.step₂ p.counter p.st₂ = some p.out₂ →
+        p.out₁.signal.goesOn = false →
+        p.out₂.signal.goesOn = false →
+        s.post ⟨p.count + 1, p.counter, p.st₁, p.st₂⟩ ⟨p.out₁.signal.leave, p.out₁.state⟩
+          ⟨p.out₂.signal.leave, p.out₂.state⟩
+
+/-- Parametric relational induction over two lock-step `Exp.iterate` runs. -/
+public theorem lock_iterate_rel {s : IterateRelSpec} (ok : IterateRelOk s) :
+    ∀ (count counter : Nat) (st₁ st₂ : State) (r₁ r₂ : Outcome),
+      s.inv ⟨count, counter, st₁, st₂⟩ →
+        Exp.iterate s.step₁ count counter st₁ = some r₁ →
+        Exp.iterate s.step₂ count counter st₂ = some r₂ → s.post ⟨count, counter, st₁, st₂⟩ r₁ r₂
+  | 0, counter, st₁, st₂, _, _, inv, ev₁, ev₂ => by
+    cases ev₁
+    cases ev₂
+    exact ok.base counter st₁ st₂ inv
+  | count + 1, counter, st₁, st₂, r₁, r₂, inv, ev₁, ev₂ => by
+    obtain ⟨y₁, hy₁, e₁⟩ := iterate_succ ev₁
+    obtain ⟨y₂, hy₂, e₂⟩ := iterate_succ ev₂
+    let pair : IterStepPair := ⟨count, counter, st₁, st₂, y₁, y₂⟩
+    have hmid := ok.oneStep pair inv hy₁ hy₂
+    rcases e₁ with ⟨g₁, it₁⟩ | ⟨g₁, rfl⟩ <;> rcases e₂ with ⟨g₂, it₂⟩ | ⟨g₂, rfl⟩
+    · exact
+        ok.bothGo pair r₁ r₂ inv hmid hy₁ hy₂ g₁ g₂ it₁ it₂ fun inv' =>
+          lock_iterate_rel ok count (counter + 1) y₁.state y₂.state r₁ r₂ inv' it₁ it₂
+    · exact ok.onlyFirst pair r₁ inv hmid hy₁ hy₂ g₁ g₂ it₁
+    · exact ok.onlySecond pair r₂ inv hmid hy₁ hy₂ g₁ g₂ it₂
+    · exact ok.bothStop pair inv hmid hy₁ hy₂ g₁ g₂
+
 /-- One loop iteration evaluates `body` with counter `i` pushed and pops the counter cell. -/
 private abbrev loopBody (ctx : Ctx) (ty : Scalar) (body : Exp) (i : Nat) (s : State) :
     Option Outcome :=
   (body.eval ctx (s.push (.scalar ty i))).map Outcome.pop
 
-/-- Iterating a loop body whose visits have `VisitRun` witnesses preserves aggregate cell
-lengths. -/
+/-- Iterating a loop body whose visits are typed preserves aggregate cell lengths. -/
 private theorem iterate_agg_len_eq {ctx : Ctx} {body : Exp} {ty : Scalar} :
     ∀ {count counter : Nat} {st : State} {r : Outcome},
-      (∀
-          v ∈
-            visitIterate (fun i s => visits ctx body (s.push (.scalar ty i))) (loopBody ctx ty body)
-              count counter st,
-          VisitRun ctx v) →
+      VisitsTyped ctx
+          (visitIterate (fun i s => visits ctx body (s.push (.scalar ty i))) (loopBody ctx ty body)
+            count counter st) →
         Exp.iterate (loopBody ctx ty body) count counter st = some r → AggLenKept st r.state
   | 0, _, _, _, _, ev => by
     cases ev
@@ -3951,16 +3745,14 @@ private theorem iterate_agg_len_eq {ctx : Ctx} {body : Exp} {ty : Scalar} :
             simp only [visitIterate, List.mem_append]
             left
             cases body <;> exact .head _)
-      exact (typed_agg_len_eq typB ev').of_pop
+      exact (typB.aggLenKept ev').of_pop
     rcases rest with ⟨g, it⟩ | ⟨_, rfl⟩
     · exact
         one.trans
           (iterate_agg_len_eq
-            (fun v mv =>
-              vis v
-                (by
-                  obtain ⟨sig, _⟩ := y
-                  cases sig <;> simp [Signal.goesOn, visitIterate, hy, mv] at g ⊢))
+            (visitIterate_tail (fns :=
+              ⟨fun i s => visits ctx body (s.push (.scalar ty i)), loopBody ctx ty body⟩) (pt :=
+              ⟨count, counter, st, y⟩) vis ⟨hy, g⟩)
             it)
     · exact one
 
@@ -3989,8 +3781,8 @@ private structure IterLockPremises (s : IterLockSpec) : Prop where
   step :
     ∀ i s₁ s₂ r₁ r₂,
       RelMode s.le.modeEnv s₁ s₂ →
-        VisitsOk s.lc.ctx₁ s.le.mode (s.vis₁ i s₁) →
-        VisitsOk s.lc.ctx₂ s.le.mode (s.vis₂ i s₂) →
+        VisitsTyped s.lc.ctx₁ (s.vis₁ i s₁) →
+        VisitsTyped s.lc.ctx₂ (s.vis₂ i s₂) →
         s.step₁ i s₁ = some r₁ →
         s.step₂ i s₂ = some r₂ →
         RelMode s.le.modeEnv r₁.state r₂.state ∧
@@ -4003,18 +3795,16 @@ private structure IterLockPremises (s : IterLockSpec) : Prop where
   conf₂ :
     s.exit = true →
       ∀ i st r, Holds s.le.cells st → s.step₂ i st = some r → Ran ⟨s.le.cells, true, s.confOut⟩ st r
-  /-- under fixed-length mode, iterated first steps preserve aggregate lengths -/
+  /-- iterated first steps preserve aggregate lengths -/
   agg₁ :
-    s.le.mode.isSome = true →
-      ∀ count counter st r,
-        (∀ v ∈ visitIterate s.vis₁ s.step₁ count counter st, VisitRun s.lc.ctx₁ v) →
-          Exp.iterate s.step₁ count counter st = some r → AggLenKept st r.state
-  /-- under fixed-length mode, iterated second steps preserve aggregate lengths -/
+    ∀ count counter st r,
+      VisitsTyped s.lc.ctx₁ (visitIterate s.vis₁ s.step₁ count counter st) →
+        Exp.iterate s.step₁ count counter st = some r → AggLenKept st r.state
+  /-- iterated second steps preserve aggregate lengths -/
   agg₂ :
-    s.le.mode.isSome = true →
-      ∀ count counter st r,
-        (∀ v ∈ visitIterate s.vis₂ s.step₂ count counter st, VisitRun s.lc.ctx₂ v) →
-          Exp.iterate s.step₂ count counter st = some r → AggLenKept st r.state
+    ∀ count counter st r,
+      VisitsTyped s.lc.ctx₂ (visitIterate s.vis₂ s.step₂ count counter st) →
+        Exp.iterate s.step₂ count counter st = some r → AggLenKept st r.state
 
 /-- Remaining iterations of a confined loop preserve `Holds` and `Keeps`. -/
 private theorem iterate_lock_confined {cells : List Cell} {confOut : Out}
@@ -4028,66 +3818,108 @@ private theorem iterate_lock_confined {cells : List Cell} {confOut : Out}
   let ran := iterate_ran (re := ⟨cells, true, confOut⟩) conf count counter y.state r h ev
   ⟨ran.holds, ran.keeps rfl⟩
 
+/-- Initial count, counter, stores, and final outcomes for `iterate_lock`. This is data. -/
+private structure IterLockRun where
+  /-- the number of iterations -/
+  count : Nat
+  /-- the starting counter value -/
+  counter : Nat
+  /-- the first starting store -/
+  st₁ : State
+  /-- the second starting store -/
+  st₂ : State
+  /-- the first final outcome -/
+  res₁ : Outcome
+  /-- the second final outcome -/
+  res₂ : Outcome
+
+/-- Runtime premises for `iterate_lock`. This is proof-only evidence. -/
+private structure IterLockRunOk (s : IterLockSpec) (run : IterLockRun) : Prop where
+  /-- the starting stores are related -/
+  rel : RelMode s.le.modeEnv run.st₁ run.st₂
+  /-- the first run's iteration visits are typed -/
+  vis₁ : VisitsTyped s.lc.ctx₁ (visitIterate s.vis₁ s.step₁ run.count run.counter run.st₁)
+  /-- the second run's iteration visits are typed -/
+  vis₂ : VisitsTyped s.lc.ctx₂ (visitIterate s.vis₂ s.step₂ run.count run.counter run.st₂)
+  /-- the first run iterates to `run.res₁` -/
+  ev₁ : Exp.iterate s.step₁ run.count run.counter run.st₁ = some run.res₁
+  /-- the second run iterates to `run.res₂` -/
+  ev₂ : Exp.iterate s.step₂ run.count run.counter run.st₂ = some run.res₂
+
+/-- When a single run continues past a divergent iteration, its remaining confined tail preserves
+`LockMode`. -/
+private theorem iterate_lock_diverged {s : IterLockSpec} {p : IterStepPair}
+    (hmid :
+      RelMode s.le.modeEnv p.out₁.state p.out₂.state ∧
+        (s.exit = false → Agree s.le.scope (.leaf true) p.out₁.signal p.out₂.signal))
+    (hne : p.out₁.signal.goesOn ≠ p.out₂.signal.goesOn) {r₁ r₂ : Outcome}
+    (hkeep : s.exit = true → ModeKeepsOk s.le.modeEnv p.out₁.state p.out₂.state r₁.state r₂.state) :
+    LockMode (s.le.withOut (.at false (.leaf false) s.exit)) r₁ r₂ := by
+  cases xe : s.exit
+  · exact absurd (hmid.2 xe).goesOn hne
+  · exact
+      lock_keeps (le := s.le.withOut (.at false (.leaf false) true)) hmid.1 (hkeep xe)
+        (by simp [Out.at])
+
 /-- Iterations of two loop bodies that lock, from related stores, lock; an iteration that stops
 only one loop leaves the other loop's remaining iterations confined. -/
-private theorem iterate_lock {s : IterLockSpec} (pre : IterLockPremises s) :
-    ∀ (count counter : Nat) (s₁ s₂ : State) (r₁ r₂ : Outcome),
-      RelMode s.le.modeEnv s₁ s₂ →
-        VisitsOk s.lc.ctx₁ s.le.mode (visitIterate s.vis₁ s.step₁ count counter s₁) →
-        VisitsOk s.lc.ctx₂ s.le.mode (visitIterate s.vis₂ s.step₂ count counter s₂) →
-        Exp.iterate s.step₁ count counter s₁ = some r₁ →
-        Exp.iterate s.step₂ count counter s₂ = some r₂ →
-        LockMode (s.le.withOut (.at false (.leaf false) s.exit)) r₁ r₂
-  | 0, _, _, _, _, _, rel, _, _, ev₁, ev₂ => by
-    cases ev₁
-    cases ev₂
-    exact
-      ⟨rel, fun _ => by
-        simp only [Out.at, Agree]
-        exact ValAgree.refl _ _⟩
-  | count + 1, counter, s₁, s₂, r₁, r₂, rel, vis₁, vis₂, ev₁, ev₂ => by
-    obtain ⟨y₁, hy₁, e₁⟩ := iterate_succ ev₁
-    obtain ⟨y₂, hy₂, e₂⟩ := iterate_succ ev₂
-    obtain ⟨rel', ag⟩ :=
-      pre.step counter s₁ s₂ y₁ y₂ rel (vis₁.mono fun _ mv => by simp [visitIterate, mv])
-        (vis₂.mono fun _ mv => by simp [visitIterate, mv]) hy₁ hy₂
-    rcases e₁ with ⟨g₁, it₁⟩ | ⟨g₁, rfl⟩ <;> rcases e₂ with ⟨g₂, it₂⟩ | ⟨g₂, rfl⟩
-    · exact
-        iterate_lock pre count (counter + 1) y₁.state y₂.state r₁ r₂ rel'
-          (visitIterate_tail (fns := ⟨s.vis₁, s.step₁⟩) (pt := ⟨count, counter, s₁, y₁⟩) vis₁
-            ⟨hy₁, g₁⟩)
-          (visitIterate_tail (fns := ⟨s.vis₂, s.step₂⟩) (pt := ⟨count, counter, s₂, y₂⟩) vis₂
-            ⟨hy₂, g₂⟩)
-          it₁ it₂
-    · cases xe : s.exit
-      · have hgo := (ag xe).goesOn
-        simp_all
-      · have c₁ := iterate_lock_confined (pre.conf₁ xe) rel'.rel.holds₁ it₁
-        have tv₁ :=
-          visitIterate_tail (fns := ⟨s.vis₁, s.step₁⟩) (pt := ⟨count, counter, s₁, y₁⟩) vis₁
-            ⟨hy₁, g₁⟩
-        exact
-          lock_keeps (le := s.le.withOut (.at false (.leaf false) true)) rel'
-            ⟨c₁.2, Keeps.refl _ _, c₁.1, rel'.rel.holds₂, fun hm =>
-              pre.agg₁ hm count (counter + 1) y₁.state r₁ (tv₁.run hm) it₁, fun _ => .refl _⟩
-            (by simp [Out.at])
-    · cases xe : s.exit
-      · have hgo := (ag xe).goesOn
-        simp_all
-      · have c₂ := iterate_lock_confined (pre.conf₂ xe) rel'.rel.holds₂ it₂
-        have tv₂ :=
-          visitIterate_tail (fns := ⟨s.vis₂, s.step₂⟩) (pt := ⟨count, counter, s₂, y₂⟩) vis₂
-            ⟨hy₂, g₂⟩
-        exact
-          lock_keeps (le := s.le.withOut (.at false (.leaf false) true)) rel'
-            ⟨Keeps.refl _ _, c₂.2, rel'.rel.holds₁, c₂.1, fun _ => .refl _, fun hm =>
-              pre.agg₂ hm count (counter + 1) y₂.state r₂ (tv₂.run hm) it₂⟩
-            (by simp [Out.at])
-    · cases xe : s.exit
-      · exact
-          ⟨rel', fun _ => by
-            simpa [Out.at, xe, LabelTree.raise_false, Agree] using (ag xe).leave g₁⟩
-      · exact ⟨rel', fun e => by simp [Out.at] at e⟩
+private theorem iterate_lock {s : IterLockSpec} {run : IterLockRun} (pre : IterLockPremises s)
+    (runOk : IterLockRunOk s run) :
+    LockMode (s.le.withOut (.at false (.leaf false) s.exit)) run.res₁ run.res₂ := by
+  let spec : IterateRelSpec :=
+    { step₁ := s.step₁
+      step₂ := s.step₂
+      inv := fun rp =>
+        RelMode s.le.modeEnv rp.st₁ rp.st₂ ∧
+          VisitsTyped s.lc.ctx₁ (visitIterate s.vis₁ s.step₁ rp.count rp.counter rp.st₁) ∧
+          VisitsTyped s.lc.ctx₂ (visitIterate s.vis₂ s.step₂ rp.count rp.counter rp.st₂)
+      mid := fun p =>
+        RelMode s.le.modeEnv p.out₁.state p.out₂.state ∧
+          (s.exit = false → Agree s.le.scope (.leaf true) p.out₁.signal p.out₂.signal)
+      post := fun _ o₁ o₂ => LockMode (s.le.withOut (.at false (.leaf false) s.exit)) o₁ o₂ }
+  refine
+    lock_iterate_rel (s := spec)
+      ⟨fun _ _ _ inv =>
+        ⟨inv.1, fun _ => by
+          simp only [Out.at, Agree]
+          exact ValAgree.refl _ _⟩,
+        fun p inv hy₁ hy₂ =>
+        pre.step p.counter p.st₁ p.st₂ p.out₁ p.out₂ inv.1
+          (fun _ mv => inv.2.1 _ (by simp [visitIterate, mv]))
+          (fun _ mv => inv.2.2 _ (by simp [visitIterate, mv])) hy₁ hy₂,
+        fun p _ _ inv hmid hy₁ hy₂ g₁ g₂ _ _ ih =>
+        ih
+          ⟨hmid.1,
+            visitIterate_tail (fns := ⟨s.vis₁, s.step₁⟩) (pt := ⟨p.count, p.counter, p.st₁, p.out₁⟩)
+              inv.2.1 ⟨hy₁, g₁⟩,
+            visitIterate_tail (fns := ⟨s.vis₂, s.step₂⟩) (pt := ⟨p.count, p.counter, p.st₂, p.out₂⟩)
+              inv.2.2 ⟨hy₂, g₂⟩⟩,
+        fun p r₁' inv hmid hy₁ _ g₁ g₂ it₁ =>
+        iterate_lock_diverged hmid (by simp [g₁, g₂]) (r₁ := r₁') (r₂ :=
+          ⟨p.out₂.signal.leave, p.out₂.state⟩) fun xe =>
+          let c₁ := iterate_lock_confined (pre.conf₁ xe) hmid.1.rel.holds₁ it₁
+          let tv₁ :=
+            visitIterate_tail (fns := ⟨s.vis₁, s.step₁⟩) (pt := ⟨p.count, p.counter, p.st₁, p.out₁⟩)
+              inv.2.1 ⟨hy₁, g₁⟩
+          ⟨c₁.2, Keeps.refl _ _, c₁.1, hmid.1.rel.holds₂,
+            pre.agg₁ p.count (p.counter + 1) p.out₁.state r₁' tv₁ it₁, .refl _⟩,
+        fun p r₂' inv hmid _ hy₂ g₁ g₂ it₂ =>
+        iterate_lock_diverged hmid (by simp [g₁, g₂]) (r₁ := ⟨p.out₁.signal.leave, p.out₁.state⟩)
+          (r₂ := r₂') fun xe =>
+          let c₂ := iterate_lock_confined (pre.conf₂ xe) hmid.1.rel.holds₂ it₂
+          let tv₂ :=
+            visitIterate_tail (fns := ⟨s.vis₂, s.step₂⟩) (pt := ⟨p.count, p.counter, p.st₂, p.out₂⟩)
+              inv.2.2 ⟨hy₂, g₂⟩
+          ⟨Keeps.refl _ _, c₂.2, hmid.1.rel.holds₁, c₂.1, .refl _,
+            pre.agg₂ p.count (p.counter + 1) p.out₂.state r₂' tv₂ it₂⟩,
+        fun p _ hmid _ _ g₁ _ => by
+        cases xe : s.exit
+        · exact
+            ⟨hmid.1, fun _ => by
+              simpa [Out.at, xe, LabelTree.raise_false, Agree] using (hmid.2 xe).leave g₁⟩
+        · exact ⟨hmid.1, fun e => by simp [Out.at, xe] at e⟩⟩
+      run.count run.counter run.st₁ run.st₂ run.res₁ run.res₂ ⟨runOk.rel, runOk.vis₁, runOk.vis₂⟩
+      runOk.ev₁ runOk.ev₂
 
 /-- Runtime inputs for a checked loop. This is data. -/
 private structure LoopLockCase where
@@ -4117,12 +3949,10 @@ private structure LoopLockRunOk (c : LoopLockCase) : Prop where
   rel : RelMode c.le.modeEnv c.st₁ c.st₂
   /-- the first run's visits are well-typed -/
   vis₁ :
-    VisitsOk c.lc.ctx₁ c.le.mode
-      (visits c.lc.ctx₁ (.loop c.hd.ty c.hd.lo c.hd.hi c.hd.limit c.body) c.st₁)
+    VisitsTyped c.lc.ctx₁ (visits c.lc.ctx₁ (.loop c.hd.ty c.hd.lo c.hd.hi c.hd.limit c.body) c.st₁)
   /-- the second run's visits are well-typed -/
   vis₂ :
-    VisitsOk c.lc.ctx₂ c.le.mode
-      (visits c.lc.ctx₂ (.loop c.hd.ty c.hd.lo c.hd.hi c.hd.limit c.body) c.st₂)
+    VisitsTyped c.lc.ctx₂ (visits c.lc.ctx₂ (.loop c.hd.ty c.hd.lo c.hd.hi c.hd.limit c.body) c.st₂)
   /-- every call site in the loop body noninterferes -/
   calls : CallsOk c.lc.scope c.lc.env c.lc.width (Lower.callSites c.body)
   /-- the first run evaluates the loop to `c.r₁` -/
@@ -4160,11 +3990,9 @@ private structure LoopStepOk (c : LoopLockCase) (s : LoopStepState) : Prop where
   /-- the starting stores are related -/
   rel : RelMode c.le.modeEnv s.st₁ s.st₂
   /-- the first iteration's visits are well-typed -/
-  vis₁ :
-    VisitsOk c.lc.ctx₁ c.le.mode (visits c.lc.ctx₁ c.body (s.st₁.push (.scalar c.hd.ty s.counter)))
+  vis₁ : VisitsTyped c.lc.ctx₁ (visits c.lc.ctx₁ c.body (s.st₁.push (.scalar c.hd.ty s.counter)))
   /-- the second iteration's visits are well-typed -/
-  vis₂ :
-    VisitsOk c.lc.ctx₂ c.le.mode (visits c.lc.ctx₂ c.body (s.st₂.push (.scalar c.hd.ty s.counter)))
+  vis₂ : VisitsTyped c.lc.ctx₂ (visits c.lc.ctx₂ c.body (s.st₂.push (.scalar c.hd.ty s.counter)))
   /-- the first iteration evaluates to `s.r₁` -/
   eval₁ : loopBody c.lc.ctx₁ c.hd.ty c.body s.counter s.st₁ = some s.r₁
   /-- the second iteration evaluates to `s.r₂` -/
@@ -4187,7 +4015,7 @@ private theorem loop_public_step {c : LoopLockCase} {lc' : LoopChecked} {s : Loo
         (RelMode.push_free (p :=
           ⟨.leaf false, false, .scalar c.hd.ty s.counter, .scalar c.hd.ty s.counter⟩) stepOk.rel
           ⟨rfl, rfl, ValAgree.refl _ _, fun _ _ es₁ _ h1 _ => by cases h1⟩)
-        stepOk.vis₁.push stepOk.vis₂.push stepOk.run.calls ey₁ ey₂).pop
+        stepOk.vis₁ stepOk.vis₂ stepOk.run.calls ey₁ ey₂).pop
 
 /-- Bounds and re-checked outcome for `loop_public_recheck_lock`. This is data. -/
 private structure LoopRecheckSite where
@@ -4213,12 +4041,12 @@ private structure LoopRecheckOk (c : LoopLockCase) (lc' : LoopChecked) (r : Loop
   rechecked : ((c.le.checkEnv false).enter true).check c.body = .ok r.recheckOut
   /-- the first run's loop-iteration visits are well-typed -/
   ivis₁ :
-    VisitsOk c.lc.ctx₁ c.le.mode
+    VisitsTyped c.lc.ctx₁
       (visitIterate (fun i s => visits c.lc.ctx₁ c.body (s.push (.scalar c.hd.ty i)))
         (loopBody c.lc.ctx₁ c.hd.ty c.body) (r.hiVal - r.loVal) r.loVal c.st₁.tick)
   /-- the second run's loop-iteration visits are well-typed -/
   ivis₂ :
-    VisitsOk c.lc.ctx₂ c.le.mode
+    VisitsTyped c.lc.ctx₂
       (visitIterate (fun i s => visits c.lc.ctx₂ c.body (s.push (.scalar c.hd.ty i)))
         (loopBody c.lc.ctx₂ c.hd.ty c.body) (r.hiVal - r.loVal) r.loVal c.st₂.tick)
   /-- the first run iterates to `c.r₁` -/
@@ -4241,8 +4069,8 @@ private theorem loop_public_recheck_lock {c : LoopLockCase} {lc' : LoopChecked}
   have step :
     ∀ i s₁ s₂ r₁ r₂,
       RelMode c.le.modeEnv s₁ s₂ →
-        VisitsOk c.lc.ctx₁ c.le.mode (visits c.lc.ctx₁ c.body (s₁.push (.scalar c.hd.ty i))) →
-        VisitsOk c.lc.ctx₂ c.le.mode (visits c.lc.ctx₂ c.body (s₂.push (.scalar c.hd.ty i))) →
+        VisitsTyped c.lc.ctx₁ (visits c.lc.ctx₁ c.body (s₁.push (.scalar c.hd.ty i))) →
+        VisitsTyped c.lc.ctx₂ (visits c.lc.ctx₂ c.body (s₂.push (.scalar c.hd.ty i))) →
         loopBody c.lc.ctx₁ c.hd.ty c.body i s₁ = some r₁ →
         loopBody c.lc.ctx₂ c.hd.ty c.body i s₂ = some r₂ →
         LockMode (c.le.withOut lc'.bodyOut) r₁ r₂ :=
@@ -4269,11 +4097,11 @@ private theorem loop_public_recheck_lock {c : LoopLockCase} {lc' : LoopChecked}
         visits c.lc.ctx₁ c.body (s.push (.scalar c.hd.ty i)), fun i s =>
         visits c.lc.ctx₂ c.body (s.push (.scalar c.hd.ty i)), loopBody c.lc.ctx₁ c.hd.ty c.body,
         loopBody c.lc.ctx₂ c.hd.ty c.body⟩)
+      (run := ⟨r.hiVal - r.loVal, r.loVal, c.st₁.tick, c.st₂.tick, c.r₁, c.r₂⟩)
       ⟨fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ => ⟨(step i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂).rel, fun e => ?_⟩,
-        fun _ => conf, fun _ => conf, fun _ _ _ st res => iterate_agg_len_eq, fun _ _ _ st res =>
+        fun _ => conf, fun _ => conf, fun _ _ st res => iterate_agg_len_eq, fun _ _ st res =>
         iterate_agg_len_eq⟩
-      (r.hiVal - r.loVal) r.loVal c.st₁.tick c.st₂.tick c.r₁ c.r₂ ok.run.rel.tick ok.ivis₁ ok.ivis₂
-      ok.ev₁ ok.ev₂
+      ⟨ok.run.rel.tick, ok.ivis₁, ok.ivis₂, ok.ev₁, ok.ev₂⟩
   obtain ⟨_, h₁⟩ := (conf i s₁ r₁ rel.rel.holds₁ k₁).normal rfl e
   obtain ⟨_, h₂⟩ := (conf i s₂ r₂ rel.rel.holds₂ k₂).normal rfl e
   rw [h₁, h₂]
@@ -4300,14 +4128,22 @@ private theorem loop_public_lock {c : LoopLockCase} {lc' : LoopChecked}
   split at ev₂ <;> try cases ev₂
   rename_i fits
   simp only [fits, ite_true] at ev₁
-  have ivis₁ :=
-    run.vis₁.mono fun _ mv => by
+  have ivis₁ :
+    VisitsTyped c.lc.ctx₁
+      (visitIterate (fun i s => visits c.lc.ctx₁ c.body (s.push (.scalar c.hd.ty i)))
+        (loopBody c.lc.ctx₁ c.hd.ty c.body) (u - l) l c.st₁.tick) :=
+    fun _ mv =>
+    run.vis₁ _ <| by
       dsimp only [visits]
       rw [scl, hl, sch, hu]
       simp only [fits, ite_true]
       exact .tail _ mv
-  have ivis₂ :=
-    run.vis₂.mono fun _ mv => by
+  have ivis₂ :
+    VisitsTyped c.lc.ctx₂
+      (visitIterate (fun i s => visits c.lc.ctx₂ c.body (s.push (.scalar c.hd.ty i)))
+        (loopBody c.lc.ctx₂ c.hd.ty c.body) (u - l) l c.st₂.tick) :=
+    fun _ mv =>
+    run.vis₂ _ <| by
       dsimp only [visits]
       rw [hl, hu]
       simp only [fits, ite_true]
@@ -4321,54 +4157,20 @@ private theorem loop_public_lock {c : LoopLockCase} {lc' : LoopChecked}
           visits c.lc.ctx₁ c.body (s.push (.scalar c.hd.ty i)), fun i s =>
           visits c.lc.ctx₂ c.body (s.push (.scalar c.hd.ty i)), loopBody c.lc.ctx₁ c.hd.ty c.body,
           loopBody c.lc.ctx₂ c.hd.ty c.body⟩)
+        (run := ⟨u - l, l, c.st₁.tick, c.st₂.tick, c.r₁, c.r₂⟩)
         ⟨fun i s₁ s₂ r₁ r₂ rel v₁ v₂ k₁ k₂ =>
           let lk :=
             loop_public_step (s := ⟨i, s₁, s₂, r₁, r₂⟩) ok ⟨okBody, run, rel, v₁, v₂, k₁, k₂⟩
           ⟨lk.rel, fun e => (lk.agree e).mono fun _ _ _ => ValAgree.of_allSecret rfl⟩,
           fun e => by simp [quiet (by simp [hlo, hhi])] at e, fun e => by
-          simp [quiet (by simp [hlo, hhi])] at e, fun _ _ _ st r => iterate_agg_len_eq,
-          fun _ _ _ st r => iterate_agg_len_eq⟩
-        (u - l) l c.st₁.tick c.st₂.tick c.r₁ c.r₂ run.rel.tick ivis₁ ivis₂ ev₁ ev₂
+          simp [quiet (by simp [hlo, hhi])] at e, fun _ _ st r => iterate_agg_len_eq,
+          fun _ _ st r => iterate_agg_len_eq⟩
+        ⟨run.rel.tick, ivis₁, ivis₂, ev₁, ev₂⟩
   | recheck o' _ ho' hout =>
     rw [c.le.eq_withOut hout]
     exact
       loop_public_recheck_lock (r := ⟨l, u, o'⟩)
         ⟨envOk, okBody, run, ok, ho', ivis₁, ivis₂, ev₁, ev₂⟩
-
-/-- Secret-bounds branch of `loop_lock`. -/
-private theorem loop_secret_lock {c : LoopLockCase} {lc' : LoopChecked}
-    (envOk : EnvLabelled c.lc.scope.labels c.lc.env) (run : LoopLockRunOk c)
-    (chk : LoopCheckedOk (c.le.checkEnv false) c.hd c.body c.le.out lc')
-    (inner : (lc'.loTree.isSecret || lc'.hiTree.isSecret) = true) : LockMode c.le c.r₁ c.r₂ := by
-  have ho' : ((c.le.checkEnv false).enter true).check c.body = .ok lc'.bodyOut := by
-    have hb := chk.bodyOk
-    simp only [CheckEnv.enter, Bool.false_or, inner] at hb
-    exact hb
-  cases chk.exitBranch with
-  | quiet hout _ =>
-    rw [c.le.eq_withOut hout]
-    have hraised :
-      (c.le.checkEnv true).check (.loop c.hd.ty c.hd.lo c.hd.hi c.hd.limit c.body) =
-        .ok (.at true (.leaf false) lc'.bodyOut.exit) := by
-      have hll := chk.loOk
-      have hlh := chk.hiOk
-      cases hmode : c.le.mode <;>
-        simp only [CheckEnv.check, hmode, checkMode, check, checkLens, checkLoopWith, pushMode, hll,
-          hlh, Bool.true_or, unbind, bind, Except.bind, pure, Except.pure, Bool.not_true,
-          Bool.and_false, Bool.false_eq_true, ite_false] at ho' ⊢ <;>
-        simp [ho']
-    exact
-      lock_raised (le := c.le.withOut _) (s :=
-        ⟨.loop c.hd.ty c.hd.lo c.hd.hi c.hd.limit c.body, _, c.st₁, c.st₂, c.r₁, c.r₂⟩) envOk
-        run.rel
-        ⟨run.scopeEq, hraised, rfl, run.vis₁, run.vis₂, run.ev₁, run.ev₂, fun _ v₁ v₂ h₁ h₂ => by
-          have hv₁ : v₁ = .unit :=
-            loop_unit (s := ⟨c.lc.ctx₁, c.hd, c.body, c.st₁, c.r₁, v₁⟩) run.ev₁ h₁
-          have hv₂ : v₂ = .unit :=
-            loop_unit (s := ⟨c.lc.ctx₂, c.hd, c.body, c.st₂, c.r₂, v₂⟩) run.ev₂ h₂
-          rw [hv₁, hv₂]
-          exact ValAgree.refl _ _⟩
-  | recheck _ off _ _ => simp [inner] at off
 
 /-- Loop expressions `.loop ty lo hi limit body` lock. -/
 private theorem loop_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc.env)
@@ -4378,9 +4180,29 @@ private theorem loop_lock {lc : LockCtx} (envOk : EnvLabelled lc.scope.labels lc
   obtain ⟨lc', chk⟩ := checkMode_loop (hd := hd) h
   have run : LoopLockRunOk ⟨lc, le, hd, body, st₁, st₂, r₁, r₂⟩ :=
     ⟨hsc, rel, vis₁, vis₂, calls, ev₁, ev₂⟩
-  cases inner : (lc'.loTree.isSecret || lc'.hiTree.isSecret)
-  · exact loop_public_lock envOk okBody run ⟨chk, inner⟩
-  · exact loop_secret_lock envOk run chk inner
+  refine
+    lock_branch (s :=
+      ⟨.loop hd.ty hd.lo hd.hi hd.limit body, lc'.loTree.isSecret || lc'.hiTree.isSecret, st₁, st₂,
+        r₁, r₂⟩)
+      envOk rel
+      ⟨hsc, vis₁, vis₂, ev₁, ev₂, fun inner => loop_public_lock envOk okBody run ⟨chk, inner⟩,
+        fun inner => ?_, fun _ _ v₁ v₂ h₁ h₂ => by
+        have hv₁ : v₁ = .unit := loop_unit (s := ⟨lc.ctx₁, hd, body, st₁, r₁, v₁⟩) ev₁ h₁
+        have hv₂ : v₂ = .unit := loop_unit (s := ⟨lc.ctx₂, hd, body, st₂, r₂, v₂⟩) ev₂ h₂
+        rw [hv₁, hv₂]
+        exact ValAgree.refl _ _⟩
+  dsimp only at inner
+  cases chk.exitBranch with
+  | quiet hout _ =>
+    have ho' := chk.bodyOk
+    simp only [CheckEnv.enter, Bool.false_or, inner] at ho'
+    refine ⟨.at true (.leaf false) lc'.bodyOut.exit, ?_, by simp [hout, Out.at]⟩
+    simp only [CheckEnv.check, checkMode, checkLoopWith, chk.loOk, chk.hiOk, Bool.true_or, unbind,
+      bind, Except.bind, pure, Except.pure, Bool.not_true, Bool.and_false, Bool.false_eq_true,
+      ite_false]
+    simp [CheckEnv.check] at ho'
+    simp [ho']
+  | recheck _ off _ _ => simp [inner] at off
 
 /-! ## Calls -/
 
@@ -5576,11 +5398,9 @@ private structure CallLockFinishOk (d : CallLockData) : Prop where
   /-- the second run's post-call store satisfies `Holds` -/
   held₂ : Holds d.le.cells d.r₂.state
   /-- the first call visit is well-typed -/
-  vis₁ :
-    VisitsOk d.lc.ctx₁ d.le.mode (visits d.lc.ctx₁ (.call d.hd.callee d.hd.sig d.hd.args) d.st₁)
+  vis₁ : VisitsTyped d.lc.ctx₁ (visits d.lc.ctx₁ (.call d.hd.callee d.hd.sig d.hd.args) d.st₁)
   /-- the second call visit is well-typed -/
-  vis₂ :
-    VisitsOk d.lc.ctx₂ d.le.mode (visits d.lc.ctx₂ (.call d.hd.callee d.hd.sig d.hd.args) d.st₂)
+  vis₂ : VisitsTyped d.lc.ctx₂ (visits d.lc.ctx₂ (.call d.hd.callee d.hd.sig d.hd.args) d.st₂)
   /-- the call site satisfies `CallsOk` -/
   calls :
     CallsOk d.lc.scope d.lc.env d.lc.width (Lower.callSites (.call d.hd.callee d.hd.sig d.hd.args))
@@ -5629,8 +5449,8 @@ private theorem call_lock_nonint {d : CallLockData} (assm : LockEnvAssumptions d
   have agree' : OraclesAgree d.le.scope.labels d.lc.oracle₁ d.lc.oracle₂ := by
     rw [ok.scopeEq]
     exact assm.agree
-  have t₁ := ok.vis₁.root.1
-  have t₂ := ok.vis₂.root.1
+  have t₁ := visits_root ok.vis₁
+  have t₂ := visits_root ok.vis₂
   have fit₁ :=
     t₁.passed (call := ⟨d.hd.callee, d.hd.sig, d.hd.args, d.st₁⟩) ok.eval₁Ok.valsEq
       ok.eval₁Ok.passedEq
@@ -5684,7 +5504,7 @@ private theorem call_lock_nonint {d : CallLockData} (assm : LockEnvAssumptions d
 private theorem call_lock_finish {d : CallLockData} (assm : LockEnvAssumptions d.lc)
     (ok : CallLockFinishOk d) : LockMode d.le d.r₁ d.r₂ := by
   have out := call_lock_nonint assm ok
-  have t₁ := ok.vis₁.root.1
+  have t₁ := visits_root ok.vis₁
   have rel' :=
     ok.rel.rel.writeBack
       ⟨ok.labelOk.writes, fun i ty v₁ v₂ hty ex h₁ h₂ => by
@@ -5733,9 +5553,7 @@ private theorem call_lock_finish {d : CallLockData} (assm : LockEnvAssumptions d
     exact ref₂
   refine
     ⟨RelMode.of_rel ok.rel
-        ⟨hrelEnd, ref₁', ref₂',
-          ok.vis₁.agg (v := ⟨.call d.hd.callee d.hd.sig d.hd.args, d.st₁⟩) ok.fullEv₁,
-          ok.vis₂.agg (v := ⟨.call d.hd.callee d.hd.sig d.hd.args, d.st₂⟩) ok.fullEv₂⟩,
+        ⟨hrelEnd, ref₁', ref₂', visits_agg ok.vis₁ ok.fullEv₁, visits_agg ok.vis₂ ok.fullEv₂⟩,
       fun _ => ?_⟩
   have hval : d.value = d.info.own.resTree.at (instOf d.info.own.paramTreesList d.info.argTrees) :=
     ok.labelOk.resultEq
@@ -5853,21 +5671,16 @@ public theorem lock {s : LockSite} (h : check s.lc.scope s.cells false s.exp = .
     Lock s.lc.scope s.cells s.out s.r₁ s.r₂ :=
   let lk :=
     locks ⟨pre.envOk, pre.ext, pre.agree⟩ s.exp ⟨s.lc.scope, s.cells, none, s.out⟩ s.st₁ s.st₂ s.r₁
-      s.r₂ rfl h rel ⟨pre.typed₁, fun h => by cases h⟩ ⟨pre.typed₂, fun h => by cases h⟩ pre.calls
-      pre.ev₁ pre.ev₂
+      s.r₂ rfl h rel pre.typed₁ pre.typed₂ pre.calls pre.ev₁ pre.ev₂
   ⟨lk.rel, lk.agree⟩
 
-/-- Additional fixed-length checking, `RelLens`, and `VisitRun` premises for `lockLens`. This is
-proof-only evidence. -/
+/-- Additional fixed-length checking and `RelLens` premises for `lockLens`. This is proof-only
+evidence. -/
 public structure LockLensPremises (s : LockSite) (lens : List Bool) : Prop where
   /-- `checkLens` accepts `s.exp` with `s.out` -/
   checked : checkLens s.lc.scope s.cells lens false s.exp = .ok s.out
   /-- the starting stores satisfy `RelLens` -/
   rel : RelLens ⟨s.lc.scope.labels, s.cells, lens⟩ s.st₁ s.st₂
-  /-- every visit of the first run has a `VisitRun` witness -/
-  run₁ : ∀ x ∈ visits s.lc.ctx₁ s.exp s.st₁, VisitRun s.lc.ctx₁ x
-  /-- every visit of the second run has a `VisitRun` witness -/
-  run₂ : ∀ x ∈ visits s.lc.ctx₂ s.exp s.st₂, VisitRun s.lc.ctx₂ x
 
 /-- Two runs of a term the fixed-length label check accepts under a public program counter lock
 with `RelLens` preserved. -/
@@ -5877,8 +5690,7 @@ public theorem lockLens {s : LockSite} {lens : List Bool} (pre : LockPremises s)
       (s.out.exit = false → Agree s.lc.scope s.out.tree s.r₁.signal s.r₂.signal) :=
   let lk :=
     locks ⟨pre.envOk, pre.ext, pre.agree⟩ s.exp ⟨s.lc.scope, s.cells, some lens, s.out⟩ s.st₁ s.st₂
-      s.r₁ s.r₂ rfl lensPre.checked lensPre.rel ⟨pre.typed₁, fun _ => lensPre.run₁⟩
-      ⟨pre.typed₂, fun _ => lensPre.run₂⟩ pre.calls pre.ev₁ pre.ev₂
+      s.r₁ s.r₂ rfl lensPre.checked lensPre.rel pre.typed₁ pre.typed₂ pre.calls pre.ev₁ pre.ev₂
   ⟨lk.rel, lk.agree⟩
 
 end Millipede.LabelSound
