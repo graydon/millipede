@@ -86,22 +86,25 @@ Three recurring checks monitor the workspace.
   118 of `Millipede/Lib/`'s 165 findings (`Field25519`/`Sha3`/`MlDsa`) are actively being cleared
   by `Lib-Crypto-HardenedHygiene`, and `MlKemSpec`'s sole escape is being cleared by `P1`. All 14
   merges passed independent cold-reader/security review before landing.
-- Twelve-hour wall-clock modularity audit on `0 */12 * * *` last ran at `4d8f81ff`
-  (`6d3805a6..4d8f81ff`, iter 4): all scripts passed (`modularity: ok`, `ref-guard: ok`,
-  `scan-seeds: ok` 10/10, `test-meta-audit: ok` 605 modules / 0 findings, `elab-lib: ok`,
-  `forbidden.py` 0 findings, `lean-readability.py --enforced` 8/8 dirs / `420` files 0 findings);
-  independent review of `92` commits (`236` files, covering Waves 1–4a abstractions,
-  `ParametricLink` + `MacosProofs`, `Windows*` migration, `MachRun`, `FixedIsa` + `ReactorMem`,
-  `LowerSimLimb64` + `LowerSimHoare`, `Ssh-Stage1+2`, and `ENFORCED_DIRS` 8/8) confirmed 0
-  whole-program violations (`Driver.lean` unchanged; `LinkScope.lean` pins intact with OS-service
-  generalizations), 0 Meta sealing gaps, 0 guard/axiom weakenings (`lakefile.toml` and 12/12
-  three-axiom headline/`CHeadline` pins in `Axioms.lean` unchanged; `ENFORCED_DIRS` ratcheted
-  `7/8 -> 8/8`), 0 `sorry`/`axiom`/`native_decide`/`bv_decide`/`partial`/`class`/`autoParam`
-  outside `Millipede/Meta`, 0 `MillipedeElab` leaks from newly added files, prior iter-3 item
-  (`LicmCheck.dstOf_isSome_labelOf`) resolved in `4d4cb652`, and minor non-blocking `public`-export
-  hygiene items queued for cleanup (`LowerSimBytes.Bytes.overlay_nil`, `SelSyscall.perform_shape`,
-  `ElfReadProofs.sectionHeaderBytes_length`, `FixedAsmRuns.reloc_symbol`, and 7 internal/dead
-  helpers in `Backend/Pipeline/Opt.lean`).
+- Twelve-hour wall-clock modularity audit on `0 */12 * * *` last ran at `38be480b`
+  (`4d8f81ff..38be480b`, iter 5): all scripts passed (`modularity: ok`, `ref-guard: ok`,
+  `scan-seeds: ok` 10/10, `test-meta-audit: ok` 612 modules / 0 findings + 13/13 seeded refusals,
+  `elab-lib: ok` + seeded red, `forbidden.py` 0 findings, `claims: ok` 0 open claims,
+  `lean-readability.py --enforced` 8/8 dirs / `425` files 0 findings); independent review of `157`
+  commits (`32` merges `merge-b21`..`merge-b52`, `264` files covering Round 2 10/10, Round 3
+  10/10, Wave 4A 4/4, `R4-3`, Wave L 9/9, `Ssh` Stages 3–6, `Linter-Hardening`, and `Docs-Refresh`)
+  confirmed 0 whole-program violations (`Driver.lean`, `Headline.lean`, `Meta/`, `lakefile.toml`
+  unchanged; `LinkScope.lean` pins intact and strengthened with `servicesEnabled`/
+  `noDisabledService`/`stackPad`), 0 Meta sealing or `MillipedeElab` leaks from 7 newly added
+  files, 0 guard/axiom weakenings (`Axioms.lean` 12/12 three-axiom pins and `gate.sh` unchanged;
+  `ENFORCED_DIRS` 8/8), 0 `sorry`/`admit`/`axiom`/`native_decide`/`bv_decide`/`partial`/`class`/
+  `autoParam`/`@[ext]` outside `Millipede/Meta`, 3 prior iter-4 items resolved
+  (`SelSyscall.perform_shape`, `ElfReadProofs.sectionHeaderBytes_length`, `FixedAsmRuns.reloc_symbol`;
+  `LowerSimBytes.Bytes.overlay_nil` confirmed `@[simp]`), and minor non-blocking `public`-export
+  hygiene items queued (5 remaining in `Backend/Pipeline/Opt.lean`: `forwardStateAt`,
+  `forwardActiveState`, `forwardRewrite_labels`, dead `runSteps_strong`, `eval_rename`; 3 new in
+  `Compile/LabelSound{Run,State,Lock}.lean`: `argLabels_getElem`, `viewPlace_of_placeLabel`,
+  `RefBoundEval`/`Rel.refBound_sliceLen`).
 
 ## Resource cap and merges
 
