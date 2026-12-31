@@ -924,38 +924,6 @@ private theorem letIn_visits {width : Width} {vc : LetVisitCtx} {outB : Core.Out
             rw [hEq]
             exact List.mem_append_right _ m))⟩
 
-/-- Observed normal execution of a `let` initializer and body used by `letIn_escape`. This is a
-mix of data and proof obligations. -/
-private structure LetEscapeObs where
-  /-- visit context for the `let` -/
-  vc : LetVisitCtx
-  /-- value produced by the initializer -/
-  val : Val
-  /-- Core state after the initializer -/
-  stB : State
-  /-- Core outcome of the body -/
-  outBody : Core.Outcome
-  /-- initializer evaluates normally to `(val, stB)` -/
-  evalBound : vc.bound.eval vc.ctx vc.st.tick = some ⟨.normal val, stB⟩
-  /-- body evaluates to `outBody` -/
-  evalBody : vc.body.eval vc.ctx (stB.push val) = some outBody
-
-/-- A normal `let` body value holds no reference to the popped variable, by `Visit.valueBelow`. -/
-private theorem letIn_escape {width : Width} {e : LetEscapeObs}
-    (soundLet :
-      ∀ visit ∈ Borrow.NoAlias.visits e.vc.ctx (.letIn e.vc.ty e.vc.bound e.vc.body) e.vc.st,
-        VisitOk width e.vc.ctx visit)
-    {v' : Val} (sig : e.outBody.signal = .normal v') :
-    Borrow.NoAlias.pointsBelow e.vc.st.cells.length v' = true :=
-  (soundLet _ (visits_self _ _ _)).2 v' e.outBody.state.pop
-    (by
-      simp only [Exp.eval, e.evalBound, e.evalBody, Option.map_some, Option.some.injEq]
-      cases hOut : e.outBody
-      rw [hOut] at sig
-      simp only [Outcome.pop] at sig ⊢
-      subst sig
-      rfl)
-
 /-- A `let` simulates when its bound term and its body do; its value holds no reference to its
 variable by `Visit.valueBelow` at its visit. The bound term runs into the variable's home via
 `Before.intoHome`; when it finishes normally, `ScopeBracket.run` binds the variable, runs the body,
@@ -970,24 +938,21 @@ public theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
   obtain ⟨boundCode, aBody, hBound⟩ := simBind_ok hDest.2
   obtain ⟨bodyCode, aAfter, hBody⟩ := simBind_ok hBound.2
   obtain ⟨codeEq, rfl⟩ := M.pure_ok.1 hBody.2
-  let nv : Var := ⟨ty, vhome, true⟩
   obtain ⟨tyBound, hTyped⟩ := typed_let before.typed
   obtain ⟨targets, borrowBound, borrowBody⟩ := borrowed_letIn before.borrowed
   have gBound := simGrows_lowerExp hBound.1
   have gBody := simGrows_lowerExp hBody.1
   have fitsAll : aAfter.dataMax ≤ run.dataBytes := by simpa [afterEq] using before.fits
   have workAll : aAfter.work ≤ run.work := by simpa [afterEq] using before.workFits
-  simp only [Exp.eval] at eval
   cases evalBound : bound.eval run.core st.tick with
-  | none => simp [evalBound] at eval
-  | some outB =>
-    let vc : LetVisitCtx := ⟨run.core, ty, bound, body, st⟩
-    obtain ⟨soundBound, soundBody⟩ := letIn_visits (vc := vc) before.sound evalBound
-    have calBound :=
-      before.callees.mono (show SitesWithin bound (.letIn ty bound body) by sites_within)
+  | none => simp [Exp.eval, evalBound] at eval
+  | some
+    outB =>
+    obtain ⟨soundBound, soundBody⟩ :=
+      letIn_visits (vc := ⟨run.core, ty, bound, body, st⟩) before.sound evalBound
     let ihCtx : IntoHomeCtx width :=
-      ⟨⟨run, low, chk, st, fst⟩, .letIn ty bound body, bound, nv, low.before, aBound, aBody,
-        hdPair.1, boundCode, bodyCode, [], hdPair.2,
+      ⟨⟨run, low, chk, st, fst⟩, .letIn ty bound body, bound, ⟨ty, vhome, true⟩, low.before, aBound,
+        aBody, hdPair.1, boundCode, bodyCode, [], hdPair.2,
         ⟨chk.ctx, tyBound, chk.loans,
           chk.liveAfter ++ Borrow.usedLevels (chk.ctx.push ty .local) body⟩,
         outB⟩
@@ -999,12 +964,14 @@ public theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
           Nat.le_trans (gBound.trans gBody).size fitsAll, codeEq.symm, fun t ht =>
           (hTyped.someImp t ht).1, fun _ inv dest =>
           ⟨hBound.1, Nat.le_trans gBody.size fitsAll, Nat.le_trans gBody.work workAll, hTyped.bound,
-            ⟨targets, borrowBound⟩, before.agrees, calBound, inv, soundBound, dest⟩,
+            ⟨targets, borrowBound⟩, before.agrees,
+            before.callees.mono (show SitesWithin bound (.letIn ty bound body) by sites_within),
+            inv, soundBound, dest⟩,
           simBound, evalBound⟩
-    rw [evalBound] at eval
+    simp only [Exp.eval, evalBound] at eval
     exact
       letIn_after_bound ⟨ihCtx, fstH, aAfter, body, out, rfl⟩ hOut eval
-        fun hEq evalBody norm invB =>
+        fun {_ _ _ outBody} hEq evalBody norm invB =>
         ⟨⟨chk.ctx.push ty .local, chk.ty,
             targets.map (fun t => ⟨(chk.ctx.push ty .local).vars.length - 1, t⟩) ++ chk.loans,
             chk.liveAfter⟩,
@@ -1014,11 +981,15 @@ public theorem letIn_sim (width : Width) {ty : Ty} {bound body : Exp}
             hOut.home.holds _ _ _ norm.kept norm.unitImp norm.holds⟩,
           simBody, soundBody _ _ hEq, fun inv dest =>
           ⟨hBody.1, fitsAll, workAll, (hTyped.someImp _ norm.tyEq).2, borrowBody,
-            before.agrees.push nv rfl, before.callees.mono (by sites_within), inv,
+            before.agrees.push ⟨ty, vhome, true⟩ rfl, before.callees.mono (by sites_within), inv,
             soundBody _ _ hEq, dest⟩,
           before.dest, fun _ h => h, fun v' sig => by
-          rw [← before.inv.cells.1]
-          exact letIn_escape (e := ⟨vc, _, _, _, by rwa [← hEq], evalBody⟩) before.sound sig,
+          obtain ⟨_, stOut⟩ := outBody
+          dsimp only [ihCtx] at hEq evalBody sig
+          cases sig
+          simpa only [before.inv.cells.1] using
+            (before.sound _ (visits_self _ _ _)).2 v' stOut.pop
+              (by simp only [Exp.eval, evalBound, hEq, evalBody, Option.map_some, Outcome.pop]),
           evalBody⟩
 
 /-- A convention gives the parameters the classes of their types and the result its class. -/

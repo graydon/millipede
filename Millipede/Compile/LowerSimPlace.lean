@@ -2432,210 +2432,6 @@ public theorem borrow2_sim (width : Width) (p q : Core.Place) : ExpSim width (.b
 
 /-! ## Slices -/
 
-/-- Parameters for the base-element slice computation and tail copy of `slice_sim`. This is
-data. -/
-private structure SliceArgs where
-  /-- slot holding the address of element `start` -/
-  baseSlot : Nat
-  /-- operand of the lower bound -/
-  lop : Flat.Operand
-  /-- operand of the upper bound -/
-  hop : Flat.Operand
-  /-- lower bound value -/
-  lo : Nat
-  /-- upper bound value -/
-  hi : Nat
-  /-- underlying array path -/
-  array : Path
-  /-- memory home of the array -/
-  home : PathHome
-  /-- length of the underlying array -/
-  count : Nat
-  /-- starting element index of the base pointer -/
-  start : Nat
-
-/-- What the prefix of `lowerSlice` leaves before `indexAddr`: the base pointer slot holds
-element `a.start`'s address, bounds lie inside the array, and bound operands hold `lo` and `hi`.
-This is proof-only evidence. -/
-private structure SlicePrefixPost {width : Width} (run : Run width) (scope : Scope) (m : Alloc)
-    (fst : Flat.State width.bits) (ex : Bool) (elem : Ty) (a : SliceArgs) : Prop where
-  /-- base slot was allocated before `m` -/
-  baseBelow : a.baseSlot < m.nextSlot
-  /-- array path maps to `a.home` -/
-  homeEq : homeIn run scope a.array = some a.home
-  /-- home has array type `.arr elem a.count` -/
-  tyEq : a.home.ty = .arr elem a.count
-  /-- array is writable when the slice is exclusive -/
-  writable : (!ex || a.home.writable) = true
-  /-- base slot holds the address of element `a.start` -/
-  baseVal :
-    fst.frame.slots a.baseSlot = BitVec.ofNat width.bits (a.home.addr + a.start * elem.size width)
-  /-- lower bound does not exceed upper bound -/
-  loLeHi : a.lo ≤ a.hi
-  /-- upper bound fits in a machine word -/
-  hiLt : a.hi < 2 ^ width.bits
-  /-- slice stays within the array -/
-  inside : a.start + a.hi ≤ a.count
-  /-- bound operands read only slots below `m` -/
-  boundsBelow : ∀ k, (a.lop = .slot k ∨ a.hop = .slot k) → k < m.nextSlot
-  /-- lower bound operand evaluates to `a.lo` -/
-  loEval : a.lop.eval fst.frame = BitVec.ofNat width.bits a.lo
-  /-- upper bound operand evaluates to `a.hi` -/
-  hiEval : a.hop.eval fst.frame = BitVec.ofNat width.bits a.hi
-
-/-- Prefix output handed from array and slice dispatch into `slice_sim_finish`. This is data. -/
-private structure SliceFinishInput (width : Width) where
-  /-- element type -/
-  elem : Ty
-  /-- prefix statements executed before `indexAddr` -/
-  preStmts : List Flat.Stmt
-  /-- allocator after the prefix -/
-  afterBase : Alloc
-  /-- Flat state after the prefix -/
-  fst₄ : Flat.State width.bits
-  /-- slice parameters -/
-  args : SliceArgs
-
-/-- Context and proof obligations for the tail of `slice_sim`, covering `indexAddr`, pure pair
-packing, and `copy`. This is a mix of slice tail state and proof evidence. -/
-private structure SliceTail (width : Width) where
-  /-- enclosing expression simulation context -/
-  base : ExpSimCtx width
-  /-- prefix output handed into the tail -/
-  fi : SliceFinishInput width
-  /-- `indexAddr` result and allocator -/
-  rAddr : BindRes (Flat.Stmt × Nat)
-  /-- `copy` code -/
-  copyCode : Flat.Stmt
-  /-- whether the slice is exclusive -/
-  exclusive : Bool
-  /-- prefix invariants for the slice base -/
-  post : SlicePrefixPost base.run base.low.scope fi.afterBase fi.fst₄ exclusive fi.elem fi.args
-  /-- destination is ready to store the slice -/
-  ready :
-    StoreReady base.run base.low.scope fi.afterBase base.state.tick fi.fst₄
-      (.slice exclusive fi.elem) base.low.dest
-  /-- `indexAddr` lowered to `rAddr` -/
-  acOk :
-    indexAddr (.slot fi.args.baseSlot) fi.args.lop (fi.elem.size width) fi.afterBase =
-      .ok (rAddr.val, rAddr.mid)
-  /-- `copy` lowered to `copyCode` -/
-  c3Ok :
-    copy width (.slice false fi.elem) (.pair (rAddr.mid.nextSlot + 1)) base.low.dest
-        { rAddr.mid with nextSlot := rAddr.mid.nextSlot + 1 + 1 + 1 } =
-      .ok (copyCode, base.low.after)
-
-/-- Builds `CopyReady` for the fresh slice pair written at `s.rAddr.mid.nextSlot + 1`. -/
-private theorem sliceTail_copyReady {width : Width} (s : SliceTail width)
-    {f₈ : Flat.State width.bits} (hGrow : s.fi.afterBase.nextSlot ≤ s.rAddr.mid.nextSlot)
-    (hPtr :
-      f₈.frame.slots (s.rAddr.mid.nextSlot + 1) =
-        BitVec.ofNat width.bits
-          (s.fi.args.home.addr + (s.fi.args.start + s.fi.args.lo) * s.fi.elem.size width))
-    (hLen :
-      f₈.frame.slots (s.rAddr.mid.nextSlot + 1 + 1) =
-        BitVec.ofNat width.bits (s.fi.args.hi - s.fi.args.lo)) :
-    CopyReady (homeIn s.base.run s.base.low.scope) s.fi.afterBase
-      { s.rAddr.mid with nextSlot := s.rAddr.mid.nextSlot + 1 + 1 + 1 } f₈
-      (.slice s.exclusive s.fi.elem)
-      (.slice s.fi.args.array (s.fi.args.start + s.fi.args.lo) (s.fi.args.hi - s.fi.args.lo))
-      (.pair (s.rAddr.mid.nextSlot + 1)) s.base.low.dest :=
-  { grows := by
-      simp only
-      omega
-    holds :=
-      ⟨s.fi.args.home, s.fi.args.count, s.post.homeEq, s.post.tyEq, by
-        have := s.post.loLeHi
-        have := s.post.inside
-        omega, s.post.writable, by
-        have := s.post.hiLt
-        omega, hPtr, hLen⟩
-    srcBelow := by simp [srcSlots]
-    destBelow := fun n hn => by
-      have := s.ready.dest.reads n hn
-      simp only
-      omega
-    fits := s.ready.dest.fits
-    room := fun _ _ hEq _ => by
-      have hF := s.ready.dest.fits
-      rw [hEq] at hF
-      simp [destFits] at hF
-    pairApart :=
-      ⟨fun f g hf hg => by
-        cases hf
-        have := (s.ready.dest.below (g + 1) (by simp [hg, destSlots])).1
-        omega, (fun _ _ _ hEq _ => nomatch hEq), (fun _ _ _ hEq _ => nomatch hEq)⟩
-    memApart := fun a o d e hEq => nomatch hEq }
-
-/-- Runs `indexAddr`, packs the fresh slice pair via `FreshPhase.of_isPure`, and copies it to the
-destination. -/
-private theorem sliceTail_stored {width : Width} (s : SliceTail width) :
-    ∃ fst',
-      Reaches s.base.run.flat
-          (seqs
-            [s.rAddr.val.1, .bin s.rAddr.mid.nextSlot .sub s.fi.args.hop s.fi.args.lop,
-              .mov (s.rAddr.mid.nextSlot + 1) (.slot s.rAddr.val.2),
-              .mov (s.rAddr.mid.nextSlot + 1 + 1) (.slot s.rAddr.mid.nextSlot), s.copyCode])
-          s.fi.fst₄ fst' ∧
-        Stored (homeIn s.base.run s.base.low.scope) s.fi.afterBase (.slice s.exclusive s.fi.elem)
-          (.slice s.fi.args.array (s.fi.args.start + s.fi.args.lo) (s.fi.args.hi - s.fi.args.lo))
-          s.fi.fst₄ fst' s.base.low.dest := by
-  let a := s.fi.args
-  have hBnd := indexAddr_slot (op := ⟨.slot a.baseSlot, a.lop, s.fi.elem.size width⟩) s.acOk
-  obtain ⟨fst₅, run₅⟩ :=
-    FreshPhase.of_indexAddr (c :=
-      ⟨s.base.run, s.base.low.scope, s.fi.afterBase, s.base.state.tick, s.fi.fst₄⟩) (op :=
-      ⟨.slot a.baseSlot, a.lop, s.fi.elem.size width⟩) s.acOk
-      (fun k hk =>
-        hk.elim
-          (fun h => by
-            cases h
-            exact s.post.baseBelow)
-          fun h => s.post.boundsBelow k (.inl h))
-  let L := s.rAddr.mid.nextSlot
-  let packCode : Flat.Stmt :=
-    seqs [.bin L .sub a.hop a.lop, .mov (L + 1) (.slot s.rAddr.val.2), .mov (L + 1 + 1) (.slot L)]
-  obtain ⟨f₈, runPack⟩ :=
-    FreshPhase.of_isPure (ctx := s.base.run.flat) (a := s.rAddr.mid) (b :=
-      { s.rAddr.mid with nextSlot := L + 1 + 1 + 1 }) (stF := fst₅) (code := packCode) (Q :=
-      fun fst' => fst' = { fst₅ with frame := runPure fst₅.frame packCode }) rfl
-      (fun d hd => by
-        simp only [packCode, seqs, pureWrites, List.mem_append, List.mem_singleton] at hd
-        omega)
-      (Alloc.Grows.bump _ (1 + 1 + 1)) rfl
-  have hLenVal :
-    Flat.BinOp.eval .sub (s.fi.args.hop.eval fst₅.frame) (s.fi.args.lop.eval fst₅.frame) =
-      BitVec.ofNat width.bits (s.fi.args.hi - s.fi.args.lo) := by
-    rw [(run₅.fresh.operand fun k h => s.post.boundsBelow k (.inl h)).trans s.post.loEval,
-      (run₅.fresh.operand fun k h => s.post.boundsBelow k (.inr h)).trans s.post.hiEval]
-    exact
-      BitVec.ofNat_sub_ofNat_of_le _ _ (Nat.lt_of_le_of_lt s.post.loLeHi s.post.hiLt) s.post.loLeHi
-  have hPtrEq :
-    fst₅.frame.slots s.rAddr.val.2 =
-      BitVec.ofNat width.bits
-        (s.fi.args.home.addr + (s.fi.args.start + s.fi.args.lo) * s.fi.elem.size width) := by
-    rw [run₅.post, Operand.eval_slot, s.post.baseVal, s.post.loEval]
-    simp only [Nat.add_mul, BitVec.ofNat_add, BitVec.ofNat_mul, BitVec.add_assoc]
-  have hGrow : s.fi.afterBase.nextSlot ≤ L := Nat.le_trans hBnd.1 (Nat.le_of_lt hBnd.2)
-  have hPtrNe : s.rAddr.val.2 ≠ L := Nat.ne_of_lt hBnd.2
-  have hCopyReady :=
-    sliceTail_copyReady s (f₈ := f₈) hGrow
-      (by simp [runPack.post, packCode, seqs, runPure, Frame.set_slots, hPtrNe, hPtrEq, L, a])
-      (by simp [runPack.post, packCode, seqs, runPure, Frame.set_slots, hLenVal, L, a])
-  have c3OkEx :
-    copy width (.slice s.exclusive s.fi.elem) (.pair (L + 1)) s.base.low.dest
-        { s.rAddr.mid with nextSlot := L + 1 + 1 + 1 } =
-      .ok (s.copyCode, s.base.low.after) := by
-    have hC3 := s.c3Ok
-    cases hd : s.base.low.dest <;> rw [hd] at hC3 <;> exact hC3
-  obtain ⟨fst', reachC, stored⟩ :=
-    copy_stored_flat (ctx := s.base.run.flat) hCopyReady c3OkEx (by simp)
-  exact
-    ⟨fst',
-      Reaches.seqs_cons run₅.reaches
-        (Reaches.seqs_append (xs := [_, _, _]) (ys := [s.copyCode]) runPack.reaches reachC),
-      Stored.prefix (run₅.fresh.trans (runPack.fresh.mono hGrow)) s.ready.dest.reads stored⟩
-
 /-- The monadic tail of `lowerSlice` after resolving the base place and both bound atoms. -/
 private def sliceTailM (low : Lowered) (rP : Resolved) (rLo rHi : Flat.Stmt × Flat.Operand) :
     M Flat.Stmt := do
@@ -2732,37 +2528,210 @@ private structure SlicePrefix (width : Width) where
   /-- lowering continuation after evaluating both bounds -/
   rest : sliceTailM base.low rP.val rLo.val rHi.val rHi.mid = .ok (base.low.code, base.low.after)
 
+/-- Verified base-element prefix state handed from array and slice dispatch into `slice_sim_finish`.
+This is a mix of data and proof obligations. -/
+private structure SliceBase {width : Width} (s : SlicePrefix width) where
+  /-- element type -/
+  elem : Ty
+  /-- prefix statements executed before `indexAddr` -/
+  preStmts : List Flat.Stmt
+  /-- allocator after the prefix -/
+  afterBase : Alloc
+  /-- Flat state after the prefix -/
+  fst₄ : Flat.State width.bits
+  /-- slot holding the address of element `start` -/
+  baseSlot : Nat
+  /-- underlying array path -/
+  array : Path
+  /-- memory home of the array -/
+  home : PathHome
+  /-- length of the underlying array -/
+  count : Nat
+  /-- starting element index of the base pointer -/
+  start : Nat
+  /-- base slot was allocated before `afterBase` -/
+  baseBelow : baseSlot < afterBase.nextSlot
+  /-- array path maps to `home` -/
+  homeEq : homeIn s.base.run s.base.low.scope array = some home
+  /-- home has array type `.arr elem count` -/
+  tyEq : home.ty = .arr elem count
+  /-- array is writable when the slice is exclusive -/
+  writable : (!s.exclusive || home.writable) = true
+  /-- base slot holds the address of element `start` -/
+  baseVal :
+    fst₄.frame.slots baseSlot = BitVec.ofNat width.bits (home.addr + start * elem.size width)
+  /-- lower bound does not exceed upper bound -/
+  loLeHi : s.loVal ≤ s.hiVal
+  /-- upper bound fits in a machine word -/
+  hiLt : s.hiVal < 2 ^ width.bits
+  /-- slice stays within the array -/
+  inside : start + s.hiVal ≤ count
+  /-- bound operands read only slots below `afterBase` -/
+  boundsBelow : ∀ k, (s.rLo.val.2 = .slot k ∨ s.rHi.val.2 = .slot k) → k < afterBase.nextSlot
+  /-- lower bound operand evaluates to `s.loVal` -/
+  loEval : s.rLo.val.2.eval fst₄.frame = BitVec.ofNat width.bits s.loVal
+  /-- upper bound operand evaluates to `s.hiVal` -/
+  hiEval : s.rHi.val.2.eval fst₄.frame = BitVec.ofNat width.bits s.hiVal
+
+/-- Context and proof obligations for the tail of `slice_sim`, covering `indexAddr`, pure pair
+packing, and `copy`. This is a mix of slice tail state and proof evidence. -/
+private structure SliceTail {width : Width} {s : SlicePrefix width} (sb : SliceBase s) where
+  /-- `indexAddr` result and allocator -/
+  rAddr : BindRes (Flat.Stmt × Nat)
+  /-- `copy` code -/
+  copyCode : Flat.Stmt
+  /-- destination is ready to store the slice -/
+  ready :
+    StoreReady s.base.run s.base.low.scope sb.afterBase s.base.state.tick sb.fst₄
+      (.slice s.exclusive sb.elem) s.base.low.dest
+  /-- `indexAddr` lowered to `rAddr` -/
+  acOk :
+    indexAddr (.slot sb.baseSlot) s.rLo.val.2 (sb.elem.size width) sb.afterBase =
+      .ok (rAddr.val, rAddr.mid)
+  /-- `copy` lowered to `copyCode` -/
+  c3Ok :
+    copy width (.slice false sb.elem) (.pair (rAddr.mid.nextSlot + 1)) s.base.low.dest
+        { rAddr.mid with nextSlot := rAddr.mid.nextSlot + 1 + 1 + 1 } =
+      .ok (copyCode, s.base.low.after)
+
+/-- Builds `CopyReady` for the fresh slice pair written at `t.rAddr.mid.nextSlot + 1`. -/
+private theorem sliceTail_copyReady {width : Width} {s : SlicePrefix width} {sb : SliceBase s}
+    (t : SliceTail sb) {f₈ : Flat.State width.bits}
+    (hPair :
+      f₈.frame.slots (t.rAddr.mid.nextSlot + 1) =
+          BitVec.ofNat width.bits (sb.home.addr + (sb.start + s.loVal) * sb.elem.size width) ∧
+        f₈.frame.slots (t.rAddr.mid.nextSlot + 1 + 1) =
+          BitVec.ofNat width.bits (s.hiVal - s.loVal)) :
+    CopyReady (homeIn s.base.run s.base.low.scope) sb.afterBase
+      { t.rAddr.mid with nextSlot := t.rAddr.mid.nextSlot + 1 + 1 + 1 } f₈
+      (.slice s.exclusive sb.elem) (.slice sb.array (sb.start + s.loVal) (s.hiVal - s.loVal))
+      (.pair (t.rAddr.mid.nextSlot + 1)) s.base.low.dest := by
+  have hBnd := indexAddr_slot (op := ⟨.slot sb.baseSlot, s.rLo.val.2, sb.elem.size width⟩) t.acOk
+  have hGrow : sb.afterBase.nextSlot ≤ t.rAddr.mid.nextSlot :=
+    Nat.le_trans hBnd.1 (Nat.le_of_lt hBnd.2)
+  exact
+    { grows := by
+        simp only
+        omega
+      holds :=
+        ⟨sb.home, sb.count, sb.homeEq, sb.tyEq, by
+          have := sb.loLeHi
+          have := sb.inside
+          omega, sb.writable, by
+          have := sb.hiLt
+          omega, hPair.1, hPair.2⟩
+      srcBelow := by simp [srcSlots]
+      destBelow := fun n hn => by
+        have := t.ready.dest.reads n hn
+        simp only
+        omega
+      fits := t.ready.dest.fits
+      room := fun _ _ hEq _ => by
+        have hF := t.ready.dest.fits
+        rw [hEq] at hF
+        simp [destFits] at hF
+      pairApart :=
+        ⟨fun f g hf hg => by
+          cases hf
+          have := (t.ready.dest.below (g + 1) (by simp [hg, destSlots])).1
+          omega, (fun _ _ _ hEq _ => nomatch hEq), (fun _ _ _ hEq _ => nomatch hEq)⟩
+      memApart := fun a o d e hEq => nomatch hEq }
+
+/-- Runs `indexAddr`, packs the fresh slice pair via `FreshPhase.of_isPure`, and copies it to the
+destination. -/
+private theorem sliceTail_stored {width : Width} {s : SlicePrefix width} {sb : SliceBase s}
+    (t : SliceTail sb) :
+    ∃ fst',
+      Reaches s.base.run.flat
+          (seqs
+            [t.rAddr.val.1, .bin t.rAddr.mid.nextSlot .sub s.rHi.val.2 s.rLo.val.2,
+              .mov (t.rAddr.mid.nextSlot + 1) (.slot t.rAddr.val.2),
+              .mov (t.rAddr.mid.nextSlot + 1 + 1) (.slot t.rAddr.mid.nextSlot), t.copyCode])
+          sb.fst₄ fst' ∧
+        Stored (homeIn s.base.run s.base.low.scope) sb.afterBase (.slice s.exclusive sb.elem)
+          (.slice sb.array (sb.start + s.loVal) (s.hiVal - s.loVal)) sb.fst₄ fst'
+          s.base.low.dest := by
+  have hBnd := indexAddr_slot (op := ⟨.slot sb.baseSlot, s.rLo.val.2, sb.elem.size width⟩) t.acOk
+  obtain ⟨fst₅, run₅⟩ :=
+    FreshPhase.of_indexAddr (c :=
+      ⟨s.base.run, s.base.low.scope, sb.afterBase, s.base.state.tick, sb.fst₄⟩) (op :=
+      ⟨.slot sb.baseSlot, s.rLo.val.2, sb.elem.size width⟩) t.acOk
+      (fun k hk =>
+        hk.elim
+          (fun h => by
+            cases h
+            exact sb.baseBelow)
+          fun h => sb.boundsBelow k (.inl h))
+  let L := t.rAddr.mid.nextSlot
+  let packCode : Flat.Stmt :=
+    seqs
+      [.bin L .sub s.rHi.val.2 s.rLo.val.2, .mov (L + 1) (.slot t.rAddr.val.2),
+        .mov (L + 1 + 1) (.slot L)]
+  obtain ⟨f₈, runPack⟩ :=
+    FreshPhase.of_isPure (ctx := s.base.run.flat) (a := t.rAddr.mid) (b :=
+      { t.rAddr.mid with nextSlot := L + 1 + 1 + 1 }) (stF := fst₅) (code := packCode) (Q :=
+      fun fst' => fst' = { fst₅ with frame := runPure fst₅.frame packCode }) rfl
+      (fun d hd => by
+        simp only [packCode, seqs, pureWrites, List.mem_append, List.mem_singleton] at hd
+        omega)
+      (Alloc.Grows.bump _ (1 + 1 + 1)) rfl
+  have hLenVal :
+    Flat.BinOp.eval .sub (s.rHi.val.2.eval fst₅.frame) (s.rLo.val.2.eval fst₅.frame) =
+      BitVec.ofNat width.bits (s.hiVal - s.loVal) := by
+    rw [(run₅.fresh.operand fun k h => sb.boundsBelow k (.inl h)).trans sb.loEval,
+      (run₅.fresh.operand fun k h => sb.boundsBelow k (.inr h)).trans sb.hiEval]
+    exact BitVec.ofNat_sub_ofNat_of_le _ _ (Nat.lt_of_le_of_lt sb.loLeHi sb.hiLt) sb.loLeHi
+  have hPtrEq :
+    fst₅.frame.slots t.rAddr.val.2 =
+      BitVec.ofNat width.bits (sb.home.addr + (sb.start + s.loVal) * sb.elem.size width) := by
+    rw [run₅.post, Operand.eval_slot, sb.baseVal, sb.loEval]
+    simp only [Nat.add_mul, BitVec.ofNat_add, BitVec.ofNat_mul, BitVec.add_assoc]
+  have hGrow : sb.afterBase.nextSlot ≤ L := Nat.le_trans hBnd.1 (Nat.le_of_lt hBnd.2)
+  have hPtrNe : t.rAddr.val.2 ≠ L := Nat.ne_of_lt hBnd.2
+  have hCopyReady :=
+    sliceTail_copyReady t (f₈ := f₈)
+      ⟨by simp [runPack.post, packCode, seqs, runPure, Frame.set_slots, hPtrNe, hPtrEq, L], by
+        simp [runPack.post, packCode, seqs, runPure, Frame.set_slots, hLenVal, L]⟩
+  have c3OkEx :
+    copy width (.slice s.exclusive sb.elem) (.pair (L + 1)) s.base.low.dest
+        { t.rAddr.mid with nextSlot := L + 1 + 1 + 1 } =
+      .ok (t.copyCode, s.base.low.after) := by
+    have hC3 := t.c3Ok
+    cases hd : s.base.low.dest <;> rw [hd] at hC3 <;> exact hC3
+  obtain ⟨fst', reachC, stored⟩ :=
+    copy_stored_flat (ctx := s.base.run.flat) hCopyReady c3OkEx (by simp)
+  exact
+    ⟨fst',
+      Reaches.seqs_cons run₅.reaches
+        (Reaches.seqs_append (xs := [_, _, _]) (ys := [t.copyCode]) runPack.reaches reachC),
+      Stored.prefix (run₅.fresh.trans (runPack.fresh.mono hGrow)) t.ready.dest.reads stored⟩
+
 /-- Unpacks the shared monadic tail of `lowerSlice` and finishes via `before.stores` and
 `sliceTail_stored`. -/
-private theorem slice_sim_finish {width : Width} {fi : SliceFinishInput width}
-    (s : SlicePrefix width)
+private theorem slice_sim_finish {width : Width} {s : SlicePrefix width} (sb : SliceBase s)
     (hPre :
-      FreshPhaseRun s.base.run.flat s.base.low.before fi.afterBase (seqs fi.preStmts)
-        (fun fst' =>
-          s.base.chk.ty = some (.slice s.exclusive fi.elem) ∧
-            SlicePrefixPost s.base.run s.base.low.scope fi.afterBase fst' s.exclusive fi.elem
-              fi.args)
-        { s.base.flatState with cost := s.base.flatState.cost + 1 } fi.fst₄)
+      FreshPhaseRun s.base.run.flat s.base.low.before sb.afterBase (seqs sb.preStmts)
+        (fun _ => s.base.chk.ty = some (.slice s.exclusive sb.elem))
+        { s.base.flatState with cost := s.base.flatState.cost + 1 } sb.fst₄)
     (hTail :
       (do
             let (ac, ptr) ←
-              indexAddr (.slot fi.args.baseSlot) fi.args.lop (fi.elem.size s.base.low.scope.width)
+              indexAddr (.slot sb.baseSlot) s.rLo.val.2 (sb.elem.size s.base.low.scope.width)
             let len ← freshSlot
             let pair ← freshSlot
             let _ ← freshSlot
-            let c3 ← copy s.base.low.scope.width (.slice false fi.elem) (.pair pair) s.base.low.dest
+            let c3 ← copy s.base.low.scope.width (.slice false sb.elem) (.pair pair) s.base.low.dest
             pure
                 (seqs
-                  ([Flat.Stmt.tick 1] ++ fi.preStmts ++
-                    [ac, .bin len .sub fi.args.hop fi.args.lop, .mov pair (.slot ptr),
+                  ([Flat.Stmt.tick 1] ++ sb.preStmts ++
+                    [ac, .bin len .sub s.rHi.val.2 s.rLo.val.2, .mov pair (.slot ptr),
                       .mov (pair + 1) (.slot len), c3])))
-          fi.afterBase =
+          sb.afterBase =
         .ok (s.base.low.code, s.base.low.after)) :
     ∃ fuel,
       Finish s.base.run s.base.low.scope s.base.low.before s.base.chk.ty s.base.low.dest
         s.base.flatState
-        (.value (.slice fi.args.array (fi.args.start + fi.args.lo) (fi.args.hi - fi.args.lo))
-          s.base.state.tick)
+        (.value (.slice sb.array (sb.start + s.loVal) (s.hiVal - s.loVal)) s.base.state.tick)
         (Flat.exec s.base.run.flat fuel s.base.low.code s.base.flatState) := by
   obtain ⟨rAc, sAc⟩ := BindStep.of_bind hTail
   obtain ⟨rLen, sLen⟩ := BindStep.of_bind sAc.next
@@ -2779,16 +2748,16 @@ private theorem slice_sim_finish {width : Width} {fi : SliceFinishInput width}
   rw [hPEq, hMidL, hMidP, hMidLen, hAfter] at c3Ok
   rw [hLenEq, hPEq, hMidLen] at lowCode
   have gI :=
-    grows_indexAddr (.slot fi.args.baseSlot) fi.args.lop (Ty.size width fi.elem) fi.afterBase
-      rAc.val rAc.mid acOk
+    grows_indexAddr (.slot sb.baseSlot) s.rLo.val.2 (Ty.size width sb.elem) sb.afterBase rAc.val
+      rAc.mid acOk
   have gC3 :=
-    grows_copy width (.slice false fi.elem) (.pair (rAc.mid.nextSlot + 1)) s.base.low.dest
+    grows_copy width (.slice false sb.elem) (.pair (rAc.mid.nextSlot + 1)) s.base.low.dest
       { rAc.mid with nextSlot := rAc.mid.nextSlot + 1 + 1 + 1 } rC3.val s.base.low.after c3Ok
   have hCodeEq :
     Flat.Stmt.seq (.tick 1)
         (seqs
-          (fi.preStmts ++
-            [rAc.val.1, .bin rAc.mid.nextSlot .sub fi.args.hop fi.args.lop,
+          (sb.preStmts ++
+            [rAc.val.1, .bin rAc.mid.nextSlot .sub s.rHi.val.2 s.rLo.val.2,
               .mov (rAc.mid.nextSlot + 1) (.slot rAc.val.2),
               .mov (rAc.mid.nextSlot + 1 + 1) (.slot rAc.mid.nextSlot), rC3.val])) =
       s.base.low.code := by
@@ -2799,19 +2768,18 @@ private theorem slice_sim_finish {width : Width} {fi : SliceFinishInput width}
       ⟨s.base.run, s.base.low, s.base.chk, .slice s.exclusive s.place s.loAtom s.hiAtom,
         s.base.state, s.base.flatState⟩)
       (s :=
-      ⟨fi.fst₄, .slice s.exclusive fi.elem, fi.afterBase,
-        .slice fi.args.array (fi.args.start + fi.args.lo) (fi.args.hi - fi.args.lo),
+      ⟨sb.fst₄, .slice s.exclusive sb.elem, sb.afterBase,
+        .slice sb.array (sb.start + s.loVal) (s.hiVal - s.loVal),
         seqs
-          (fi.preStmts ++
-            [rAc.val.1, .bin rAc.mid.nextSlot .sub fi.args.hop fi.args.lop,
+          (sb.preStmts ++
+            [rAc.val.1, .bin rAc.mid.nextSlot .sub s.rHi.val.2 s.rLo.val.2,
               .mov (rAc.mid.nextSlot + 1) (.slot rAc.val.2),
               .mov (rAc.mid.nextSlot + 1 + 1) (.slot rAc.mid.nextSlot), rC3.val])⟩)
       s.before
-      ⟨hPre.post.1, hPre.fresh, hPre.grows,
+      ⟨hPre.post, hPre.fresh, hPre.grows,
         gI.trans ((Alloc.Grows.bump rAc.mid (1 + 1 + 1)).trans gC3), by simp⟩
       fun ready => ?_
-  obtain ⟨fst', reachT, stored⟩ :=
-    sliceTail_stored ⟨s.base, fi, rAc, rC3.val, s.exclusive, hPre.post.2, ready, acOk, c3Ok⟩
+  obtain ⟨fst', reachT, stored⟩ := sliceTail_stored (sb := sb) ⟨rAc, rC3.val, ready, acOk, c3Ok⟩
   exact ⟨fst', Reaches.seqs_append hPre.reaches reachT, stored⟩
 
 /-- Intermediate Flat states and bound-evaluation facts shared by the array and slice arms of
@@ -2910,23 +2878,22 @@ private theorem slice_sim_arr {width : Width} {s : SlicePrefix width} (bnd : Sli
       OnlyFresh.set (alloc := s.rHi.mid) (fst := bnd.fst₃) (Nat.le_refl _)
         (BitVec.ofNat width.bits home.addr)
     simpa only [Nat.zero_add] using
-      slice_sim_finish s (fi :=
+      slice_sim_finish (s := s)
         ⟨elem,
           [s.rP.val.code, s.rLo.val.1, s.rHi.val.1,
             .bin s.rHi.mid.nextSlot .add (.slot a) (.imm o)],
           { s.rHi.mid with nextSlot := s.rHi.mid.nextSlot + 1 },
           { bnd.fst₃ with
             frame := bnd.fst₃.frame.set s.rHi.mid.nextSlot (BitVec.ofNat width.bits home.addr) },
-          ⟨s.rHi.mid.nextSlot, s.rLo.val.2, s.rHi.val.2, s.loVal, s.hiVal, s.path, home, count, 0⟩⟩)
+          s.rHi.mid.nextSlot, s.path, home, count, 0, Nat.lt_succ_self _, hHome.homeEq, hHome.tyEq,
+          slice_home_writable hHome.homeEq wr, by simp [Frame.set_slots], hBnds.1, bnd.hiLt, by
+          simpa only [Nat.zero_add, ← hLen] using hBnds.2, fun k hk =>
+          Nat.lt_succ_of_lt (bnd.below₃ k hk),
+          (hFSet.operand fun k hk => bnd.below₃ k (.inl hk)).trans bnd.loEval₃,
+          (hFSet.operand fun k hk => bnd.below₃ k (.inr hk)).trans bnd.runH.post⟩
         ⟨bnd.reachesWith (Reaches.bin_to ⟨s.rHi.mid.nextSlot, .add, .slot a, .imm o⟩ hBinEq),
           bnd.fresh₃.trans (hFSet.mono hG3.slots), hG3.trans (Alloc.Grows.bump _ 1), by
-          simpa [pure, Except.pure, Except.ok.injEq] using checks'.symm,
-          ⟨Nat.lt_succ_self _, hHome.homeEq, hHome.tyEq, slice_home_writable hHome.homeEq wr, by
-            simp [Frame.set_slots], hBnds.1, bnd.hiLt, by
-            simpa only [Nat.zero_add, ← hLen] using hBnds.2, fun k hk =>
-            Nat.lt_succ_of_lt (bnd.below₃ k hk),
-            (hFSet.operand fun k hk => bnd.below₃ k (.inl hk)).trans bnd.loEval₃,
-            (hFSet.operand fun k hk => bnd.below₃ k (.inr hk)).trans bnd.runH.post⟩⟩
+          simpa [pure, Except.pure, Except.ok.injEq] using checks'.symm⟩
         (by simpa [hBEq, hMidB] using sB.next)
   | _ => simp only [hLoc, M.bind_ok, M.refuse_ok, false_and, exists_false] at rest
 
@@ -2979,20 +2946,15 @@ private theorem slice_sim_slice {width : Width} {s : SlicePrefix width} (bnd : S
         bnd.runL.fresh.slots f (Nat.lt_of_lt_of_le sv.slotBelow bnd.g₁.slots)]
       exact sv.ptrVal
     exact
-      slice_sim_finish s (fi :=
-        ⟨elem, [s.rP.val.code, s.rLo.val.1, s.rHi.val.1, .skip], s.rHi.mid, bnd.fst₃,
-          ⟨f, s.rLo.val.2, s.rHi.val.2, s.loVal, s.hiVal, sv.array, sv.home, sv.count, sv.start⟩⟩)
-        ⟨Reaches.seqs_cons bnd.found.reach
-            (Reaches.seqs_cons bnd.runL.reaches
-              (Reaches.seqs_cons (ss := [_]) bnd.runH.reaches (Reaches.skip bnd.fst₃))),
-          bnd.fresh₃, hG3, checks.symm,
-          ⟨Nat.lt_of_lt_of_le sv.slotBelow hG3.slots, sv.homeEq, sv.tyEq, hBaseWr, hBaseVal,
-            hBnds.1, bnd.hiLt, by
-            dsimp only
-            have := sv.inside
-            have := hBnds.2
-            omega, bnd.below₃, bnd.loEval₃, bnd.runH.post⟩⟩
-        rest
+      slice_sim_finish (s := s)
+        ⟨elem, [s.rP.val.code, s.rLo.val.1, s.rHi.val.1, .skip], s.rHi.mid, bnd.fst₃, f, sv.array,
+          sv.home, sv.count, sv.start, Nat.lt_of_lt_of_le sv.slotBelow hG3.slots, sv.homeEq,
+          sv.tyEq, hBaseWr, hBaseVal, hBnds.1, bnd.hiLt, by
+          dsimp only
+          have := sv.inside
+          have := hBnds.2
+          omega, bnd.below₃, bnd.loEval₃, bnd.runH.post⟩
+        ⟨bnd.reachesWith (Reaches.skip bnd.fst₃), bnd.fresh₃, hG3, checks.symm⟩ rest
 
 /-- Evaluates the bounds and dispatches array and slice places to `slice_sim_arr` and
 `slice_sim_slice`. -/
