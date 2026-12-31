@@ -1073,7 +1073,7 @@ private theorem storedLoopInv_step {src o pref cur suff bw u d0 d3 w0 wOut wOk1 
         (written ((Vector.toList (n := 81920) d0).map UInt8.toNat)
           (Window.lo (lo₀ := 0) (hi₀ := 81920) w0))
         w0.lo w0.hi)
-    (hsp : Writer.stickyPut.Post (BitWriteWin.src bw) bw.win wOk1 b u bw.dst bw.win' wOk2)
+    (hsp : Writer.stickyPut.Post bw.src bw.win wOk1 b u bw.dst bw.win' wOk2)
     (hsplit :
       ({ lo := 0, hi := 65535 } : Range usize).toList = pref ++ cur :: suff ∧
         ∃ hlt : cur < src.length, b = src[cur]'hlt)
