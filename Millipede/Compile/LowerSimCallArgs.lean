@@ -2073,8 +2073,7 @@ private structure WriteBackStep where
   /-- Core `writeArg` succeeded with `stNext` -/
   writeOk : param.invCtx.state.writeArg param.val final = some stNext
 
-/-- Any non-exclusive parameter leaves `copyBack` memory unchanged and steps `finalsRepresent` and
-`State.writeBack` to the tail. -/
+/-- Any non-exclusive parameter leaves `copyBack` memory unchanged. -/
 private theorem writeBack_nonEx_copy {width : Width} {homeOf : Path → Option PathHome} {ty : Ty}
     {v : Val} {calleeMem mem : Memory} (nonEx : ty.isExclusive = false) :
     copyBack calleeMem (argSpan width homeOf ty v).toList mem = mem := by
@@ -2236,8 +2235,7 @@ private theorem argSpan_some_of_holds {q : AbiParamStep} {i : Nat}
   · obtain ⟨d, sv⟩ := sliceTarget_view inv cs h
     exact ⟨_, by simpa [cs.tyEq, sv.valEq] using sv.spanOk⟩
 
-/-- Splits `finalsRepresent` on an exclusive head parameter into its single-parameter obligation
-and the tail obligation, and advances `Inv` across `copyBack` of that parameter's span. -/
+/-- Advances `Inv` across `copyBack` of an exclusive head parameter's span. -/
 private theorem writeBack_head_ex (w : WriteBackStep) (hExT : w.param.ty.isExclusive = true)
     (reps :
       finalsRepresent w.param.width w.calleeMem [w.param.ty]

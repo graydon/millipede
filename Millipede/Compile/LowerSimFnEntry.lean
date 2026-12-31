@@ -448,7 +448,8 @@ private theorem Ok.hiddenWritable (ok : e.Ok) {span : Span}
     grind
   simpa [hs] using hHid
 
-/-- All exclusive spans at entry (arguments and optional hidden buffer) are pairwise disjoint. -/
+/-- All exclusive spans at entry, covering arguments and any hidden buffer, are pairwise
+disjoint. -/
 private theorem Ok.exclusiveSpansApart (ok : e.Ok) :
     exclusiveApart (e.args.spans ++ (Lower.hiddenSpan e.conv e.words).toList) = true := by
   have h := ok.represents

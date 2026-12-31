@@ -262,6 +262,25 @@ private structure SysParamStep (width : Width) where
     SysAgree width mem (pre ++ words.take cls.wordCount) (words.drop cls.wordCount) tys classes
       passedRest later
 
+/-- A valid `paramView` implies the taken word slice has length `c.cls.wordCount`. -/
+private theorem paramView_words_len {width : Width} (c : SysParamStep width) :
+    (c.words.take c.cls.wordCount).length = c.cls.wordCount := by
+  have hv := c.viewHere
+  cases hCls : c.cls with
+  | none => simp [ParamClass.wordCount]
+  | word _
+  | ref =>
+    rw [hCls] at hv
+    match hw : c.words.take _ with
+    | [_] => rfl
+    | [] | _ :: _ :: _ => simp [hw, paramView] at hv
+  | wide
+  | slice =>
+    rw [hCls] at hv
+    match hw : c.words.take _ with
+    | [_, _] => rfl
+    | [] | [_] | _ :: _ :: _ :: _ => simp [hw, paramView] at hv
+
 /-- Event-word agreement for any non-slice parameter whose `head` words match `scalarWords`. -/
 private theorem scalar_step_events {width : Width} (c : SysParamStep width) {b' : List UInt8}
     (hTy : ∃ s, c.ty = .scalar s) (hWords : scalarWords width b' = c.words.take c.cls.wordCount) :
@@ -270,13 +289,7 @@ private theorem scalar_step_events {width : Width} (c : SysParamStep width) {b' 
         c.later) := by
   intro dropped same
   obtain ⟨s, hs⟩ := hTy
-  have hHeadLen : (c.words.take c.cls.wordCount).length = c.cls.wordCount := by
-    have hv := c.viewHere
-    unfold paramView at hv
-    split at hv <;>
-      first
-      | exact (congrArg List.length ‹_›).trans (by simp [‹c.cls = _›, ParamClass.wordCount])
-      | cases hv
+  have hHeadLen := paramView_words_len c
   have slots :
     sliceSlots c.pre.length (c.ty :: c.tys) (c.cls :: c.classes) =
       sliceSlots (c.pre.length + (c.words.take c.cls.wordCount).length) c.tys c.classes := by
@@ -312,13 +325,7 @@ private theorem params_agree_scalar_finish {width : Width} (c : SysParamStep wid
   rw [hTy] at hereOk clsOk viewHere
   obtain ⟨b', enc', hHere⟩ := Option.map_eq_some_iff.1 hereOk
   have hEv := scalar_step_events (b' := b') c ⟨s, hTy⟩ (hWords b' enc')
-  have hHeadLen : (c.words.take c.cls.wordCount).length = c.cls.wordCount := by
-    have hv := viewHere
-    unfold paramView at hv
-    split at hv <;>
-      first
-      | exact (congrArg List.length ‹_›).trans (by simp [‹c.cls = _›, ParamClass.wordCount])
-      | cases hv
+  have hHeadLen := paramView_words_len c
   have slots :
     sliceSlots c.pre.length (c.ty :: c.tys) (c.cls :: c.classes) =
       sliceSlots (c.pre.length + c.cls.wordCount) c.tys c.classes := by
