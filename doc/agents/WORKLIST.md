@@ -8,7 +8,7 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `ab329540` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
+At `67b5a8df` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
 `test-readability` with Rule 13 `requires`/`ensures` <= 4 conjuncts, `mp prove` length/semicolons/
 destructure/wildcards/transport, `stale-escape`/`orphan-escape`, `:= fun ... => by`, `where`
 blocks, and 10 diff-only anti-gaming ratchets; `test-meta-audit` across 612 modules; and
@@ -17,34 +17,35 @@ all 16/16 checks passing, covering `/usr/bin/ssh` exec & `-tt` PTY, `/usr/bin/sf
 batch/traversal/symlink-escape, AND `sshClient.run -> /usr/sbin/sshd` `--exec`, `--shell` PTY,
 `internal-sftp` v3 roundtrip, and pre-auth host-key mismatch rejection `rc=1, accepted=3`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (620 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh` reports **173,106** compiler LOC (`Compile` `68,255` `-22.0%`,
-`Target` `23,532` `-38.0%`, down **`-37,033` net LOC** from the 8/8 enforcement peak) against the
-temporary 220,000 rollout ceiling, 50,377 stdlib LOC, 69,668 examples LOC, and 18,777 test LOC.
-All six verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
-`arm64-macos`, `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` /
-`ServiceCallsSpec` parametric link stack and have all 12/12 three-axiom headline and `CHeadline`
-theorems pinned in `Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels
-run within `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories**
-(`Millipede/Backend`, `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`,
-`Millipede/Object`, `Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS`
-at 0 readability findings under the hardened linter, `102` total `-- readability-allow` escapes
-(`0` `length`, `0` stale/orphan), and 100% `lean-fmt` compliance. All 4 original abstraction
-waves, all 10/10 Round 2 tracks, **all 10/10 Round 3 tracks**, **all 4/4 Round 4 Wave 4A tracks**
-(`R4-1`, `R4-2`, `R4-5`, `R4-6`), **all 9/9 Wave L tracks** (`L1`–`L9`, including 0 findings across
-all 18 `Wg` files, `MlKem` `6 -> 0` heartbeat overrides, and `Lib/Crypto/*` hygiene), **all 6/6
-SSH Stages (1–6)** (including Rule 13 `0` `>4`-conjunct contracts across all 26 SSH files and
-non-vacuous derivation-bound client `Headline.Holds` host-key pinning & post-auth AEAD theorems),
-`Linter-Hardening`, and the targeted refresh of `doc/{PHASES,PROOFS,REFERENCE}.md` have landed.
+are green. `scripts/loc.sh` reports **173,482** compiler LOC (`Compile` `68,631`, `Target` `23,532`,
+down **`-36,657` net LOC** from the 8/8 enforcement peak) against the temporary 220,000 rollout
+ceiling, 50,377 stdlib LOC, 69,668 examples LOC, and 18,777 test LOC. All six verified targets
+(`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
+`x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` / `ServiceCallsSpec`
+parametric link stack and have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
+`Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
+`1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories** (`Millipede/Backend`,
+`Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`,
+`Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS` at 0 readability
+findings under the hardened linter, **`84` total `-- readability-allow` escapes** (`Backend 6`,
+`Compile 5` down from `23`, `Core 2`, `Link 18`, `Meta 50`, `Object 0`, `Target 0`, `Translate 3`;
+`0` `length`, `0` stale/orphan), and 100% `lean-fmt` compliance. All 4 original abstraction waves,
+all 10/10 Round 2 tracks, **all 10/10 Round 3 tracks**, **all 4/4 Round 4 Wave 4A tracks**
+(`R4-1`, `R4-2`, `R4-5`, `R4-6`), Round 4 Wave 4B `R4-3` (`-18` `Compile` escapes), **all 9/9 Wave
+L tracks** (`L1`–`L9`, including 0 findings across all 18 `Wg` files, `MlKem` `6 -> 0` heartbeat
+overrides, and `Lib/Crypto/*` hygiene), **all 6/6 SSH Stages (1–6)**, `Linter-Hardening`, and the
+targeted refresh of `doc/{PHASES,PROOFS,REFERENCE}.md` have landed.
 
 ## Active tracks
 
 Quota-aware consolidation tracks (checkpointing incrementally):
 
-- `Track R4-3-LowerSimScopeValueAndEscapes` (Wave 4B, clearing 18–20 `Compile` escapes) on
-  `--mem 24G --cpus 24-35`.
-- `Track P1-ExamplesToLibPromotions` (Wave `P1` proof-only promotions: `Lib/WireCodec`,
-  `Lib/Proof` `Effect.Exact` + `slice_copy_step`, `Lib/Reactor` `PhaseSplit`/`HeadlineCtx`,
-  `Lib/BitReader` `BitAppends`) on `--mem 24G --cpus 36-47`.
+- `Track P1-ExamplesToLibPromotions` (Wave `P1` proof-only promotions, polishing 6 `WireCodec` vs
+  `Codec` deduplications + `lean-fmt` after cold-reader audit) on `--mem 24G --cpus 36-47`.
+- `Track Lib-Crypto-HardenedHygiene` (clearing 118 pre-hardening `mp prove` findings in
+  `Field25519`/`Sha3`/`MlDsa` toward `Millipede/Lib/` `ENFORCED_DIRS` 9/9) on `--mem 24G --cpus 0-11`.
+- `Track R4-4-LowerSimAbiCursorAndCallBoundary` (Wave 4B proof-only: `AbiFrameCursor`/
+  `CallBoundaryStep` + clearing `Compile` escapes `5 -> 2`) on `--mem 24G --cpus 24-35`.
 
 ## Live queue
 
@@ -71,17 +72,20 @@ Three recurring checks monitor the workspace.
 - Hourly watchdog on `0 * * * *` checks for spinning `lean` processes over 45 minutes, duplicate
   `lake` trees, and RAM headroom below 110 GiB, keeping 3 to 4 disjoint tracks active below
   90 GiB.
-- Six-hour code-hygiene and proof-readability audit on `0 */6 * * *` last ran at `0f3222bd`
-  (`70d640ad..0f3222bd`, iter 7, 47 commits across 10 merges `merge-b29`..`merge-b38` covering
-  `R3-1`..`R3-4`, `R3-6`..`R3-10`, `L1`, `L2`, `Ssh-Stage4`, and `Ssh-Stage5`):
-  `lean-readability.py --diff` 0 findings, `--enforced` (8/8 dirs) 0 findings, `lean-code.pl` 0
-  findings, `test-readability.sh` green, zero ad-hoc proof `▸` casts added (the 11 `▸` lines in
-  `Link/{CoreChain,Realise}.lean` are dependent `hbits` width-transport definitions consolidated by
-  `R3-10`); total `-- readability-allow` across 8 compiler dirs dropped `104 -> 102` (`Backend 6`,
-  `Compile 23`, `Core 2`, `Link 18`, `Meta 50`, `Object 0`, `Target 0`, `Translate 3`; `0` `length`
-  allows, `0` stale/orphan allows); all 10 merges passed independent cold-reader/security review
-  before landing, and linter hardening (including Rule 13 `requires`/`ensures` <= 4 conjuncts) is
-  queued right after `R3-5`.
+- Six-hour code-hygiene and proof-readability audit on `0 */6 * * *` last ran at `67b5a8df`
+  (`0f3222bd..67b5a8df`, iter 8, 64 commits across 14 merges `merge-b39`..`merge-b52` covering
+  `L4`, `L5`, `R3-5`, `Linter-Hardening`, `L3`, `L9`, `R4-2`, `R4-5`, `Ssh-Stage6`, `R4-6`,
+  `Docs-Refresh`, `L6`, `R4-1`, `L7`, `L8`, and `R4-3`):
+  `lean-readability.py --enforced` (8/8 compiler dirs) 0 findings, `test-readability.sh` green,
+  `lean-readability.py --diff 3e214407..67b5a8df` (all 9 post-`Linter-Hardening` merges `L9`..`R4-3`)
+  **0 findings**, `0` added `▸` casts across all 64 commits; total `-- readability-allow` across
+  8 compiler dirs dropped **`102 -> 84`** (`Backend 6`, `Compile 5` `-18`, `Core 2`, `Link 18`,
+  `Meta 50`, `Object 0`, `Target 0`, `Translate 3`; `0` `length`, `0` stale/orphan). Pre-hardening
+  `L4`/`L5`/`L3` diffs in `Millipede/Lib/` and `Examples/Gzip/` account for the remaining `261`
+  `--diff` findings under the new post-`db743d55` `mp prove` / `pure-conj-conclusion` rules;
+  118 of `Millipede/Lib/`'s 165 findings (`Field25519`/`Sha3`/`MlDsa`) are actively being cleared
+  by `Lib-Crypto-HardenedHygiene`, and `MlKemSpec`'s sole escape is being cleared by `P1`. All 14
+  merges passed independent cold-reader/security review before landing.
 - Twelve-hour wall-clock modularity audit on `0 */12 * * *` last ran at `4d8f81ff`
   (`6d3805a6..4d8f81ff`, iter 4): all scripts passed (`modularity: ok`, `ref-guard: ok`,
   `scan-seeds: ok` 10/10, `test-meta-audit: ok` 605 modules / 0 findings, `elab-lib: ok`,
