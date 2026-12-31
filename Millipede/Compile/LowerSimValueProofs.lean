@@ -1980,22 +1980,14 @@ public theorem Reaches.bin_to {w : Nat} {ctx : Flat.Ctx w} {st : Flat.State w} (
 private def narrowToWideVal (ty target : Scalar) (x : Nat) : Nat :=
   Scalar.ofInt .w32 target (Scalar.toInt .w32 ty x)
 
-/-- Sign-extension relation between a 32-bit signed word `x` and its 64-bit widened value `n`.
-This is proof-only evidence. -/
-private structure SignedExt32 (x n : Nat) : Prop where
-  /-- 32-bit input fits below `2 ^ 32` -/
-  xLt32 : x < 2 ^ 32
-  /-- non-negative values stay `x` and negative values add `2 ^ 64 - 2 ^ 32` -/
-  cases : x < 2 ^ 31 ∧ n = x ∨ 2 ^ 31 ≤ x ∧ n = 2 ^ 64 - 2 ^ 32 + x
-
 /-- Converting a narrow scalar to a 64-bit scalar on 32-bit targets sign-extends `i32` and
 zero-extends every other narrow scalar. -/
 private theorem un_narrow_to_wide_val {ty target : Scalar} {x : Nat}
     (hTarget : target = .u64 ∨ target = .i64) (hNotU64 : ty ≠ .u64) (hNotI64 : ty ≠ .i64)
     (hx : x < ty.size .w32) :
     narrowToWideVal ty target x < target.size .w32 ∧
-      ((ty = .i32 ∧ SignedExt32 x (narrowToWideVal ty target x)) ∨
-        (ty ≠ .i32 ∧ narrowToWideVal ty target x = x ∧ x < 2 ^ 32)) := by
+      ((ty = .i32 ∧ narrowToWideVal ty target x = if x < 2 ^ 31 then x else 2 ^ 64 - 2 ^ 32 + x) ∨
+        (ty ≠ .i32 ∧ narrowToWideVal ty target x = x)) := by
   have hx32 : x < 2 ^ 32 := by cases ty <;> simp_all [Scalar.size, Width.w32] <;> omega
   rcases hTarget with hT | hT <;> cases hTy : ty <;> (try exact absurd hTy hNotU64) <;>
     (try exact absurd hTy hNotI64)
@@ -2011,7 +2003,7 @@ private theorem un_narrow_to_wide_val {ty target : Scalar} {x : Nat}
         ⟨by
           rw [hEq, hT]
           simp [Scalar.size]
-          omega, .inl ⟨rfl, ⟨hx32, .inl ⟨hlt, hEq⟩⟩⟩⟩
+          omega, .inl ⟨rfl, by simp [hlt, hEq]⟩⟩
     · have hEq : narrowToWideVal .i32 target x = 2 ^ 64 - 2 ^ 32 + x := by
         rw [hT]
         simp only [narrowToWideVal, Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
@@ -2021,23 +2013,21 @@ private theorem un_narrow_to_wide_val {ty target : Scalar} {x : Nat}
         ⟨by
           rw [hEq, hT]
           simp [Scalar.size]
-          omega, .inl ⟨rfl, ⟨hx32, .inr ⟨by omega, hEq⟩⟩⟩⟩
+          omega, .inl ⟨rfl, by simp [hlt, hEq]⟩⟩
   all_goals
     have hEq : narrowToWideVal ty target x = x := by
       rw [hT]
       simp only [hTy, narrowToWideVal, Scalar.ofInt, Scalar.toInt, Scalar.size, Scalar.signed,
         Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-      first
-      | ( rw [Int.emod_eq_of_lt (by omega) (by omega)]
-          rfl)
-      | ( simp
-          omega)
+      try rw [Int.emod_eq_of_lt (by omega) (by omega)]
+      simp only [Int.toNat_natCast]
+      try omega
     exact
       ⟨by
         rw [hTy] at hEq
         rw [hEq, hT]
         simp [Scalar.size]
-        omega, .inr ⟨by decide, by simpa [hTy] using hEq, hx32⟩⟩
+        omega, .inr ⟨by decide, by simpa [hTy] using hEq⟩⟩
 
 /-- Complementing an `Int32`'s word gives the word of its complement on 64-bit. -/
 private theorem not_i32 {x : Nat} (hx : x < 2 ^ 32) :
@@ -2500,82 +2490,46 @@ private theorem un_ww_id_val {u : UnSimCtx .w32} (ready : UnSimReady u)
             congr 1
             (try split) <;> omega, by simp [unResult, ht, Scalar.size, lx64]⟩
 
-/-- Context for lifting a pure two-limb builder into `WideBuilderStep`. This is data. -/
-private structure PureWideCtx where
-  /-- Flat execution context -/
-  ctx : Flat.Ctx 32
-  /-- starting Flat state -/
-  fst₁ : Flat.State 32
-  /-- builder call parameters -/
-  w : WideBuilderCall
-  /-- pure statement returned by the builder -/
-  code : Flat.Stmt
-  /-- expected 64-bit output value -/
-  n : Nat
+/-- A two-statement `seqs` whose instructions write `rlo` and `rhi` writes only `rlo` or `rhi`. -/
+private theorem pureWrites_pair {s₁ s₂ : Flat.Stmt} {rlo rhi : Nat} (h₁ : pureWrites s₁ = [rlo])
+    (h₂ : pureWrites s₂ = [rhi]) : ∀ d ∈ pureWrites (seqs [s₁, s₂]), d = rlo ∨ d = rhi :=
+  fun d hd => by
+  simp only [pureWrites, seqs, h₁, h₂, List.mem_append, List.mem_singleton] at hd
+  omega
 
-/-- Pure two-limb builder proof obligations for `wideBuilder_pure`. This is proof-only evidence. -/
-private structure PureWideStep (p : PureWideCtx) : Prop where
-  /-- `p.code` is accepted by `isPure` -/
-  pure : isPure p.code = true
-  /-- `p.code` writes only `p.w.rlo` and `p.w.rhi` -/
-  writes : ∀ d ∈ pureWrites p.code, d = p.w.rlo ∨ d = p.w.rhi
-  /-- low result slot holds `p.n % 2 ^ 32` -/
-  lo : (runPure p.fst₁.frame p.code).slots p.w.rlo = BitVec.ofNat 32 (p.n % 2 ^ 32)
-  /-- high result slot holds `p.n / 2 ^ 32` -/
-  hi : (runPure p.fst₁.frame p.code).slots p.w.rhi = BitVec.ofNat 32 (p.n / 2 ^ 32)
-
-/-- Lifts a pure builder returning `p.code` into `WideBuilderStep`. -/
-private theorem wideBuilder_pure {p : PureWideCtx}
-    (hmc : (pure p.code : M Flat.Stmt) p.w.a₀ = .ok (p.w.mc, p.w.a₁)) (hStep : PureWideStep p) :
+/-- Lifts a pure two-limb statement into `WideBuilderStep`. -/
+private theorem WideBuilderStep.of_isPure {ctx : Flat.Ctx 32} {fst₁ : Flat.State 32}
+    {w : WideBuilderCall} {n : Nat}
+    (hPure : isPure w.mc = true ∧ w.a₁ = w.a₀ ∧ ∀ d ∈ pureWrites w.mc, d = w.rlo ∨ d = w.rhi)
+    (hPost :
+      (runPure fst₁.frame w.mc).slots w.rlo = BitVec.ofNat 32 (n % 2 ^ 32) ∧
+        (runPure fst₁.frame w.mc).slots w.rhi = BitVec.ofNat 32 (n / 2 ^ 32)) :
     ∃ fst' charged,
-      WideBuilderStep (width := .w32) p.ctx p.w.a₀ p.w.a₁ p.w.mc p.w.rlo p.w.rhi p.n p.fst₁ fst'
-        charged := by
-  obtain ⟨hMc, hA⟩ := M.pure_ok.1 hmc
-  rw [← hMc, ← hA]
+      WideBuilderStep (width := .w32) ctx w.a₀ w.a₁ w.mc w.rlo w.rhi n fst₁ fst' charged := by
+  have hA := hPure.2.1
+  rw [hA]
   exact
-    ⟨_, 0, Nat.le_refl _, Nat.le_refl _, Reaches.of_isPure hStep.pure,
-      FramePreserved.of_isPure hStep.pure fun d hd => by
-        have := hStep.writes d hd
+    ⟨_, 0, Nat.le_refl _, Nat.le_refl _, Reaches.of_isPure hPure.1,
+      FramePreserved.of_isPure hPure.1 fun d hd => by
+        have := hPure.2.2 d hd
         simp only [Footprint.pair]
         omega,
-      hStep.lo, hStep.hi⟩
-
-/-- Evaluated 64-bit operand data for wide-to-wide unary operations. This is data. -/
-private structure WideUnIn where
-  /-- allocator after `atomWide` -/
-  mid : Alloc
-  /-- lowered wide operand statement -/
-  wideCode : Flat.Stmt
-  /-- low 32-bit operand -/
-  alo : Flat.Operand
-  /-- high 32-bit operand -/
-  ahi : Flat.Operand
-  /-- Flat state after evaluating the wide operand -/
-  fst₁ : Flat.State 32
-
-/-- Evaluation evidence for `WideUnIn`. This is proof-only evidence. -/
-private structure WideUnIn.Ok (u : UnSimCtx .w32) (inp : WideUnIn) : Prop where
-  /-- `atomWide` lowered `u.arg` -/
-  low :
-    atomWide u.base.low.scope u.arg u.base.low.before =
-      .ok ((inp.wideCode, inp.alo, inp.ahi), inp.mid)
-  /-- lowered wide operand evaluates to `u.inputVal` -/
-  eval :
-    WideEvalOut u.base.run u.base.low.before inp.wideCode inp.alo inp.ahi u.inputVal
-      { u.base.flatState with cost := u.base.flatState.cost + 1 } inp.fst₁
+      hPost.1, hPost.2⟩
 
 /-- Case analysis for wide-to-wide unary operations on 32-bit targets. -/
-private theorem un_ww_opCase {u : UnSimCtx .w32} {inp : WideUnIn} (ready : UnSimReady u)
-    (hIn : Width.w32.bytes < u.ty.bytes .w32)
-    (hOut : Width.w32.bytes < (unResult u.op u.ty).bytes .w32) (hAtom : inp.Ok u) :
-    ∃ n, WideUnCaseOut u inp.mid (unWwBuilder u.op inp.alo inp.ahi) inp.fst₁ n := by
-  have hty64 := (width_w32_of_wide hIn).2
-  have hout64 := (width_w32_of_wide hOut).2
+private theorem un_ww_opCase {u : UnSimCtx .w32} {q : AtomWideQuery} {fst₁ : Flat.State 32}
+    (ready : UnSimReady u)
+    (hWide : Width.w32.bytes < u.ty.bytes .w32 ∧ Width.w32.bytes < (unResult u.op u.ty).bytes .w32)
+    (hAtom :
+      q.lo.eval fst₁.frame = BitVec.ofNat 32 (u.inputVal % 2 ^ 32) ∧
+        q.hi.eval fst₁.frame = BitVec.ofNat 32 (u.inputVal / 2 ^ 32) ∧
+        ∀ m ∈ operandSlots q.hi, m < q.after.nextSlot) :
+    ∃ n, WideUnCaseOut u q.after (unWwBuilder u.op q.lo q.hi) fst₁ n := by
+  have hty64 := (width_w32_of_wide hWide.1).2
+  have hout64 := (width_w32_of_wide hWide.2).2
   have lx64 : u.inputVal < 2 ^ 64 := by
     have lx := ready.argLt
     rcases hty64 with h | h <;> simpa [h, Scalar.size] using lx
-  have hAhiBelow : ∀ m ∈ operandSlots inp.ahi, m < inp.mid.nextSlot := fun m hm =>
-    atomWide_below ready.before.inv.tick ready.argEval hAtom.low m (by simp [hm])
   by_cases hNot : u.op = .not
   · have applied := ready.applied
     rw [hNot] at applied
@@ -2590,39 +2544,43 @@ private theorem un_ww_opCase {u : UnSimCtx .w32} {inp : WideUnIn} (ready : UnSim
           exact ⟨applied.symm, by omega⟩
     refine
       ⟨2 ^ 64 - 1 - u.inputVal, by simpa [hNot] using hv.1, by simpa [hNot] using hv.2,
-        fun w wreq =>
-        wideBuilder_pure (p := ⟨u.base.run.flat, inp.fst₁, w, _, 2 ^ 64 - 1 - u.inputVal⟩)
-          (by simpa [hNot, unWwBuilder] using wreq.lowered)
-          ⟨rfl, fun d hd => by
-            simp only [pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
-            omega, ?_, ?_⟩⟩
-    all_goals
-      dsimp only [runPure, seqs]
-      simp only [Frame.set_slots, wreq.ne, ↓reduceIte, Flat.BinOp.eval, Operand.eval_imm,
-        operand_eval_set_ge hAhiBelow wreq.loGe, hAtom.eval.lo, hAtom.eval.hi]
+        fun w wreq => ?_⟩
+    obtain ⟨hMc, hA⟩ := M.pure_ok.1 (by simpa [hNot, unWwBuilder] using wreq.lowered)
+    refine
+      WideBuilderStep.of_isPure (ctx := u.base.run.flat) (fst₁ := fst₁)
+        ⟨by simp [← hMc, isPure, seqs], hA.symm, by
+          simpa [← hMc] using pureWrites_pair (rlo := w.rlo) (rhi := w.rhi) rfl rfl⟩
+        ⟨?_, ?_⟩
+    · simp only [← hMc, runPure, seqs, Frame.set_slots, wreq.ne, ↓reduceIte, Flat.BinOp.eval,
+        Operand.eval_imm, hAtom.1]
       rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
-        xor_mask (w := 32) (k := 32) (by omega)
-          (by
-            first
-            | exact Nat.mod_lt _ (by decide)
-            | omega)]
+        xor_mask (w := 32) (k := 32) (by omega) (Nat.mod_lt _ (by decide))]
       congr 1
       omega
-  · exact
+    · simp only [← hMc, runPure, seqs, Frame.set_slots, ↓reduceIte, Flat.BinOp.eval,
+        Operand.eval_imm, operand_eval_set_ge hAtom.2.2 wreq.loGe, hAtom.2.1]
+      rw [show (u32Mask : Nat) = 2 ^ 32 - 1 from rfl,
+        xor_mask (w := 32) (k := 32) (by omega) (by omega)]
+      congr 1
+      omega
+  · refine
       ⟨u.inputVal, by simpa [hNot] using (un_ww_id_val ready hty64 hout64 hNot).1, by
-        simpa [hNot] using (un_ww_id_val ready hty64 hout64 hNot).2, fun w wreq =>
-        wideBuilder_pure (p := ⟨u.base.run.flat, inp.fst₁, w, _, u.inputVal⟩)
-          (by
-            have hmc := wreq.lowered
-            cases hOp : u.op <;>
-              first
-              | exact absurd hOp hNot
-              | simpa [hOp, unWwBuilder] using hmc)
-          ⟨rfl, fun d hd => by
-            simp only [pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
-            omega, by simp [runPure, seqs, Frame.set_slots, wreq.ne, hAtom.eval.lo], by
-            simp [runPure, seqs, Frame.set_slots, operand_eval_set_ge hAhiBelow wreq.loGe,
-              hAtom.eval.hi]⟩⟩
+        simpa [hNot] using (un_ww_id_val ready hty64 hout64 hNot).2, fun w wreq => ?_⟩
+    obtain ⟨hMc, hA⟩ :=
+      M.pure_ok.1
+        (show (pure (seqs [.mov w.rlo q.lo, .mov w.rhi q.hi]) : M Flat.Stmt) w.a₀ = .ok (w.mc, w.a₁)
+          by
+          have hmc := wreq.lowered
+          cases hOp : u.op with
+          | not => exact absurd hOp hNot
+          | _ => simpa [hOp, unWwBuilder] using hmc)
+    exact
+      WideBuilderStep.of_isPure (ctx := u.base.run.flat) (fst₁ := fst₁)
+        ⟨by simp [← hMc, isPure, seqs], hA.symm, by
+          simpa [← hMc] using pureWrites_pair (rlo := w.rlo) (rhi := w.rhi) rfl rfl⟩
+        ⟨by simp [← hMc, runPure, seqs, Frame.set_slots, wreq.ne, hAtom.1], by
+          simp [← hMc, runPure, seqs, Frame.set_slots, operand_eval_set_ge hAtom.2.2 wreq.loGe,
+            hAtom.2.1]⟩
 
 /-- Builder passed to `toDest` for a wide-to-narrow unary operation on a 32-bit target. -/
 private def unWnMake (op : Core.UnOp) (alo : Flat.Operand) (t : Nat) : Flat.Stmt :=
@@ -2670,36 +2628,21 @@ private structure UnWnCaseOut (u : UnSimCtx .w32) (alo : Flat.Operand) (fst₁ :
       Reaches u.base.run.flat (unWnMake u.op alo t) fst₁
         { fst₁ with frame := fst₁.frame.set t (BitVec.ofNat 32 ((unResult u.op u.ty).word .w32 n)) }
 
-/-- Inputs for wide-to-narrow unary operation case analysis on 32-bit targets. This is data. -/
-private structure UnWnInput where
-  /-- unary operation context -/
-  u : UnSimCtx .w32
-  /-- low 32-bit limb operand -/
-  alo : Flat.Operand
-  /-- Flat state after evaluating the wide operand -/
-  fst₁ : Flat.State 32
-
-/-- Proof obligations for wide-to-narrow unary operation case analysis. This is proof-only
-evidence. -/
-private structure UnWnReady (inp : UnWnInput) : Prop where
-  /-- unary operation start obligations -/
-  ready : UnSimReady inp.u
-  /-- input scalar is 64-bit -/
-  inWide : Width.w32.bytes < inp.u.ty.bytes .w32
-  /-- output scalar fits in 32 bits -/
-  outNarrow : ¬Width.w32.bytes < (unResult inp.u.op inp.u.ty).bytes .w32
-  /-- low operand holds `inp.u.inputVal % 2 ^ 32` -/
-  halo : inp.alo.eval inp.fst₁.frame = BitVec.ofNat 32 (inp.u.inputVal % 2 ^ 32)
-
 /-- Wide-to-narrow `.conv` case on 32-bit targets satisfies `UnWnCaseOut`. -/
-private theorem un_wn_conv {inp : UnWnInput} {target : Scalar} (h : UnWnReady inp)
-    (hOp : inp.u.op = .conv target) : ∃ n, UnWnCaseOut inp.u inp.alo inp.fst₁ n := by
-  have hty64 := (width_w32_of_wide h.inWide).2
-  have hOut := h.outNarrow
-  have applied := h.ready.applied
+private theorem un_wn_conv {u : UnSimCtx .w32} {alo : Flat.Operand} {fst₁ : Flat.State 32}
+    (ready : UnSimReady u)
+    (hMode :
+      Width.w32.bytes < u.ty.bytes .w32 ∧
+        ¬Width.w32.bytes < (unResult u.op u.ty).bytes .w32 ∧ ∃ target, u.op = .conv target)
+    (halo : alo.eval fst₁.frame = BitVec.ofNat 32 (u.inputVal % 2 ^ 32)) :
+    ∃ n, UnWnCaseOut u alo fst₁ n := by
+  obtain ⟨hIn, hOut, hT⟩ := hMode
+  obtain ⟨target, hOp⟩ := hT
+  have hty64 := (width_w32_of_wide hIn).2
+  have applied := ready.applied
   rw [hOp] at hOut applied
-  have lx64 : inp.u.inputVal < 2 ^ 64 := by
-    have lx := h.ready.argLt
+  have lx64 : u.inputVal < 2 ^ 64 := by
+    have lx := ready.argLt
     rcases hty64 with ht | ht <;> simpa [ht, Scalar.size] using lx
   cases target with
   | u64
@@ -2725,69 +2668,82 @@ private theorem un_wn_conv {inp : UnWnInput} {target : Scalar} (h : UnWnReady in
       refine
         reaches_mov_of
           (by
-            erw [h.halo]
+            erw [halo]
             congr 1
             try simp only [← Int.ofNat_emod, Int.toNat_natCast]
             try ((try split) <;> omega))
 
 /-- Wide-to-narrow `.convW` case on 32-bit targets satisfies `UnWnCaseOut`. -/
-private theorem un_wn_convW {inp : UnWnInput} {target : Scalar} (h : UnWnReady inp)
-    (hOp : inp.u.op = .convW target) : ∃ n, UnWnCaseOut inp.u inp.alo inp.fst₁ n := by
-  have hty64 := (width_w32_of_wide h.inWide).2
-  have hOut := h.outNarrow
-  have applied := h.ready.applied
+private theorem un_wn_convW {u : UnSimCtx .w32} {alo : Flat.Operand} {fst₁ : Flat.State 32}
+    (ready : UnSimReady u)
+    (hMode :
+      Width.w32.bytes < u.ty.bytes .w32 ∧
+        ¬Width.w32.bytes < (unResult u.op u.ty).bytes .w32 ∧ ∃ target, u.op = .convW target)
+    (halo : alo.eval fst₁.frame = BitVec.ofNat 32 (u.inputVal % 2 ^ 32)) :
+    ∃ n, UnWnCaseOut u alo fst₁ n := by
+  obtain ⟨hIn, hOut, hT⟩ := hMode
+  obtain ⟨target, hOp⟩ := hT
+  have hty64 := (width_w32_of_wide hIn).2
+  have applied := ready.applied
   rw [hOp] at hOut applied
-  have lx64 : inp.u.inputVal < 2 ^ 64 := by
-    have lx := h.ready.argLt
+  have lx64 : u.inputVal < 2 ^ 64 := by
+    have lx := ready.argLt
     rcases hty64 with ht | ht <;> simpa [ht, Scalar.size] using lx
   cases target with
   | u64
   | i64 => simp [unResult, Scalar.bytes, Width.bytes, Width.w32] at hOut
   | bool
   | usize => simp [Core.UnOp.apply, Scalar.hasWrap] at applied
-  | u8
+  | u8 =>
+    rcases hty64 with ht | ht <;>
+      · rw [ht] at applied
+        simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, ↓reduceIte, Scalar.toInt,
+          Scalar.size, Scalar.ofInt, Scalar.signed, Option.some.injEq] at applied
+        refine
+          ⟨_, by simpa [hOp, unResult] using applied.symm, by
+            simp [hOp, unResult, Scalar.size]
+            try exact Int.toNat_lt (by omega)
+            try omega, fun t => ?_⟩
+        simp only [hOp, unWnMake, unResult, word_w32_eq, Scalar.bytes, Scalar.size, Scalar.signed]
+        refine Reaches.bin_to ⟨t, _, _, _⟩ ?_
+        simp only [Operand.eval_imm]
+        erw [mask_lo_255 halo]
+        congr 1
+        try simp only [Bool.true_and]
+        try (split <;> omega)
   | u32
   | i32 =>
     rcases hty64 with ht | ht <;>
-      ( rw [ht] at applied
+      · rw [ht] at applied
         simp only [Core.UnOp.apply, Scalar.hasWrap, Bool.and_true, ↓reduceIte, Scalar.toInt,
-          Scalar.size, Scalar.ofInt, Scalar.signed, Option.some.injEq] at applied)
-    all_goals
-      refine
-        ⟨_, by simpa [hOp, unResult] using applied.symm, by
-          simp [hOp, unResult, Scalar.size]
-          first
-          | exact Nat.mod_lt _ (by decide)
-          | exact Int.toNat_lt (by omega)
-          | omega,
-          fun t => ?_⟩
-      first
-      | ( simp only [hOp, unWnMake, unResult, word_w32_eq, Scalar.bytes, Scalar.size, Scalar.signed]
-          refine Reaches.bin_to ⟨t, _, _, _⟩ ?_
-          simp only [Operand.eval_imm]
-          erw [mask_lo_255 h.halo]
-          congr 1
-          try simp only [Bool.true_and]
-          try (split <;> omega))
-      | ( simp only [hOp, unWnMake, unResult, Scalar.bytes, show ¬4 < 4 by decide, ↓reduceIte,
-            word_w32_eq]
-          exact
-            reaches_mov_of
-              (by
-                erw [h.halo]
-                congr 1
-                try simp only [← Int.ofNat_emod, Int.toNat_natCast]
-                try ((try split) <;> omega)))
+          Scalar.size, Scalar.ofInt, Scalar.signed, Option.some.injEq] at applied
+        refine
+          ⟨_, by simpa [hOp, unResult] using applied.symm, by
+            simp [hOp, unResult, Scalar.size]
+            try exact Int.toNat_lt (by omega)
+            try omega, fun t => ?_⟩
+        simp only [hOp, unWnMake, unResult, Scalar.bytes, show ¬4 < 4 by decide, ↓reduceIte,
+          word_w32_eq]
+        exact
+          reaches_mov_of
+            (by
+              erw [halo]
+              congr 1
+              try simp only [← Int.ofNat_emod, Int.toNat_natCast]
+              try ((try split) <;> omega))
 
 /-- Case analysis for wide-to-narrow unary operations on 32-bit targets. -/
-private theorem un_wn_opCase {inp : UnWnInput} (h : UnWnReady inp) :
-    ∃ n, UnWnCaseOut inp.u inp.alo inp.fst₁ n := by
-  have hty64 := (width_w32_of_wide h.inWide).2
-  have hOut := h.outNarrow
-  have applied := h.ready.applied
-  cases hOp : inp.u.op with
-  | conv target => exact un_wn_conv h hOp
-  | convW target => exact un_wn_convW h hOp
+private theorem un_wn_opCase {u : UnSimCtx .w32} {alo : Flat.Operand} {fst₁ : Flat.State 32}
+    (ready : UnSimReady u)
+    (hWide : Width.w32.bytes < u.ty.bytes .w32 ∧ ¬Width.w32.bytes < (unResult u.op u.ty).bytes .w32)
+    (halo : alo.eval fst₁.frame = BitVec.ofNat 32 (u.inputVal % 2 ^ 32)) :
+    ∃ n, UnWnCaseOut u alo fst₁ n := by
+  have hty64 := (width_w32_of_wide hWide.1).2
+  have hOut := hWide.2
+  have applied := ready.applied
+  cases hOp : u.op with
+  | conv target => exact un_wn_conv ready ⟨hWide.1, hOut, target, hOp⟩ halo
+  | convW target => exact un_wn_convW ready ⟨hWide.1, hOut, target, hOp⟩ halo
   | toU8
   | toUsize =>
     rw [hOp] at applied
@@ -2797,15 +2753,14 @@ private theorem un_wn_opCase {inp : UnWnInput} (h : UnWnReady inp) :
         split at applied <;> (try simp only [reduceCtorEq] at applied))
     all_goals
       rename_i hfit
-      have hlt32 : inp.u.inputVal < 2 ^ 32 := by
+      have hlt32 : u.inputVal < 2 ^ 32 := by
         try simp only [Width.max, Width.w32] at hfit
         omega
       refine
-        ⟨inp.u.inputVal, by simpa [hOp, unResult] using (Option.some.inj applied).symm, by
+        ⟨u.inputVal, by simpa [hOp, unResult] using (Option.some.inj applied).symm, by
           try simp only [Width.max, Width.w32] at hfit
           simp only [hOp, unResult, Scalar.size, Width.w32]
           omega, fun t => ?_⟩
-      have halo := h.halo
       rw [Nat.mod_eq_of_lt hlt32] at halo
       simpa [hOp, unWnMake, unResult, word_w32_eq, Width.w32] using reaches_mov_of halo
   | toU8W =>
@@ -2815,13 +2770,13 @@ private theorem un_wn_opCase {inp : UnWnInput} (h : UnWnReady inp) :
         simp only [Core.UnOp.apply, Option.some.injEq] at applied)
     all_goals
       refine
-        ⟨inp.u.inputVal % 256, by simpa [hOp, unResult] using applied.symm, by
-          simpa [hOp, unResult, Scalar.size] using Nat.mod_lt inp.u.inputVal (by decide : 0 < 256),
+        ⟨u.inputVal % 256, by simpa [hOp, unResult] using applied.symm, by
+          simpa [hOp, unResult, Scalar.size] using Nat.mod_lt u.inputVal (by decide : 0 < 256),
           fun t => ?_⟩
       simp only [hOp, unWnMake, unResult, word_w32_eq]
       refine Reaches.bin_to ⟨t, _, _, _⟩ ?_
       simp only [Operand.eval_imm]
-      exact mask_lo_255 (x := inp.u.inputVal) h.halo
+      exact mask_lo_255 (x := u.inputVal) halo
   | not =>
     rw [hOp] at hOut
     rcases hty64 with ht | ht <;> simp [ht, unResult, Scalar.bytes, Width.bytes, Width.w32] at hOut
@@ -2856,12 +2811,12 @@ private theorem un_sim_wide_in (u : UnSimCtx .w32) (ready : UnSimReady u)
   simp only [lowerExp_un, Millipede.Lower.lowerUn, hScopeW, hIn, ↓reduceIte] at hlow
   obtain ⟨wRes, mid, hWideStep⟩ := simBind_ok hlow
   obtain ⟨wideCode, alo, ahi⟩ := wRes
+  let q : AtomWideQuery :=
+    ⟨⟨u.base.run, u.base.low.scope, u.base.low.before, u.base.state.tick,
+        { u.base.flatState with cost := u.base.flatState.cost + 1 }⟩,
+      mid, u.arg, wideCode, alo, ahi, u.ty, u.inputVal⟩
   obtain ⟨fst₁, wAtom⟩ :=
-    atomWide_word_out (query :=
-      ⟨⟨u.base.run, u.base.low.scope, u.base.low.before, u.base.state.tick,
-          { u.base.flatState with cost := u.base.flatState.cost + 1 }⟩,
-        mid, u.arg, wideCode, alo, ahi, u.ty, u.inputVal⟩)
-      ready.before.inv.tick hWideStep.1 ready.argEval hIn
+    atomWide_word_out (query := q) ready.before.inv.tick hWideStep.1 ready.argEval hIn
   have rest := hWideStep.2
   by_cases hOut : Width.w32.bytes < (unResult u.op u.ty).bytes .w32
   · obtain ⟨c₂, h2Ok, lowCode⟩ :=
@@ -2872,7 +2827,9 @@ private theorem un_sim_wide_in (u : UnSimCtx .w32) (ready : UnSimReady u)
             simp only [hOut, ↓reduceIte] at rest <;>
             exact rest)
     obtain ⟨n, hCase⟩ :=
-      un_ww_opCase (inp := ⟨mid, wideCode, alo, ahi, fst₁⟩) ready hIn hOut ⟨hWideStep.1, wAtom⟩
+      un_ww_opCase (q := q) ready ⟨hIn, hOut⟩
+        ⟨wAtom.lo, wAtom.hi, fun m hm =>
+          atomWide_below ready.before.inv.tick ready.argEval hWideStep.1 m (by simp [q, hm])⟩
     have gBuilder : ∀ rlo rhi, Grows (unWwBuilder u.op alo ahi rlo rhi) := fun _ _ => by
       cases u.op <;> exact grows_pure _
     rw [lowCode]
@@ -2893,8 +2850,7 @@ private theorem un_sim_wide_in (u : UnSimCtx .w32) (ready : UnSimReady u)
           cases hOp : u.op <;> simp only [hOp, unResult] at hOut rest <;>
             simp only [hOut, ↓reduceIte] at rest <;>
             exact rest)
-    obtain ⟨n, hCase⟩ :=
-      un_wn_opCase (inp := ⟨u, alo, fst₁⟩) ⟨ready, hIn, hOut, by simpa [Width.w32] using wAtom.lo⟩
+    obtain ⟨n, hCase⟩ := un_wn_opCase ready ⟨hIn, hOut⟩ (by simpa [Width.w32] using wAtom.lo)
     rw [lowCode]
     exact
       EvalCommit.Ready.toNarrow (c :=
@@ -2918,20 +2874,20 @@ private def unNwBuilder (op : Core.UnOp) (ty : Scalar) (a : Flat.Operand) (rlo r
     else pure (seqs [.mov rlo a, .mov rhi (.imm 0)])
 
 /-- Arithmetic right shift by 31 yields the high 32-bit word of a sign-extended 32-bit value. -/
-private theorem sar31_high_word {x n : Nat} (hSigned : SignedExt32 x n) :
-    BitVec.sshiftRight (BitVec.ofNat 32 x) 31 = BitVec.ofNat 32 (n / 2 ^ 32) := by
-  have hxLt := hSigned.xLt32
+private theorem sar31_high_word {x : Nat} (hxLt : x < 2 ^ 32) :
+    BitVec.sshiftRight (BitVec.ofNat 32 x) 31 =
+      BitVec.ofNat 32 ((if x < 2 ^ 31 then x else 2 ^ 64 - 2 ^ 32 + x) / 2 ^ 32) := by
   apply BitVec.eq_of_toNat_eq
-  rcases hSigned.cases with ⟨hlt, hn⟩ | ⟨hge, hn⟩ <;> rw [hn]
+  by_cases hlt : x < 2 ^ 31
   · have hmsb : (BitVec.ofNat 32 x).msb = false := by
       simp [BitVec.msb_eq_toNat, Nat.mod_eq_of_lt hxLt]
       omega
-    simp [BitVec.toNat_sshiftRight, BitVec.toNat_ofNat, hmsb, Nat.mod_eq_of_lt hxLt,
+    simp [hlt, BitVec.toNat_sshiftRight, BitVec.toNat_ofNat, hmsb, Nat.mod_eq_of_lt hxLt,
       Nat.div_eq_of_lt hxLt, Nat.shiftRight_eq_div_pow]
-    omega
   · have hmsb : (BitVec.ofNat 32 x).msb = true := by
       simp [BitVec.msb_eq_toNat, Nat.mod_eq_of_lt hxLt]
       omega
+    simp only [hlt, ↓reduceIte]
     rw [show (2 ^ 64 - 2 ^ 32 + x) / 2 ^ 32 = 2 ^ 32 - 1 by omega]
     simp [BitVec.toNat_sshiftRight, BitVec.toNat_ofNat, hmsb, Nat.mod_eq_of_lt hxLt]
     omega
@@ -2949,111 +2905,88 @@ private theorem atomOperand_slots_below {width : Width} {q : AtomWordQuery width
     subst hm
     exact atomOperand_below inv ⟨q.atom, q.code, m, q.after⟩ (by simpa [hOpKind] using hOp)
 
-/-- Evaluated 32-bit operand data for narrow-to-wide unary operations. This is data. -/
-private structure NarrowUnIn where
-  /-- unary operation context -/
-  u : UnSimCtx .w32
-  /-- allocator after `atomOperand` -/
-  mid : Alloc
-  /-- lowered operand statement -/
-  opCode : Flat.Stmt
-  /-- lowered 32-bit operand -/
-  a : Flat.Operand
-  /-- Flat state after evaluating the operand -/
-  fst₁ : Flat.State 32
-
-/-- Evaluation evidence for `NarrowUnIn`. This is proof-only evidence. -/
-private structure NarrowUnIn.Ok (inp : NarrowUnIn) : Prop where
-  /-- `atomOperand` lowered `inp.u.arg` -/
-  low :
-    atomOperand inp.u.base.low.scope inp.u.arg inp.u.base.low.before =
-      .ok ((inp.opCode, inp.a), inp.mid)
-  /-- lowered operand holds `inp.u.inputVal` -/
-  word : inp.a.eval inp.fst₁.frame = BitVec.ofNat 32 inp.u.inputVal
-  /-- any slot referenced by `inp.a` lies below `inp.mid.nextSlot` -/
-  below : ∀ m ∈ operandSlots inp.a, m < inp.mid.nextSlot
-
-/-- Zero-extending a 32-bit operand `inp.a` into `(w.rlo, w.rhi)` satisfies `WideBuilderStep`. -/
-private theorem un_nw_zero_step {inp : NarrowUnIn} {w : WideBuilderCall}
-    (lx32 : inp.u.inputVal < 2 ^ 32)
-    (hWord : inp.a.eval inp.fst₁.frame = BitVec.ofNat 32 inp.u.inputVal) (hrNe : w.rlo ≠ w.rhi)
-    (hmc :
-      (pure (seqs [.mov w.rlo inp.a, .mov w.rhi (.imm 0)]) : M Flat.Stmt) w.a₀ = .ok (w.mc, w.a₁)) :
+/-- Zero-extending a 32-bit operand `q.operand` into `(w.rlo, w.rhi)` satisfies `WideBuilderStep`. -/
+private theorem un_nw_zero_step {u : UnSimCtx .w32} {q : AtomWordQuery .w32} {fst₁ : Flat.State 32}
+    {w : WideBuilderCall}
+    (hIn : u.inputVal < 2 ^ 32 ∧ q.operand.eval fst₁.frame = BitVec.ofNat 32 u.inputVal)
+    (hW :
+      w.rlo ≠ w.rhi ∧
+        (pure (seqs [.mov w.rlo q.operand, .mov w.rhi (.imm 0)]) : M Flat.Stmt) w.a₀ =
+          .ok (w.mc, w.a₁)) :
     ∃ fst' charged,
-      WideBuilderStep inp.u.base.run.flat w.a₀ w.a₁ w.mc w.rlo w.rhi inp.u.inputVal inp.fst₁ fst'
-        charged :=
-  wideBuilder_pure (p := ⟨inp.u.base.run.flat, inp.fst₁, w, _, inp.u.inputVal⟩) hmc
-    ⟨rfl, fun d hd => by
-      simp only [pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
-      omega, by simp [runPure, seqs, Frame.set_slots, hrNe, Nat.mod_eq_of_lt lx32, hWord], by
-      simp [runPure, seqs, Frame.set_slots, Operand.eval_imm, Nat.div_eq_of_lt lx32]⟩
-
-/-- Sign-extending a 32-bit operand `inp.a` into `(w.rlo, w.rhi)` via `sar 31` satisfies
-`WideBuilderStep`. -/
-private theorem un_nw_sign_step {inp : NarrowUnIn} {w : WideBuilderCall} {n : Nat}
-    (hSigned : SignedExt32 inp.u.inputVal n) (hAtom : inp.Ok)
-    (wreq :
-      WideBuilderReq inp.mid
-        (fun rlo rhi => pure (seqs [.mov rlo inp.a, .bin rhi .sar inp.a (.imm 31)])) w) :
-    ∃ fst' charged,
-      WideBuilderStep inp.u.base.run.flat w.a₀ w.a₁ w.mc w.rlo w.rhi n inp.fst₁ fst' charged := by
-  have hnmod : n % 2 ^ 32 = inp.u.inputVal := by
-    have hx32 := hSigned.xLt32
-    rcases hSigned.cases with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> omega
+      WideBuilderStep u.base.run.flat w.a₀ w.a₁ w.mc w.rlo w.rhi u.inputVal fst₁ fst' charged := by
+  obtain ⟨hMc, hA⟩ := M.pure_ok.1 hW.2
   exact
-    wideBuilder_pure (p := ⟨inp.u.base.run.flat, inp.fst₁, w, _, n⟩) wreq.lowered
-      ⟨rfl, fun d hd => by
+    WideBuilderStep.of_isPure (ctx := u.base.run.flat) (fst₁ := fst₁)
+      ⟨by
+        rw [← hMc]
+        rfl, hA.symm, fun d hd => by
+        rw [← hMc] at hd
         simp only [pureWrites, seqs, List.mem_append, List.mem_singleton] at hd
-        omega, by simp [runPure, seqs, Frame.set_slots, wreq.ne, hnmod, hAtom.word], by
-        dsimp only [runPure, seqs]
-        simp only [Frame.set_slots, ↓reduceIte, Operand.eval_imm,
-          operand_eval_set_ge hAtom.below wreq.loGe, hAtom.word, Flat.BinOp.eval]
-        exact sar31_high_word hSigned⟩
+        omega⟩
+      ⟨by
+        rw [← hMc]
+        simp [runPure, seqs, Frame.set_slots, hW.1, Nat.mod_eq_of_lt hIn.1, hIn.2], by
+        rw [← hMc]
+        simp [runPure, seqs, Frame.set_slots, Operand.eval_imm, Nat.div_eq_of_lt hIn.1]⟩
 
 /-- Case analysis for narrow-to-wide unary operations on 32-bit targets. -/
-private theorem un_nw_opCase {inp : NarrowUnIn} (ready : UnSimReady inp.u)
-    (hIn : ¬Width.w32.bytes < inp.u.ty.bytes .w32)
-    (hOut : Width.w32.bytes < (unResult inp.u.op inp.u.ty).bytes .w32) (hAtom : inp.Ok) :
-    ∃ n, WideUnCaseOut inp.u inp.mid (unNwBuilder inp.u.op inp.u.ty inp.a) inp.fst₁ n := by
-  have hSmall : inp.u.ty ≠ .u64 ∧ inp.u.ty ≠ .i64 ∧ inp.u.inputVal < 2 ^ 32 := by
+private theorem un_nw_opCase {u : UnSimCtx .w32} {q : AtomWordQuery .w32} {fst₁ : Flat.State 32}
+    (ready : UnSimReady u)
+    (hBound :
+      ¬Width.w32.bytes < u.ty.bytes .w32 ∧ Width.w32.bytes < (unResult u.op u.ty).bytes .w32)
+    (hOpIn :
+      q.operand.eval fst₁.frame = BitVec.ofNat 32 u.inputVal ∧
+        ∀ m ∈ operandSlots q.operand, m < q.after.nextSlot) :
+    ∃ n, WideUnCaseOut u q.after (unNwBuilder u.op u.ty q.operand) fst₁ n := by
+  have hSmall : u.ty ≠ .u64 ∧ u.ty ≠ .i64 ∧ u.inputVal < 2 ^ 32 := by
     have lx := ready.argLt
-    cases hTy : inp.u.ty <;> simp_all [Scalar.bytes, Width.bytes, Scalar.size, Width.w32] <;> omega
-  have hout64 := (width_w32_of_wide hOut).2
+    have hIn := hBound.1
+    cases hTy : u.ty <;> simp_all [Scalar.bytes, Width.bytes, Scalar.size, Width.w32] <;> omega
+  have hout64 := (width_w32_of_wide hBound.2).2
   have applied := ready.applied
-  cases hOp : inp.u.op with
+  cases hOp : u.op with
   | conv target
   | convW target =>
     rw [hOp] at applied hout64
     simp only [unResult] at hout64
-    have hv : inp.u.val = .scalar target (narrowToWideVal inp.u.ty target inp.u.inputVal) := by
+    have hv : u.val = .scalar target (narrowToWideVal u.ty target u.inputVal) := by
       simp only [Core.UnOp.apply] at applied
       split at applied <;> (try cases applied)
       exact (Option.some.inj applied).symm
     obtain ⟨nLt, hCases⟩ := un_narrow_to_wide_val hout64 hSmall.1 hSmall.2.1 ready.argLt
     refine
       ⟨_, by simpa [hOp, unResult] using hv, by simpa [hOp, unResult] using nLt, fun w wreq => ?_⟩
-    rcases hCases with ⟨hI32, hSigned⟩ | ⟨hne, hEq, _⟩
-    · exact
-        un_nw_sign_step hSigned hAtom
-          ⟨wreq.loGe, wreq.hiGe, wreq.loLt, wreq.hiLt, wreq.ne, by
-            simpa [hOp, unNwBuilder, hI32] using wreq.lowered⟩
+    rcases hCases with ⟨hI32, hSign⟩ | ⟨hne, hEq⟩
+    · obtain ⟨hMc, hA⟩ := M.pure_ok.1 (by simpa [hOp, unNwBuilder, hI32] using wreq.lowered)
+      have hnmod : narrowToWideVal u.ty target u.inputVal % 2 ^ 32 = u.inputVal := by
+        rw [hSign]
+        split <;> omega
+      exact
+        WideBuilderStep.of_isPure (ctx := u.base.run.flat) (fst₁ := fst₁)
+          ⟨by simp [← hMc, isPure, seqs], hA.symm, by
+            simpa [← hMc] using pureWrites_pair (rlo := w.rlo) (rhi := w.rhi) rfl rfl⟩
+          ⟨by simp [← hMc, runPure, seqs, Frame.set_slots, wreq.ne, hnmod, hOpIn.1], by
+            simp only [← hMc, runPure, seqs, Frame.set_slots, ↓reduceIte, Operand.eval_imm,
+              operand_eval_set_ge hOpIn.2 wreq.loGe, hOpIn.1, Flat.BinOp.eval, hSign]
+            exact sar31_high_word hSmall.2.2⟩
     · rw [hEq]
       exact
-        un_nw_zero_step hSmall.2.2 hAtom.word wreq.ne
-          (by simpa [hOp, unNwBuilder, hne] using wreq.lowered)
+        un_nw_zero_step (u := u) (q := q) ⟨hSmall.2.2, hOpIn.1⟩
+          ⟨wreq.ne, by simpa [hOp, unNwBuilder, hne] using wreq.lowered⟩
   | toU64 =>
     rw [hOp] at applied
-    cases hTy : inp.u.ty <;>
-      first
-      | exact absurd hTy hSmall.1
-      | exact absurd hTy hSmall.2.1
-      | ( simp only [Core.UnOp.apply, Option.some.injEq] at applied
-          exact
-            ⟨inp.u.inputVal, by simpa [hOp, unResult] using applied.symm, by
-              simp [hOp, unResult, Scalar.size]
-              omega, fun w wreq =>
-              un_nw_zero_step hSmall.2.2 hAtom.word wreq.ne
-                (by simpa [hOp, unNwBuilder] using wreq.lowered)⟩)
+    have hVal : u.val = .scalar .u64 u.inputVal := by
+      cases hTy : u.ty with
+      | u64 => exact absurd hTy hSmall.1
+      | i64 => exact absurd hTy hSmall.2.1
+      | _ => simpa [hTy, Core.UnOp.apply] using applied.symm
+    exact
+      ⟨u.inputVal, by simpa [hOp, unResult] using hVal, by
+        simp [hOp, unResult, Scalar.size]
+        omega, fun w wreq =>
+        un_nw_zero_step (u := u) (q := q) ⟨hSmall.2.2, hOpIn.1⟩
+          ⟨wreq.ne, by simpa [hOp, unNwBuilder] using wreq.lowered⟩⟩
   | not
   | toU8
   | toU8W
@@ -3064,10 +2997,9 @@ private theorem un_nw_opCase {inp : NarrowUnIn} (ready : UnSimReady inp.u)
 /-- `unNwBuilder` always grows the allocator monotonically. -/
 private theorem grows_unNwBuilder (op : Core.UnOp) (ty : Scalar) (a : Flat.Operand)
     (rlo rhi : Nat) : Grows (unNwBuilder op ty a rlo rhi) := by
-  cases op <;>
-    first
-    | exact grows_pure _
-    | (by_cases h : ty == .i32 <;> simp [unNwBuilder, h, grows_pure])
+  cases op with
+  | toU64 => exact grows_pure _
+  | _ => by_cases h : ty == .i32 <;> simp [unNwBuilder, h, grows_pure]
 
 /-- A narrow-input unary operation simulates for both wide and narrow outputs. -/
 private theorem un_sim_narrow_in {width : Width} {u : UnSimCtx width} (ready : UnSimReady u)
@@ -3097,8 +3029,8 @@ private theorem un_sim_narrow_in {width : Width} {u : UnSimCtx width} (ready : U
             simp only [hOut, ↓reduceIte] at rest <;>
             exact rest)
     obtain ⟨n, hCase⟩ :=
-      un_nw_opCase (inp := ⟨u, mid, opRes.1, opRes.2, fst₁⟩) ready hIn hOut
-        ⟨hOpStep.1, by
+      un_nw_opCase (q := q) ready ⟨hIn, hOut⟩
+        ⟨by
           have hw := wOp.word
           dsimp only [q] at hw
           rwa [word_w32_eq] at hw, atomOperand_slots_below (q := q) ready.before.inv.tick hOpStep.1⟩
