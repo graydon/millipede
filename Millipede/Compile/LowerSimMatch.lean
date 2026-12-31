@@ -98,7 +98,7 @@ public theorem Inv.enumAtInfo {width : Width} {run : Run width} {scope : Scope}
   have read := pv.read
   have len :=
     Ty.encodeIn_length width (homeIn run scope) q.home.ty (.enum q.tag q.payload) bytes enc
-  have readable := hq.inv.homeReadable hq.homeEq
+  have readable := Inv.homeReadable (c := ⟨run, scope, q.alloc, q.st, q.fst⟩) hq.inv hq.homeEq
   simp only [hq.tyEq, Ty.encodeIn] at enc len readable
   split at enc
   · next small =>
@@ -489,13 +489,19 @@ private theorem matchEnum_bind_bracket {width : Width} {c : MatchCtx width} {sel
               have := ah.workBind
               omega))
   have keepsR :=
-    (Keeps.tick.then (freshA.trans (ah.freshH.mono gM₀.slots)).keeps).then
-      (Keeps.fromFresh kCopy (gM₀.trans ah.growsHome)
+    Keeps.then (env := ⟨c.base.run, c.base.low.scope, c.base.low.before⟩)
+      (Keeps.then (env := ⟨c.base.run, c.base.low.scope, c.base.low.before⟩) Keeps.tick
+        (freshA.trans (ah.freshH.mono gM₀.slots)).keeps)
+      (Keeps.fromFresh (k :=
+        ⟨⟨c.base.run, c.base.low.scope, c.base.low.before⟩, ah.homeDest, ah.fstHome, fstB, ah.aHome,
+          some c.pty⟩)
+        kCopy (gM₀.trans ah.growsHome)
         (fun n hn => Nat.le_trans gM₀.slots (ah.home.slotsAbove n hn)) fun _ cell ht hc s hs pos =>
         by
         cases ht
         have := ah.home.bytesAbove cell hc s hs pos
         have := gM₀.top
+        dsimp only
         omega)
   exact
     ⟨fstR, copyOut.reach, ⟨keepsR.slots, keepsR.bytes⟩, ok.before.inv.allocated,
@@ -799,8 +805,12 @@ private theorem matchEnum_dispatch {width : Width} {c : MatchCtx width} (ok : c.
         (by
           rw [tagBytes, hMem]
           simpa using
-            readable_within (ok.before.inv.tick.homeReadable ok.homeLookup) (start := 0) (len :=
-              width.bytes) (by omega))
+            readable_within
+              (Inv.homeReadable (c :=
+                ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
+                  { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
+                ok.before.inv.tick ok.homeLookup)
+              (start := 0) (len := width.bytes) (by omega))
   have tagWord :
     (Flat.Operand.slot c.afterPlace.nextSlot).eval c.fstTag.frame =
       BitVec.ofNat width.bits c.tag := by
@@ -918,7 +928,10 @@ public theorem matchEnum_sim (width : Width) {scrut : Core.Place} {arms : ExpLis
         matchEnum_eval_ok ⟨run.core, scrut, arms, st, out⟩ before.inv.runOk.coreWidth eval
       obtain ⟨arm, hat, evalA⟩ := evalArm_some me.evalArm
       have hPlace :=
-        before.placeFound hR.1 hTP (by simpa [before.inv.runOk.coreWidth] using me.resolved)
+        Before.placeFound (c := ⟨run, low, chk, .matchEnum scrut arms, st, fst⟩) (q :=
+          ⟨scrut, r, afterPlace, .enum payloads' lin', me.path⟩) before
+          ⟨hR.1, hTP, by simpa [before.inv.runOk.coreWidth] using me.resolved⟩
+      dsimp only at hPlace
       obtain ⟨fst₁, found⟩ := hPlace.found
       obtain ⟨rfl, rfl⟩ := Ty.enum.inj (hTy.symm.trans hPlace.ty)
       obtain ⟨enumHome, homeLookup, hAtRest⟩ := by simpa only [hLoc, hTy] using found.at_

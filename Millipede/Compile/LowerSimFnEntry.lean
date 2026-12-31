@@ -781,8 +781,11 @@ private theorem ParamsAt.next {width : Width} {e : Entry width} {cur : ParamsCur
         rw [Nat.add_comm i 1, ← Nat.sub_sub]
         exact hdown i w h
   refine
-    ⟨ok.bound.inv.push ok.bound.home ok.bound.holds down, ⟨_, pc.tailOk⟩, rep.2, fun j h => ?_,
-      fun w h => at_.small w (List.mem_of_mem_drop h), by
+    ⟨Inv.push (c :=
+        ⟨e.run, cur.scope, { cur.alloc with nextSlot := cur.slot }, cur.st, adv.fstNext⟩) (p :=
+        ⟨{ adv.nextAlloc with nextSlot := cur.slot + adv.cls.wordCount }, adv.var, adv.paramVal⟩)
+        ok.bound.inv ⟨ok.bound.home, ok.bound.holds, down⟩,
+      ⟨_, pc.tailOk⟩, rep.2, fun j h => ?_, fun w h => at_.small w (List.mem_of_mem_drop h), by
       have := at_.below
       have := ok.grows
       have := ok.wcLe

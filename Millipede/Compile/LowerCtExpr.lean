@@ -1181,6 +1181,9 @@ private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakH
       have ct₂ :=
         hg.ct.update (cs' := ⟨pe.toPairRuns, g.cells, g.low.scope, m₁, n.st', n.fst'⟩) rfl
           (fun s => (n.fn s).inv.realloc ((hg.ct.inv s).allocated.grow g₁)) ⟨n.rel, n.refAgree⟩
+      have hKeeps :
+        ∀ s, Keeps (pe.run s) g.low.scope g.low.before none .none (g.fst s) (n.fst' s) := fun s =>
+        Keeps.then (env := ⟨pe.run s, g.low.scope, g.low.before⟩) Keeps.tick (n.fn s).keeps.weaken
       exact
         ih₂
           ⟨g.retTree, g.cells, o₂', ⟨g.low.scope, g.low.dest, m₁, g.low.after, c₂⟩, g.chk, n.st',
@@ -1190,12 +1193,10 @@ private theorem seq_sameLeak {pe : PairEnv} {e₁ e₂ : Exp} (ih₁ : SameLeakH
               ⟨h2', (hg.run s).before.fits, (hg.run s).before.workFits,
                 seq_snd_typed hg typed₁ (n.fn .left).eq (finish_uncharge_exec (n.finC .left)),
                 ⟨_, borrow₂⟩, (hg.run s).before.agrees, sw₂, ct₂.inv s, fun t ht =>
-                (((hg.run s).before.dest t ht).keep (Keeps.tick.then (n.fn s).keeps.weaken) g₁).1,
-                by simpa [n.eq s] using (hev s).2, fun _ =>
+                (((hg.run s).before.dest t ht).keep (hKeeps s) g₁).1, by
+                simpa [n.eq s] using (hev s).2, fun _ =>
                 seq_visits_right ((hev s).1.trans (congrArg some (n.eq s)))⟩,
-            ho₂, hlowOk.2,
-            destAgree_of_keeps hg.hd hg.hnc ⟨g₁, fun s => Keeps.tick.then (n.fn s).keeps.weaken⟩
-              (by simp [destWrites]),
+            ho₂, hlowOk.2, destAgree_of_keeps hg.hd hg.hnc ⟨g₁, hKeeps⟩ (by simp [destWrites]),
             hg.hnc⟩
   exact
     ⟨hsub.1, by
@@ -1211,7 +1212,11 @@ private theorem ite_eval_cond {pe cond tExp eExp lc} {g : ExpCtx pe (.ite cond t
   cases hc₁ : cond.evalScalar .w64 (g.st .left).cells .bool <;> simp [hc₁] at ev₁
   rename_i b
   have hb01 : b = 0 ∨ b = 1 := by
-    have := (hg.ct.inv .left).tick.atom_lt (Atom.evalScalar_eval hc₁)
+    have :=
+      Inv.atom_lt (c :=
+        ⟨pe.run .left, g.low.scope, g.low.before, (g.st .left).tick,
+          { g.fst .left with cost := (g.fst .left).cost + 1 }⟩)
+        (q := ⟨cond, .bool, b⟩) (hg.ct.inv .left).tick (Atom.evalScalar_eval hc₁)
     simp [Scalar.size] at this
     omega
   exact
@@ -1689,14 +1694,21 @@ private theorem letIn_bound_push {pe ty bound body cell ctOutBody stB v fstB f}
       (Nat.le_trans (grows_lowerExp' lc.bodyLow).size
         (by simpa [lc.afterEq] using (hg.run s).before.fits))
   exact
-    ⟨((fn.inv.realloc (hg.run s).before.inv.allocated).push (nv := ⟨ty, lc.vhome, true⟩) fh
-            ((lc.po.hp.lh s).holds _ _ _ (fn.keeps.reads (lc.po.hp.lh s).dest) unitOk
-              (fn.holds _ · ht'))
-            ((Bool.and_eq_true _ _).mp hsound).1).withCost
+    ⟨(Inv.push (c := ⟨pe.run s, g.low.scope, g.low.before, stB s, fstB s⟩) (p :=
+            ⟨lc.aBody, ⟨ty, lc.vhome, true⟩, v s⟩) (fn.inv.realloc (hg.run s).before.inv.allocated)
+            ⟨fh,
+              (lc.po.hp.lh s).holds _ _ _ (fn.keeps.reads (lc.po.hp.lh s).dest) unitOk
+                (fn.holds _ · ht'),
+              ((Bool.and_eq_true _ _).mp hsound).1⟩).withCost
         (Nat.le_trans (Nat.le_add_right (fstB s).cost (pe.run s).work) invAhead.cost),
-      (Keeps.tick.then (lc.po.hp.fresh s).keeps).then
-        (fn.keeps.fromFresh lc.growsHome (fun n hn => (lc.po.hp.lh s).slotsAbove n hn)
+      Keeps.then (env := ⟨pe.run s, g.low.scope, g.low.before⟩)
+        (Keeps.then (env := ⟨pe.run s, g.low.scope, g.low.before⟩) Keeps.tick
+          (lc.po.hp.fresh s).keeps)
+        (Keeps.fromFresh (k :=
+          ⟨⟨pe.run s, g.low.scope, g.low.before⟩, lc.hdH, lc.fstH s, fstB s, lc.aBound, lc.tyB⟩)
+          fn.keeps lc.growsHome (fun n hn => (lc.po.hp.lh s).slotsAbove n hn)
           fun t cell ht hc sp hsp pos => by
+          dsimp only at ht
           rw [ht'] at ht
           cases ht
           exact (lc.po.hp.lh s).bytesAbove cell (by simpa [destCell] using hc) sp hsp pos)⟩
@@ -1966,8 +1978,14 @@ private theorem switch_scrut_eval {pe scrut cases arms dflt sScrut armsTy dfltTy
     · cases hn₁
     cases ‹Val› <;> cases hn₁
     exact ⟨_, rfl⟩
-  rw [(hg.ct.inv .left).tick.atom_scalar (hg.run .left).before.agrees hts.scrutTy
-      vScrut₁] at vScrut₁
+  have hSc :=
+    Inv.atom_scalar (c :=
+      ⟨pe.run .left, g.low.scope, g.low.before, (g.st .left).tick,
+        { g.fst .left with cost := (g.fst .left).cost + 1 }⟩)
+      (q := ⟨g.chk.ctx, scrut, sScrut, s', n⟩) (hg.ct.inv .left).tick
+      ⟨(hg.run .left).before.agrees, hts.scrutTy, vScrut₁⟩
+  dsimp only at hSc
+  rw [hSc] at vScrut₁
   exact
     ⟨n,
       Side.both vScrut₁
@@ -2067,8 +2085,13 @@ private theorem switch_dispatch {pe scrut cases arms dflt}
                 { g.fst s with cost := (g.fst s).cost + 1 }⟩)
               (ct₀.inv s) ⟨scrut, sc.c₁, j, sc.m₁⟩ (by simpa [hj] using sc.h₁))
             g₂.slots,
-          Nat.lt_of_lt_of_le ((ct₀.inv s).atom_lt (sc.vScrutS s)) hle, fun c' hc' =>
-          Nat.lt_of_lt_of_le (sc.hts.fits c' hc') hle'⟩,
+          Nat.lt_of_lt_of_le
+            (Inv.atom_lt (c :=
+              ⟨pe.run s, g.low.scope, sc.m₀, (g.st s).tick,
+                { g.fst s with cost := (g.fst s).cost + 1 }⟩)
+              (q := ⟨scrut, sc.sScrut, sc.n⟩) (ct₀.inv s) (sc.vScrutS s))
+            hle,
+          fun c' hc' => Nat.lt_of_lt_of_le (sc.hts.fits c' hc') hle'⟩,
         fun hnone _ hof =>
         runBranch hg sc.ihDflt
           ⟨sc.g₀.trans (grows_atomOperand' sc.h₁),
@@ -2312,8 +2335,12 @@ private theorem matchEnum_load_tag {pe scrut arms tagW} {g : ExpCtx pe (.matchEn
         have hmem : (mc.fstP s).mem = (g.fst s).mem := (mc.pok.found s).fresh.mem
         rw [htw, hmem]
         simpa using
-          readable_within ((hg.ct.inv s).tick.homeReadable (mc.homeEq s)) (start := 0) (len :=
-            Width.w64.bytes) (mc.enumInfo s).sizeGe)
+          readable_within
+            (Inv.homeReadable (c :=
+              ⟨pe.run s, g.low.scope, g.low.before, (g.st s).tick,
+                { g.fst s with cost := (g.fst s).cost + 1 }⟩)
+              (hg.ct.inv s).tick (mc.homeEq s))
+            (start := 0) (len := Width.w64.bytes) (mc.enumInfo s).sizeGe)
   rwa [show
       BitVec.ofNat Width.w64.bits ((mc.fstP s).mem.readNat (mc.eh s).addr tagW.bytes) =
         BitVec.ofNat Width.w64.bits mc.me.tag
@@ -2516,17 +2543,27 @@ private theorem matchEnum_copy_payload {pe scrut arms} {g : ExpCtx pe (.matchEnu
                   visits_self]))).1
   exact
     ⟨{ fstB with cost := fstB.cost + ch }, hcs.2.1,
-      ((invB.realloc (hg.run s).before.inv.allocated).withCost (cost := fstB.cost + ch) hcb).push
-        (((as.hp.lh s).fresh as.aBind gBind (Nat.le_trans gBody.size (as.fits s))).mono as.gM₀)
-        ((as.hp.lh s).holds _ _ _ (kB.reads (as.hp.lh s).dest) unitImp holdsB)
-        ((Bool.and_eq_true _ _).mp hsound).1,
-      (Keeps.tick.then ((as.freshA s).trans ((as.hp.fresh s).mono as.gM₀.slots)).keeps).then
-        (Keeps.fromFresh ⟨kB.slots, kB.bytes⟩ (as.gM₀.trans as.growsHome)
+      Inv.push (c :=
+        ⟨pe.run s, g.low.scope, g.low.before, (g.st s).tick, { fstB with cost := fstB.cost + ch }⟩)
+        (p := ⟨as.aBind, ⟨mc.pty, as.vhome, false⟩, mc.me.payload⟩)
+        ((invB.realloc (hg.run s).before.inv.allocated).withCost (cost := fstB.cost + ch) hcb)
+        ⟨((as.hp.lh s).fresh as.aBind gBind (Nat.le_trans gBody.size (as.fits s))).mono as.gM₀,
+          (as.hp.lh s).holds _ _ _ (kB.reads (as.hp.lh s).dest) unitImp holdsB,
+          ((Bool.and_eq_true _ _).mp hsound).1⟩,
+      Keeps.then (env := ⟨pe.run s, g.low.scope, g.low.before⟩)
+        (Keeps.then (env := ⟨pe.run s, g.low.scope, g.low.before⟩) Keeps.tick
+          ((as.freshA s).trans ((as.hp.fresh s).mono as.gM₀.slots)).keeps)
+        (Keeps.fromFresh (k :=
+          ⟨⟨pe.run s, g.low.scope, g.low.before⟩, as.hdH, as.fstH s,
+            { fstB with cost := fstB.cost + ch }, as.aHome, some mc.pty⟩)
+          ⟨kB.slots, kB.bytes⟩ (as.gM₀.trans as.growsHome)
           (fun n hn => Nat.le_trans as.gM₀.slots ((as.hp.lh s).slotsAbove n hn))
           fun _ cell ht hc sp hsp pos => by
+          dsimp only at ht
           cases ht
           have := (as.hp.lh s).bytesAbove cell (by simpa [destCell] using hc) sp hsp pos
           have := as.gM₀.top
+          dsimp only
           omega)⟩
 
 /-- Payload-bind and body execution stage of `matchEnum_arm_sameLeak` after home setup. -/
@@ -2875,7 +2912,7 @@ private theorem loop_lowered_ok {low : Lowered} {ty lo hi limit body}
       ⟨⟨loCode, loOp, afterLo, hiCode, hiOp, afterHi, _, _, _, innerCode, _⟩, hnw, loOk.1, hiOk.1,
         by
         simp only [CounterHome, hb, ite_true]
-        exact ⟨off, _, _, w, offOk.1, rfl, rfl, wBytes, rfl, rfl⟩, innerOk.1, after, codeEq.symm⟩
+        exact ⟨⟨off, _, _, w, offOk.1, rfl, rfl, wBytes, rfl, rfl⟩⟩, innerOk.1, after, codeEq.symm⟩
 
 /-- Shared paired loop context built on `ExpCtx` and two `Lower.Sim.LoopRun`s. This mixes data and
 proof evidence. -/
@@ -3011,57 +3048,66 @@ private structure LoopContSideOut (lr : LoopRun .w64) (ctx : Flat.Ctx 64) (idx :
     lr.Head (idx + 1) stB.pop
       { fstB with frame := fstB.frame.set lr.code.counter (BitVec.ofNat Width.w64.bits (idx + 1)) }
 
+/-- Extracts `Reaches` and `LoopBodyOut` across the inner block of a continuing loop iteration. -/
+private theorem loop_step_cont_inner {pe ty lo hi limit body idx st f fstS stB fB sig s}
+    {g : ExpCtx pe (.loop ty lo hi limit body)} {lc : LoopCtx g}
+    (hs : LoopStepIn lc s idx st f fstS fB sig stB) (hcont : sig = .cont ∨ ∃ v, sig = .normal v) :
+    ∃ m,
+      Reaches (pe.run s).flat (.block lc.c.inner) fstS m ∧
+        LoopBodyOut (lc.lr s) lc.tyBody stB fstS m := by
+  have fin := hs.finBody
+  cases h' : Flat.exec (pe.run s).flat fB lc.c.inner fstS with
+  | normal m =>
+    rcases hcont with hsig | ⟨_, hsig⟩
+    · simp [h', hsig, Finish] at fin
+    rw [h', hsig] at fin
+    obtain ⟨hk, _, hinv⟩ := fin
+    exact ⟨m, ⟨fB + 1, by simp [Flat.exec, h']⟩, hk, hinv.1⟩
+  | branch d m =>
+    rcases hcont with hsig | ⟨_, hsig⟩
+    · rw [h', hsig] at fin
+      rcases fin.2.1 with ⟨hbad, _⟩ | ⟨_, rfl⟩
+      · cases hbad
+      exact ⟨m, ⟨fB + 1, by simp [Flat.exec, h']⟩, fin.1, fin.2.2⟩
+    · simp [h', hsig, Finish] at fin
+  | _ => rcases hcont with hsig | ⟨_, hsig⟩ <;> simp [h', hsig, Finish] at fin
+
 /-- One side of continuing a loop iteration from `idx` to `idx + 1`. -/
 private theorem loop_step_cont_side {pe ty lo hi limit body rem idx st f fstS stB fB sig s}
     {g : ExpCtx pe (.loop ty lo hi limit body)} {lc : LoopCtx g}
     (hok : LoopHeadOk lc (rem + 1) idx st f) (hs : LoopStepIn lc s idx st f fstS fB sig stB)
     (hcont : sig = .cont ∨ ∃ v, sig = .normal v) :
     ∃ fstB, LoopContSideOut (lc.lr s) (pe.lctx s).ctx idx stB (f s) fstS fstB := by
-  have fin := hs.finBody
-  have hinner :
-    ∃ m,
-      Reaches (pe.run s).flat (.block lc.c.inner) fstS m ∧
-        Keeps (pe.run s) (lc.c.bodyScope g.low.scope ty) lc.c.inBody lc.tyBody .none fstS m ∧
-        Inv (pe.run s) (lc.c.bodyScope g.low.scope ty) lc.c.inBody stB m := by
-    cases h' : Flat.exec (pe.run s).flat fB lc.c.inner fstS with
-    | normal m =>
-      rcases hcont with hsig | ⟨_, hsig⟩
-      · simp [h', hsig, Finish] at fin
-      rw [h', hsig] at fin
-      obtain ⟨hk, _, hinv⟩ := fin
-      exact ⟨m, ⟨fB + 1, by simp [Flat.exec, h']⟩, hk, hinv.1⟩
-    | branch d m =>
-      rcases hcont with hsig | ⟨_, hsig⟩
-      · rw [h', hsig] at fin
-        rcases fin.2.1 with ⟨hbad, _⟩ | ⟨_, rfl⟩
-        · cases hbad
-        exact ⟨m, ⟨fB + 1, by simp [Flat.exec, h']⟩, fin.1, fin.2.2⟩
-      · simp [h', hsig, Finish] at fin
-    | _ => rcases hcont with hsig | ⟨_, hsig⟩ <;> simp [h', hsig, Finish] at fin
-  obtain ⟨fstB, hreach, hki⟩ := hinner
-  have atL := hs.entered.leave (lc.ok s) (hok.head s) ⟨hki.1, hki.2⟩
+  obtain ⟨fstB, hreach, hleave⟩ := loop_step_cont_inner hs hcont
+  let it : LoopIterState .w64 := ⟨lc.lr s, idx, st s, f s⟩
+  have atL :=
+    LoopRun.Entered.leave (l := ⟨it, stB, fstS, fstB, lc.tyBody⟩) (lc.ok s) (hok.head s) hs.entered
+      hleave
+  dsimp only [it] at atL
   let fstN : Flat.State Width.w64.bits :=
     { fstB with frame := fstB.frame.set lc.c.counter (BitVec.ofNat Width.w64.bits (idx + 1)) }
-  have hbelow : idx < lc.upper := by
-    have := hok.rem
-    omega
+  have hbelow : idx < lc.upper := Nat.lt_of_sub_eq_succ hok.rem
   obtain ⟨fe, hfe⟩ :=
-    ((hok.head s).prefix (lc.ok s) hbelow hs.storeReach (rest :=
-        [.bin lc.c.counter .add (.slot lc.c.counter) (.imm 1), .br 0])
-        (Ends.seqs_cons hreach
-          (Ends.seqs_cons
-            ⟨1, by
-              simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, atL.counter,
-                Flat.BinOp.eval, BitVec.ofNat_add, fstN]⟩
-            (Ends.br fstN 0)))).2
+    (LoopRun.Head.prefix (s := it) (step :=
+        ⟨fstS, [.bin lc.c.counter .add (.slot lc.c.counter) (.imm 1), .br 0], .branch 0 fstN⟩)
+        (lc.ok s) (hok.head s)
+        ⟨hbelow, hs.storeReach,
+          Ends.seqs_cons hreach
+            (Ends.seqs_cons
+              ⟨1, by
+                simp only [Flat.exec, Flat.execSimple, Flat.Operand.eval, atL.counter,
+                  Flat.BinOp.eval, BitVec.ofNat_add, fstN]⟩
+              (Ends.br fstN 0))⟩).2
   have hrem : lc.upper - (idx + 1) = rem := by
     have := hok.rem
     omega
   refine
     ⟨fstB, lc.gOk.ct.reach s hreach, ⟨fe, by rwa [← lc.gOk.ct.ctx s]⟩,
       ⟨⟨(OnlyFresh.set (lc.ok s).grows.1.slots _).inv atL.inv,
-          atL.keeps.then (OnlyFresh.set (lc.ok s).grows.1.slots _).keeps, by simp [Flat.Frame.set],
-          by simpa [Flat.Frame.set, LoopCode.bound, LoopCode.counter] using atL.bound⟩,
+          Keeps.then (env := ⟨pe.run s, g.low.scope, g.low.before⟩) atL.keeps
+            (OnlyFresh.set (lc.ok s).grows.1.slots _).keeps,
+          by simp [Flat.Frame.set], by
+          simpa [Flat.Frame.set, LoopCode.bound, LoopCode.counter] using atL.bound⟩,
         Nat.lt_of_le_of_lt hbelow (lc.ok s).upper, ?_, fun v mv => ?_⟩⟩
   · have hit := (hok.head s).iterate
     rw [show (lc.lr s).upper - idx = rem + 1 from hok.rem] at hit
@@ -3094,10 +3140,12 @@ private theorem loop_step_stop_side {pe ty lo hi limit body rem idx st f fstS st
           ∃ fi, IsLoopStop (Flat.exec (pe.lctx s).ctx fi lc.c.iteration (f s)) :=
     fun {o} eb ho => by
     obtain ⟨fi, hfi⟩ :=
-      ((hok.head s).prefix (lc.ok s) below hs.storeReach (rest :=
-          [.bin lc.c.counter .add (.slot lc.c.counter) (.imm 1), .br 0])
-          (Ends.seqs_stop ⟨by rcases ho with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp, fB + 1, eb⟩
-            fun _ => by rcases ho with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp)).2
+      (LoopRun.Head.prefix (s := ⟨lc.lr s, idx, st s, f s⟩) (step :=
+          ⟨fstS, [.bin lc.c.counter .add (.slot lc.c.counter) (.imm 1), .br 0], o⟩) (lc.ok s)
+          (hok.head s)
+          ⟨below, hs.storeReach,
+            Ends.seqs_stop ⟨by rcases ho with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp, fB + 1, eb⟩
+              fun _ => by rcases ho with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp⟩).2
     have eb' : Flat.exec (pe.lctx s).ctx (fB + 1) (.block lc.c.inner) fstS = o := by
       rwa [← lc.gOk.ct.ctx s]
     have hfi' : Flat.exec (pe.lctx s).ctx fi lc.c.iteration (f s) = o := by rwa [← lc.gOk.ct.ctx s]
@@ -3224,11 +3272,8 @@ private theorem loop_iter_store_step {pe ty lo hi limit body rem idx st f fstS}
     have home := (lc.ok .left).code.home
     unfold CounterHome at home
     split at home
-    · obtain ⟨_, _, h1⟩ := home
-      obtain ⟨_, _, h2⟩ := h1
-      obtain ⟨_, _, h3⟩ := h2
-      obtain ⟨_, _, h4⟩ := h3
-      rw [h4.2]
+    · obtain ⟨hB⟩ := home
+      rw [hB.storeEq]
       exact ⟨_, SafeFlatBr.seq .frameAddr (.store (by simp))⟩
     · rw [home.2.1]
       exact ⟨_, .skip⟩
@@ -3287,7 +3332,9 @@ private theorem loop_iter_sameLeak {pe ty lo hi limit body}
       have := hok.rem
       omega
     obtain ⟨oBody, hevB⟩ := loop_iter_body_ev hok
-    obtain ⟨fstS, hentS⟩ := Side.choose fun s => (hok.head s).enter (lc.ok s) below
+    obtain ⟨fstS, hentS⟩ :=
+      Side.choose fun s =>
+        LoopRun.Head.enter (s := ⟨lc.lr s, idx, st s, f s⟩) (lc.ok s) (hok.head s) below
     have hbody := loop_iter_run_body hok (fun s => (hentS s).2) (fun s => (hevB s).1)
     obtain ⟨fB, hfinB⟩ := Side.choose hbody.fin
     have hstep : ∀ s, LoopStepIn lc s idx st f (fstS s) (fB s) (oBody s).signal (oBody s).state :=
@@ -3385,11 +3432,16 @@ private theorem loop_init_head {pe ty lo hi limit body llo lhi l fstL fstH g}
             (lc.c.hiOp.eval (fstH s).frame))).trans
       (OnlyFresh.set (fst := s₁) (gLo.trans gHi).slots (lc.c.loOp.eval s₁.frame))
   have hlSmall : l < 2 ^ 64 := by
-    have := (lc.gOk.ct.inv .left).tick.atom_lt (Atom.evalScalar_eval (hb.loEval .left))
+    have :=
+      Inv.atom_lt (c :=
+        ⟨pe.run .left, g.low.scope, g.low.before, (g.st .left).tick,
+          { g.fst .left with cost := (g.fst .left).cost + 1 }⟩)
+        (q := ⟨lo, ty, l⟩) (lc.gOk.ct.inv .left).tick (Atom.evalScalar_eval (hb.loEval .left))
     rwa [(lc.ok .left).counterSize] at this
   refine
-    ⟨⟨ofAll.inv (lc.gOk.ct.inv s).tick, Keeps.tick.then ofAll.keeps, ?_, ?_⟩, hlSmall, hb.iter s,
-      fun _ mx =>
+    ⟨⟨ofAll.inv (lc.gOk.ct.inv s).tick,
+        Keeps.then (env := ⟨pe.run s, g.low.scope, g.low.before⟩) Keeps.tick ofAll.keeps, ?_, ?_⟩,
+      hlSmall, hb.iter s, fun _ mx =>
       (lc.gOk.run s).before.sound _
         (by
           rw [Borrow.NoAlias.visits.eq_def]
@@ -3493,13 +3545,15 @@ private theorem loop_sameLeak {pe : PairEnv} {ty : Core.Scalar} {lo hi : Atom} {
   have hhi₂ : hi.evalScalar .w64 (g.st .right).cells ty = some h := by
     rw [← Rel.atom_scalar (q := ⟨.w64, hi, lhi⟩) hg.ct.rel ⟨hlhi, hns.2⟩, hhi₁]
   simp only [hlo₂, hhi₂] at ev₂
-  have within : h - l ≤ limit := by
-    have := ev₁.1
-    omega
+  have within : h - l ≤ limit := Nat.sub_le_of_le_add ev₁.1
   have notI32 : ty ≠ .i32 := by rcases htl.2.1 with rfl | rfl <;> decide
   have cSize : ty.size .w64 = 2 ^ 64 := by rcases htl.2.1 with rfl | rfl <;> decide
   have hUpper : h < 2 ^ 64 := by
-    simpa [cSize] using (hg.ct.inv .left).tick.atom_lt (Atom.evalScalar_eval hhi₁)
+    simpa [cSize] using
+      Inv.atom_lt (c :=
+        ⟨pe.run .left, g.low.scope, g.low.before, (g.st .left).tick,
+          { g.fst .left with cost := (g.fst .left).cost + 1 }⟩)
+        (q := ⟨hi, ty, h⟩) (hg.ct.inv .left).tick (Atom.evalScalar_eval hhi₁)
   exact
     loop_run_from_bounds
       ⟨hg, c, h, tyBody, oB, fun s =>
@@ -3507,10 +3561,8 @@ private theorem loop_sameLeak {pe : PairEnv} {ty : Core.Scalar} {lo hi : Atom} {
           ⟨tyBody, typedBody⟩, hborrow, (hg.run s).before.agrees,
           (hg.run s).before.callees.mono (by sites_within), (hg.run s).before.dest .unit htl.1,
           (hg.run s).before.inv.scopeWidth, notI32, cSize, hUpper⟩,
-        ihBody, typedBody, hoB, by
-        have hl := hg.hlow
-        simp only [ctLowerOk, hoB, Bool.and_eq_true] at hl
-        exact hl.1⟩
+        ihBody, typedBody, hoB,
+        (Bool.and_eq_true _ _ |>.mp (by simpa only [ctLowerOk, hoB] using hg.hlow)).1⟩
       ⟨Side.both hlo₁ hlo₂, Side.both hhi₁ hhi₂, hllo, hns.1, hlhi, hns.2, within,
         Side.both ev₁.2 (by simpa only [within, ↓reduceIte] using ev₂)⟩
 
@@ -3848,13 +3900,13 @@ private theorem call_mkView {pe callee sig args s} {g : ExpCtx pe (.call callee 
   have gHid :=
     grows_hiddenOf g.low.scope sig q.conv.result g.low.dest q.a₃ q.hidden q.a₄ q.hiddenLow
   have hb := (q.gOk.run s).before
+  have hStart :=
+    Before.start (c := ⟨pe.run s, g.low, g.chk, .call callee sig args, g.st s, g.fst s⟩) hb q.tyEq
   obtain ⟨fstA', aw⟩ :=
-    argsWords_holds
-      ⟨(hb.start q.tyEq).inv, ⟨g.chk.ctx, hb.agrees, q.argsChecked⟩, ⟨0, paramsOk⟩, q.evalArgs s⟩
+    argsWords_holds ⟨hStart.inv, ⟨g.chk.ctx, hb.agrees, q.argsChecked⟩, ⟨0, paramsOk⟩, q.evalArgs s⟩
       q.argsLow
   have hfstA : fstA = fstA' := reaches_det rfl hrA aw.reach
-  have invA :=
-    (aw.fresh.inv (hb.start q.tyEq).inv).realloc ((hb.start q.tyEq).inv.allocated.grow gArgs)
+  have invA := (aw.fresh.inv hStart.inv).realloc (hStart.inv.allocated.grow gArgs)
   rw [hfstA] at hrH
   obtain ⟨freshH, hpw⟩ := hidden_onlyFresh (q.gOk.ct.inv .left).scopeWidth q.hiddenLow hrH
   have sound := (hb.sound _ (visits_self _ _ _)).1

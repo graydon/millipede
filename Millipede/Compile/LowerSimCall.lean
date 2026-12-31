@@ -418,18 +418,19 @@ private theorem hiddenOf_ready_hidden {width : Width} {h : HiddenSetupCtx width}
     (grows_copy width h.sig.result (.mem a'.nextSlot 0) h.dest
         { a' with nextSlot := a'.nextSlot + 2 } out a6
         (by simpa only [inp.inv.scopeWidth] using h4.1)).top
-  obtain ⟨hApart, -, hSpanRest⟩ :=
-    (⟨by simpa [hAfterEq] using growsH, by simpa [hAfterEq] using inp.fits, by
-            simp [varCell, Cell.slots], fun o hO => by
-            cases hO
-            dsimp only
-            omega⟩ :
-          FreshHome h.invCtx.run h.invCtx.alloc a6 ⟨h.sig.result, .frame off, true⟩).span
-      inp.inv (s := ⟨h.invCtx.run.dataAddr + off, h.sig.result.size width, true⟩)
+  have hSpan :=
+    FreshHome.span (c := h.invCtx) (q :=
+      ⟨a6, ⟨h.sig.result, .frame off, true⟩,
+        ⟨h.invCtx.run.dataAddr + off, h.sig.result.size width, true⟩⟩)
+      inp.inv
+      ⟨by simpa [hAfterEq] using growsH, by simpa [hAfterEq] using inp.fits, by
+        simp [varCell, Cell.slots], fun _ hO => by
+        cases hO
+        exact ⟨lo, Nat.le_trans (Nat.le_of_eq top.symm) hCopyTop⟩⟩
       (by simp [varCell, Cell.span])
-  obtain ⟨hSpanFits, -, hWrRest⟩ := hSpanRest
   have hLt : h.invCtx.run.dataAddr + off < 2 ^ width.bits :=
-    Nat.lt_of_lt_of_le (Nat.lt_add_of_pos_right (Nat.lt_of_le_of_lt (Nat.zero_le _) big)) hSpanFits
+    Nat.lt_of_lt_of_le (Nat.lt_add_of_pos_right (Nat.lt_of_le_of_lt (Nat.zero_le _) big))
+      hSpan.endBound
   obtain ⟨fst₂, r⟩ :=
     hiddenAddr_phase inp.inv.dataAddr (slot := a'.nextSlot) (off := off) (by omega)
   have hWord :
@@ -439,13 +440,13 @@ private theorem hiddenOf_ready_hidden {width : Width} {h : HiddenSetupCtx width}
   refine ⟨fst₂, ⟨by simpa [← hHidEq] using r.reaches, r.fresh, growsH, ?_, ?_⟩⟩
   · rw [← hHidEq]
     exact
-      ⟨h.invCtx.run.dataAddr + off, hWord, hSpanFits, by simpa [r.fresh.mem] using hWrRest.1,
-        fun cell hc t ht => (Span.disjoint_comm ..).trans (hApart cell hc t ht)⟩
+      ⟨h.invCtx.run.dataAddr + off, hWord, hSpan.endBound, by
+        simpa [r.fresh.mem] using hSpan.writable, fun cell hc t ht =>
+        (Span.disjoint_comm ..).trans (hSpan.apartCells cell hc t ht)⟩
   · rw [← hHidEq, ← hAfterEq]
     exact
       ⟨rfl, a'.nextSlot, { a' with nextSlot := a'.nextSlot + 2 }, off, h4.1, by simp [slotsEq],
-        Nat.lt_add_of_pos_right (by decide),
-        show h.invCtx.alloc.nextSlot ≤ a'.nextSlot + 2 by omega, hWord, by
+        Nat.lt_add_of_pos_right (by decide), by simp [slotsEq], hWord, by
         simp [r.post.1, Nat.mod_eq_of_lt hLt], lo, by omega, rfl⟩
 
 /-- The code of a call's hidden result pointer changes only temporaries and leaves words that
@@ -1696,7 +1697,11 @@ private theorem call_sim_run_step {width : Width} {m : CallSimMid width} (inp : 
           fst₃ ∧
         Keeps m.base.run m.base.low.scope m.base.low.before none .none
           { m.base.flatState with cost := m.base.flatState.cost + 1 } fst₃ := by
-  have start := inp.before.start inp.tyEq
+  have start :=
+    Before.start (c :=
+      ⟨m.base.run, m.base.low, m.base.chk, .call m.callee m.sig m.args, m.base.state,
+        m.base.flatState⟩)
+      inp.before inp.tyEq
   have inv₁ := (inp.argsOut.fresh.inv start.inv).realloc (start.inv.allocated.grow inp.growsArgs)
   have hDispFresh : ∀ d ∈ m.wdsts, m.parts.allocHid.nextSlot ≤ d := inp.dispOut.fresh
   have hHidSize := inp.growsHid.size
@@ -1755,7 +1760,11 @@ private theorem call_sim_finish {width : Width} {m : CallSimMid width} (inp : Ca
       Finish m.base.run m.base.low.scope m.base.low.before m.base.chk.ty m.base.low.dest
         m.base.flatState m.out
         (Flat.exec m.base.run.flat fuel m.base.low.code m.base.flatState) := by
-  have start := inp.before.start inp.tyEq
+  have start :=
+    Before.start (c :=
+      ⟨m.base.run, m.base.low, m.base.chk, .call m.callee m.sig m.args, m.base.state,
+        m.base.flatState⟩)
+      inp.before inp.tyEq
   obtain ⟨fst₃, stepOut, keepsT⟩ := call_sim_run_step inp
   obtain ⟨destOk₃, destKept⟩ := start.dest.keep keepsT inp.growsArgs
   have ready :
@@ -1825,7 +1834,7 @@ public theorem call_sim (width : Width) (callee : Callee) (sig : Sig) (args : Li
   rw [← pOk.afterEq] at hBeforeFits
   simp at hResSize
   obtain ⟨paramsOk, clsOk⟩ := ofSig_parts pOk.convOk
-  have start := before.start tyEq
+  have start := Before.start (c := ⟨run, low, chk, .call callee sig args, st, fst⟩) before tyEq
   obtain ⟨fst₁, argsOut⟩ :=
     argsWords_holds ⟨start.inv, ⟨chk.ctx, before.agrees, checked⟩, ⟨0, paramsOk⟩, hValsEq⟩
       pOk.argsOk
