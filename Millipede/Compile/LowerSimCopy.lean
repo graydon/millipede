@@ -1,7 +1,6 @@
 module
 
 public import Millipede.Compile.LowerSimStore
-public import Millipede.Compile.LowerSimHoare
 import Millipede.Core.SemProofs
 
 /-!
@@ -13,23 +12,28 @@ its code leaves what `Stored` says when the source holds the value as `SrcAt` sa
 `copy_stored_flat`, `copy_stored`, `toDest_stored`, and `toDestWide_stored` establish destination
 storage for scalar, pair, wide 64-bit, and memory sources. `atomSrc_found`, `atomWide_below`,
 and `atomWide_word` locate atoms in registers or memory, `wordToBytes_reaches` writes a word
-piecewise to memory, and `FreshPhase.*` lift pure blocks and wide loads into `FreshPhase`.
+piecewise to memory via `tiledWrite_unrolled`, and `FreshPhase.*` lift word loads, 32-to-64 sign
+extensions, and wide atom loads into `FreshPhase`.
 -/
 
 namespace Millipede.Lower.Sim
 
 open Millipede.Core
+-- Shared target word width, run, scope, and Flat context across copy proofs.
 variable {width : Width} {homeOf : Path → Option PathHome} {run : Run width} {scope : Scope}
-  {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {st : State} {fst : Flat.State width.bits}
-  {ty : Ty} {v : Val} {src : Src} {dest : Dest} {path : Path} {code : Flat.Stmt} {home : PathHome}
+  {ctx : Flat.Ctx width.bits}
+-- Shared allocators, states, types, values, sources, destinations, and paths across copy proofs.
+variable {alloc mid after : Alloc} {st : State} {fst : Flat.State width.bits} {ty : Ty} {v : Val}
+  {src : Src} {dest : Dest} {path : Path} {code : Flat.Stmt} {home : PathHome}
 
-/-- Evaluating a slot operand reads that slot from the frame. -/
+/-- Evaluating a slot operand reads that slot from the frame, directly from `Flat.Operand.eval`. -/
 @[simp]
 public theorem Operand.eval_slot {w : Nat} (frame : Flat.Frame w) (k : Nat) :
     (Flat.Operand.slot k).eval frame = frame.slots k :=
   rfl
 
-/-- Evaluating an immediate operand yields its machine-word bit-vector. -/
+/-- Evaluating an immediate operand yields its machine-word bit-vector, directly from
+`Flat.Operand.eval`. -/
 @[simp]
 public theorem Operand.eval_imm {w : Nat} (frame : Flat.Frame w) (v : Nat) :
     (Flat.Operand.imm v).eval frame = BitVec.ofNat w v :=
@@ -37,7 +41,8 @@ public theorem Operand.eval_imm {w : Nat} (frame : Flat.Frame w) (v : Nat) :
 
 /-! ## Words and their bytes -/
 
-/-- The bytes of a number below a word depend only on the number modulo the word. -/
+/-- The bytes of a number below a word depend only on the number modulo the word, because
+`256 ^ count` divides `2 ^ w`. -/
 public theorem natBytes_mod (w : Nat) (hw : w = 32 ∨ w = 64) (x count : Nat)
     (small : count ≤ w / 8) : Memory.natBytes (x % 2 ^ w) count = Memory.natBytes x count := by
   have dvd : 256 ^ count ∣ 2 ^ w := by
@@ -45,15 +50,25 @@ public theorem natBytes_mod (w : Nat) (hw : w = 32 ∨ w = 64) (x count : Nat)
     exact Nat.pow_dvd_pow 2 (by rcases hw with rfl | rfl <;> omega)
   rw [← Memory.natBytes_mod, Nat.mod_mod_of_dvd _ dvd, Memory.natBytes_mod]
 
-/-- The bytes of a number split at any count. -/
+/-- The bytes of a number split at any count, by `List.range_add` and `Nat.pow_add`. -/
 public theorem natBytes_add (x a b : Nat) :
     Memory.natBytes x (a + b) = Memory.natBytes x a ++ Memory.natBytes (x / 256 ^ a) b := by
   simp only [Memory.natBytes, List.range_add, List.map_append, List.map_map]
   congr 1
-  refine List.map_congr_left fun i _ => ?_
-  simp [Nat.div_div_eq_div_mul, Nat.pow_add]
+  exact List.map_congr_left fun i _ => by simp [Nat.div_div_eq_div_mul, Nat.pow_add]
 
-/-- A scalar's bytes are its word's: the word differs from the number only above them. -/
+/-- Slicing `len` bytes at offset `k` out of `natBytes x n` yields `natBytes (x / 256 ^ k)
+len`. -/
+private theorem natBytes_drop_take (x n k len : Nat) (h : k + len ≤ n) :
+    ((Memory.natBytes x n).drop k).take len = Memory.natBytes (x / 256 ^ k) len := by
+  have hSplit : n = k + (len + (n - k - len)) := by omega
+  have hK := Memory.natBytes_length x k
+  have hL := Memory.natBytes_length (x / 256 ^ k) len
+  rw [hSplit, natBytes_add, natBytes_add, List.drop_append_of_le_length (by omega),
+    List.drop_of_length_le (by omega), List.nil_append, List.take_append_of_le_length (by omega),
+    List.take_of_length_le (by omega)]
+
+/-- A scalar's bytes are its word's, since the word differs from the number only above them. -/
 private theorem natBytes_word {width : Width} (s : Scalar) (n : Nat) :
     Memory.natBytes (s.word width n) (s.bytes width) = Memory.natBytes n (s.bytes width) := by
   by_cases hs : s = .i32
@@ -69,26 +84,14 @@ private theorem natBytes_word {width : Width} (s : Scalar) (n : Nat) :
 private theorem encodeIn_word {w : Nat} (admits : ty.admits width v = true)
     (word : wordOf width homeOf ty v = some w) :
     Ty.encodeIn width homeOf ty v = some (Memory.natBytes w (ty.size width)) := by
-  cases ty with
-  | scalar s =>
-    cases v with
-    | scalar s'
-      n =>
-      simp only [Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at admits
-      obtain ⟨rfl, lt⟩ := admits
-      simp only [wordOf] at word
-      split at word <;> simp only [Option.some.injEq, reduceCtorEq] at word
-      simp [Ty.encodeIn, Ty.encode, lt, ← word, natBytes_word, Ty.size, Ty.shape]
-    | _ => simp [wordOf] at word
-  | ref _ _ =>
-    cases v with
-    | ref _ =>
-      rw [Ty.encodeIn]
-      exact Option.map_eq_some_iff.2 ⟨w, word, rfl⟩
-    | _ => simp [wordOf] at word
-  | _ => simp [wordOf] at word
+  cases ty <;> cases v <;> simp only [wordOf, reduceCtorEq] at word
+  · simp only [Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at admits
+    obtain ⟨rfl, lt⟩ := admits
+    split at word <;> simp only [Option.some.injEq, reduceCtorEq] at word
+    simp [Ty.encodeIn, Ty.encode, lt, ← word, natBytes_word, Ty.size, Ty.shape]
+  · exact Option.map_eq_some_iff.2 ⟨w, word, rfl⟩
 
-/-- Word representation recovered from the encoded bytes of a word-held value. Proof-only
+/-- Word representation recovered from the encoded bytes of a word-held value. This is proof-only
 evidence. -/
 private structure EncodedWord (width : Width) (homeOf : Path → Option PathHome) (ty : Ty) (v : Val)
     (bytes : List UInt8) (word : Nat) : Prop where
@@ -103,8 +106,7 @@ private structure EncodedWord (width : Width) (homeOf : Path → Option PathHome
     (¬∃ s, ty = .scalar s ∧ (s.signed && decide (s.bytes width < width.bytes)) = true) →
       BitVec.ofNat width.bits (word % 256 ^ ty.size width) = BitVec.ofNat width.bits word
 
-/-- A word-held value whose bytes are in memory holds a word whose bytes they are: the number of
-the bytes, unless the value is a narrow signed scalar, whose word extends its sign. -/
+/-- A word-held value whose bytes are in memory holds a word whose bytes they are. -/
 private theorem encodeIn_word_inv {bytes : List UInt8} (isWord : Ty.isWord width ty = true)
     (enc : Ty.encodeIn width homeOf ty v = some bytes) :
     ∃ word, EncodedWord width homeOf ty v bytes word := by
@@ -128,7 +130,7 @@ private theorem encodeIn_word_inv {bytes : List UInt8} (isWord : Ty.isWord width
       · rw [Scalar.word_of_ne width hs, Nat.mod_eq_of_lt (by simpa [Ty.size, Ty.shape] using small)]
     all_goals cases enc
   · cases v
-    case ref path =>
+    case ref _ =>
       obtain ⟨w, hw, rfl⟩ := Option.map_eq_some_iff.1 enc
       refine ⟨w, rfl, hw, rfl, fun _ => BitVec.eq_of_toNat_eq ?_⟩
       have hpow : (256 : Nat) ^ width.bytes = 2 ^ width.bits := by
@@ -136,7 +138,8 @@ private theorem encodeIn_word_inv {bytes : List UInt8} (isWord : Ty.isWord width
       simp [Ty.size, Ty.shape, hpow]
     all_goals cases enc
 
-/-- The number of bytes `wordBytes` gives a word-held type is its size. -/
+/-- The number of bytes `wordBytes` gives a word-held type is its size, by case analysis on
+`ty`. -/
 public theorem wordBytes_ok {k : Nat} {a a' : Alloc} (h : wordBytes width ty a = .ok (k, a')) :
     k = ty.size width ∧ a' = a := by
   cases ty <;> simp only [wordBytes, M.refuse_ok, M.pure_ok] at h
@@ -170,7 +173,7 @@ public def SrcAt {width : Width} (homeOf : Path → Option PathHome) (fst : Flat
         fst.mem.readable ((fst.frame.slots a).toNat + o) bytes.length = true ∧
         fst.mem.readBytes ((fst.frame.slots a).toNat + o) bytes.length = bytes
 
-/-- Unpacked facts for a wide-scalar operand pair source. Proof-only evidence. -/
+/-- Unpacked facts for a wide-scalar operand pair source. This is proof-only evidence. -/
 private structure WideSrcInfo (width : Width) (frame : Flat.Frame width.bits) (ty : Ty) (v : Val)
     (lo hi : Flat.Operand) (scalar : Scalar) (val : Nat) : Prop where
   /-- type is that scalar -/
@@ -209,7 +212,7 @@ public structure MemSrcInfo (width : Width) (homeOf : Path → Option PathHome)
   /-- memory bytes match `bytes` -/
   read : fst.mem.readBytes ((fst.frame.slots addrSlot).toNat + offset) bytes.length = bytes
 
-/-- Projects a memory `SrcAt` proof into named fields. -/
+/-- Projects a memory `SrcAt` proof into named fields, by unfolding `SrcAt`. -/
 public theorem MemSrcInfo.of_srcAt {a o : Nat} (h : SrcAt homeOf fst ty v (.mem a o)) :
     ∃ bytes, MemSrcInfo width homeOf fst ty v a o bytes := by
   obtain ⟨bytes, hMem⟩ := h
@@ -227,7 +230,8 @@ public def srcSlots : Src → List Nat
   | .wide lo hi => operandSlots lo ++ operandSlots hi
   | .mem a _ => [a]
 
-/-- A source holds its value across code that changes only temporaries above its slots. -/
+/-- A source holds its value across code that changes only temporaries above its slots, by case
+analysis on `src` using `OnlyFresh.operand` and `OnlyFresh.slots`. -/
 public theorem SrcAt.fresh {fst fst' : Flat.State width.bits} (h : SrcAt homeOf fst ty v src)
     (fresh : OnlyFresh alloc fst fst') (below : ∀ n ∈ srcSlots src, n < alloc.nextSlot) :
     SrcAt homeOf fst' ty v src := by
@@ -235,11 +239,9 @@ public theorem SrcAt.fresh {fst fst' : Flat.State width.bits} (h : SrcAt homeOf 
   | none => exact h
   | word op =>
     refine ⟨h.1, h.2.imp fun w hw => ⟨hw.1, ?_⟩⟩
-    have hOp : op.eval fst'.frame = op.eval fst.frame :=
-      fresh.operand fun k hk => by
+    rw [fresh.operand fun k hk => by
         cases hk
-        exact below k (by simp [srcSlots])
-    rw [hOp]
+        exact below k (by simp [srcSlots])]
     exact hw.2
   | pair n =>
     exact
@@ -247,27 +249,29 @@ public theorem SrcAt.fresh {fst fst' : Flat.State width.bits} (h : SrcAt homeOf 
         (fun m hm => fresh.slots m (below m (by simpa [Cell.slots, srcSlots] using hm))) fresh.mem
   | wide lo hi =>
     obtain ⟨scalar, val, info⟩ := WideSrcInfo.of_srcAt h
-    have hLo : lo.eval fst'.frame = lo.eval fst.frame :=
-      fresh.operand fun k hk => by
-        cases hk
-        exact below k (by simp [srcSlots, operandSlots])
-    have hHi : hi.eval fst'.frame = hi.eval fst.frame :=
-      fresh.operand fun k hk => by
-        cases hk
-        exact below k (by simp [srcSlots, operandSlots])
+    have hOp := fun op (hSub : ∀ k ∈ operandSlots op, k ∈ srcSlots (.wide lo hi)) =>
+      fresh.operand (op := op) fun k hk =>
+        below k
+          (hSub k
+            (by
+              cases hk
+              simp [operandSlots]))
     exact
-      ⟨scalar, val, info.tyEq, info.valEq, info.wide, info.admits, hLo.trans info.loEq,
-        hHi.trans info.hiEq⟩
+      ⟨scalar, val, info.tyEq, info.valEq, info.wide, info.admits,
+        (hOp lo fun _ h => List.mem_append_left _ h).trans info.loEq,
+        (hOp hi fun _ h => List.mem_append_right _ h).trans info.hiEq⟩
   | mem a o =>
     rw [SrcAt, fresh.slots a (below a (by simp [srcSlots])), fresh.mem]
     exact h
 
-/-- The address at a slot plus an offset is their sum when that does not wrap. -/
+/-- The address at a slot plus an offset is their sum when that does not wrap, by
+`effectiveAddr_ofNat`. -/
 public theorem effectiveAddr_of_fits {w : Nat} {word : Word w} {o size : Nat} (pos : 0 < size)
     (fits : word.toNat + o + size ≤ 2 ^ w) : effectiveAddr word o = word.toNat + o :=
   effectiveAddr_ofNat (by omega) rfl
 
-/-- What `copy` needs of the state, its source and its destination. Proof-only evidence. -/
+/-- What `copy` needs of the state, its source, and its destination. This is proof-only
+evidence. -/
 public structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (alloc mid : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) (dest : Dest) : Prop where
   /-- the copy was lowered after the term began -/
@@ -302,8 +306,7 @@ public structure CopyReady {width : Width} (homeOf : Path → Option PathHome) (
           (fst.frame.slots a).toNat + o = (fst.frame.slots b).toNat + p
 
 /-- Classifies a pair source as either a slice or a wide scalar. -/
-private theorem srcAt_pair {homeOf : Path → Option PathHome} {fst : Flat.State width.bits} {ty : Ty}
-    {v : Val} {n : Nat} (h : SrcAt homeOf fst ty v (.pair n)) :
+private theorem srcAt_pair {n : Nat} (h : SrcAt homeOf fst ty v (.pair n)) :
     (∃ ex el, ty = .slice ex el) ∨
       ∃ scalar val, WideSrcInfo width fst.frame ty v (.slot n) (.slot (n + 1)) scalar val := by
   cases ty <;> cases v <;> simp [SrcAt, Holds] at h
@@ -316,8 +319,8 @@ private theorem srcAt_pair {homeOf : Path → Option PathHome} {fst : Flat.State
         rfl rfl
   · exact .inl ⟨_, _, rfl⟩
 
-/-- Post-state obligation of `copy_stored`: bounded work charge, execution of the lowered copy,
-and the `Stored` relation at the destination. Proof-only evidence. -/
+/-- Post-state obligation of `copy_stored`, bundling bounded work charge, execution of the lowered
+copy, and the `Stored` relation at the destination. Proof-only evidence. -/
 public abbrev CopyStoredOutcome {width : Width} (ctx : Flat.Ctx width.bits)
     (homeOf : Path → Option PathHome) (alloc mid after : Alloc) (code : Flat.Stmt) (ty : Ty)
     (v : Val) (fst fst' : Flat.State width.bits) (dest : Dest) (charged : Nat) : Prop :=
@@ -330,9 +333,45 @@ private theorem wide_scalar_w32 {s : Scalar} (hWide : width.bytes < s.bytes widt
     width.bits = 32 ∧ width.bytes = 4 ∧ s.bytes width = 8 := by
   rcases width.valid with hw | hw <;> cases s <;> simp [Scalar.bytes, Width.bytes, hw] at hWide ⊢
 
-/-- On 32-bit targets, `accessOf 4` returns `.w4`. -/
+/-- Any value admitted by an 8-byte scalar is strictly below `2 ^ 64`. -/
+private theorem wide_scalar_val_lt {s : Scalar} {val : Nat} (hS8 : s.bytes width = 8)
+    (lt : val < s.size width) : val < 2 ^ 64 :=
+  Nat.lt_of_lt_of_le lt
+    (by
+      rw [show (2 ^ 64 : Nat) = 256 ^ s.bytes width by rw [hS8]]
+      exact Layout.scalar_size_le width s)
+
+/-- On 32-bit targets, a 4-byte Flat access width is `.w4`. -/
 private theorem flatWidth_w4_of_bytes {fw : Flat.Width} (h : fw.bytes = 4) : fw = .w4 := by
   cases fw <;> simp [Flat.Width.bytes] at h ⊢
+
+/-- Moving two operands `(lo, hi)` into `(g, g + 1)` when `hi ≠ .slot g` evaluates both in the
+pre-state. -/
+private theorem reaches_mov_pair {g : Nat} {lo hi : Flat.Operand} (hNe : hi ≠ .slot g) :
+    Reaches ctx (seqs [.mov g lo, .mov (g + 1) hi]) fst
+      { fst with
+        frame := (fst.frame.set g (lo.eval fst.frame)).set (g + 1) (hi.eval fst.frame) } := by
+  have hHi : hi.eval (fst.frame.set g (lo.eval fst.frame)) = hi.eval fst.frame := by
+    cases hi with
+    | imm _ => rfl
+    | slot m =>
+      have hm : m ≠ g := fun eq => hNe (congrArg Flat.Operand.slot eq)
+      simp [Flat.Operand.eval, Frame.set_slots, hm]
+  simpa [seqs, runPure, hHi] using
+    Reaches.of_isPure (ctx := ctx) (st := fst) (code := seqs [.mov g lo, .mov (g + 1) hi]) rfl
+
+/-- Packages a `reaches_mov_pair` move of a wide scalar into `Stored ... (.pair g)`. -/
+private theorem stored_pair_wide {g val : Nat} {lo hi : Flat.Operand} {scalar : Scalar}
+    (info : WideSrcInfo width fst.frame ty v lo hi scalar val) (hNe : hi ≠ .slot g) :
+    ∃ fst',
+      Reaches ctx (seqs [.mov g lo, .mov (g + 1) hi]) fst fst' ∧
+        Stored homeOf alloc ty v fst fst' (.pair g) := by
+  have hTy := info.tyEq
+  have hVal := info.valEq
+  subst hTy hVal
+  refine ⟨_, reaches_mov_pair hNe, lo.eval fst.frame, hi.eval fst.frame, OnlyFresh.refl _ _, ?_⟩
+  simp only [Holds, Frame.set_slots, ↓reduceIte, show g ≠ g + 1 by omega]
+  exact ⟨trivial, info.wide, info.admits, info.loEq, info.hiEq⟩
 
 /-- Shared two-word load for a wide 64-bit scalar held in memory on a 32-bit target. -/
 private theorem load_wide_mem {a o dstLo dstHi n : Nat} {s : Scalar}
@@ -352,10 +391,7 @@ private theorem load_wide_mem {a o dstLo dstHi n : Nat} {s : Scalar}
     split at hEnc <;> simp only [Option.some.injEq, reduceCtorEq] at hEnc
     rename_i s' hCond
     obtain ⟨rfl, lt⟩ := hCond
-    have hSizeLe : s'.size width ≤ 2 ^ 64 := by
-      rw [show (2 ^ 64 : Nat) = 256 ^ s'.bytes width by rw [hS8]]
-      exact Layout.scalar_size_le width s'
-    exact ⟨by rw [← hEnc, hS8], Nat.lt_of_lt_of_le lt hSizeLe⟩
+    exact ⟨by rw [← hEnc, hS8], wide_scalar_val_lt hS8 lt⟩
   have hLen : bytes.length = 8 := by rw [hEnc8.1, Memory.natBytes_length]
   have hFits : (fst.frame.slots a).toNat + o + 8 ≤ 2 ^ width.bits := by
     simpa only [hLen] using memSrc.fits (by omega)
@@ -371,17 +407,12 @@ private theorem load_wide_mem {a o dstLo dstHi n : Nat} {s : Scalar}
   have hLoad :=
     Reaches.seqs_cons (ss := [_])
       (Reaches.load (ctx := ctx) (dst := dstLo) (width := .w4) (base := .slot a) (offset := o)
-        (addr := (fst.frame.slots a).toNat + o) (effectiveAddr_of_fits (by omega) hFits)
+        (effectiveAddr_of_fits (by omega) hFits)
         (readable_within (start := 0) (len := 4) hReadable (by decide)))
       (by
         simpa [seqs] using
-          Reaches.load (ctx := ctx) (st :=
-            { fst with
-              frame :=
-                fst.frame.set dstLo
-                  (BitVec.ofNat width.bits
-                    (Memory.readNat fst.mem ((fst.frame.slots a).toNat + o) Flat.Width.w4.bytes)) })
-            (dst := dstHi) (width := .w4) (base := .slot a) (offset := o + 4) (addr :=
+          Reaches.load (ctx := ctx) (st := { fst with frame := fst.frame.set dstLo _ }) (dst :=
+            dstHi) (width := .w4) (base := .slot a) (offset := o + 4) (addr :=
             (fst.frame.slots a).toNat + o + 4)
             (by
               simpa only [effectiveAddr, Flat.Operand.eval, Frame.set_slots, hNe, ↓reduceIte,
@@ -406,11 +437,7 @@ private theorem copy_slot_mem_narrow {a o n payload : Nat} {acc : Flat.Width} {s
         Stored homeOf alloc (.scalar s) (.scalar s payload) fst fst' (.slot n) := by
   have hLe : s.bytes width ≤ width.bytes := by simpa [destFits, Ty.isWord] using fits
   have mLt : payload < 256 ^ s.bytes width := Nat.lt_of_lt_of_le lt (Layout.scalar_size_le width s)
-  have pLe : 256 ^ s.bytes width ≤ 2 ^ width.bits := by
-    rw [show (256 : Nat) = 2 ^ 8 by decide, ← Nat.pow_mul]
-    exact
-      Nat.pow_le_pow_right (by omega)
-        (by rcases width.valid with hw | hw <;> simp [Width.bytes, hw] at hLe ⊢ <;> omega)
+  have pLe : 256 ^ s.bytes width ≤ 2 ^ width.bits := pow256_le_pow2 width.valid hLe
   have hCanon :
     Reaches ctx (canonOf width s n)
       { fst with
@@ -418,17 +445,17 @@ private theorem copy_slot_mem_narrow {a o n payload : Nat} {acc : Flat.Width} {s
           fst.frame.set n
             (BitVec.ofNat width.bits
               (Layout.bytesToNat (Memory.natBytes (s.word width payload) (s.bytes width)))) }
-      { fst with frame := fst.frame.set n (BitVec.ofNat width.bits (s.word width payload)) } := by
-    refine ⟨2, ?_⟩
-    rw [exec_canonOf_word ⟨ctx, 0, _⟩ s n (n := payload)
-        (by
-          simp only [Frame.set_slots, ↓reduceIte, natBytes_word, Layout.bytesToNat_natBytes,
-            BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le mLt pLe), Nat.pow_mul,
-            Nat.mod_eq_of_lt mLt])]
-    simp
-  refine
-    ⟨_, load.seq hCanon, BitVec.ofNat width.bits (s.word width payload), OnlyFresh.refl _ _, ?_⟩
-  simp [Holds, Ty.admits, wordOf, lt, hLe]
+      { fst with frame := fst.frame.set n (BitVec.ofNat width.bits (s.word width payload)) } :=
+    ⟨2, by
+      rw [exec_canonOf_word ⟨ctx, 0, _⟩ s n (n := payload)
+          (by
+            simp only [Frame.set_slots, ↓reduceIte, natBytes_word, Layout.bytesToNat_natBytes,
+              BitVec.toNat_ofNat, Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le mLt pLe), Nat.pow_mul,
+              Nat.mod_eq_of_lt mLt])]
+      simp⟩
+  exact
+    ⟨_, load.seq hCanon, BitVec.ofNat width.bits (s.word width payload), OnlyFresh.refl _ _, by
+      simp [Holds, Ty.admits, wordOf, lt, hLe]⟩
 
 /-- Rewrites `MemSrcInfo` address-fit, readability, and byte-read facts to `ty.size width`. -/
 private theorem MemSrcInfo.sized {a o : Nat} {bytes : List UInt8}
@@ -441,7 +468,7 @@ private theorem MemSrcInfo.sized {a o : Nat} {bytes : List UInt8}
   exact ⟨info.fits (by omega), info.readable, info.read⟩
 
 /-- Proves `copy` from memory into a slot leaves what `Stored` requires. -/
-private theorem copy_slot_mem {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {n a o : Nat}
+private theorem copy_slot_mem {n a o : Nat}
     (ready : CopyReady homeOf alloc mid fst ty v (.mem a o) (.slot n))
     (lowered : copy width ty (.mem a o) (.slot n) mid = .ok (code, after)) :
     ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' (.slot n) := by
@@ -488,87 +515,25 @@ private theorem copy_slot_mem {ctx : Flat.Ctx width.bits} {alloc mid after : All
     simp only [Frame.set_slots, ↓reduceIte, Layout.bytesToNat_natBytes]
     exact encW.roundTrip narrow
 
-/-- Proves `copy` from wide operands into a slot pair leaves what `Stored` requires. -/
-private theorem copy_pair_wide {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
-    {lo hi : Flat.Operand} {g : Nat}
-    (ready : CopyReady homeOf alloc mid fst ty v (.wide lo hi) (.pair g))
-    (lowered : copy width ty (.wide lo hi) (.pair g) mid = .ok (code, after)) :
-    ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' (.pair g) := by
-  obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
-  obtain ⟨scalar, val, info⟩ := WideSrcInfo.of_srcAt ready.holds
-  have hTy := info.tyEq
-  have hVal := info.valEq
-  subst hTy hVal
-  have hNe : hi ≠ .slot g := ready.pairApart.2.1 lo hi g rfl rfl
-  have second :=
-    Reaches.mov (ctx := ctx) { fst with frame := fst.frame.set g (lo.eval fst.frame) } (g + 1) hi
-  have hHi' : hi.eval (fst.frame.set g (lo.eval fst.frame)) = hi.eval fst.frame := by
-    cases hi with
-    | slot
-      m =>
-      have hm : m ≠ g := fun eq => by
-        subst eq
-        exact hNe rfl
-      simp [Flat.Operand.eval, Frame.set_slots, hm]
-    | imm _ => rfl
-  refine
-    ⟨_, Reaches.seqs_cons (Reaches.mov fst g lo) second, lo.eval fst.frame, hi.eval fst.frame, ?_,
-      ?_⟩
-  · rw [hHi']
-    exact OnlyFresh.refl _ _
-  · simp only [Holds, Frame.set_slots, ↓reduceIte, show g ≠ g + 1 by omega]
-    rw [hHi', info.loEq, info.hiEq]
-    exact ⟨trivial, info.wide, info.admits, rfl, rfl⟩
-
 /-- Proves `copy` from memory into a slot pair leaves what `Stored` requires. -/
-private theorem copy_pair_mem {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {a o g : Nat}
+private theorem copy_pair_mem {a o g : Nat}
     (ready : CopyReady homeOf alloc mid fst ty v (.mem a o) (.pair g))
     (lowered : copy width ty (.mem a o) (.pair g) mid = .ok (code, after)) :
     ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' (.pair g) := by
   obtain ⟨rAcc, stepAcc⟩ := BindStep.of_bind lowered
   obtain ⟨rfl, -⟩ := M.pure_ok.1 stepAcc.next
   obtain ⟨wBytes, -⟩ := accessOf_ok stepAcc.first
-  obtain ⟨bytes, memSrc⟩ := MemSrcInfo.of_srcAt ready.holds
+  obtain ⟨_, memSrc⟩ := MemSrcInfo.of_srcAt ready.holds
   have hFits := ready.fits
   have hEnc := memSrc.enc
   cases ty <;> cases v <;> simp [destFits, Ty.isWide, Ty.encodeIn, Ty.encode] at hFits hEnc
   obtain ⟨⟨rfl, lt⟩, -⟩ := hEnc
-  rename_i s val
-  have hFw4 : rAcc.val = .w4 := flatWidth_w4_of_bytes (wBytes.trans (wide_scalar_w32 hFits).2.1)
-  rw [hFw4]
-  have hLoad :=
-    load_wide_mem (ctx := ctx) (dstLo := g) (dstHi := g + 1) ready.holds hFits
-      (ready.pairApart.2.2 a o g rfl rfl)
-  refine ⟨_, hLoad, _, _, OnlyFresh.refl _ _, ?_⟩
-  simp [Holds, Ty.admits, lt, hFits, Frame.set_slots]
-
-/-- Proves `copy` from one slot pair to another leaves what `Stored` requires. -/
-private theorem copy_pair_pair {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {f g : Nat}
-    (ready : CopyReady homeOf alloc mid fst ty v (.pair f) (.pair g))
-    (lowered : copy width ty (.pair f) (.pair g) mid = .ok (code, after)) :
-    ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' (.pair g) := by
-  obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
-  have hNe : f + 1 ≠ g := by
-    have := ready.pairApart.1 f g rfl rfl
-    omega
-  have second :=
-    Reaches.mov (ctx := ctx) { fst with frame := fst.frame.set g (fst.frame.slots f) } (g + 1)
-      (.slot (f + 1))
-  simp only [Flat.Operand.eval, Frame.set_slots, ite_false, hNe] at second
-  refine
-    ⟨_, Reaches.seqs_cons (Reaches.mov fst g (.slot f)) second, fst.frame.slots f,
-      fst.frame.slots (f + 1), OnlyFresh.refl _ _, ?_⟩
-  rcases srcAt_pair ready.holds with ⟨ex, elem, rfl⟩ | ⟨scalar, val, info⟩
-  · have holds := ready.holds
-    cases v <;>
-      simp only [SrcAt, Holds, SliceHolds, Frame.set_slots, ite_true, ite_false,
-        show g ≠ g + 1 by omega] at holds ⊢ <;>
-      exact holds
-  · have hTy := info.tyEq
-    have hVal := info.valEq
-    subst hTy hVal
-    simp only [Holds, Frame.set_slots, ↓reduceIte, show g ≠ g + 1 by omega]
-    exact ⟨trivial, info.wide, info.admits, info.loEq, info.hiEq⟩
+  rw [flatWidth_w4_of_bytes (wBytes.trans (wide_scalar_w32 hFits).2.1)]
+  exact
+    ⟨_,
+      load_wide_mem (ctx := ctx) (dstLo := g) (dstHi := g + 1) ready.holds hFits
+        (ready.pairApart.2.2 a o g rfl rfl),
+      _, _, OnlyFresh.refl _ _, by simp [Holds, Ty.admits, lt, hFits, Frame.set_slots]⟩
 
 /-- Combining two 4-byte writes of the low and high halves of a 64-bit natural yields the full
 8-byte write. -/
@@ -614,11 +579,7 @@ private theorem copy_mem_wide {lo hi : Flat.Operand} {b p val : Nat} {scalar : S
     effectiveAddr (fst.frame.slots b) (p + width.bytes) = (fst.frame.slots b).toNat + p + 4 := by
     rw [hBytes, Nat.add_assoc]
     exact effectiveAddr_ofNat (by omega) rfl
-  have hLt : val < 2 ^ 64 :=
-    Nat.lt_of_lt_of_le (by simpa [Ty.admits] using info.admits)
-      (by
-        rw [show (2 ^ 64 : Nat) = 256 ^ scalar.bytes width by rw [hS8]]
-        exact Layout.scalar_size_le width scalar)
+  have hLt := wide_scalar_val_lt hS8 (by simpa [Ty.admits] using info.admits)
   have s1 :=
     Reaches.store (ctx := ctx) (base := .slot b) (offset := p) (src := lo) at0
       (by
@@ -644,8 +605,7 @@ private theorem copy_mem_wide {lo hi : Flat.Operand} {b p val : Nat} {scalar : S
     OnlyFresh.refl alloc _
 
 /-- Proves `copy` of a word operand into memory leaves what `Stored` requires. -/
-private theorem copy_mem_word {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
-    {op : Flat.Operand} {b p : Nat}
+private theorem copy_mem_word {op : Flat.Operand} {b p : Nat}
     (ready : CopyReady homeOf alloc mid fst ty v (.word op) (.mem b p))
     (lowered : copy width ty (.word op) (.mem b p) mid = .ok (code, after)) :
     ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' (.mem b p) := by
@@ -662,23 +622,21 @@ private theorem copy_mem_word {ctx : Flat.Ctx width.bits} {alloc mid after : All
   obtain ⟨w, word, opWord⟩ := hWordEx
   obtain ⟨fitsDst, writable⟩ := ready.room b p rfl pos
   have at_ := effectiveAddr_of_fits (word := fst.frame.slots b) pos fitsDst
-  have writableAcc : fst.mem.writable ((fst.frame.slots b).toNat + p) rAcc.val.bytes = true := by
-    rw [wBytes]
-    exact writable
-  refine
-    ⟨_, Reaches.store (ctx := ctx) (base := .slot b) (offset := p) (src := op) at_ writableAcc, _,
-      encodeIn_word admits word, ?_⟩
   have hLe : ty.size width ≤ width.bits / 8 := by
     cases ty <;> cases v <;>
       simp [Ty.admits, wordOf, Ty.size, Ty.shape, Width.bytes] at admits word ⊢
     obtain ⟨rfl, -⟩ := admits
     by_cases h : Scalar.bytes width ‹Scalar› ≤ width.bits / 8 <;> simp_all
+  refine
+    ⟨_,
+      Reaches.store (ctx := ctx) (base := .slot b) (offset := p) (src := op) at_ (by rwa [wBytes]),
+      _, encodeIn_word admits word, ?_⟩
   rw [Memory.writeNat, at_, opWord, wBytes, BitVec.toNat_ofNat,
     natBytes_mod width.bits width.valid w _ hLe]
   exact OnlyFresh.refl _ _
 
 /-- Proves `copy` from memory to memory leaves what `Stored` requires with bounded work charge. -/
-private theorem copy_mem_mem {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {a o b p : Nat}
+private theorem copy_mem_mem {a o b p : Nat}
     (ready : CopyReady homeOf alloc mid fst ty v (.mem a o) (.mem b p))
     (lowered : copy width ty (.mem a o) (.mem b p) mid = .ok (code, after)) :
     ∃ fst' charged,
@@ -704,38 +662,15 @@ private theorem copy_mem_mem {ctx : Flat.Ctx width.bits} {alloc mid after : Allo
       copyBytes_reaches (ctx := ctx) (slots := ⟨a, o, b, p⟩) (copy :=
         ⟨(fst.frame.slots a).toNat + o, (fst.frame.slots b).toNat + p, ty.size width, fst.mem⟩)
         (by simpa [copy, Width.bytes] using lowered)
-        { bits := width.valid
-          srcBelow := ready.srcBelow a (by simp [srcSlots])
+        { bits := width.valid, srcBelow := ready.srcBelow a (by simp [srcSlots])
           dstBelow := ready.destBelow b (by simp [destReads])
           ok := ⟨fitsSrc, fitsDst, hReadable, writable, ready.memApart a o b p rfl rfl⟩
-          mem := rfl
-          srcAt := rfl
-          dstAt := rfl }
+          mem := rfl, srcAt := rfl, dstAt := rfl }
     refine ⟨fst', charged, hOut.1, hOut.2.1, bytes, memSrc.enc, ?_⟩
     simpa [ByteCopy.after, hRead, effectiveAddr_of_fits pos fitsDst] using hOut.2.2.mono ready.grows
 
-/-- Proves `copy` into a slot destination leaves what `Stored` requires. -/
-private theorem copy_stored_slot {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc} {n : Nat}
-    (ready : CopyReady homeOf alloc mid fst ty v src (.slot n))
-    (lowered : copy width ty src (.slot n) mid = .ok (code, after)) :
-    ∃ fst', Reaches ctx code fst fst' ∧ Stored homeOf alloc ty v fst fst' (.slot n) := by
-  cases src with
-  | none =>
-    obtain ⟨rfl, -⟩ := ready.holds
-    have hFits := ready.fits
-    simp [destFits, Ty.isWord] at hFits
-  | pair _
-  | wide _ _ => simp [copy, M.refuse_ok] at lowered
-  | word op =>
-    obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
-    obtain ⟨admits, hWordEx⟩ := ready.holds
-    obtain ⟨w, word, opWord⟩ := hWordEx
-    exact
-      ⟨_, Reaches.mov fst n op, op.eval fst.frame, OnlyFresh.refl _ _, admits, w, word, by
-        simp [opWord]⟩
-  | mem a o => exact copy_slot_mem ready lowered
-
-/-- A copy that is not from memory to memory charges nothing and leaves what `Stored` says. -/
+/-- A copy that is not from memory to memory charges nothing and leaves what `Stored` says, by
+case analysis on `dest` and `src`. -/
 public theorem copy_stored_flat {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
     (ready : CopyReady homeOf alloc mid fst ty v src dest)
     (lowered : copy width ty src dest mid = .ok (code, after))
@@ -745,17 +680,42 @@ public theorem copy_stored_flat {ctx : Flat.Ctx width.bits} {alloc mid after : A
   | none =>
     obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
     exact ⟨fst, Reaches.skip fst, OnlyFresh.refl _ _⟩
-  | slot _ => exact copy_stored_slot ready lowered
-  | pair _ =>
+  | slot n =>
     cases src with
-    | none =>
-      obtain ⟨rfl, -⟩ := ready.holds
-      have hFits := ready.fits
-      simp [destFits, Ty.isWide] at hFits
+    | none => exact absurd ready.fits (by simp [destFits, Ty.isWord, ready.holds.1])
+    | pair _
+    | wide _ _ => simp [copy, M.refuse_ok] at lowered
+    | word op =>
+      obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
+      obtain ⟨admits, hWordEx⟩ := ready.holds
+      obtain ⟨w, word, opWord⟩ := hWordEx
+      exact
+        ⟨_, Reaches.mov fst n op, op.eval fst.frame, OnlyFresh.refl _ _, admits, w, word, by
+          simp [opWord]⟩
+    | mem _ _ => exact copy_slot_mem ready lowered
+  | pair g =>
+    cases src with
+    | none => exact absurd ready.fits (by simp [destFits, Ty.isWide, ready.holds.1])
     | word _ => simp [copy, M.refuse_ok] at lowered
-    | wide _ _ => exact copy_pair_wide ready lowered
+    | wide lo hi =>
+      obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
+      obtain ⟨_, _, info⟩ := WideSrcInfo.of_srcAt ready.holds
+      exact stored_pair_wide info (ready.pairApart.2.1 lo hi g rfl rfl)
     | mem _ _ => exact copy_pair_mem ready lowered
-    | pair _ => exact copy_pair_pair ready lowered
+    | pair f =>
+      obtain ⟨rfl, -⟩ := M.pure_ok.1 lowered
+      have hNe : Flat.Operand.slot (f + 1) ≠ .slot g := fun h =>
+        ready.pairApart.1 f g rfl rfl (Flat.Operand.slot.inj h).symm
+      rcases srcAt_pair ready.holds with ⟨_, _, rfl⟩ | ⟨_, _, info⟩
+      · exact
+          ⟨_, reaches_mov_pair hNe, fst.frame.slots f, fst.frame.slots (f + 1), OnlyFresh.refl _ _,
+            by
+            have holds := ready.holds
+            cases v <;>
+              simp only [SrcAt, Holds, SliceHolds, Frame.set_slots, Flat.Operand.eval, ite_true,
+                ite_false, show g ≠ g + 1 by omega] at holds ⊢ <;>
+              exact holds⟩
+      · exact stored_pair_wide info hNe
   | mem b p =>
     cases src with
     | none =>
@@ -764,23 +724,21 @@ public theorem copy_stored_flat {ctx : Flat.Ctx width.bits} {alloc mid after : A
       exact
         ⟨fst, Reaches.skip fst, [], by simp [Ty.encodeIn], by
           simpa [writeBytes_nil] using OnlyFresh.refl alloc fst⟩
-    | pair f =>
+    | pair _ =>
       rcases srcAt_pair ready.holds with ⟨_, _, rfl⟩ | ⟨_, _, info⟩
       · exact absurd ready.fits (by simp [destFits])
       · exact copy_mem_wide ready info lowered
-    | wide lo hi =>
-      obtain ⟨scalar, val, info⟩ := WideSrcInfo.of_srcAt ready.holds
+    | wide _ _ =>
+      obtain ⟨_, _, info⟩ := WideSrcInfo.of_srcAt ready.holds
       exact copy_mem_wide ready info lowered
     | word _ => exact copy_mem_word ready lowered
     | mem a o => exact (flat a o b p rfl rfl).elim
   | wide _ _ =>
     cases src <;> simp [copy, M.pure_ok, M.refuse_ok] at lowered
-    obtain ⟨rfl, -⟩ := ready.holds
-    have hFits := ready.fits
-    simp [destFits, Ty.isWide] at hFits
+    exact absurd ready.fits (by simp [destFits, Ty.isWide, ready.holds.1])
 
-/-- `copy` leaves what `Stored` says, for every source and destination it accepts, at a cost
-higher by the iterations of its word loop, which the allocation state counts. -/
+/-- `copy` leaves what `Stored` says for every source and destination it accepts, delegating
+memory-to-memory copies to `copy_mem_mem` and all other pairs to `copy_stored_flat`. -/
 public theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
     (ready : CopyReady homeOf alloc mid fst ty v src dest)
     (lowered : copy width ty src dest mid = .ok (code, after)) :
@@ -795,14 +753,14 @@ public theorem copy_stored {ctx : Flat.Ctx width.bits} {alloc mid after : Alloc}
 
 /-! ## Finding an atom -/
 
-/-- The cell of a variable in scope is at its index among the cells. -/
+/-- The cell of a variable in scope is at its index among the cells, by `List.getElem?_append_left`. -/
 public theorem cellsOf_var {idx : Nat} {var : Var} (h : scope.vars[idx]? = some var) :
     (cellsOf run scope)[idx]? = some (varCell width run.dataAddr var) := by
   have hlt : idx < (scope.vars.map (varCell width run.dataAddr)).length := by
     simp [(List.getElem?_eq_some_iff.1 h).1]
   simp [cellsOf, List.getElem?_append_left hlt, h]
 
-/-- What the code that finds an atom leaves, from `fst` to `fst'`. Proof-only evidence. -/
+/-- What the code that finds an atom leaves, from `fst` to `fst'`. This is proof-only evidence. -/
 public structure AtomFound {width : Width} (run : Run width) (scope : Scope) (alloc mid : Alloc)
     (code : Flat.Stmt) (fst fst' : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) :
     Prop where
@@ -835,8 +793,8 @@ private theorem atomFound_inPlace {alloc : Alloc} (holds : SrcAt (homeIn run sco
     absurd h (notMem t o)⟩
 
 /-- Proves `atomSrc_found` for a scalar literal atom. -/
-private theorem atomSrc_found_lit {alloc mid : Alloc} (inv : Inv run scope alloc st fst)
-    {s : Scalar} {n : Nat} (lowered : atomSrc scope (.lit s n) alloc = .ok ((code, src, ty), mid))
+private theorem atomSrc_found_lit {s : Scalar} {n : Nat} (inv : Inv run scope alloc st fst)
+    (lowered : atomSrc scope (.lit s n) alloc = .ok ((code, src, ty), mid))
     (value : (Atom.lit s n).eval width st.cells = some v) :
     ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
   simp only [atomSrc] at lowered
@@ -847,9 +805,7 @@ private theorem atomSrc_found_lit {alloc mid : Alloc} (inv : Inv run scope alloc
   · simp only [hWide, ↓reduceIte, M.pure_ok, Prod.mk.injEq] at lowered
     obtain ⟨hTriple, rfl⟩ := lowered
     obtain ⟨rfl, rfl, rfl⟩ := hTriple
-    have hWideW : width.bytes < s.bytes width := by
-      rw [← inv.scopeWidth]
-      exact hWide
+    have hWideW : width.bytes < s.bytes width := by rwa [← inv.scopeWidth]
     have hw32 := (wide_scalar_w32 hWideW).1
     exact
       atomFound_inPlace
@@ -866,24 +822,17 @@ private theorem atomSrc_found_lit {alloc mid : Alloc} (inv : Inv run scope alloc
       atomFound_inPlace ⟨by simp [Ty.admits, nLt], _, by simp [wordOf, inv.scopeWidth, hLe], rfl⟩
         (by simp [srcSlots]) (by simp) (by simp)
 
-/-- Scope lookup witness placing variable `idx` at `home`. This is proof-only evidence. -/
-private structure VarAt (scope : Scope) (idx : Nat) (var : Var) (home : Home) : Prop where
-  /-- variable `idx` resolves to `var` in `scope` -/
-  lookup : scope.vars[idx]? = some var
-  /-- variable `var` resides at `home` -/
-  homeEq : var.home = home
-
 /-- Proves `atomSrc_found` for a variable stored in a slot or slot pair. -/
 private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run scope alloc st fst)
-    (hv : VarAt scope idx var (.slot m))
+    (hv : scope.vars[idx]? = some var ∧ var.home = .slot m)
     (lowered : atomSrc scope (.var idx) alloc = .ok ((code, src, ty), mid))
     (value : (Atom.var idx).eval width st.cells = some v) :
     ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
-  have cell := cellsOf_var (run := run) hv.lookup
+  have cell := cellsOf_var (run := run) hv.1
   have holds := inv.cells.2 idx _ _ cell value
   have slotBelow : ∀ n ∈ (varCell width run.dataAddr var).slots, n < alloc.nextSlot := fun n h =>
     (inv.allocated.slots n (List.mem_flatMap.2 ⟨_, List.mem_of_getElem? cell, h⟩)).1
-  simp only [atomSrc, varSrc, hv.lookup, hv.homeEq] at lowered
+  simp only [atomSrc, varSrc, hv.1, hv.2] at lowered
   by_cases hWide : Ty.isWide scope.width var.ty = true
   · simp only [hWide, ↓reduceIte, M.pure_ok, Prod.mk.injEq] at lowered
     obtain ⟨hTriple, rfl⟩ := lowered
@@ -891,14 +840,13 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
     cases hTyEq : var.ty <;> simp [hTyEq, Ty.isWide] at hWide
     rename_i s'
     have hCellEq : varCell width run.dataAddr var = ⟨.scalar s', .pair m, var.writable⟩ := by
-      simp [varCell, hv.homeEq, hTyEq, Ty.isWide, ← inv.scopeWidth, hWide]
+      simp [varCell, hv.2, hTyEq, Ty.isWide, ← inv.scopeWidth, hWide]
     rw [hCellEq] at holds
     cases v <;> simp [Holds] at holds
     obtain ⟨rfl, hWideHolds⟩ := holds
     obtain ⟨hW, hAd, hLimbs⟩ := hWideHolds
-    obtain ⟨hLo, hHi⟩ := hLimbs
     exact
-      atomFound_inPlace ⟨s', _, rfl, rfl, hW, hAd, hLo, hHi⟩
+      atomFound_inPlace ⟨s', _, rfl, rfl, hW, hAd, hLimbs.1, hLimbs.2⟩
         (fun k hk =>
           slotBelow k
             (by
@@ -913,7 +861,7 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
       obtain ⟨hTriple, rfl⟩ := lowered
       obtain ⟨rfl, rfl, rfl⟩ := hTriple
       have hCellEq : varCell width run.dataAddr var = ⟨.slice e el, .pair m, var.writable⟩ := by
-        simp [varCell, hv.homeEq, hTy, Ty.isWide]
+        simp [varCell, hv.2, hTy, Ty.isWide]
       rw [hCellEq] at holds slotBelow cell
       exact
         atomFound_inPlace holds (fun n h => slotBelow n (by simpa [Cell.slots, srcSlots] using h))
@@ -927,7 +875,7 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
       obtain ⟨hTriple, rfl⟩ := lowered
       obtain ⟨rfl, rfl, rfl⟩ := hTriple
       have hCellEq : varCell width run.dataAddr var = ⟨var.ty, .slot m, var.writable⟩ := by
-        simp [varCell, hv.homeEq, hTy, hwW]
+        simp [varCell, hv.2, hTy, hwW]
       rw [hCellEq] at holds slotBelow
       rw [hTy] at holds
       exact
@@ -936,18 +884,18 @@ private theorem atomSrc_found_var_slot {idx m : Nat} {var : Var} (inv : Inv run 
 
 /-- Proves `atomSrc_found` for a variable stored in the stack frame. -/
 private theorem atomSrc_found_var_frame {idx off : Nat} {var : Var}
-    (inv : Inv run scope alloc st fst) (hv : VarAt scope idx var (.frame off))
+    (inv : Inv run scope alloc st fst) (hv : scope.vars[idx]? = some var ∧ var.home = .frame off)
     (lowered : atomSrc scope (.var idx) alloc = .ok ((code, src, ty), mid))
     (value : (Atom.var idx).eval width st.cells = some v) :
     ∃ fst', AtomFound run scope alloc mid code fst fst' ty v src := by
-  have cell := cellsOf_var (run := run) hv.lookup
+  have cell := cellsOf_var (run := run) hv.1
   have holds := inv.cells.2 idx _ _ cell value
-  simp only [atomSrc, varSrc, hv.lookup, hv.homeEq] at lowered
+  simp only [atomSrc, varSrc, hv.1, hv.2] at lowered
   have hFresh := freshSlot_bind_ok lowered
   obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 hFresh
   obtain ⟨rfl, rfl, rfl⟩ := hTriple
   rw [show varCell width run.dataAddr var = ⟨var.ty, .mem (run.dataAddr + off), var.writable⟩ by
-      simp [varCell, hv.homeEq]] at holds cell
+      simp [varCell, hv.2]] at holds cell
   obtain ⟨bytes, enc, read⟩ := holds
   have len := Ty.encodeIn_length width _ _ v bytes enc
   obtain ⟨fits, readable, -⟩ :=
@@ -959,28 +907,30 @@ private theorem atomSrc_found_var_frame {idx off : Nat} {var : Var}
       ((fst.frame.set alloc.nextSlot (BitVec.ofNat width.bits (fst.frame.dataAddr + off))).slots
             alloc.nextSlot).toNat =
         run.dataAddr + off :=
-    fun pos => by
+    fun _ => by
     simp only [Frame.set_slots, ↓reduceIte, inv.dataAddr, BitVec.toNat_ofNat]
     exact Nat.mod_eq_of_lt (by omega)
   refine
     ⟨_, Reaches.frameAddr fst _ off, OnlyFresh.set (Nat.le_refl _) _,
       ⟨bytes, enc, fun pos => by
         rw [toNat pos]
-        omega, ?_, ?_⟩,
-      by simp [srcSlots], by simp, fun t o h => ?_⟩
-  · rcases Nat.eq_zero_or_pos bytes.length with z | p
-    · simp [z, Memory.readable]
-    · rw [toNat p, len]
-      exact readable
-  · rcases Nat.eq_zero_or_pos bytes.length with z | p
-    · simp [List.eq_nil_of_length_eq_zero z, Memory.readBytes]
-    · rw [toNat p, Nat.add_zero]
-      exact read
-  · cases h
-    exact
-      ⟨idx, _, _, cell, rfl, rfl, fun pos => by simpa only [Nat.add_zero] using toNat (by omega)⟩
+        omega, by
+        rcases Nat.eq_zero_or_pos bytes.length with z | p
+        · simp [z, Memory.readable]
+        · rw [toNat p, len]
+          exact readable,
+        by
+        rcases Nat.eq_zero_or_pos bytes.length with z | p
+        · simp [List.eq_nil_of_length_eq_zero z, Memory.readBytes]
+        · rw [toNat p, Nat.add_zero]
+          exact read⟩,
+      by simp [srcSlots], by simp, fun t o h => by
+      cases h
+      exact
+        ⟨idx, _, _, cell, rfl, rfl, fun pos => by simpa only [Nat.add_zero] using toNat (by omega)⟩⟩
 
-/-- The code that finds an atom leaves its value where `AtomFound` says. -/
+/-- The code that finds an atom leaves its value where `AtomFound` says, dispatching on literals
+and each variable home kind. -/
 public theorem atomSrc_found {alloc mid : Alloc} (inv : Inv run scope alloc st fst) {a : Atom}
     (lowered : atomSrc scope a alloc = .ok ((code, src, ty), mid))
     (value : a.eval width st.cells = some v) :
@@ -991,7 +941,7 @@ public theorem atomSrc_found {alloc mid : Alloc} (inv : Inv run scope alloc st f
     obtain ⟨rfl, rfl, rfl⟩ := hTriple
     cases value
     exact atomFound_inPlace ⟨rfl, rfl⟩ (by simp [srcSlots]) (by simp) (by simp)
-  | lit s n => exact atomSrc_found_lit inv lowered value
+  | lit _ _ => exact atomSrc_found_lit inv lowered value
   | var idx =>
     simp only [Atom.eval] at value
     cases hv : scope.vars[idx]? with
@@ -999,26 +949,26 @@ public theorem atomSrc_found {alloc mid : Alloc} (inv : Inv run scope alloc st f
     | some var =>
       cases hHome : var.home with
       | none =>
-        have cell := cellsOf_var (run := run) hv
-        have holds := inv.cells.2 idx _ _ cell value
+        have holds := inv.cells.2 idx _ _ (cellsOf_var (run := run) hv) value
         simp only [atomSrc, varSrc, hv, hHome, M.pure_ok, Prod.mk.injEq] at lowered
         obtain ⟨hTriple, rfl⟩ := lowered
         obtain ⟨rfl, rfl, rfl⟩ := hTriple
         simp only [varCell, hHome, Holds] at holds
         exact atomFound_inPlace holds (by simp [srcSlots]) (by simp) (by simp)
-      | slot m => exact atomSrc_found_var_slot inv ⟨hv, hHome⟩ lowered value
-      | frame off => exact atomSrc_found_var_frame inv ⟨hv, hHome⟩ lowered value
+      | slot _ => exact atomSrc_found_var_slot inv ⟨hv, hHome⟩ lowered value
+      | frame _ => exact atomSrc_found_var_frame inv ⟨hv, hHome⟩ lowered value
 
 /-! ## Destinations a copy can write -/
 
-/-- The home of a path one step longer is the step's part of the path's home. -/
+/-- The home of a path one step longer is the step's part of the path's home, by
+`selAddr_append`. -/
 public theorem homeIn_snoc (h : homeIn run scope path = some home) (k : Nat) :
     homeIn run scope { path with sel := path.sel ++ [k] } =
       (selAddr width home.ty home.addr [k]).map fun f => ⟨f.1, f.2, home.writable⟩ := by
   unfold homeIn pathHome at h ⊢
   split at h
   · next hcell =>
-      obtain ⟨found, sel, rfl⟩ := Option.map_eq_some_iff.1 h
+      obtain ⟨_, sel, rfl⟩ := Option.map_eq_some_iff.1 h
       simp [hcell, selAddr_append, sel]
   · simp at h
 
@@ -1028,28 +978,30 @@ public abbrev HomeInWithin {width : Width} (run : Run width) (scope : Scope) (ho
   (cellsOf run scope)[j]? = some ⟨ty₀, .mem base, home.writable⟩ ∧
     base ≤ home.addr ∧ home.addr + home.ty.size width ≤ base + ty₀.size width
 
-/-- A path's home lies inside the bytes of its root cell, which lives in memory. -/
+/-- A path's home lies inside the bytes of its root cell, which lives in memory, by `homeIn_cell`
+and `selAddr_within`. -/
 public theorem homeIn_within (h : homeIn run scope path = some home) :
     ∃ (j : Nat) (ty₀ : Ty) (base : Nat), HomeInWithin run scope home j ty₀ base := by
   obtain ⟨ty₀, base, hCellSel⟩ := homeIn_cell h
   have hBounds := selAddr_within width path.sel ty₀ base home.addr home.ty hCellSel.2
   exact ⟨_, ty₀, base, (cellAt_index hCellSel.1).2, hBounds.1, hBounds.2⟩
 
-/-- A destination in memory does not wrap and its bytes may be written. -/
+/-- A destination in memory does not wrap and its bytes may be written, from `DestOk.fresh` and
+`frame_access`. -/
 public theorem DestOk.room {a o : Nat} (ready : StoreReady run scope alloc st fst ty (.mem a o))
     (pos : 0 < ty.size width) :
     (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
       fst.mem.writable ((fst.frame.slots a).toNat + o) (ty.size width) = true := by
   obtain ⟨inv, dest, fits⟩ := ready
-  have at_ : effectiveAddr (fst.frame.slots a) o = (fst.frame.slots a).toNat + o :=
-    effectiveAddr_ofNat (dest.noWrap a o rfl pos) rfl
+  have at_ := effectiveAddr_ofNat (dest.noWrap a o rfl pos) rfl
   obtain ⟨lo, hi, -⟩ := dest.fresh.2 _ rfl _ rfl pos
   simp only [at_] at lo hi
   have top := Nat.le_trans inv.allocated.top fits
   have blockEnd := inv.runOk.blockEnd
   exact ⟨by omega, (frame_access inv.regions lo (by omega)).2⟩
 
-/-- A place's home in memory does not wrap and its bytes may be written. -/
+/-- A place's home in memory does not wrap and its bytes may be written, by `homeIn_within` and
+`writable_within`. -/
 public theorem PlaceDest.room {a o : Nat} (inv : Inv run scope alloc st fst)
     (dest : PlaceDest run scope alloc fst ty (.mem a o) path) (pos : 0 < ty.size width) :
     (fst.frame.slots a).toNat + o + ty.size width ≤ 2 ^ width.bits ∧
@@ -1070,7 +1022,7 @@ public theorem PlaceDest.room {a o : Nat} (inv : Inv run scope alloc st fst)
   exact ⟨by omega, within⟩
 
 /-- Fresh storage in memory for a value of type `ty` shares no byte with as many bytes inside a
-path's home, which lies inside a cell. -/
+path's home, by `homeIn_within` and `DestOk.fresh`. -/
 public theorem DestOk.freshApart {b p : Nat} (dest : DestOk run scope alloc fst ty (.mem b p))
     (h : homeIn run scope path = some home) {y : Nat}
     (inside : home.addr ≤ y ∧ y + ty.size width ≤ home.addr + home.ty.size width) :
@@ -1083,8 +1035,7 @@ public theorem DestOk.freshApart {b p : Nat} (dest : DestOk run scope alloc fst 
   have hDisj :=
     (dest.fresh.2 _ rfl _ rfl pos).2.2 _ (List.mem_of_getElem? hWithin.1)
       ⟨base, rootTy.size width, home.writable⟩ (by simp [Cell.span])
-  have eff : effectiveAddr (fst.frame.slots b) p = (fst.frame.slots b).toNat + p :=
-    effectiveAddr_ofNat (dest.noWrap b p rfl pos) rfl
+  have eff := effectiveAddr_ofNat (dest.noWrap b p rfl pos) rfl
   have hLo := hWithin.2.1
   have hHi := hWithin.2.2
   simp only [eff, Span.disjoint, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hDisj hLo hHi
@@ -1103,9 +1054,8 @@ private theorem homeIn_whole {j : Nat} {c : Cell} {x : Nat}
     show (cellsOf run scope).length - 1 - ((cellsOf run scope).length - 1 - j) = j by omega, cell,
     selAddr]
 
-/-- Where a value to be copied is found: the source holds it in slots allocated before `mid`, a
-slice in a cell's two slots, and bytes in memory at a path's home of the value's type.
-Proof-only evidence. -/
+/-- Where a value to be copied is found, recording its `SrcAt`, slot bounds, pair cell, and
+memory home. This is proof-only evidence. -/
 public structure SrcOk {width : Width} (run : Run width) (scope : Scope) (mid : Alloc)
     (fst : Flat.State width.bits) (ty : Ty) (v : Val) (src : Src) : Prop where
   /-- the source holds the value -/
@@ -1122,7 +1072,8 @@ public structure SrcOk {width : Width} (run : Run width) (scope : Scope) (mid : 
           homeIn run scope path = some home ∧
             home.ty = ty ∧ (0 < ty.size width → (fst.frame.slots t).toNat + o = home.addr)
 
-/-- A found value can be copied to a destination that may receive it. -/
+/-- A found value can be copied to a destination that may receive it, combining `DestOk.room` and
+`DestOk.freshApart`. -/
 public theorem SrcOk.copyReady {mid : Alloc} (found : SrcOk run scope mid fst ty v src)
     (ready : StoreReady run scope mid st fst ty dest)
     (pairApart :
@@ -1148,7 +1099,7 @@ public theorem SrcOk.copyReady {mid : Alloc} (found : SrcOk run scope mid fst ty
       pairApart.2⟩
   memApart t o b p hs hd := by
     subst hd
-    obtain ⟨path, home, hHome⟩ := found.memHome t o hs
+    obtain ⟨_, home, hHome⟩ := found.memHome t o hs
     rcases Nat.eq_zero_or_pos (home.ty.size width) with zero | pos
     · rw [← hHome.2.1]
       omega
@@ -1157,7 +1108,8 @@ public theorem SrcOk.copyReady {mid : Alloc} (found : SrcOk run scope mid fst ty
       rw [hHome.2.2 pos]
       exact .imp_right .inl (ready.dest.freshApart hHome.1 ⟨Nat.le_refl _, Nat.le_refl _⟩)
 
-/-- A found atom can be copied to a destination that may receive its value. -/
+/-- A found atom can be copied to a destination that may receive its value, by lifting `AtomFound`
+to `SrcOk` via `homeIn_whole`. -/
 public theorem AtomFound.copyReady {alloc mid : Alloc} {fst fst' : Flat.State width.bits}
     (found : AtomFound run scope alloc mid code fst fst' ty v src)
     (ready : StoreReady run scope mid st fst' ty dest)
@@ -1167,8 +1119,8 @@ public theorem AtomFound.copyReady {alloc mid : Alloc} {fst fst' : Flat.State wi
     CopyReady (homeIn run scope) mid mid fst' ty v src dest :=
   SrcOk.copyReady
     ⟨found.holds, found.below, found.pairCell, fun t o hs => by
-      obtain ⟨j, c, hCell⟩ := found.memCell t o hs
-      obtain ⟨base, hLookup, hRest⟩ := hCell
+      obtain ⟨_, _, hCell⟩ := found.memCell t o hs
+      obtain ⟨_, hLookup, hRest⟩ := hCell
       exact ⟨_, _, homeIn_whole hLookup hRest.2.1, hRest.1, hRest.2.2⟩⟩
     ready pairApart
 
@@ -1179,7 +1131,8 @@ private theorem onlyFresh_set_both {f f₁ : Flat.State width.bits} (fresh : Onl
       { f₁ with frame := f₁.frame.set slot word } :=
   ⟨fun m lt => by simp [fresh.slots m lt], fresh.dataAddr, fresh.mem, fresh.world, fresh.cost⟩
 
-/-- Code that changes only temporaries, then storing code, leave together what `Stored` says. -/
+/-- Code that changes only temporaries, then storing code, leave together what `Stored` says, by
+composing `OnlyFresh` transitions in each destination case. -/
 public theorem Stored.prefix {fst fst₁ fst₂ : Flat.State width.bits}
     (fresh : OnlyFresh alloc fst fst₁) (reads : ∀ n ∈ destReads dest, n < alloc.nextSlot)
     (h : Stored homeOf alloc ty v fst₁ fst₂ dest) : Stored homeOf alloc ty v fst fst₂ dest := by
@@ -1224,7 +1177,8 @@ public structure ToDestOk {width : Width} (run : Run width) (scope : Scope) (mid
   /-- `toDest` lowered to `(code, after)` -/
   lowered : toDest width ty dest make mid = .ok (code, after)
 
-/-- `toDest` stores the word that `make` computes at the destination. -/
+/-- `toDest` stores the word that `make` computes at the destination, running `make` into a fresh
+temporary and copying via `copy_stored_flat` when `dest` is in memory. -/
 public theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {word : Nat}
     (ready : StoreReady run scope mid st fst ty dest)
     (ok : ToDestOk run scope mid after make word v fst ty dest code) :
@@ -1238,14 +1192,14 @@ public theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {wor
     obtain ⟨rfl, rfl⟩ := M.pure_ok.1 lowered
     exact ⟨_, ok.makes n, _, OnlyFresh.refl _ _, ok.admits, word, ok.isWord, by simp⟩
   | pair _
-  | wide _ _ =>
-    simp only [toDest] at lowered
-    obtain ⟨_, hStep⟩ := BindStep.of_bind (freshSlot_bind_ok lowered)
+  | wide _
+    _ =>
+    obtain ⟨_, hStep⟩ := BindStep.of_bind (freshSlot_bind_ok (by simpa only [toDest] using lowered))
     have hCopy := hStep.first
     simp [copy] at hCopy
-  | mem b p =>
-    simp only [toDest] at lowered
-    obtain ⟨rCopy, hStep⟩ := BindStep.of_bind (freshSlot_bind_ok lowered)
+  | mem b
+    p =>
+    obtain ⟨_, hStep⟩ := BindStep.of_bind (freshSlot_bind_ok (by simpa only [toDest] using lowered))
     obtain ⟨rfl, -⟩ := M.pure_ok.1 hStep.next
     let fst₁ : Flat.State width.bits :=
       { fst with frame := fst.frame.set mid.nextSlot (BitVec.ofNat width.bits word) }
@@ -1263,15 +1217,15 @@ public theorem toDest_stored {mid after : Alloc} {make : Nat → Flat.Stmt} {wor
             simp
             omega
           fits := ready.dest.fits
-          room := fun a o h pos => by
+          room := fun _ _ h pos => by
             cases h
             rw [fresh.slots b bBelow]
             exact DestOk.room ready pos
-          pairApart := ⟨nofun, nofun, nofun⟩
-          memApart := nofun } hStep.first nofun
+          pairApart := ⟨nofun, nofun, nofun⟩, memApart := nofun } hStep.first nofun
     exact ⟨fst₂, (ok.makes _).seq reach, Stored.prefix fresh (by simp [destReads, bBelow]) stored⟩
 
-/-- Any slots in `atomWide`'s result operands were allocated before it finished. -/
+/-- Any slots in `atomWide`'s result operands were allocated before it finished, by inspecting the
+`wide` and `mem` arms of `atomWide`. -/
 public theorem atomWide_below {alloc after : Alloc} (inv : Inv run scope alloc st fst) {a : Atom}
     {lo hi : Flat.Operand} (value : a.eval width st.cells = some v)
     (lowered : atomWide scope a alloc = .ok ((code, lo, hi), after)) :
@@ -1279,16 +1233,14 @@ public theorem atomWide_below {alloc after : Alloc} (inv : Inv run scope alloc s
   simp only [atomWide] at lowered
   obtain ⟨rSrc, stepSrc⟩ := BindStep.of_bind lowered
   obtain ⟨_, found⟩ := atomSrc_found inv stepSrc.first value
+  have hNext := stepSrc.next
   cases hSrc : rSrc.val.2.1 with
-  | wide lo' hi' =>
-    have hNext := stepSrc.next
+  | wide _ _ =>
     simp only [hSrc] at hNext
     obtain ⟨hTriple, rfl⟩ := M.pure_ok.1 hNext
     obtain ⟨rfl, rfl, rfl⟩ := hTriple
-    intro n hn
-    exact found.below n (by simpa [hSrc, srcSlots] using hn)
-  | mem addr off =>
-    have hNext := stepSrc.next
+    exact fun n hn => found.below n (by simpa [hSrc, srcSlots] using hn)
+  | mem _ _ =>
     simp only [hSrc] at hNext
     have hF1 := freshSlot_bind_ok hNext
     have hF2 := freshSlot_bind_ok hF1
@@ -1302,12 +1254,10 @@ public theorem atomWide_below {alloc after : Alloc} (inv : Inv run scope alloc s
     rcases hn with rfl | rfl <;> simp <;> omega
   | none
   | word _
-  | pair _ =>
-    have hNext := stepSrc.next
-    simp [hSrc, M.refuse_ok] at hNext
+  | pair _ => simp [hSrc, M.refuse_ok] at hNext
 
-/-- Post-state obligation of `atomWide_word`: execution, freshness, and low/high word values.
-Proof-only evidence. -/
+/-- Post-state obligation of `atomWide_word`, bundling execution, freshness, and low/high word
+values. Proof-only evidence. -/
 public abbrev AtomWideRun {width : Width} (run : Run width) (alloc : Alloc) (code : Flat.Stmt)
     (lo hi : Flat.Operand) (n : Nat) (fst fst' : Flat.State width.bits) : Prop :=
   Reaches run.flat code fst fst' ∧
@@ -1342,7 +1292,8 @@ public structure AtomWideCallOk (width : Width) (scope : Scope) (alloc : Alloc) 
   /-- scalar type is wider than one machine word -/
   wide : width.bytes < call.scalar.bytes width
 
-/-- `atomWide` computes the low and high 32-bit words of a wide scalar atom. -/
+/-- `atomWide` computes the low and high 32-bit words of a wide scalar atom, reading operands
+directly for wide sources and loading both halves via `load_wide_mem` for memory sources. -/
 public theorem atomWide_word (inv : Inv run scope alloc st fst) {call : AtomWideCall}
     (ok : AtomWideCallOk width scope alloc st call) :
     ∃ fst', AtomWideRun run alloc call.code call.lo call.hi call.val fst fst' := by
@@ -1352,7 +1303,7 @@ public theorem atomWide_word (inv : Inv run scope alloc st fst) {call : AtomWide
   obtain ⟨fst₁, found⟩ := atomSrc_found inv stepSrc.first ok.value
   have hNext := stepSrc.next
   cases hSrc : rSrc.val.2.1 with
-  | wide lo' hi' =>
+  | wide _ _ =>
     simp only [hSrc] at hNext
     obtain ⟨hTriple, -⟩ := M.pure_ok.1 hNext
     obtain ⟨hCode, hPair⟩ := Prod.mk.inj hTriple
@@ -1364,7 +1315,7 @@ public theorem atomWide_word (inv : Inv run scope alloc st fst) {call : AtomWide
     obtain ⟨-, hN⟩ := Val.scalar.inj info.valEq
     rw [hN]
     exact ⟨fst₁, found.reach, found.fresh, info.loEq, info.hiEq⟩
-  | mem addr off =>
+  | mem addr _ =>
     simp only [hSrc] at hNext
     have hF1 := freshSlot_bind_ok hNext
     have hF2 := freshSlot_bind_ok hF1
@@ -1381,8 +1332,7 @@ public theorem atomWide_word (inv : Inv run scope alloc st fst) {call : AtomWide
     have hLoad :=
       load_wide_mem (ctx := run.flat) (dstLo := rSrc.mid.nextSlot) (dstHi := rSrc.mid.nextSlot + 1)
         hHolds ok.wide (Nat.ne_of_lt (found.below addr (by simp [hSrc, srcSlots])))
-    have hGrows : alloc.nextSlot ≤ rSrc.mid.nextSlot :=
-      (grows_atomSrc scope call.atom alloc rSrc.val rSrc.mid stepSrc.first).slots
+    have hGrows := (grows_atomSrc scope call.atom alloc rSrc.val rSrc.mid stepSrc.first).slots
     rw [← hFull, ← hLo, ← hHi, hFw4]
     refine
       ⟨_, found.reach.seq (by simpa [inv.scopeWidth, seqs] using hLoad), ?_, by
@@ -1395,7 +1345,7 @@ public theorem atomWide_word (inv : Inv run scope alloc st fst) {call : AtomWide
   | pair _ => simp [hSrc, M.refuse_ok] at hNext
 
 /-- Execution step of a 2-slot wide scalar builder writing `(rlo, rhi)` with work charge `charged`.
-Proof-only evidence. -/
+This is proof-only evidence. -/
 public structure WideBuilderStep {width : Width} (ctx : Flat.Ctx width.bits) (a₀ a₁ : Alloc)
     (code : Flat.Stmt) (rlo rhi val : Nat) (fst fst' : Flat.State width.bits) (charged : Nat) :
     Prop where
@@ -1412,8 +1362,9 @@ public structure WideBuilderStep {width : Width} (ctx : Flat.Ctx width.bits) (a�
   /-- high result slot holds the high word of `val` -/
   hiVal : fst'.frame.slots rhi = BitVec.ofNat width.bits (val / 2 ^ width.bits)
 
-/-- Post-state obligation of `toDestWide_stored`: bounded work charge, execution of the lowered
-computation and copy, and the `Stored` relation at the destination. Proof-only evidence. -/
+/-- Post-state obligation of `toDestWide_stored`, bundling bounded work charge, execution of the
+lowered computation and copy, and the `Stored` relation at the destination. This is proof-only
+evidence. -/
 public structure ToDestWideOutcome {width : Width} (run : Run width) (scope : Scope)
     (mid after : Alloc) (code : Flat.Stmt) (s : Scalar) (n : Nat) (fst fst' : Flat.State width.bits)
     (dest : Dest) (charged : Nat) : Prop where
@@ -1453,35 +1404,33 @@ private theorem toDestWide_copyReady {fst₁ : Flat.State width.bits}
     (holds :
       SrcAt (homeIn run scope) fst₁ ty v (.wide (.slot mid.nextSlot) (.slot (mid.nextSlot + 1)))) :
     CopyReady (homeIn run scope) mid after fst₁ ty v
-      (.wide (.slot mid.nextSlot) (.slot (mid.nextSlot + 1))) dest := by
-  refine
-    { grows := by omega
-      holds := holds
-      srcBelow := fun k hk => by
-        simp only [srcSlots, operandSlots, List.mem_append, List.mem_singleton] at hk
-        omega
-      destBelow := fun k hk => by
-        have hkMid := ready.dest.reads k hk
-        omega
-      fits := ready.dest.fits
-      room := fun a o h pos => by
+      (.wide (.slot mid.nextSlot) (.slot (mid.nextSlot + 1))) dest :=
+  { grows := by omega, holds := holds
+    srcBelow := fun k hk => by
+      simp only [srcSlots, operandSlots, List.mem_append, List.mem_singleton] at hk
+      omega
+    destBelow := fun k hk => by
+      have hkMid := ready.dest.reads k hk
+      omega
+    fits := ready.dest.fits
+    room := fun a o h pos => by
+      have hReady := ready
+      rw [h] at hReady
+      rw [fresh.slots a (hReady.dest.reads a (by simp [destReads])), fresh.mem]
+      exact DestOk.room hReady pos
+    pairApart :=
+      ⟨nofun, fun _ _ g hs hd => by
+        cases hs
         have hReady := ready
-        rw [h] at hReady
-        have aBelow : a < mid.nextSlot := hReady.dest.reads a (by simp [destReads])
-        rw [fresh.slots a aBelow, fresh.mem]
-        exact DestOk.room hReady pos
-      pairApart :=
-        ⟨nofun, fun _ _ g hs hd => by
-          cases hs
-          have hReady := ready
-          rw [hd] at hReady
-          have hBelow := (hReady.dest.below g List.mem_cons_self).1
-          intro eq
-          injection eq with hEq
-          omega, nofun⟩
-      memApart := nofun }
+        rw [hd] at hReady
+        have hBelow := (hReady.dest.below g List.mem_cons_self).1
+        intro eq
+        injection eq with hEq
+        omega, nofun⟩
+    memApart := nofun }
 
-/-- `toDestWide` stores the two-word result that `make` computes at the destination. -/
+/-- `toDestWide` stores the two-word result that `make` computes at the destination, running
+`make` into two fresh temporaries and copying them via `copy_stored_flat`. -/
 public theorem toDestWide_stored {mid after : Alloc} {make : Nat → Nat → M Flat.Stmt} {s : Scalar}
     {n : Nat} (ready : StoreReady run scope mid st fst (.scalar s) dest)
     (spec : ToDestWideSpec run mid after make s n fst dest code) :
@@ -1522,7 +1471,8 @@ public theorem toDestWide_stored {mid after : Alloc} {make : Nat → Nat → M F
             omega, id⟩
           rfl).toOnlyFresh
     have hSlotsLe := made.slotsLe
-    dsimp only [a₀] at hSlotsLe
+    have hMadeWork := made.workLe
+    dsimp only [a₀] at hSlotsLe hMadeWork
     obtain ⟨fst₂, reach₂, stored⟩ :=
       copy_stored_flat (ctx := run.flat)
         (toDestWide_copyReady ready fresh (by omega)
@@ -1532,8 +1482,6 @@ public theorem toDestWide_stored {mid after : Alloc} {make : Nat → Nat → M F
     have gw :=
       (grows_copy width (.scalar s) (.wide (.slot mid.nextSlot) (.slot (mid.nextSlot + 1))) _
           rMake.mid rCopy.val after hCopy).work
-    have hMadeWork := made.workLe
-    dsimp only [a₀] at hMadeWork
     exact
       ⟨fst₂, charged, by omega,
         made.reach.seq (by simpa only [stored.cost] using reach₂.addCost charged),
@@ -1578,72 +1526,63 @@ public structure WordToBytesSite (w : Nat) where
   /-- starting Flat state -/
   st : Flat.State w
 
-/-- Advances the `wordToBytes` invariant across one shift-and-store piece. -/
-private theorem wordToBytes_step {site : WordToBytesSite width.bits}
-    {midFst : Flat.State width.bits} {piece : Nat × Flat.Width}
+/-- Single shift-and-store piece Hoare step for `wordToBytes_reaches`. -/
+private theorem wordToBytes_piece {w : Nat} {site : WordToBytesSite w} {o : Nat} {pw : Flat.Width}
     (ok : WordWriteOk site.alloc site.st site.size site.word site.dst site.offset)
-    (inside : piece.1 + piece.2.bytes ≤ site.size)
-    (fresh :
-      OnlyFresh site.alloc
-        { site.st with
-          mem :=
-            site.st.mem.writeBytes ((site.st.frame.slots site.dst).toNat + site.offset)
-              (Memory.natBytes (site.word.eval site.st.frame).toNat piece.1) }
-        midFst) :
-    ∃ st',
-      Reaches site.ctx
-          (seqs
-            [.bin site.alloc.nextSlot .shr site.word (.imm (8 * piece.1)),
-              .store piece.2 (.slot site.dst) (site.offset + piece.1) (.slot site.alloc.nextSlot)])
-          midFst st' ∧
-        OnlyFresh site.alloc
-          { site.st with
-            mem :=
-              site.st.mem.writeBytes ((site.st.frame.slots site.dst).toNat + site.offset)
-                (Memory.natBytes (site.word.eval site.st.frame).toNat (piece.1 + piece.2.bytes)) }
-          st' := by
-  have bits := ok.bits
-  have small := ok.small
-  have fits := ok.fits
-  have widthPos := Width.bytes_pos piece.2
-  have wordSame : site.word.eval midFst.frame = site.word.eval site.st.frame := by
-    cases hW : site.word with
-    | slot n => simpa [Flat.Operand.eval] using fresh.slots n (ok.wordBelow n hW)
-    | imm _ => rfl
-  let frame' :=
-    midFst.frame.set site.alloc.nextSlot
-      (Flat.BinOp.eval .shr (site.word.eval midFst.frame) (BitVec.ofNat width.bits (8 * piece.1)))
-  have dstSame : frame'.slots site.dst = site.st.frame.slots site.dst := by
-    simpa [frame', Nat.ne_of_lt ok.dstBelow] using fresh.slots site.dst ok.dstBelow
-  have stored :=
-    Reaches.store (ctx := site.ctx) (width := piece.2) (base := .slot site.dst) (offset :=
-      site.offset + piece.1) (src := .slot site.alloc.nextSlot) (addr :=
-      (site.st.frame.slots site.dst).toNat + site.offset + piece.1) (st :=
-      { midFst with frame := frame' })
+    (inside : o + pw.bytes ≤ site.size) :
+    let dstAddr := (site.st.frame.slots site.dst).toNat + site.offset
+    let bytes := Memory.natBytes (site.word.eval site.st.frame).toNat site.size
+    FlatSpec site.ctx ⟨fun k => k = site.alloc.nextSlot, true⟩ 0
+      (fun cur =>
+        cur.mem = site.st.mem.writeBytes dstAddr (bytes.take o) ∧
+          cur.frame.slots site.dst = site.st.frame.slots site.dst ∧
+          site.word.eval cur.frame = site.word.eval site.st.frame)
+      (seqs
+        [.bin site.alloc.nextSlot .shr site.word (.imm (8 * o)),
+          .store pw (.slot site.dst) (site.offset + o) (.slot site.alloc.nextSlot)])
+      (fun cur => cur.mem = site.st.mem.writeBytes dstAddr (bytes.take (o + pw.bytes))) := by
+  intro dstAddr bytes cur h
+  have hBits := ok.bits
+  have hSmall := ok.small
+  have hFits := ok.fits
+  have hPos := Width.bytes_pos pw
+  have hDstNe : site.dst ≠ site.alloc.nextSlot := Nat.ne_of_lt ok.dstBelow
+  have h8lt : 8 * o < w := by rcases hBits with rfl | rfl <;> omega
+  have h8o : 8 * o % 2 ^ w = 8 * o := Nat.mod_eq_of_lt (by rcases hBits with rfl | rfl <;> omega)
+  let shifted := Flat.BinOp.eval .shr (site.word.eval cur.frame) (BitVec.ofNat w (8 * o))
+  have hBin := Reaches.bin (ctx := site.ctx) cur site.alloc.nextSlot .shr site.word (.imm (8 * o))
+  have hStore :=
+    Reaches.store (ctx := site.ctx) (st :=
+      { cur with frame := cur.frame.set site.alloc.nextSlot shifted }) (width := pw) (base :=
+      .slot site.dst) (offset := site.offset + o) (src := .slot site.alloc.nextSlot) (addr :=
+      dstAddr + o)
       (by
         rw [Nat.add_assoc]
-        exact effectiveAddr_ofNat (by omega) (by simp [Flat.Operand.eval, dstSame]))
-      (by simpa [fresh.mem] using writable_within ok.writable (start := piece.1) (by omega))
+        exact
+          effectiveAddr_ofNat (by omega)
+            (by simp [Flat.Operand.eval, Frame.set_slots, hDstNe, h.2.1]))
+      (by
+        rw [h.1, writable_writeBytes]
+        exact writable_within ok.writable (by omega))
+  have hStep :=
+    writeNat_take_step (mem := site.st.mem) (dstAddr := dstAddr) (k := o) (len := pw.bytes) (val :=
+      (site.word.eval site.st.frame).toNat / 256 ^ o) (bytes := bytes)
+      (by
+        rw [Memory.natBytes_length]
+        omega)
+      (by rw [natBytes_drop_take (site.word.eval site.st.frame).toNat site.size o pw.bytes inside])
   refine
-    ⟨_,
-      Reaches.seqs_cons (Reaches.bin midFst site.alloc.nextSlot .shr site.word (.imm (8 * piece.1)))
-        stored,
-      ⟨fun n lt => by simpa [frame', Nat.ne_of_lt lt] using fresh.slots n lt, fresh.dataAddr, ?_,
-        fresh.world, fresh.cost⟩⟩
-  have h8lt : 8 * piece.1 < width.bits := by omega
-  have h8o : 8 * piece.1 % 2 ^ width.bits = 8 * piece.1 :=
-    Nat.mod_eq_of_lt (by rcases bits with h | h <;> rw [h] at h8lt ⊢ <;> omega)
-  have hAppend :=
-    writeBytes_append site.st.mem ((site.st.frame.slots site.dst).toNat + site.offset)
-      (Memory.natBytes (site.word.eval site.st.frame).toNat piece.1)
-      (Memory.natBytes ((site.word.eval site.st.frame).toNat / 256 ^ piece.1) piece.2.bytes)
-  simp only [Memory.natBytes_length] at hAppend
-  simp only [fresh.mem, Memory.writeNat, Operand.eval_slot, frame', Frame.set_slots, ↓reduceIte,
-    wordSame, Flat.BinOp.eval, BitVec.toNat_ushiftRight, BitVec.toNat_ofNat,
-    Nat.shiftRight_eq_div_pow, h8o, Nat.mod_eq_of_lt h8lt, Nat.pow_mul, hAppend, ← natBytes_add]
+    ⟨_, Reaches.seqs_cons hBin hStore,
+      ⟨fun k hk => set_slots_ne hk, rfl, (fun hF => by cases hF), rfl, rfl⟩, ?_⟩
+  have hPow : 2 ^ (8 * o) = 256 ^ o := by rw [Nat.pow_mul]
+  dsimp only [shifted]
+  rw [h.1, h.2.2]
+  simpa only [Flat.Operand.eval, Frame.set_slots, ↓reduceIte, Flat.BinOp.eval,
+    BitVec.toNat_ushiftRight, BitVec.toNat_ofNat, Nat.shiftRight_eq_div_pow, h8o,
+    Nat.mod_eq_of_lt h8lt, hPow] using hStep
 
 /-- `wordToBytes` writes the low `size` bytes of its word at its address, changing nothing else
-but temporaries. -/
+but temporaries, by running `tiledWrite_unrolled` over `wordToBytes_piece`. -/
 public theorem wordToBytes_reaches {w : Nat} (site : WordToBytesSite w)
     (lowered :
       wordToBytes (w / 8) site.size site.word site.dst site.offset site.alloc =
@@ -1657,111 +1596,84 @@ public theorem wordToBytes_reaches {w : Nat} (site : WordToBytesSite w)
               site.st.mem.writeBytes ((site.st.frame.slots site.dst).toNat + site.offset)
                 (Memory.natBytes (site.word.eval site.st.frame).toNat site.size) }
           st' := by
-  have wb : w / 8 = 4 ∨ w / 8 = 8 := by rcases ok.bits with rfl | rfl <;> simp
   simp only [wordToBytes] at lowered
   have hFresh := freshSlot_bind_ok lowered
   obtain ⟨hCode, -⟩ := M.pure_ok.1 hFresh
   rw [← hCode]
-  exact
-    Reaches.pieces (ctx := site.ctx) (wordBytes := w / 8) (size := site.size) (loop :=
-      { body := fun p =>
-          [.bin site.alloc.nextSlot .shr site.word (.imm (8 * p.1)),
-            .store p.2 (.slot site.dst) (site.offset + p.1) (.slot site.alloc.nextSlot)]
-        inv := fun c st' =>
-          OnlyFresh site.alloc
-            { site.st with
-              mem :=
-                site.st.mem.writeBytes ((site.st.frame.slots site.dst).toNat + site.offset)
-                  (Memory.natBytes (site.word.eval site.st.frame).toNat c) }
-            st' })
-      wb
-      (fun off pw midFst _ inside fresh =>
-        wordToBytes_step (width := ⟨w, ok.bits⟩) (site := site) (midFst := midFst) (piece :=
-          (off, pw)) ok inside fresh)
-      (by simpa [Memory.natBytes, writeBytes_nil] using OnlyFresh.refl _ _)
+  let tw : TiledWrite w :=
+    { ctx := site.ctx, fp := ⟨fun k => k = site.alloc.nextSlot, true⟩, mem₀ := site.st.mem
+      dstAddr := (site.st.frame.slots site.dst).toNat + site.offset
+      bytes := Memory.natBytes (site.word.eval site.st.frame).toNat site.size
+      body := fun p =>
+        [.bin site.alloc.nextSlot .shr site.word (.imm (8 * p.1)),
+          .store p.2 (.slot site.dst) (site.offset + p.1) (.slot site.alloc.nextSlot)]
+      keep := fun fr =>
+        fr.slots site.dst = site.st.frame.slots site.dst ∧
+          site.word.eval fr = site.word.eval site.st.frame }
+  have hLen : tw.bytes.length = site.size := Memory.natBytes_length _ _
+  have hOut :=
+    tiledWrite_unrolled (alloc := site.alloc) (st := site.st) (tw := tw)
+      ⟨ok.bits,
+        ⟨fun k hk => by
+          simp only [tw, Footprint.freshMem] at hk ⊢
+          omega, id⟩,
+        rfl, rfl, rfl⟩
+      (fun _ _ hFr hK =>
+        ⟨(hFr.slots site.dst (Nat.ne_of_lt ok.dstBelow)).trans hK.1,
+          (hFr.eval_eq fun m hm => by
+                cases hW : site.word with
+                | imm _ => simp [hW, operandSlots] at hm
+                | slot n =>
+                  simp only [hW, operandSlots, List.mem_singleton] at hm
+                  subst hm
+                  exact Nat.ne_of_lt (ok.wordBelow m hW)).trans
+            hK.2⟩)
+      fun o pw _ inside => wordToBytes_piece ok (by rwa [hLen] at inside)
+  simpa only [tw, hLen] using hOut
 
-/-! ## Hoare and word-load bridges for `FreshPhase` -/
+/-! ## Word-load bridges for `FreshPhase` -/
 
-section FreshPhaseBridges
-
--- Shared Flat word width, context, allocators, and state for `FreshPhase` bridges.
-variable {w : Nat} {ctx : Flat.Ctx w} {a b : Alloc} {stF : Flat.State w} {P Q : Flat.State w → Prop}
-
-/-- Lifts a zero-cost `FlatSpec` with fresh-slot write-footprint into a `FreshPhase`. -/
-private theorem FreshPhase.of_flatSpec {code : Flat.Stmt}
-    (hSpec : FlatSpec ctx (Footprint.fresh a.nextSlot) 0 P code Q) (hP : P stF)
-    (hGrows : Alloc.Grows a b) : FreshPhase ctx a b code stF Q := by
-  obtain ⟨fst', r⟩ := hSpec stF hP
-  exact ⟨fst', r.reach, r.frame.toOnlyFresh, hGrows, r.post⟩
-
-/-- Lifts a straight-line register-only `Flat.Stmt` accepted by `isPure` whose writes are all
-fresh slots into a `FreshPhase`. -/
-public theorem FreshPhase.of_isPure {code : Flat.Stmt} (hp : isPure code = true)
-    (hw : ∀ d ∈ pureWrites code, a.nextSlot ≤ d) (hGrows : Alloc.Grows a b)
-    (hPost : Q { stF with frame := runPure stF.frame code }) : FreshPhase ctx a b code stF Q :=
-  FreshPhase.of_flatSpec
-    (FlatSpec.of_isPure hp (fun d hd => hw d hd) fun _ hEq => by
-      subst hEq
-      exact hPost)
-    rfl hGrows
-
-/-- Prepends a `FreshPhase` prefix before an `Ends`-producing tail over `.seq preCode tailCode`. -/
-public theorem FreshPhase.then_ends {preCode tailCode : Flat.Stmt} {goal : Flat.Outcome w → Prop}
-    (hPre : FreshPhase ctx a b preCode stF P)
-    (hTail : ∀ fst₁, OnlyFresh a stF fst₁ → P fst₁ → ∃ o, Ends ctx tailCode fst₁ o ∧ goal o) :
-    ∃ o, Ends ctx (.seq preCode tailCode) stF o ∧ goal o := by
-  obtain ⟨fst₁, r₁⟩ := hPre
-  obtain ⟨o, hEnd, hGoal⟩ := hTail fst₁ r₁.fresh r₁.post
-  exact ⟨o, Ends.seq_normal r₁.reaches hEnd, hGoal⟩
-
-/-- Wraps `bytesToWord_fresh` into a `FreshPhase`. -/
-public theorem FreshPhase.of_bytesToWord {size src off : Nat} {code : Flat.Stmt}
+/-- Wraps `bytesToWord_fresh` into a `FreshPhase`, tracking the two allocated slots. -/
+public theorem FreshPhase.of_bytesToWord {w size src off : Nat} {ctx : Flat.Ctx w}
+    {stF : Flat.State w}
     (lowered :
-      bytesToWord (w / 8) size src off a.nextSlot { a with nextSlot := a.nextSlot + 1 } =
-        .ok (code, b))
-    (ok : WordReadOk { a with nextSlot := a.nextSlot + 1 } stF size src off a.nextSlot) :
-    FreshPhase ctx a b code stF fun fst' =>
-      b.nextSlot = a.nextSlot + 2 ∧
-        fst'.frame.slots a.nextSlot =
+      bytesToWord (w / 8) size src off alloc.nextSlot
+          { alloc with nextSlot := alloc.nextSlot + 1 } =
+        .ok (code, after))
+    (ok :
+      WordReadOk { alloc with nextSlot := alloc.nextSlot + 1 } stF size src off alloc.nextSlot) :
+    FreshPhase ctx alloc after code stF fun fst' =>
+      after.nextSlot = alloc.nextSlot + 2 ∧
+        fst'.frame.slots alloc.nextSlot =
           BitVec.ofNat w
             (Layout.bytesToNat (stF.mem.readBytes ((stF.frame.slots src).toNat + off) size)) := by
-  obtain ⟨fst', hRun⟩ := bytesToWord_fresh ⟨ctx, a, b, size, src, off, code, stF⟩ lowered ok
-  obtain ⟨hReach, hFresh, hPost⟩ := hRun
-  have hGrows : Alloc.Grows a b := by
+  obtain ⟨fst', hRun⟩ := bytesToWord_fresh ⟨ctx, alloc, after, size, src, off, code, stF⟩ lowered ok
+  have hGrows : Alloc.Grows alloc after := by
     simp only [bytesToWord] at lowered
-    have hF := freshSlot_bind_ok lowered
-    obtain ⟨-, hB⟩ := M.pure_ok.1 hF
+    have hFresh := freshSlot_bind_ok lowered
+    obtain ⟨-, hB⟩ := M.pure_ok.1 hFresh
     rw [← hB]
-    exact (Alloc.Grows.bump a 1).trans (Alloc.Grows.bump _ 1)
-  exact ⟨fst', hReach, hFresh, hGrows, hPost⟩
+    exact (Alloc.Grows.bump alloc 1).trans (Alloc.Grows.bump _ 1)
+  exact ⟨fst', hRun.1, hRun.2.1, hGrows, hRun.2.2⟩
 
-end FreshPhaseBridges
-
-section FreshPhaseSext32
-
--- Shared target width, Flat context, allocators, and starting state for `FreshPhase.of_sext32`.
-variable {width : Width} {ctx : Flat.Ctx width.bits} {a b : Alloc} {fst : Flat.State width.bits}
-
-/-- Wraps `sext32_reaches` into a `FreshPhase`. -/
-public theorem FreshPhase.of_sext32 {dst : Nat} {op : Flat.Operand} (bits : width.bits = 64)
-    (ht : a.nextSlot ≤ dst) (hGrows : Alloc.Grows a b) :
+/-- Wraps `sext32_reaches` into a `FreshPhase`, directly forwarding its reachability and
+freshness witnesses. -/
+public theorem FreshPhase.of_sext32 {a b : Alloc} {dst : Nat} {op : Flat.Operand}
+    (bits : width.bits = 64) (ht : a.nextSlot ≤ dst) (hGrows : Alloc.Grows a b) :
     FreshPhase ctx a b (sext32 dst op) fst fun fst' =>
       (fst'.frame.slots dst).toNat =
         Scalar.word .w64 .i32 ((op.eval fst.frame).toNat % 2 ^ 32) := by
   obtain ⟨fst', hRun⟩ := sext32_reaches bits ⟨ctx, a, fst, dst, op⟩ ht
-  obtain ⟨hReach, hFresh, hPost⟩ := hRun
-  exact ⟨fst', hReach, hFresh, hGrows, hPost⟩
+  exact ⟨fst', hRun.1, hRun.2.1, hGrows, hRun.2.2⟩
 
-end FreshPhaseSext32
-
-/-- Wraps `atomWide_word` directly as a `FreshPhase`. -/
+/-- Wraps `atomWide_word` directly as a `FreshPhase`, pairing its run with `grows_atomWide`. -/
 public theorem FreshPhase.of_atomWide (inv : Inv run scope alloc st fst) {call : AtomWideCall}
     (ok : AtomWideCallOk width scope alloc st call) :
     FreshPhase run.flat alloc call.after call.code fst fun fst' =>
       call.lo.eval fst'.frame = BitVec.ofNat width.bits (call.val % 2 ^ width.bits) ∧
         call.hi.eval fst'.frame = BitVec.ofNat width.bits (call.val / 2 ^ width.bits) := by
   obtain ⟨fst', hRun⟩ := atomWide_word inv ok
-  obtain ⟨hReach, hFresh, hPost⟩ := hRun
-  exact ⟨fst', hReach, hFresh, grows_atomWide scope call.atom alloc _ call.after ok.lowered, hPost⟩
+  exact
+    ⟨fst', hRun.1, hRun.2.1, grows_atomWide scope call.atom alloc _ call.after ok.lowered, hRun.2.2⟩
 
 end Millipede.Lower.Sim
