@@ -566,16 +566,17 @@ public theorem takeAttrs_encode (a : FileAttrs) (r : List UInt8) (hw : a.WellFor
     takeAttrs (encodeAttrs a ++ r) = some (a, r) := by
   rcases a with ⟨sz, ug, pm, tm, ext⟩
   rcases hw with ⟨hl, hs⟩
-  have hfl := flags_spec sz.isSome ug.isSome pm.isSome tm.isSome (!ext.isEmpty)
+  obtain ⟨hfl0, hfl1, hflRest1⟩ := flags_spec sz.isSome ug.isSome pm.isSome tm.isSome (!ext.isEmpty)
+  obtain ⟨hfl2, hfl3, hflRest2⟩ := hflRest1
+  obtain ⟨hfl4, hfl5⟩ := hflRest2
   unfold takeAttrs encodeAttrs FileAttrs.flags
   simp only [List.append_assoc]
   simp only [parser_bind]
-  rw [bindP_some (u32BE_encode _ _), hfl.1, bindP_guard_true rfl, hfl.2.1,
-    bindP_some (takeOpt_encode (fun v : UInt64 => fmtBE 8 v.toNat) u64BE_encode sz _), hfl.2.2.1,
-    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode ug _), hfl.2.2.2.1,
-    bindP_some (takeOpt_encode (fun v : UInt32 => fmtBE 4 v.toNat) u32BE_encode pm _),
-    hfl.2.2.2.2.1,
-    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode tm _), hfl.2.2.2.2.2]
+  rw [bindP_some (u32BE_encode _ _), hfl0, bindP_guard_true rfl, hfl1,
+    bindP_some (takeOpt_encode (fun v : UInt64 => fmtBE 8 v.toNat) u64BE_encode sz _), hfl2,
+    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode ug _), hfl3,
+    bindP_some (takeOpt_encode (fun v : UInt32 => fmtBE 4 v.toNat) u32BE_encode pm _), hfl4,
+    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode tm _), hfl5]
   dsimp only [mapP]
   rw [takeExtPairs_encode ext r hl hs]
 
@@ -1756,8 +1757,10 @@ private theorem decodeChanMsg_encode_open (msg : ChanMsg) (hw : msg.WellFormed)
       (∃ rc sc iw maxPkt, msg = .openConfirm rc sc iw maxPkt) ∨
       (∃ rc rs d l, msg = .openFailure rc rs d l)) :
     decodeChanMsg (encodeChanMsg msg) = some msg := by
-  rcases hopen with ⟨ct, sc, iw, maxPkt, rfl⟩ | ⟨rc, sc, iw, maxPkt, rfl⟩ | ⟨rc, rs, d, l, rfl⟩
-  · simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpen, List.cons_append, List.nil_append,
+  rcases hopen with h1 | h2 | h3
+  · obtain ⟨ct, sc, h1'⟩ := h1
+    obtain ⟨iw, maxPkt, rfl⟩ := h1'
+    simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpen, List.cons_append, List.nil_append,
       List.append_assoc, show (90 : UInt8).toNat = 90 from rfl, within_some, parser_bind,
       parser_pure]
     rw [bindP_some
@@ -1765,7 +1768,9 @@ private theorem decodeChanMsg_encode_open (msg : ChanMsg) (hw : msg.WellFormed)
       bindP_some (u32BE_encode sc _), bindP_some (u32BE_encode iw _),
       bindP_some (by simpa using u32BE_encode maxPkt []), bindP_guard_true (by simp [hw.2.2])]
     rfl
-  · simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenConfirm, List.cons_append,
+  · obtain ⟨rc, sc, h2'⟩ := h2
+    obtain ⟨iw, maxPkt, rfl⟩ := h2'
+    simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenConfirm, List.cons_append,
       List.nil_append, List.append_assoc, show (91 : UInt8).toNat = 91 from rfl, within_some,
       parser_bind, parser_pure]
     rw [bindP_some (u32BE_encode rc _), bindP_some (u32BE_encode sc _),
@@ -1773,7 +1778,9 @@ private theorem decodeChanMsg_encode_open (msg : ChanMsg) (hw : msg.WellFormed)
       bindP_guard_true
         (decide_eq_true (show 0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket from hw))]
     rfl
-  · simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenFailure, List.cons_append,
+  · obtain ⟨rc, rs, h3'⟩ := h3
+    obtain ⟨d, l, rfl⟩ := h3'
+    simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenFailure, List.cons_append,
       List.nil_append, List.append_assoc, show (92 : UInt8).toNat = 92 from rfl, within_some,
       parser_bind]
     rw [bindP_some (u32BE_encode rc _), bindP_some (u32BE_encode rs _),
@@ -3177,7 +3184,8 @@ private theorem splitSlash_tail_dotdot {bs cur : List UInt8} {rest : List (List 
               · have : bs[2]! = (0 : UInt8) := getElem!_neg _ _ (by omega)
                 rw [this] at h2
                 exact absurd h2 (by decide)
-        · rcases ih hsub hr with ⟨i, hi, hpos, hid⟩
+        · obtain ⟨i, hi, hrest⟩ := ih hsub hr
+          obtain ⟨hpos, hid⟩ := hrest
           refine ⟨i + 1, ?_, by omega, ?_⟩
           · simp
             omega
@@ -3185,7 +3193,8 @@ private theorem splitSlash_tail_dotdot {bs cur : List UInt8} {rest : List (List 
             exact hid
       · simp only [hb, Bool.false_eq_true, ↓reduceIte, List.cons.injEq] at hbs
         rcases hbs with ⟨_, rfl⟩
-        rcases ih hsub hmem with ⟨i, hi, hpos, hid⟩
+        obtain ⟨i, hi, hrest⟩ := ih hsub hmem
+        obtain ⟨hpos, hid⟩ := hrest
         refine ⟨i + 1, ?_, by omega, ?_⟩
         · simp
           omega
@@ -3202,15 +3211,16 @@ private theorem splitSlash_mem_dotdot_imp (bs : List UInt8)
   | cons cur rest =>
     rw [hbs] at h
     rcases List.mem_cons.mp h with rfl | hmem
-    · rcases splitSlash_head_dotdot bs rest hbs with ⟨hlen, h0, h1, h2⟩
+    · obtain ⟨hlen, h0, hrest⟩ := splitSlash_head_dotdot bs rest hbs
+      obtain ⟨h1, h2⟩ := hrest
       refine ⟨0, by omega, ?_⟩
       simp only [isDotDotAt, beq_self_eq_true, Bool.true_or, Bool.true_and, hlen,
         h0, h1, Nat.zero_add]
       rcases h2 with h2 | h2
       · simp [h2]
       · simp [h2]
-    · rcases splitSlash_tail_dotdot hbs hmem with ⟨i, hi, _, hid⟩
-      exact ⟨i, hi, hid⟩
+    · obtain ⟨i, hi, hrest⟩ := splitSlash_tail_dotdot hbs hmem
+      exact ⟨i, hi, hrest.2⟩
 
 /- Check that `s` (`s.len ≤ 255`) contains no NUL byte. -/
 public mp def checkNoNul (s : &[UInt8]) requires s.len ≤ 255
@@ -3351,6 +3361,47 @@ public mp def checkNoDotDot (rel : &[UInt8]) requires rel.len ≤ 255
             okDot := false
   return okDot
 
+private theorem dotdot_false_iff_of_found {rel : Slice UInt8} {k : Nat}
+    (hlt : k < min (k + 1) rel.toList.length) (hgood : isDotDotAt rel.toList k = true) :
+    False ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  constructor
+  · exact False.elim
+  · intro h
+    have hbad := h k hlt
+    rw [hbad] at hgood
+    exact absurd hgood (by decide)
+
+private theorem dotdot_step_of_false {rel : Slice UInt8} {k : Nat} {okDot : Bool}
+    (hinv : okDot = true ↔ ∀ j < min k rel.toList.length, isDotDotAt rel.toList j = false)
+    (hcur : isDotDotAt rel.toList k = false) :
+    okDot = true ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  rw [hinv]
+  constructor
+  · intro h j hj
+    by_cases hjp : j < min k rel.toList.length
+    · exact h j hjp
+    · have hjEq : j = k := by omega
+      subst hjEq
+      exact hcur
+  · intro h j hj
+    exact h j (by omega)
+
+private theorem dotdot_step_of_not_true {rel : Slice UInt8} {k : Nat} {okDot : Bool}
+    (hinv : okDot = true ↔ ∀ j < min k rel.toList.length, isDotDotAt rel.toList j = false)
+    (hno : isDotDotAt rel.toList k = true → False) :
+    okDot = true ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  apply dotdot_step_of_false hinv
+  cases hval : isDotDotAt rel.toList k
+  · rfl
+  · exact False.elim (hno hval)
+
+private theorem dotdot_step_past_len {rel : Slice UInt8} {k : Nat} {okDot : Bool}
+    (hinv : okDot = true ↔ ∀ j < min k rel.toList.length, isDotDotAt rel.toList j = false)
+    (hle : rel.toList.length ≤ k) :
+    okDot = true ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  rw [Nat.min_eq_right hle] at hinv
+  rw [Nat.min_eq_right (by omega : rel.toList.length ≤ k + 1), hinv]
+
 mp prove checkNoDotDot by
   mp_vcgen
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
@@ -3361,63 +3412,33 @@ mp prove checkNoDotDot by
   all_goals try contradiction
   all_goals try (obtain ⟨rfl, _⟩ := ‹i = pref.length ∧ _›)
   all_goals try omega
-  all_goals try (rw [Nat.min_eq_right ‹rel.toList.length ≤ 255›] at hinv; exact hinv)
-  all_goals
-    try (
-      rw [Nat.min_eq_right (by omega : rel.toList.length ≤ pref.length + 1)] at *
-      rw [hinv]
-      constructor <;> intro h j hj <;> exact h j (by omega))
+  all_goals try (
+    rw [Nat.min_eq_right ‹rel.toList.length ≤ 255›] at hinv
+    exact hinv)
+  all_goals try exact dotdot_step_past_len hinv (by omega)
   all_goals try (simp only [Nat.zero_min, Nat.not_lt_zero, false_implies, implies_true, iff_self])
+  all_goals try (
+    refine dotdot_false_iff_of_found (by omega) (isDotDotAt_eq_true_of rel pref.length
+      ⟨?_, by omega, ⟨by omega, by assumption⟩, ⟨by omega, by assumption⟩, ?_⟩)
+    · first
+      | exact Or.inl (by assumption)
+      | exact Or.inr ⟨by omega, by assumption⟩
+    · first
+      | exact Or.inl (by assumption)
+      | exact Or.inr ⟨by omega, by assumption⟩)
+  all_goals try (
+    refine dotdot_step_of_not_true hinv fun hval => ?_
+    obtain ⟨h1, h2, hrest⟩ := isDotDotAt_true_elim rel pref.length hval
+    obtain ⟨hdot0, hdot1, h5⟩ := hrest
+    obtain ⟨_, h3⟩ := hdot0
+    obtain ⟨_, h4⟩ := hdot1
+    simp_all
+    try omega)
   all_goals
-    try (
-      constructor
-      · intro hf; exact False.elim hf
-      · intro h
-        have hbad := h pref.length (by omega)
-        have hgood := isDotDotAt_eq_true_of rel pref.length
-          ⟨by first | left; assumption | right; exact ⟨by omega, by assumption⟩,
-            by omega, ⟨by omega, by assumption⟩, ⟨by omega, by assumption⟩,
-            by first | left; assumption | right; exact ⟨by omega, by assumption⟩⟩
-        rw [hbad] at hgood
-        exact absurd hgood (by decide))
-  all_goals
-    try (
-      rw [hinv]
-      constructor
-      · intro h j hj
-        by_cases hjp : j < min pref.length rel.toList.length
-        · exact h j hjp
-        · have hj_eq : j = pref.length := by omega
-          subst hj_eq
-          cases hval : isDotDotAt rel.toList pref.length
-          · rfl
-          · exfalso
-            rcases isDotDotAt_true_elim rel pref.length hval with ⟨h1, h2, ⟨_, h3⟩, ⟨_, h4⟩, h5⟩
-            simp_all
-            try omega
-      · intro h j hj
-        exact h j (by omega))
-  all_goals
-    try (
-      constructor
-      · intro hok j hj
-        by_cases hjp : j < min pref.length rel.toList.length
-        · first
-          | exact (‹okDot = true ↔ _›.mp hok) j hjp
-          | exact (‹(okDot = true) ↔ _›.mp hok) j hjp
-          | exact hok j hjp
-        · have hj_eq : j = pref.length := by omega
-          subst hj_eq
-          simp only [isDotDotAt, Bool.and_eq_false_eq_eq_false_or_eq_false,
-            Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq, decide_eq_false_iff_not, not_lt]
-          simp_all [getElem!_pos]
-      · intro hforall
-        first
-        | (intro j hj; exact hforall j (by omega))
-        | (have hpref := hforall pref.length (by omega)
-           simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
-             decide_eq_true_eq] at hpref
-           simp_all [getElem!_pos]))
+    refine dotdot_step_of_not_true (by first | exact hinv | exact Iff.rfl) fun hval => ?_
+    simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+      decide_eq_true_eq] at hval
+    simp_all [getElem!_pos]
 
 /- Validate `rel` against `root` and write `root ++ "/" ++ rel` into `out`, proving
 `JailedPathOk root.toList rel.toList` and that `out` holds `resolveJailedPathPure`. -/

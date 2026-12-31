@@ -1366,6 +1366,120 @@ private theorem decode_final_unpadded {c0 c1 c2 c3 : UInt8} {a0 a1 a2 a3 : UInt8
   cases heq
   simp only [decode, decodeFinalQuad, hc3, and_false, ↓reduceIte]
 
+private theorem rd_idx_lt {s : Slice UInt8} {k : Nat} {rd : Window 0 s.toList.length}
+    (h : rd.lo + k < rd.hi) : rd.lo + k < s.toList.length := by
+  have hi := rd.inside
+  omega
+
+private theorem rd_rest_four {s : Slice UInt8} {rd : Window 0 s.toList.length}
+    (hlen : rd.hi - rd.lo = 4) :
+    Window.rest s rd =
+      [s.toVector[rd.lo]'(rd_idx_lt (k := 0) (by omega)),
+        s.toVector[rd.lo + 1]'(rd_idx_lt (k := 1) (by omega)),
+        s.toVector[rd.lo + 2]'(rd_idx_lt (k := 2) (by omega)),
+        s.toVector[rd.lo + 3]'(rd_idx_lt (k := 3) (by omega))] := by
+  have hlen4 : (Window.rest s rd).length = 4 := by
+    rw [Window.rest_length_of_slice]
+    omega
+  rw [list_eq_four hlen4, ← reader_elem_eq s rd 0 (by omega), ← reader_elem_eq s rd 1 (by omega),
+    ← reader_elem_eq s rd 2 (by omega), ← reader_elem_eq s rd 3 (by omega)]
+  simp
+
+private theorem decode_final_unpad_err {c0 c1 c2 c3 : UInt8} {bs : List UInt8}
+    (hc3 : c3 ≠ padByte) (hlist : bs = [c0, c1, c2, c3])
+    (herr : ∃ a0 a1 a2 a3 tail, bs = a0 :: a1 :: a2 :: a3 :: tail ∧ decodeQuad a0 a1 a2 a3 = none) :
+    decode bs = none := by
+  obtain ⟨a0, rest1⟩ := herr
+  obtain ⟨a1, rest2⟩ := rest1
+  obtain ⟨a2, rest3⟩ := rest2
+  obtain ⟨a3, tail, rest4⟩ := rest3
+  obtain ⟨heq, hn⟩ := rest4
+  rw [heq] at hlist ⊢
+  exact (decode_final_unpadded hc3 hlist).trans hn
+
+/-- Parsed 4-byte unpadded quad witness for `decode_final_unpad_ok`. This is proof-only evidence. -/
+private structure UnpadFinalOk (bs wBytes wBytes' rem : List UInt8)
+    (wPos wPos' rdLo rdLo' : Nat) : Prop where
+  /-- Source bytes decoded as an unpadded quad. -/
+  quadOk :
+    ∃ a0 a1 a2 a3 tail,
+      bs = a0 :: a1 :: a2 :: a3 :: tail ∧
+        ∃ out,
+          decodeQuad a0 a1 a2 a3 = some out ∧
+            out.length = 3 ∧
+            wBytes' = wBytes ++ out ∧ wPos' = wPos + 3 ∧ rdLo' = rdLo + 4 ∧ rem = tail
+
+/-- Unfolded success postcondition for `readAndDecodeFinalQuad`. -/
+private abbrev FinalDecodePostOk (bs wBytes wBytes' rem : List UInt8)
+    (wPos wPos' wEnd wEnd' : Nat) : Prop :=
+  (∃ out,
+      decode bs = some out ∧
+        wBytes' = wBytes ++ out ∧ wPos' = wPos + out.length ∧ wEnd' = wEnd ∧ rem = []) ∧
+    wEnd' = wEnd
+
+private theorem decode_final_unpad_ok {c0 c1 c2 c3 : UInt8} {bs wBytes wBytes' rem : List UInt8}
+    {wPos wPos' wEnd wEnd' rdLo rdLo' : Nat} (hc3 : c3 ≠ padByte) (hlist : bs = [c0, c1, c2, c3])
+    (hok : UnpadFinalOk bs wBytes wBytes' rem wPos wPos' rdLo rdLo' ∧ wEnd' = wEnd ∧ rem = []) :
+    FinalDecodePostOk bs wBytes wBytes' rem wPos wPos' wEnd wEnd' := by
+  obtain ⟨a0, rest1⟩ := hok.1.quadOk
+  obtain ⟨a1, rest2⟩ := rest1
+  obtain ⟨a2, rest3⟩ := rest2
+  obtain ⟨a3, tail, heq⟩ := rest3
+  obtain ⟨hbs, hrest⟩ := heq
+  obtain ⟨out, hqd, hrest2⟩ := hrest
+  obtain ⟨hlen, hwb, hwp⟩ := hrest2
+  rw [hbs] at hlist ⊢
+  exact ⟨⟨out, (decode_final_unpadded hc3 hlist).trans hqd, hwb, by omega, hok.2.1, hok.2.2⟩,
+    hok.2.1⟩
+
+private theorem decode_final_pad2_ok {bs wBytes wBytes' rem : List UInt8} {b0 : UInt8}
+    {wPos wPos' wEnd wEnd' : Nat} (hdec : decode bs = some [b0]) (hwb : wBytes' = wBytes ++ [b0])
+    (hpos : wPos' = wPos + 1 ∧ wEnd' = wEnd ∧ rem = []) :
+    FinalDecodePostOk bs wBytes wBytes' rem wPos wPos' wEnd wEnd' :=
+  ⟨⟨[b0], hdec, hwb, hpos.1, hpos.2.1, hpos.2.2⟩, hpos.2.1⟩
+
+private theorem decode_final_pad3_ok {bs wBytes wBytes' rem : List UInt8} {b0 b1 : UInt8}
+    {wPos wPos' wEnd wEnd' : Nat} (hdec : decode bs = some [b0, b1])
+    (hwb : wBytes' = wBytes ++ [b0, b1])
+    (hpos : wPos' = wPos + 2 ∧ wEnd' = wEnd ∧ rem = []) :
+    FinalDecodePostOk bs wBytes wBytes' rem wPos wPos' wEnd wEnd' :=
+  ⟨⟨[b0, b1], hdec, hwb, hpos.1, hpos.2.1, hpos.2.2⟩, hpos.2.1⟩
+
+private theorem decode_final_bad_pad {c0 c1 c2 c3 : UInt8} {bs : List UInt8}
+    (hlist : bs = [c0, c1, c2, c3]) (hc3 : c3 = padByte)
+    (hbad :
+      (c2 = padByte ∧ (b64Val c0 = none ∨ b64Val c1 = none ∨
+        ∃ v0 v1, b64Val c0 = some v0 ∧ b64Val c1 = some v1 ∧ v1 % 16 ≠ 0)) ∨
+      (c2 ≠ padByte ∧ (b64Val c0 = none ∨ b64Val c1 = none ∨ b64Val c2 = none ∨
+        ∃ v0 v1 v2, b64Val c0 = some v0 ∧ b64Val c1 = some v1 ∧ b64Val c2 = some v2 ∧
+          v2 % 4 ≠ 0))) :
+    decode bs = none := by
+  subst hlist
+  unfold decode decodeFinalQuad
+  rcases hbad with ⟨hc2, h1⟩ | ⟨hc2, h2⟩
+  · simp only [hc3, hc2, and_self, ↓reduceIte]
+    rcases h1 with h | h | ⟨v0, v1, hv0, hv1, hm⟩ <;> simp_all
+  · simp only [hc3, hc2, false_and, ↓reduceIte]
+    rcases h2 with h | h | h | ⟨v0, v1, rest⟩
+    · simp [h]
+    · simp [h]
+    · simp [h]
+    · obtain ⟨v2, hv0, rest2⟩ := rest
+      obtain ⟨hv1, hv2, hm⟩ := rest2
+      simp [hv0, hv1, hv2, hm]
+
+private theorem decode_final_pad2_eq {c0 c1 c2 c3 : UInt8} {v0 v1 : UInt64} {bs : List UInt8}
+    (hlist : bs = [c0, c1, c2, c3]) (hq : FinalQuad2 c0 c1 c2 c3 v0.toNat v1.toNat)
+    (hl : v0 < 64 ∧ v1 < 64) :
+    decode bs = some [((v0 <<< 2) ||| (v1 >>> 4)).toUInt8] := by
+  rw [hlist, decodeFinalQuad_eq2 hq, ← b64_byte0 _ _ hl.1 hl.2]
+
+private theorem decode_final_pad3_eq {c0 c1 c2 c3 : UInt8} {v0 v1 v2 : UInt64} {bs : List UInt8}
+    (hlist : bs = [c0, c1, c2, c3]) (hq : FinalQuad3 c0 c1 c2 c3 v0.toNat v1.toNat v2.toNat)
+    (hl : v0 < 64 ∧ v1 < 64 ∧ v2 < 64) :
+    decode bs = some [((v0 <<< 2) ||| (v1 >>> 4)).toUInt8, (((v1 &&& 15) <<< 4) ||| (v2 >>> 2)).toUInt8] := by
+  rw [hlist, decodeFinalQuad_eq3 hq, ← b64_byte0 _ _ hl.1 hl.2.1, ← b64_byte1 _ _ hl.2.1 hl.2.2]
+
 mp prove readAndDecodeFinalQuad by
   mp_vcgen
   all_goals try have := rd.inside
@@ -1380,13 +1494,8 @@ mp prove readAndDecodeFinalQuad by
       true_implies] at *
   all_goals try first
     | exact trivial | exact Nat.le_refl _ | omega
-    | (exfalso
-       have hl0 := (h_b64ValExec.1 _ h_b64ValExec_ok).2
-       have hl1 := (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).2
-       try have hl2 := (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).2
-       first
-       | exact absurd (b64_byte0_lt _ _ hl0 hl1) (by assumption)
-       | exact absurd (b64_byte1_lt _ _ hl1 hl2) (by assumption))
+    | exact absurd (b64_byte0_lt _ _ (h_b64ValExec.1 _ h_b64ValExec_ok).2 (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).2) (by assumption)
+    | exact absurd (b64_byte1_lt _ _ (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).2 (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).2) (by assumption)
     | (fail_if_success show _ ∧ _
        fail_if_success show decode _ = none
        grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
@@ -1395,74 +1504,37 @@ mp prove readAndDecodeFinalQuad by
        grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
     have hpad : padByte = 61 := by decide
-    have hlen4 : (Window.rest rd_data rd).length = 4 := by
-      rw [Window.rest_length_of_slice]
-      omega
-    have hlist : Window.rest rd_data rd =
-        [rd_data.toVector[rd.lo]'(by simp only [Slice.len]; omega),
-          rd_data.toVector[rd.lo + 1]'(by simp only [Slice.len]; omega),
-          rd_data.toVector[rd.lo + 2]'(by simp only [Slice.len]; omega),
-          rd_data.toVector[rd.lo + 3]'(by simp only [Slice.len]; omega)] := by
-      rw [list_eq_four hlen4]
-      rw [← reader_elem_eq rd_data rd 0 (by omega), ← reader_elem_eq rd_data rd 1 (by omega),
-        ← reader_elem_eq rd_data rd 2 (by omega), ← reader_elem_eq rd_data rd 3 (by omega)]
-      simp
+    have hlist := rd_rest_four (s := rd_data) (rd := rd) (by omega)
   case post.then.then.b64ValExec_ok.b64ValExec_ok.else =>
-    obtain ⟨hv0, hl0⟩ := h_b64ValExec.1 _ h_b64ValExec_ok
-    obtain ⟨hv1, hl1⟩ := h_b64ValExec_2.1 _ h_b64ValExec_ok_2
-    have hdec := decodeFinalQuad_eq2
-      ⟨h_then_2, h_then, hv0, hv1, (u64_and_mask_zero _).1.mp (Classical.not_not.mp h_else)⟩
-    refine ⟨⟨_, by rwa [hlist], ?_,
-      by
-        simp
-        omega,
-      by omega, Window.rest_empty rd_data _ (by omega)⟩,
-      by omega⟩
-    rw [← b64_byte0 _ _ hl0 hl1]
-    grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
-      List.nil_append]
+    have h0 := h_b64ValExec.1 _ h_b64ValExec_ok
+    have h1 := h_b64ValExec_2.1 _ h_b64ValExec_ok_2
+    have hdec := decode_final_pad2_eq hlist ⟨h_then_2, h_then, h0.1, h1.1, (u64_and_mask_zero _).1.mp (Classical.not_not.mp h_else)⟩ ⟨h0.2, h1.2⟩
+    refine decode_final_pad2_ok hdec ?_ ⟨by omega, by omega, Window.rest_empty rd_data _ (by omega)⟩
+    grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append, List.nil_append]
   case post.then.else.b64ValExec_ok.b64ValExec_ok.b64ValExec_ok.else =>
-    obtain ⟨hv0, hl0⟩ := h_b64ValExec.1 _ h_b64ValExec_ok
-    obtain ⟨hv1, hl1⟩ := h_b64ValExec_2.1 _ h_b64ValExec_ok_2
-    obtain ⟨hv2, hl2⟩ := h_b64ValExec_3.1 _ h_b64ValExec_ok_3
-    have hdec := decodeFinalQuad_eq3
-      ⟨h_else, h_then, hv0, hv1, hv2, (u64_and_mask_zero _).2.mp (Classical.not_not.mp h_else_2)⟩
-    refine ⟨⟨_, by rwa [hlist], ?_,
-      by
-        simp
-        omega,
-      by omega, Window.rest_empty rd_data _ (by omega)⟩,
-      by omega⟩
-    rw [← b64_byte0 _ _ hl0 hl1, ← b64_byte1 _ _ hl1 hl2]
-    grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append,
-      List.nil_append]
+    have h0 := h_b64ValExec.1 _ h_b64ValExec_ok
+    have h1 := h_b64ValExec_2.1 _ h_b64ValExec_ok_2
+    have h2 := h_b64ValExec_3.1 _ h_b64ValExec_ok_3
+    have hdec := decode_final_pad3_eq hlist ⟨h_else, h_then, h0.1, h1.1, h2.1, (u64_and_mask_zero _).2.mp (Classical.not_not.mp h_else_2)⟩ ⟨h0.2, h1.2, h2.2⟩
+    refine decode_final_pad3_ok hdec ?_ ⟨by omega, by omega, Window.rest_empty rd_data _ (by omega)⟩
+    grind only [written_set, Slice.toList_toVector, List.append_assoc, List.cons_append, List.nil_append]
   case post.else.err =>
-    obtain ⟨a0, a1, a2, a3, tail, heq, hn⟩ := h_readAndDecodeQuad.1.2.1 h_err
-    have heq' : Window.rest rd_data rd = a0 :: a1 :: a2 :: a3 :: tail := by
-      simp_all only [Window.rest]
-    rw [heq'] at hlist ⊢
-    exact ⟨(decode_final_unpadded h_else hlist).trans hn, by omega⟩
+    have hquad := h_readAndDecodeQuad.1
+    have herr := hquad.2.1 h_err
+    exact ⟨decode_final_unpad_err h_else hlist (by simpa [Window.rest, *] using herr), by omega⟩
   case post.else.ok =>
-    obtain ⟨a0, a1, a2, a3, tail, out, heq, hqd, hlen, hwb, hwp, hwe, hrb⟩ :=
-      h_readAndDecodeQuad.1.1 h_ok
-    have heq' : Window.rest rd_data rd = a0 :: a1 :: a2 :: a3 :: tail := by
-      simp_all only [Window.rest]
-    rw [heq'] at hlist ⊢
-    refine ⟨⟨out, (decode_final_unpadded h_else hlist).trans hqd, ?_, by omega, by omega,
-      Window.rest_empty rd_data _ (by omega)⟩, by omega⟩
-    simp_all only [written]
+    have hok := h_readAndDecodeQuad.1.1 h_ok
+    exact decode_final_unpad_ok h_else hlist ⟨⟨by simpa [Window.rest, written, *] using hok⟩, by omega, Window.rest_empty rd_data _ (by omega)⟩
   all_goals
-    try have hv0 := (h_b64ValExec.1 _ h_b64ValExec_ok).1
-    try have hv1 := (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).1
-    try have hv2 := (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).1
-    try have hm16 := mt (u64_and_mask_zero _).1.mpr h_then_3
-    try have hm4 := mt (u64_and_mask_zero _).2.mpr h_then_2
-    try have hne0 := h_b64ValExec.2 h_b64ValExec_err
-    try have hne1 := h_b64ValExec_2.2 h_b64ValExec_err
-    try have hne2 := h_b64ValExec_3.2 h_b64ValExec_err
-    rw [hlist]
-    unfold decode decodeFinalQuad
-    simp_all [hpad]
+    refine decode_final_bad_pad hlist (h_then.trans hpad.symm) ?_
+    first
+    | exact Or.inl ⟨h_then_2.trans hpad.symm, Or.inl (h_b64ValExec.2 h_b64ValExec_err)⟩
+    | exact Or.inl ⟨h_then_2.trans hpad.symm, Or.inr (Or.inl (h_b64ValExec_2.2 h_b64ValExec_err))⟩
+    | exact Or.inl ⟨h_then_2.trans hpad.symm, Or.inr (Or.inr ⟨_, _, (h_b64ValExec.1 _ h_b64ValExec_ok).1, (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).1, mt (u64_and_mask_zero _).1.mpr h_then_3⟩)⟩
+    | exact Or.inr ⟨fun h => h_else (h.trans hpad), Or.inl (h_b64ValExec.2 h_b64ValExec_err)⟩
+    | exact Or.inr ⟨fun h => h_else (h.trans hpad), Or.inr (Or.inl (h_b64ValExec_2.2 h_b64ValExec_err))⟩
+    | exact Or.inr ⟨fun h => h_else (h.trans hpad), Or.inr (Or.inr (Or.inl (h_b64ValExec_3.2 h_b64ValExec_err)))⟩
+    | exact Or.inr ⟨fun h => h_else (h.trans hpad), Or.inr (Or.inr (Or.inr ⟨_, _, _, (h_b64ValExec.1 _ h_b64ValExec_ok).1, (h_b64ValExec_2.1 _ h_b64ValExec_ok_2).1, (h_b64ValExec_3.1 _ h_b64ValExec_ok_3).1, mt (u64_and_mask_zero _).2.mpr h_then_2⟩))⟩
 
 -- Strictly decode RFC 4648 Base64 bytes from `r` into `w`.
 public mp def decodeBase64 (r : &mut Reader UInt8) (w : &mut Writer UInt8) requires

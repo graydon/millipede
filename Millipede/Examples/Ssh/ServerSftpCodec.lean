@@ -826,7 +826,7 @@ private theorem realpath_post_of_checks {out : Vector UInt8 256} {outLen rawLen 
     omega)
   rwa [hchk.2.1] at hcd
 
-/-- Postcondition for a lexically canonicalized jail-confined SFTP `FXP_REALPATH` result:
+/-- Postcondition for a lexically canonicalized jail-confined SFTP `FXP_REALPATH` result that is
 non-empty, within 255 bytes, starts with `'/'`, and contains no NUL bytes or `".."` segments. -/
 public abbrev CanonicalRealpathOk (out : Vector UInt8 256) (n : Nat) : Prop :=
   1 ≤ n ∧ n ≤ 255 ∧ (out.toList.take n).head? = some 47 ∧

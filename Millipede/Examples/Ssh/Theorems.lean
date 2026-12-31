@@ -248,24 +248,35 @@ public theorem ssh_kex_no_downgrade_and_canonical :
       (by simpa [sshMsgChannelOpen, sshMsgChannelSuccess] using hm),
     fun hr => sessionStep_rejects_sftp_before_subsystem hr⟩
 
-/-- `A4`: `CipherState.Step` enforces monotone `sendSeq`/`recvSeq`/`epoch` (no nonce reuse) and
-`ServerRoot.Inv` / `ClientRoot.Inv` enforce `cipher.active = true` for all post-`userAuth`
-active phases. -/
-public theorem ssh_aead_nonce_monotone_and_active :
-    (∀ a b : CipherState,
-        CipherState.Step a b →
-          a.epoch.toNat ≤ b.epoch.toNat ∧
-            (a.epoch = b.epoch →
-              b.active = true →
-              a.sendSeq.toNat ≤ b.sendSeq.toNat ∧ a.recvSeq.toNat ≤ b.recvSeq.toNat)) ∧
-      (∀ r : ServerRoot,
-        ServerRoot.Inv r →
-          r.phase.rank ≥ SessionPhase.authenticated.rank →
-          r.phase ≠ .rejected → r.phase ≠ .closed → r.cipher.active = true) ∧
-      (∀ r : ClientRoot,
-        ClientRoot.Inv r →
-          r.phase.rank ≥ SessionPhase.authenticated.rank →
-          r.phase ≠ .rejected → r.phase ≠ .closed → r.cipher.active = true) := by
+/-- Bundled AEAD nonce monotonicity and post-auth cipher activation guarantees under
+`CipherState.Step`, `ServerRoot.Inv`, and `ClientRoot.Inv`. This is proof-only evidence. -/
+public structure SshAeadNonceAndActiveOk : Prop where
+  /-- `CipherState.Step` enforces monotone `epoch`, `sendSeq`, and `recvSeq` with no nonce reuse. -/
+  stepMonotone :
+    ∀ a b : CipherState,
+      CipherState.Step a b →
+        a.epoch.toNat ≤ b.epoch.toNat ∧
+          (a.epoch = b.epoch →
+            b.active = true → a.sendSeq.toNat ≤ b.sendSeq.toNat ∧ a.recvSeq.toNat ≤ b.recvSeq.toNat)
+  /-- `ServerRoot.Inv` enforces active AEAD encryption in all active post-auth server phases. -/
+  serverActive :
+    ∀ r : ServerRoot,
+      ServerRoot.Inv r →
+        r.phase.rank ≥ SessionPhase.authenticated.rank →
+        r.phase ≠ .rejected → r.phase ≠ .closed → r.cipher.active = true
+  /-- `ClientRoot.Inv` enforces active AEAD encryption in all active post-auth client phases. -/
+  clientActive :
+    ∀ r : ClientRoot,
+      ClientRoot.Inv r →
+        r.phase.rank ≥ SessionPhase.authenticated.rank →
+        r.phase ≠ .rejected → r.phase ≠ .closed → r.cipher.active = true
+
+/-- Property `A4` stating that `CipherState.Step` enforces monotone `sendSeq`, `recvSeq`, and
+`epoch` without nonce reuse while `ServerRoot.Inv` and `ClientRoot.Inv` enforce
+`cipher.active = true` for all post-`userAuth` active phases.
+Splits `CipherState.Step` and projects `postAuthCipher` from `ServerRoot.Inv` and
+`ClientRoot.Inv`. -/
+public theorem ssh_aead_nonce_monotone_and_active : SshAeadNonceAndActiveOk := by
   refine ⟨?_, ?_, ?_⟩
   · intro a b h
     rcases h with hlt | ⟨heq, hdisj⟩
@@ -323,20 +334,28 @@ public theorem ssh_zeroization_preserves_inv :
   · intro r hinv hinit
     exact hinv.modelInv.initCipher hinit
 
-/-- `F1`: Adversarial resource bounds lifted from `Headline.Holds`: `sshServer` and `sshClient`
-have statically bounded stack and per-step execution, bounded SFTP handles, and bounded wire
+/-- Bundled resource bounds lifted from `Headline.Holds` covering SFTP handle capacity, session
+wire frame sizes, and static machine stack bounds. This is proof-only evidence. -/
+public structure SshBoundedResourcesOk (ctx : HeadlineRunCtx) : Prop where
+  /-- SFTP handle table is capped at 16 slots. -/
+  handlesEq : Sftp.maxHandles = 16
+  /-- Session payload buffer is capped at 4096 bytes. -/
+  payloadMaxEq : sessionPayloadMax = 4096
+  /-- Session wire frame buffer is capped at 4160 bytes. -/
+  wireMaxEq : sessionWireMax = 4160
+  /-- Compiled machine stack pointer stays within the static stack bound at every reachable state. -/
+  stackBounded :
+    ∀ bound : Nat,
+      ctx.stackBound = some bound →
+        ∀ (steps : Nat) (trace : List Event) (state : ctx.machine.State),
+          ctx.machine.StarN steps ctx.start trace state →
+            ctx.stackTop - bound ≤ ctx.stackPointer state ∧ ctx.stackPointer state ≤ ctx.stackTop
+
+/-- Property `F1` lifting adversarial resource bounds from `Headline.Holds` so that `sshServer`
+and `sshClient` have statically bounded stack usage, bounded SFTP handles, and bounded wire
 frames.
 Projects the stack bound directly from `ctx.holds.stack`. -/
-public theorem ssh_headline_bounded_resources (ctx : HeadlineRunCtx) :
-    Sftp.maxHandles = 16 ∧
-      sessionPayloadMax = 4096 ∧
-      sessionWireMax = 4160 ∧
-      (∀ bound : Nat,
-        ctx.stackBound = some bound →
-          ∀ (steps : Nat) (trace : List Event) (state : ctx.machine.State),
-            ctx.machine.StarN steps ctx.start trace state →
-              ctx.stackTop - bound ≤ ctx.stackPointer state ∧
-                ctx.stackPointer state ≤ ctx.stackTop) :=
+public theorem ssh_headline_bounded_resources (ctx : HeadlineRunCtx) : SshBoundedResourcesOk ctx :=
   ⟨rfl, rfl, rfl, fun bound hbound steps trace state hstar =>
     ctx.holds.stack bound hbound steps trace state hstar⟩
 
@@ -646,7 +665,142 @@ private theorem deriveKeyExt_spec_eq {rawK h kSpec : List Nat} {sid k kLen : Arr
   rw [hLen, ← hKey, ← hSid]
   rfl
 
-/-- `A2`: End-to-end compiled `mlkem768x25519-sha256` hybrid KEX refinement and agreement.
+/-- Extracted postcondition facts from `run.hInit`. This is proof-only evidence. -/
+private structure HybridInitParts (run : HybridKexHandshake) : Prop where
+  /-- Client decapsulation key matches `hybridClientKexInitSpec`. -/
+  dkEq : run.dkC.toList = (hybridClientKexInitSpec run.rand96.toList).dk
+  /-- Client X25519 secret scalar matches `hybridClientKexInitSpec`. -/
+  xSkEq : run.xSkC.toList = (hybridClientKexInitSpec run.rand96.toList).xSk
+  /-- Encapsulation key prefix of `qcC` matches `hybridClientKexInitSpec`. -/
+  qcEk : run.qcC.toList.take 1184 = (hybridClientKexInitSpec run.rand96.toList).ek
+  /-- X25519 public key suffix of `qcC` matches `hybridClientKexInitSpec`. -/
+  qcXpk :
+    (run.qcC.toList.drop 1184).map UInt8.toNat = (hybridClientKexInitSpec run.rand96.toList).xPk
+  /-- Full `qcC` byte list matches `hybridClientKexInitSpec`. -/
+  qcMap : run.qcC.toList.map UInt8.toNat = (hybridClientKexInitSpec run.rand96.toList).qc
+
+/-- Extracted postcondition facts from `run.hSrv`. This is proof-only evidence. -/
+private structure HybridSrvParts (run : HybridKexHandshake) (srvSpec : HybridServerKexEncapsSpec) :
+    Prop where
+  /-- Server encapsulation spec succeeds with `srvSpec`. -/
+  srvSpecEq : hybridServerKexEncapsSpec run.qcC.toList run.rand64.toList = some srvSpec
+  /-- Server `qsS` prefix matches `srvSpec.ct`. -/
+  qsCt : run.qsS.toList.take 1088 = srvSpec.ct
+  /-- Server `qsS` suffix matches `srvSpec.xPkS`. -/
+  qsXpk : (run.qsS.toList.drop 1088).map UInt8.toNat = srvSpec.xPkS
+  /-- Full `qsS` byte list matches `srvSpec.qs`. -/
+  qsMap : run.qsS.toList.map UInt8.toNat = srvSpec.qs
+  /-- Server session identifier matches the SHA-256 exchange hash. -/
+  sidS :
+    Sha256.bytes8Arr run.sessionIdS =
+      Sha256.sha256Spec
+        (KexAuth.Spec.exchangeTranscript .mlkem768x25519 (run.vc.toList.map UInt8.toNat)
+          (run.vs.toList.map UInt8.toNat) (run.ic.toList.map UInt8.toNat)
+          (run.is.toList.map UInt8.toNat)
+          ((Keys.encodeEd25519PubBlob run.hostPk.toList).map UInt8.toNat)
+          (run.qcC.toList.map UInt8.toNat) (run.qsS.toList.map UInt8.toNat) srvSpec.rawK)
+  /-- Server S2C encryption key matches RFC 4253 label `'D'`. -/
+  encS :
+    Sha256.bytes8Arr run.encS =
+      sshDeriveKeySpec srvSpec.rawK (run.sessionIdS.toList.map UInt8.toNat) 'D'.toNat
+        (run.sessionIdS.toList.map UInt8.toNat)
+  /-- Server C2S decryption key matches RFC 4253 label `'C'`. -/
+  decS :
+    Sha256.bytes8Arr run.decS =
+      sshDeriveKeySpec srvSpec.rawK (run.sessionIdS.toList.map UInt8.toNat) 'C'.toNat
+        (run.sessionIdS.toList.map UInt8.toNat)
+  /-- Server S2C length key matches RFC 4253 key extension. -/
+  encLenS :
+    Sha256.bytes8Arr run.encLenS =
+      sshDeriveKeyExtSpec srvSpec.rawK (run.sessionIdS.toList.map UInt8.toNat)
+        (run.encS.toList.map UInt8.toNat)
+  /-- Server C2S length key matches RFC 4253 key extension. -/
+  decLenS :
+    Sha256.bytes8Arr run.decLenS =
+      sshDeriveKeyExtSpec srvSpec.rawK (run.sessionIdS.toList.map UInt8.toNat)
+        (run.decS.toList.map UInt8.toNat)
+
+/-- Extracted postcondition facts from `run.hCli`. This is proof-only evidence. -/
+private structure HybridCliParts (run : HybridKexHandshake) (cliSpec : HybridClientKexDecapsSpec) :
+    Prop where
+  /-- Client decapsulation spec succeeds with `cliSpec`. -/
+  cliSpecEq :
+    hybridClientKexDecapsSpec run.dkC.toList run.qsS.toList (run.xSkC.toList.map UInt8.toNat) =
+      some cliSpec
+  /-- Client session identifier matches the SHA-256 exchange hash. -/
+  sidC :
+    Sha256.bytes8Arr run.sessionIdC =
+      Sha256.sha256Spec
+        (KexAuth.Spec.exchangeTranscript .mlkem768x25519 (run.vc.toList.map UInt8.toNat)
+          (run.vs.toList.map UInt8.toNat) (run.ic.toList.map UInt8.toNat)
+          (run.is.toList.map UInt8.toNat)
+          ((Keys.encodeEd25519PubBlob run.hostPk.toList).map UInt8.toNat)
+          (run.qcC.toList.map UInt8.toNat) (run.qsS.toList.map UInt8.toNat) cliSpec.rawK)
+  /-- Client C2S encryption key matches RFC 4253 label `'C'`. -/
+  encC :
+    Sha256.bytes8Arr run.encC =
+      sshDeriveKeySpec cliSpec.rawK (run.sessionIdC.toList.map UInt8.toNat) 'C'.toNat
+        (run.sessionIdC.toList.map UInt8.toNat)
+  /-- Client S2C decryption key matches RFC 4253 label `'D'`. -/
+  decC :
+    Sha256.bytes8Arr run.decC =
+      sshDeriveKeySpec cliSpec.rawK (run.sessionIdC.toList.map UInt8.toNat) 'D'.toNat
+        (run.sessionIdC.toList.map UInt8.toNat)
+  /-- Client C2S length key matches RFC 4253 key extension. -/
+  encLenC :
+    Sha256.bytes8Arr run.encLenC =
+      sshDeriveKeyExtSpec cliSpec.rawK (run.sessionIdC.toList.map UInt8.toNat)
+        (run.encC.toList.map UInt8.toNat)
+  /-- Client S2C length key matches RFC 4253 key extension. -/
+  decLenC :
+    Sha256.bytes8Arr run.decLenC =
+      sshDeriveKeyExtSpec cliSpec.rawK (run.sessionIdC.toList.map UInt8.toNat)
+        (run.decC.toList.map UInt8.toNat)
+
+private theorem hybridInit_parts (run : HybridKexHandshake) : HybridInitParts run := by
+  obtain ⟨_, _, h1⟩ := run.hInit
+  obtain ⟨_, _, h2⟩ := h1
+  obtain ⟨_, hInit⟩ := h2
+  simp only [clientKexInit.Post, ClientKexInitRel] at hInit
+  obtain ⟨_, _, hA⟩ := hInit
+  obtain ⟨hdkC, hxSkC, hB⟩ := hA
+  obtain ⟨hqcEk, hqcXpk, hqcMap⟩ := hB
+  exact ⟨hdkC, hxSkC, hqcEk, hqcXpk, hqcMap⟩
+
+private theorem hybridSrv_parts (run : HybridKexHandshake) :
+    ∃ srvSpec, HybridSrvParts run srvSpec := by
+  obtain ⟨_, _, h1⟩ := run.hSrv
+  obtain ⟨_, _, h2⟩ := h1
+  obtain ⟨_, _, h3⟩ := h2
+  obtain ⟨_, _, h4⟩ := h3
+  obtain ⟨_, _, h5⟩ := h4
+  obtain ⟨_, hSrv⟩ := h5
+  simp only [serverKexRespond.Post] at hSrv
+  obtain ⟨_, _, hS0⟩ := hSrv run.replyLen rfl
+  obtain ⟨srvSpec, hSrvSpec, hS1⟩ := hS0
+  obtain ⟨_, _, hS2⟩ := hS1
+  obtain ⟨hqsCt, hqsXpk, hS3⟩ := hS2
+  obtain ⟨hqsMap, hSidS, hS4⟩ := hS3
+  obtain ⟨hEncS, hDecS, hS5⟩ := hS4
+  obtain ⟨hEncLenS, hDecLenS⟩ := hS5
+  exact ⟨srvSpec, ⟨hSrvSpec, hqsCt, hqsXpk, hqsMap, hSidS, hEncS, hDecS, hEncLenS, hDecLenS⟩⟩
+
+private theorem hybridCli_parts (run : HybridKexHandshake) :
+    ∃ cliSpec, HybridCliParts run cliSpec := by
+  obtain ⟨_, _, h1⟩ := run.hCli
+  obtain ⟨_, _, h2⟩ := h1
+  obtain ⟨_, _, h3⟩ := h2
+  obtain ⟨_, _, hCli⟩ := h3
+  simp only [clientKexFinish.Post, ClientKexFinishRel] at hCli
+  obtain ⟨_, hC0⟩ := hCli trivial
+  obtain ⟨cliSpec, hCliSpec, hC1⟩ := hC0
+  obtain ⟨_, hSidC, hC2⟩ := hC1
+  obtain ⟨hEncC, hDecC, hC3⟩ := hC2
+  obtain ⟨hEncLenC, hDecLenC⟩ := hC3
+  exact ⟨cliSpec, ⟨hCliSpec, hSidC, hEncC, hDecC, hEncLenC, hDecLenC⟩⟩
+
+/-- Property `A2` establishing end-to-end compiled `mlkem768x25519-sha256` hybrid KEX refinement
+and agreement.
 Combines compiled postconditions of `clientKexInit`, `serverKexRespond`, and `clientKexFinish`
 with `hybridKex_shared_secret_agree` to prove identical `K`, `H`, and directional AEAD keys. -/
 public theorem ssh_hybrid_kex_mlkem_x25519_agreement (run : HybridKexHandshake)
@@ -665,83 +819,92 @@ public theorem ssh_hybrid_kex_mlkem_x25519_agreement (run : HybridKexHandshake)
             Rfc7748.basePoint)) :
     ∃ (srvSpec : HybridServerKexEncapsSpec) (cliSpec : HybridClientKexDecapsSpec),
       HybridKexAgreementOk run srvSpec cliSpec := by
-  rcases run.hInit with ⟨ek0, dk0, xSk0, qc0, init0, hInit⟩
-  rcases run.hSrv with
-    ⟨sEk0, sCt0, sQc0, sQs0, sTr0, sRep0, sEnc0, sDec0, sEncLen0, sDecLen0, sSid0, hSrv⟩
-  rcases run.hCli with ⟨cCt0, cQs0, cTr0, cEnc0, cDec0, cEncLen0, cDecLen0, cSid0, hCli⟩
-  simp only [clientKexInit.Post, ClientKexInitRel, serverKexRespond.Post, clientKexFinish.Post,
-    ClientKexFinishRel] at hInit hSrv hCli
-  rcases hInit with ⟨hInitRes, hEkC, hdkC, hxSkC, hqcEk, hqcXpk, hqcMap⟩
-  rcases hSrv run.replyLen rfl with
-    ⟨hLenLo, hLenHi, srvSpec, hSrvSpec, hSrvEk, hSrvCt, hqsCt, hqsXpk, hqsMap, hSidS, hEncS, hDecS,
-      hEncLenS, hDecLenS⟩
-  rcases hCli trivial with
-    ⟨hSig, cliSpec, hCliSpec, hCliCt, hSidC, hEncC, hDecC, hEncLenC, hDecLenC⟩
-  have ⟨hEncKem, hSrvRawK⟩ := mlKemEncaps_and_rawK_of_hybridServerKexEncapsSpec hSrvSpec
-  rw [hqcEk] at hEncKem
+  have hi := hybridInit_parts run
+  obtain ⟨srvSpec, hs⟩ := hybridSrv_parts run
+  obtain ⟨cliSpec, hc⟩ := hybridCli_parts run
+  have ⟨hEncKem, hSrvRawK⟩ := mlKemEncaps_and_rawK_of_hybridServerKexEncapsSpec hs.srvSpecEq
+  rw [hi.qcEk] at hEncKem
   have hAgree :=
     hybridKex_shared_secret_agree run.rand96.toList run.rand64.toList run.qcC.toList run.qsS.toList
       srvSpec
-      ⟨hqcEk, hqcXpk, hSrvSpec, hqsCt, hqsXpk, h_kem_correct srvSpec.kPq srvSpec.ct hEncKem,
-        h_dh_comm⟩
-  rw [hdkC, hxSkC] at hCliSpec
+      ⟨hi.qcEk, hi.qcXpk, hs.srvSpecEq, hs.qsCt, hs.qsXpk,
+        h_kem_correct srvSpec.kPq srvSpec.ct hEncKem, h_dh_comm⟩
+  have hCliSpec := hc.cliSpecEq
+  rw [hi.dkEq, hi.xSkEq] at hCliSpec
   have hCliEq : cliSpec = { kPq := srvSpec.kPq, kCl := srvSpec.kCl, rawK := srvSpec.rawK } :=
     Option.some.inj (hCliSpec.symm.trans hAgree)
   have hRawKEq : cliSpec.rawK = srvSpec.rawK := congrArg HybridClientKexDecapsSpec.rawK hCliEq
   have hSidCEq : Sha256.bytes8Arr run.sessionIdC = hybridKexExchangeHashSpec run srvSpec := by
-    rw [hybridKexExchangeHashSpec, hSidC, hqcMap, hqsMap, hRawKEq]
+    rw [hybridKexExchangeHashSpec, hc.sidC, hi.qcMap, hs.qsMap, hRawKEq]
   have hSidSEq : Sha256.bytes8Arr run.sessionIdS = hybridKexExchangeHashSpec run srvSpec := by
-    rw [hybridKexExchangeHashSpec, hSidS, hqcMap, hqsMap]
+    rw [hybridKexExchangeHashSpec, hs.sidS, hi.qcMap, hs.qsMap]
   have hSidVec : run.sessionIdC = run.sessionIdS :=
     vector_eq_of_bytes8Arr_eq (hSidCEq.trans hSidSEq.symm)
   have hEncVec : run.encC = run.decS :=
-    vector_eq_of_bytes8Arr_eq (by rw [hEncC, hDecS, hRawKEq, hSidVec])
+    vector_eq_of_bytes8Arr_eq (by rw [hc.encC, hs.decS, hRawKEq, hSidVec])
   have hDecVec : run.decC = run.encS :=
-    vector_eq_of_bytes8Arr_eq (by rw [hDecC, hEncS, hRawKEq, hSidVec])
+    vector_eq_of_bytes8Arr_eq (by rw [hc.decC, hs.encS, hRawKEq, hSidVec])
   have hEncLenVec : run.encLenC = run.decLenS :=
-    vector_eq_of_bytes8Arr_eq (by rw [hEncLenC, hDecLenS, hRawKEq, hSidVec, hEncVec])
+    vector_eq_of_bytes8Arr_eq (by rw [hc.encLenC, hs.decLenS, hRawKEq, hSidVec, hEncVec])
   have hDecLenVec : run.decLenC = run.encLenS :=
-    vector_eq_of_bytes8Arr_eq (by rw [hDecLenC, hEncLenS, hRawKEq, hSidVec, hDecVec])
+    vector_eq_of_bytes8Arr_eq (by rw [hc.decLenC, hs.encLenS, hRawKEq, hSidVec, hDecVec])
   have hEncCSpec :
     Sha256.bytes8Arr run.encC =
       (deriveAllSessionKeysSpec srvSpec.rawK (hybridKexExchangeHashSpec run srvSpec)).encC2S := by
-    rw [deriveAllSessionKeysSpec, ← hSidCEq, hEncC, hRawKEq]
+    rw [deriveAllSessionKeysSpec, ← hSidCEq, hc.encC, hRawKEq]
     rfl
   have hDecCSpec :
     Sha256.bytes8Arr run.decC =
       (deriveAllSessionKeysSpec srvSpec.rawK (hybridKexExchangeHashSpec run srvSpec)).encS2C := by
-    rw [deriveAllSessionKeysSpec, ← hSidCEq, hDecC, hRawKEq]
+    rw [deriveAllSessionKeysSpec, ← hSidCEq, hc.decC, hRawKEq]
     rfl
   refine
     ⟨srvSpec, cliSpec,
-      ⟨hSrvSpec, hCliSpec, congrArg HybridClientKexDecapsSpec.kPq hCliEq,
+      ⟨hs.srvSpecEq, hCliSpec, congrArg HybridClientKexDecapsSpec.kPq hCliEq,
         congrArg HybridClientKexDecapsSpec.kCl hCliEq, hRawKEq, hRawKEq.trans hSrvRawK, hSidVec,
         hSidCEq, hEncVec, hDecVec, hEncLenVec, hDecLenVec, hEncCSpec, hDecCSpec,
-        deriveKeyExt_spec_eq (by rwa [hRawKEq] at hEncLenC) hSidCEq hEncCSpec,
-        deriveKeyExt_spec_eq (by rwa [hRawKEq] at hDecLenC) hSidCEq hDecCSpec, by
-        rw [hRawKEq, hSidVec]⟩⟩
+        deriveKeyExt_spec_eq
+          (by
+            have h := hc.encLenC
+            rwa [hRawKEq] at h)
+          hSidCEq hEncCSpec,
+        deriveKeyExt_spec_eq
+          (by
+            have h := hc.decLenC
+            rwa [hRawKEq] at h)
+          hSidCEq hDecCSpec,
+        by rw [hRawKEq, hSidVec]⟩⟩
 
-/-- `A2`: Compiled FIPS 203 invalid-key rejection and Fujisaki-Okamoto implicit rejection lifted
-from `serverKexEncaps` and `clientKexDecaps`.
+/-- Bundled FIPS 203 invalid-key rejection and Fujisaki-Okamoto implicit-rejection guarantees for
+compiled `serverKexEncaps` and `clientKexDecaps`. This is proof-only evidence. -/
+public structure SshHybridKexRejectionOk : Prop where
+  /-- Server encapsulation rejects encapsulation keys failing FIPS 203 modulus validation. -/
+  invalidEkRejected :
+    ∀ (qc : Vector UInt8 1216) (rand64 : Vector UInt8 64) (ek0 ek' : Vector UInt8 1184)
+      (ct0 ct' : Vector UInt8 1088) (qs0 qs' : Vector UInt8 1120) (rawK0 rawK' : Vector UInt8 32)
+      (res : Result Unit Unit),
+      serverKexEncaps.Post qc rand64 ek0 ct0 qs0 rawK0 res ek' ct' qs' rawK' →
+        Millipede.Lib.Crypto.MlKem.checkEkModulusSpec (qc.toList.take 1184) = false → res = err ()
+  /-- Client decapsulation rejects invalid decapsulation keys. -/
+  invalidDkRejected :
+    ∀ (dk : Vector UInt8 2400) (xSkC : Vector UInt8 32) (qs : Vector UInt8 1120)
+      (ct0 ct' : Vector UInt8 1088) (rawK0 rawK' : Vector UInt8 32) (res : Result Unit Unit),
+      clientKexDecaps.Post dk xSkC qs ct0 rawK0 res ct' rawK' →
+        Millipede.Lib.Crypto.MlKem.mlKemDecapsValidSpec dk.toList = false → res = err ()
+  /-- Client decapsulation performs Fujisaki-Okamoto implicit rejection on tampered ciphertexts. -/
+  foImplicitReject :
+    ∀ (dk : Vector UInt8 2400) (xSkC : Vector UInt8 32) (qs : Vector UInt8 1120)
+      (ct0 ct' : Vector UInt8 1088) (rawK0 rawK' : Vector UInt8 32) (res : Result Unit Unit),
+      clientKexDecaps.Post dk xSkC qs ct0 rawK0 res ct' rawK' →
+        ClientFoRejectCond dk.toList qs.toList (xSkC.toList.map UInt8.toNat) →
+        res = ok () ∧
+          Millipede.Lib.Crypto.Sha256.bytes8Arr rawK' =
+            (clientFoRejectResult dk.toList qs.toList (xSkC.toList.map UInt8.toNat)).rawK
+
+/-- Property `A2` lifting compiled FIPS 203 invalid-key rejection and Fujisaki-Okamoto implicit
+rejection from `serverKexEncaps` and `clientKexDecaps`.
 Instantiates `serverKexEncaps.Post` and `clientKexDecaps.Post` with the rejection lemmas. -/
-public theorem ssh_hybrid_kex_invalid_key_and_fo_rejection :
-    (∀ (qc : Vector UInt8 1216) (rand64 : Vector UInt8 64) (ek0 ek' : Vector UInt8 1184)
-        (ct0 ct' : Vector UInt8 1088) (qs0 qs' : Vector UInt8 1120) (rawK0 rawK' : Vector UInt8 32)
-        (res : Result Unit Unit),
-        serverKexEncaps.Post qc rand64 ek0 ct0 qs0 rawK0 res ek' ct' qs' rawK' →
-          Millipede.Lib.Crypto.MlKem.checkEkModulusSpec (qc.toList.take 1184) = false →
-          res = err ()) ∧
-      (∀ (dk : Vector UInt8 2400) (xSkC : Vector UInt8 32) (qs : Vector UInt8 1120)
-        (ct0 ct' : Vector UInt8 1088) (rawK0 rawK' : Vector UInt8 32) (res : Result Unit Unit),
-        clientKexDecaps.Post dk xSkC qs ct0 rawK0 res ct' rawK' →
-          Millipede.Lib.Crypto.MlKem.mlKemDecapsValidSpec dk.toList = false → res = err ()) ∧
-      (∀ (dk : Vector UInt8 2400) (xSkC : Vector UInt8 32) (qs : Vector UInt8 1120)
-        (ct0 ct' : Vector UInt8 1088) (rawK0 rawK' : Vector UInt8 32) (res : Result Unit Unit),
-        clientKexDecaps.Post dk xSkC qs ct0 rawK0 res ct' rawK' →
-          ClientFoRejectCond dk.toList qs.toList (xSkC.toList.map UInt8.toNat) →
-          res = ok () ∧
-            Millipede.Lib.Crypto.Sha256.bytes8Arr rawK' =
-              (clientFoRejectResult dk.toList qs.toList (xSkC.toList.map UInt8.toNat)).rawK) := by
+public theorem ssh_hybrid_kex_invalid_key_and_fo_rejection : SshHybridKexRejectionOk := by
   refine ⟨?_, ?_, ?_⟩
   · intro qc rand64 ek0 ek' ct0 ct' qs0 qs' rawK0 rawK' res hpost hinvalid
     exact hpost.1 (hybridServerKexEncapsSpec_none_of_invalid_ek qc.toList rand64.toList hinvalid)
@@ -796,49 +959,55 @@ public def pureHybridHash (inp : PureKexInputs) (rawK : List Nat) : List Nat :=
 public def pureHybridKey (rawK h lbl : List Nat) : List Nat :=
   Sha256.sha256Spec (sshKeyDeriveLen32 ++ rawK ++ h ++ lbl ++ h)
 
-/-- `A2`: Pure KEX agreement parameterized on X25519 Diffie-Hellman commutativity: both peers
-compute identical `Sha256` session identifier `H` and identical directional RFC 4253 §7.2 keys
-(`sshKeyLabelC`, `sshKeyLabelD`).
+/-- Agreement on the pure SHA-256 exchange hash `H` and both RFC 4253 §7.2 directional keys
+between client and server derivations. This is proof-only evidence. -/
+public structure PureKexAgreementOk (inp : PureKexInputs) : Prop where
+  /-- Both peers derive the same SHA-256 exchange hash `H`. -/
+  hashEq :
+    pureHybridHash inp
+        (pureHybridRawK inp.kPq
+          (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint))) =
+      pureHybridHash inp
+        (pureHybridRawK inp.kPq (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint)))
+  /-- Both peers derive the same C2S key under `sshKeyLabelC`. -/
+  keyCEq :
+    pureHybridKey
+        (pureHybridRawK inp.kPq (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint)))
+        (pureHybridHash inp
+          (pureHybridRawK inp.kPq
+            (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint))))
+        sshKeyLabelC =
+      pureHybridKey
+        (pureHybridRawK inp.kPq (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint)))
+        (pureHybridHash inp
+          (pureHybridRawK inp.kPq
+            (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint))))
+        sshKeyLabelC
+  /-- Both peers derive the same S2C key under `sshKeyLabelD`. -/
+  keyDEq :
+    pureHybridKey
+        (pureHybridRawK inp.kPq (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint)))
+        (pureHybridHash inp
+          (pureHybridRawK inp.kPq
+            (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint))))
+        sshKeyLabelD =
+      pureHybridKey
+        (pureHybridRawK inp.kPq (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint)))
+        (pureHybridHash inp
+          (pureHybridRawK inp.kPq
+            (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint))))
+        sshKeyLabelD
+
+/-- Property `A2` establishing pure KEX agreement parameterized on X25519 Diffie-Hellman
+commutativity so that both peers compute identical `Sha256` session identifier `H` and identical
+directional RFC 4253 §7.2 keys for `sshKeyLabelC` and `sshKeyLabelD`.
 Rewrites the client X25519 secret by `h_dh_comm` and closes by reflexivity. -/
 public theorem ssh_kex_session_id_and_keys_agree (inp : PureKexInputs)
     (h_dh_comm :
       Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint) =
         Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint)) :
-    pureHybridHash inp
-          (pureHybridRawK inp.kPq
-            (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint))) =
-        pureHybridHash inp
-          (pureHybridRawK inp.kPq
-            (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint))) ∧
-      pureHybridKey
-          (pureHybridRawK inp.kPq
-            (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint)))
-          (pureHybridHash inp
-            (pureHybridRawK inp.kPq
-              (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint))))
-          sshKeyLabelC =
-        pureHybridKey
-          (pureHybridRawK inp.kPq
-            (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint)))
-          (pureHybridHash inp
-            (pureHybridRawK inp.kPq
-              (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint))))
-          sshKeyLabelC ∧
-      pureHybridKey
-          (pureHybridRawK inp.kPq
-            (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint)))
-          (pureHybridHash inp
-            (pureHybridRawK inp.kPq
-              (Rfc7748.x25519 inp.skC (Rfc7748.x25519 inp.skS Rfc7748.basePoint))))
-          sshKeyLabelD =
-        pureHybridKey
-          (pureHybridRawK inp.kPq
-            (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint)))
-          (pureHybridHash inp
-            (pureHybridRawK inp.kPq
-              (Rfc7748.x25519 inp.skS (Rfc7748.x25519 inp.skC Rfc7748.basePoint))))
-          sshKeyLabelD := by
-  simp only [h_dh_comm, and_self]
+    PureKexAgreementOk inp := by
+  exact ⟨by simp only [h_dh_comm], by simp only [h_dh_comm], by simp only [h_dh_comm]⟩
 
 /-- `A5`: Full two-party `sshGlobalFull` coupling (`sshServer ↔ sshClient`): any conforming
 server and client traces over an in-order channel merge into a global transcript accepted by
@@ -859,42 +1028,55 @@ public theorem ssh_session_coupled (port : Event → Option (List (Trace.Port Se
         sshGlobalFull.Accepts merged :=
   sshGlobalFull_coupled port conforms inOrder
 
-/-- `A5`: Bundled `Sftp.encodeSftp` refinement for `SshServer` and `SshClient` SFTP packet
-encoders. -/
-public theorem ssh_sftp_encoders_refine :
-    (∀ (buf : Vector UInt8 1024) (reqId : UInt32) (code : UInt64) (res : usize)
-        (out : Vector UInt8 1024),
-        encodeSftpStatusBuf2.Post buf reqId code res out →
-          res ≤ 1024 ∧
-            out.toList.take res =
-              Sftp.encodeSftp
-                (.status (UInt32.ofNat reqId.toNat) (UInt32.ofNat (code &&& 0xFFFFFFFF).toNat) []
-                  [])) ∧
-      (∀ (buf : Vector UInt8 1024) (reqId slot : UInt32) (res : usize) (out : Vector UInt8 1024),
-        encodeSftpHandleBuf2.Post buf reqId slot res out →
-          res ≤ 1024 ∧
-            out.toList.take res =
-              Sftp.encodeSftp (.handle (UInt32.ofNat reqId.toNat) (Parser.fmtBE 4 slot.toNat))) ∧
-      (∀ (buf : Vector UInt8 1024) (reqId : UInt32) (dataBuf : Slice UInt8) (res : usize)
-        (out : Vector UInt8 1024),
-        encodeSftpDataBuf.Post buf reqId dataBuf res out →
-          res ≤ 1024 ∧
-            out.toList.take res =
-              Sftp.encodeSftp (.data (UInt32.ofNat reqId.toNat) dataBuf.toList)) ∧
-      (∀ (buf : Vector UInt8 1024) (reqId : UInt32) (res : usize) (out : Vector UInt8 1024),
-        encodeSftpRealpathName.Post buf reqId res out →
-          res ≤ 1024 ∧
-            out.toList.take res =
-              Sftp.encodeSftp (.name (UInt32.ofNat reqId.toNat) [⟨[46], [46], {}⟩])) ∧
-      (∀ (buf : Vector UInt8 1024) (reqId slot offset maxLen : UInt64) (res : usize)
-        (out : Vector UInt8 1024),
-        encodeSftpReadPkt.Post buf reqId slot offset maxLen res out →
-          res ≤ 1024 ∧
-            out.toList.take res =
-              Sftp.encodeSftp
-                (.read (UInt32.ofNat (reqId &&& 0xFFFFFFFF).toNat)
-                  (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF).toNat) (UInt64.ofNat offset.toNat)
-                  (UInt32.ofNat (maxLen &&& 0xFFFFFFFF).toNat))) :=
+/-- Bundled `Sftp.encodeSftp` refinement obligations across all `SshServer` and `SshClient` SFTP
+packet encoders. This is proof-only evidence. -/
+public structure SshSftpEncodersRefineOk : Prop where
+  /-- `encodeSftpStatusBuf2` refines `Sftp.encodeSftp (.status ...)`. -/
+  statusRefines :
+    ∀ (buf : Vector UInt8 1024) (reqId : UInt32) (code : UInt64) (res : usize)
+      (out : Vector UInt8 1024),
+      encodeSftpStatusBuf2.Post buf reqId code res out →
+        res ≤ 1024 ∧
+          out.toList.take res =
+            Sftp.encodeSftp
+              (.status (UInt32.ofNat reqId.toNat) (UInt32.ofNat (code &&& 0xFFFFFFFF).toNat) [] [])
+  /-- `encodeSftpHandleBuf2` refines `Sftp.encodeSftp (.handle ...)`. -/
+  handleRefines :
+    ∀ (buf : Vector UInt8 1024) (reqId slot : UInt32) (res : usize) (out : Vector UInt8 1024),
+      encodeSftpHandleBuf2.Post buf reqId slot res out →
+        res ≤ 1024 ∧
+          out.toList.take res =
+            Sftp.encodeSftp (.handle (UInt32.ofNat reqId.toNat) (Parser.fmtBE 4 slot.toNat))
+  /-- `encodeSftpDataBuf` refines `Sftp.encodeSftp (.data ...)`. -/
+  dataRefines :
+    ∀ (buf : Vector UInt8 1024) (reqId : UInt32) (dataBuf : Slice UInt8) (res : usize)
+      (out : Vector UInt8 1024),
+      encodeSftpDataBuf.Post buf reqId dataBuf res out →
+        res ≤ 1024 ∧
+          out.toList.take res = Sftp.encodeSftp (.data (UInt32.ofNat reqId.toNat) dataBuf.toList)
+  /-- `encodeSftpRealpathName` refines `Sftp.encodeSftp (.name ...)`. -/
+  realpathNameRefines :
+    ∀ (buf : Vector UInt8 1024) (reqId : UInt32) (res : usize) (out : Vector UInt8 1024),
+      encodeSftpRealpathName.Post buf reqId res out →
+        res ≤ 1024 ∧
+          out.toList.take res =
+            Sftp.encodeSftp (.name (UInt32.ofNat reqId.toNat) [⟨[46], [46], {}⟩])
+  /-- `encodeSftpReadPkt` refines `Sftp.encodeSftp (.read ...)`. -/
+  readPktRefines :
+    ∀ (buf : Vector UInt8 1024) (reqId slot offset maxLen : UInt64) (res : usize)
+      (out : Vector UInt8 1024),
+      encodeSftpReadPkt.Post buf reqId slot offset maxLen res out →
+        res ≤ 1024 ∧
+          out.toList.take res =
+            Sftp.encodeSftp
+              (.read (UInt32.ofNat (reqId &&& 0xFFFFFFFF).toNat)
+                (Parser.fmtBE 4 (slot &&& 0xFFFFFFFF).toNat) (UInt64.ofNat offset.toNat)
+                (UInt32.ofNat (maxLen &&& 0xFFFFFFFF).toNat))
+
+/-- Property `A5` bundling `Sftp.encodeSftp` refinement for `SshServer` and `SshClient` SFTP
+packet encoders.
+Projects each encoder's compiled postcondition directly into `SshSftpEncodersRefineOk`. -/
+public theorem ssh_sftp_encoders_refine : SshSftpEncodersRefineOk :=
   ⟨fun _buf _reqId _code _res _out h => h, fun _buf _reqId _slot _res _out h => h,
     fun _buf _reqId _dataBuf _res _out h => h, fun _buf _reqId _res _out h => h,
     fun _buf _reqId _slot _offset _maxLen _res _out h => h⟩
@@ -2059,9 +2241,9 @@ public theorem sftp_handle_no_leak : SftpHandleNoLeak := by
 
 /-! ## Client-Side Whole-Trace `Headline.Holds` Security Theorems and `SshClientSpec` Refinement -/
 
-/-- Every `IsSyscallEvent` event satisfies `PreAuthFsSafe` (excluding all 13 filesystem externs).
+/-- Every `IsSyscallEvent` event satisfies `PreAuthFsSafe`, excluding all 13 filesystem externs.
 Splits the disjuncts of `IsSyscallEvent` and simplifies `PreAuthFsSafe`. -/
-public theorem preAuthFsSafe_of_isSyscallEvent {e : Event} (h : IsSyscallEvent e) :
+private theorem preAuthFsSafe_of_isSyscallEvent {e : Event} (h : IsSyscallEvent e) :
     PreAuthFsSafe e := by rcases h with ⟨n, hn⟩ | hn | hn <;> simp [PreAuthFsSafe, hn]
 
 /-- Concrete client states and step count witnessing host-key pinning and authentication along a
@@ -2076,8 +2258,10 @@ public structure ClientHostPinWitness where
 
 /-- Proof witness that `p : ClientHostPinWitness` certifies an active post-auth `ClientRoot` state
 along `ctx`'s source reactor run at world `wInit ++ wPre` under the frozen `p.rInit.cfg` and
-`p.rInit.tr.expectedHostPk`, with verified `HostKeyPin` and active AEAD encryption. This is
-proof-only evidence. -/
+`p.rInit.tr.expectedHostPk`, with `HostKeyPin` certifying Ed25519 signature verification of
+`p.rInit.tr.expectedHostPk` over the frozen `sessionId` and active AEAD encryption; ML-KEM-768 plus
+X25519 exchange-hash equality is proved separately in `ClientKexFinishRel` and
+`ssh_reactor_hybrid_kex_agreement`. This is proof-only evidence. -/
 public structure ClientReachedHostPinOk (ctx : SshClientHeadlineCtx) (wInit wPre : List Event)
     (p : ClientHostPinWitness) : Prop where
   /-- `ctx.sourceStart` reaches `p.rInit` in one `clientInit` step emitting `wInit`. -/
@@ -2108,16 +2292,15 @@ public def ClientReachedHostPinAt (ctx : SshClientHeadlineCtx) (wInit wPre : Lis
   ∃ p : ClientHostPinWitness, ClientReachedHostPinOk ctx wInit wPre p
 
 /-- Proof witness that `s : TraceSplit3` decomposes a compiled `sshClient` trace `w` into startup
-`Args.ReadsFile` events, pre-auth `IsSyscallEvent` handshake events (excluding all TTY, poll, and
-FS externs), and a post-auth channel/SFTP/PTY suffix gated by `ClientReachedHostPinAt`. This is
-proof-only evidence. -/
+`Args.ReadsFile` events, pre-auth `IsSyscallEvent` handshake events excluding all TTY, poll, and FS
+externs, and a post-auth suffix gated by `ClientReachedHostPinAt`. This is proof-only evidence. -/
 public structure ClientPreAuthConfinementOk (ctx : SshClientHeadlineCtx) (w : List Event)
     (s : TraceSplit3) : Prop where
   /-- Exact concatenation decomposition `w = s.wInit ++ s.wPre ++ s.wPost`. -/
   split : w = s.wInit ++ s.wPre ++ s.wPost
   /-- Every startup event satisfies `Args.ReadsFile`. -/
   initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every pre-auth event satisfies `IsSyscallEvent` (zero TTY, poll, or FS externs). -/
+  /-- Every pre-auth event satisfies `IsSyscallEvent`, excluding all TTY, poll, and FS externs. -/
   preOk : Trace.Always IsSyscallEvent s.wPre
   /-- Any non-empty post-auth suffix witnesses an actual host-key-pinned authenticated state along
   `ctx`'s run at world `s.wInit ++ s.wPre`. -/
@@ -2135,7 +2318,7 @@ public structure ClientPreAuthOnlyOk (w : List Event) (s : TraceSplit2) : Prop w
   split : w = s.wInit ++ s.wRest
   /-- Every startup event satisfies `Args.ReadsFile`. -/
   initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every post-init event satisfies `IsSyscallEvent` (zero TTY, poll, or FS externs). -/
+  /-- Every post-init event satisfies `IsSyscallEvent`, excluding all TTY, poll, and FS externs. -/
   preOk : Trace.Always IsSyscallEvent s.wRest
 
 /-- Strictly pre-auth client trace predicate with no unconstrained suffix. -/
@@ -2587,13 +2770,14 @@ private theorem clientPreAuth_step_keeps (ctx : SshClientHeadlineCtx) {state nex
     exact ⟨⟨hAtNext, hP⟩, hWorld⟩
   | ended world => simp [Reactor.transition] at hStep
 
-/-- Whole-trace `Headline.Holds` host-key pinning and pre-auth confinement for compiled
-`sshClient`: every finite prefix trace emitted by the compiled x86-64 machine binary satisfies
-`ClientPreAuthConfinement ctx` — after `clientInit` (`Args.ReadsFile`), only raw handshake
-syscalls (`IsSyscallEvent`, excluding all TTY, poll, and FS externs) occur unless `ctx`'s actual
-source reactor run reached an active post-auth `ClientRoot` state with frozen
-`rInit.tr.expectedHostPk`, verified `HostKeyPin rInit.tr.expectedHostPk.toList rPin.tr.sessionId.toList`,
-and active AEAD encryption (`rPin.pipe.cipher.active = true`).
+/-- Whole-trace `Headline.Holds` host-key pinning and pre-auth confinement theorem for compiled
+`sshClient` showing that every finite prefix trace emitted by the compiled x86-64 machine binary
+satisfies `ClientPreAuthConfinement ctx`, where after `clientInit` startup reads only raw
+`IsSyscallEvent` syscalls excluding all TTY, poll, and filesystem externs occur unless `ctx`'s
+actual source reactor run reached an active post-auth `ClientRoot` state with frozen
+`rInit.tr.expectedHostPk`, `HostKeyPin` certifying Ed25519 signature verification over the frozen
+`sessionId`, and active AEAD encryption; ML-KEM-768 plus X25519 exchange-hash equality is proved
+in `ClientKexFinishRel` and `ssh_reactor_hybrid_kex_agreement`.
 Lifts `clientPreAuth_step_keeps` along `ctx.sourceSem.StarN` via `ctx.holds.prefixTraces_of`. -/
 public theorem sshClient_headline_hostkey_pinned_before_auth (ctx : SshClientHeadlineCtx) :
     ∀ trace, ctx.machine.PrefixTraces ctx.start trace → ClientPreAuthConfinement ctx trace := by
@@ -2628,46 +2812,14 @@ public theorem sshClient_headline_hostkey_pinned_before_auth (ctx : SshClientHea
     rw [← hWorld]
     exact hLastPair.2
 
-/-- Proof witness that a compiled `sshClient` trace `w` emits only `Args.ReadsFile` startup
-events and `PreAuthFsSafe` pre-auth events before reaching a host-key-pinned post-auth state.
-This is proof-only evidence. -/
-public structure ClientPreAuthNoChannelOk (ctx : SshClientHeadlineCtx) (w : List Event)
-    (s : TraceSplit3) : Prop where
-  /-- Exact concatenation decomposition `w = s.wInit ++ s.wPre ++ s.wPost`. -/
-  split : w = s.wInit ++ s.wPre ++ s.wPost
-  /-- Every startup event satisfies `Args.ReadsFile`. -/
-  initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every pre-auth event satisfies `PreAuthFsSafe` (zero FS or channel-session externs). -/
-  preOk : Trace.Always PreAuthFsSafe s.wPre
-  /-- Any non-empty post-auth suffix witnesses an actual host-key-pinned authenticated state along
-  `ctx`'s run at world `s.wInit ++ s.wPre`. -/
-  postReached : s.wPost ≠ [] → ClientReachedHostPinAt ctx s.wInit s.wPre
-
-/-- Whole-trace `Headline.Holds` pre-auth no-channel-data predicate for `ctx` and `w`. -/
-@[expose]
-public def ClientPreAuthNoChannelTrace (ctx : SshClientHeadlineCtx) (w : List Event) : Prop :=
-  ∃ s : TraceSplit3, ClientPreAuthNoChannelOk ctx w s
-
-/-- Whole-trace `Headline.Holds` pre-auth no-channel-data theorem for compiled `sshClient`: every
-compiled x86-64 prefix trace has only `Args.ReadsFile` startup events and `PreAuthFsSafe`
-pre-auth events until `ClientReachedHostPinAt` holds.
-Monotonically lifts `sshClient_headline_hostkey_pinned_before_auth` via
-`preAuthFsSafe_of_isSyscallEvent`. -/
-public theorem sshClient_headline_preAuth_no_channel_data (ctx : SshClientHeadlineCtx) :
-    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → ClientPreAuthNoChannelTrace ctx trace := by
-  intro trace htr
-  obtain ⟨s, hs⟩ := sshClient_headline_hostkey_pinned_before_auth ctx trace htr
-  exact
-    ⟨s,
-      ⟨hs.split, hs.initOk,
-        Trace.Always.mono hs.preOk fun _ he => preAuthFsSafe_of_isSyscallEvent he, hs.postReached⟩⟩
-
-/-- Direct unpinned-run corollary on `Headline.Holds`: whenever `ctx`'s execution under `ctx.oracle`
-never verifies `rInit.tr.expectedHostPk` and reaches `.authenticated`, EVERY event after
-`clientInit` in EVERY compiled x86-64 machine prefix trace satisfies `IsSyscallEvent` (no
-unconstrained suffix).
-Eliminates the post-auth suffix of `sshClient_headline_hostkey_pinned_before_auth` via `hNoPin`. -/
-public theorem sshClient_headline_unpinned_no_channel_io (ctx : SshClientHeadlineCtx)
+/-- Direct unpinned-run corollary on `Headline.Holds` showing that whenever `ctx`'s execution under
+`ctx.oracle` never verifies `rInit.tr.expectedHostPk` and reaches `.authenticated`, every event
+after `clientInit` in every compiled x86-64 machine prefix trace satisfies `IsSyscallEvent`,
+excluding local raw-TTY `mp_ioctl`, `mp_poll` shell multiplexing, and all 13 filesystem `.cfn`
+externs while still permitting raw TCP socket syscalls.
+Eliminates the post-auth suffix of `sshClient_headline_hostkey_pinned_before_auth` via
+`hNoPin`. -/
+public theorem sshClient_headline_unpinned_no_tty_poll_or_fs (ctx : SshClientHeadlineCtx)
     (hNoPin : ∀ wInit wPre, ¬ClientReachedHostPinAt ctx wInit wPre) :
     ∀ trace, ctx.machine.PrefixTraces ctx.start trace → ClientPreAuthOnlyTrace trace := by
   intro trace htr
@@ -2819,12 +2971,21 @@ public structure ClientPostKexRun where
     ctx.sourceSem.StarN steps (.running (Data.toVal rPin) w0) wExt
       (.running (Data.toVal rNext) wEnd)
 
+/-- Multi-step reachability witness bundled for `starN_keeps`. This is a mix of data and
+proof-only evidence. -/
+private structure StarNReach (sem : Semantics) (s1 s2 : sem.State) where
+  /-- Step count of the derivation. -/
+  steps : Nat
+  /-- Trace emitted across `steps` transitions. -/
+  trace : List Event
+  /-- Underlying `sem.StarN` derivation. -/
+  star : sem.StarN steps s1 trace s2
+
 private theorem starN_keeps {sem : Semantics} {holds : sem.State → Prop}
-    (step : ∀ {s1 s2 : sem.State} {tr : List Event}, holds s1 → sem.Step s1 tr s2 → holds s2) :
-    ∀ {n : Nat} {s1 s2 : sem.State} {tr : List Event},
-      holds s1 → sem.StarN n s1 tr s2 → holds s2 := by
-  intro n s1 s2 tr h1 hS
-  induction hS with
+    (step : ∀ {s1 s2 : sem.State} {tr : List Event}, holds s1 → sem.Step s1 tr s2 → holds s2)
+    {s1 s2 : sem.State} (h1 : holds s1) (hS : StarNReach sem s1 s2) : holds s2 := by
+  rcases hS with ⟨_, _, hstar⟩
+  induction hstar with
   | refl => exact h1
   | step hd _ ih => exact ih (step h1 hd)
 
@@ -2839,10 +3000,9 @@ private theorem starN_one_step {sem : Semantics} {s1 s2 : sem.State} {tr : List 
     cases h2 with
     | refl => simpa using h1
 
-/-- Once `sshClient` reaches any active post-KEX state `rPin` (`.userAuth`, `.authenticated`,
-`.sftpReady`, `.sftpOpen`, `.sftpHandleOpen`, or `.shellActive`), EVERY subsequent `.running`
-state along `ctx.sourceSem.StarN` keeps AEAD active, preserves `sessionId` and `expectedHostPk`,
-and retains `HostKeyPin` (never reverting to plaintext `.init`/`.bannerExchanged`).
+/-- Once `sshClient` reaches any active post-KEX state `rPin`, every subsequent `.running` state
+along `ctx.sourceSem.StarN` keeps AEAD active, preserves `sessionId` and `expectedHostPk`, and
+retains `HostKeyPin`, never reverting to plaintext `.init` or `.bannerExchanged`.
 Inducts along `run.hStar` using `clientPostKex_step_keeps`. -/
 public theorem client_source_postKex_aead_monotone (run : ClientPostKexRun) :
     ClientPostKexContinuationOk run.rInit run.rPin run.rNext := by
@@ -2860,43 +3020,144 @@ public theorem client_source_postKex_aead_monotone (run : ClientPostKexRun) :
         fun _ => rfl, fun _ => hPin⟩⟩
   obtain ⟨_, hOut⟩ :=
     starN_keeps (sem := run.ctx.sourceSem) (fun h1 hd => clientPostKex_step_keeps run.ctx h1 hd)
-      hInit run.hStar
+      hInit ⟨run.steps, run.wExt, run.hStar⟩
   obtain ⟨rOut, hEq, hCont⟩ := hOut
   have hR : rOut = run.rNext := Data.toVal_inj.mp hEq.symm
   subst hR
   exact hCont
 
-/-- Whole-trace `Headline.Holds` witness that a source run covering `trace` keeps AEAD active and
-host-key pinned across every post-KEX continuation. This is proof-only evidence. -/
+/-- Prefix state witness along a `steps`-step source derivation from `ctx.sourceStart` to `last`
+emitting `longer`. This is a mix of data and proof-only evidence. -/
+public structure ClientDerivationSplit1 (ctx : SshClientHeadlineCtx) (longer : List Event)
+    (steps : Nat) (last : Reactor.State) (rInit r : ClientRoot) where
+  /-- Startup events emitted by `clientInit`. -/
+  wInit : List Event
+  /-- Events emitted between `rInit` and `r`. -/
+  wMid : List Event
+  /-- Remaining events emitted from `r` to `last`. -/
+  wTail : List Event
+  /-- Number of steps from `rInit` to `r`. -/
+  j : Nat
+  /-- Remaining steps from `r` to `last`. -/
+  rem : Nat
+  /-- Step counts partition `steps`. -/
+  stepsEq : 1 + j + rem = steps
+  /-- Event lists partition `longer`. -/
+  traceEq : wInit ++ wMid ++ wTail = longer
+  /-- Initial `clientInit` step reaches `rInit`. -/
+  initReach : ctx.sourceSem.StarN 1 ctx.sourceStart wInit (.running (Data.toVal rInit) wInit)
+  /-- Prefix of `j` steps reaches `r` along the derivation. -/
+  midReach :
+    ctx.sourceSem.StarN j (.running (Data.toVal rInit) wInit) wMid
+      (.running (Data.toVal r) (wInit ++ wMid))
+  /-- Remaining `rem` steps finish the `steps`-step derivation at `last`. -/
+  tailReach : ctx.sourceSem.StarN rem (.running (Data.toVal r) (wInit ++ wMid)) wTail last
+
+/-- Two-point state witness along a `steps`-step source derivation from `ctx.sourceStart` to
+`last` emitting `longer`. This is a mix of data and proof-only evidence. -/
+public structure ClientDerivationSplit2 (ctx : SshClientHeadlineCtx) (longer : List Event)
+    (steps : Nat) (last : Reactor.State) (rInit rPin rNext : ClientRoot) where
+  /-- Startup events emitted by `clientInit`. -/
+  wInit : List Event
+  /-- Events emitted between `rInit` and `rPin`. -/
+  w1 : List Event
+  /-- Events emitted between `rPin` and `rNext`. -/
+  w2 : List Event
+  /-- Remaining events emitted from `rNext` to `last`. -/
+  wTail : List Event
+  /-- Number of steps from `rInit` to `rPin`. -/
+  k1 : Nat
+  /-- Number of steps from `rPin` to `rNext`. -/
+  k2 : Nat
+  /-- Remaining steps from `rNext` to `last`. -/
+  k3 : Nat
+  /-- Step counts partition `steps`. -/
+  stepsEq : 1 + k1 + k2 + k3 = steps
+  /-- Event lists partition `longer`. -/
+  traceEq : wInit ++ w1 ++ w2 ++ wTail = longer
+  /-- Initial `clientInit` step reaches `rInit`. -/
+  initReach : ctx.sourceSem.StarN 1 ctx.sourceStart wInit (.running (Data.toVal rInit) wInit)
+  /-- `k1` steps reach `rPin` from `rInit`. -/
+  pinReach :
+    ctx.sourceSem.StarN k1 (.running (Data.toVal rInit) wInit) w1
+      (.running (Data.toVal rPin) (wInit ++ w1))
+  /-- `k2` steps advance from `rPin` to `rNext`. -/
+  nextReach :
+    ctx.sourceSem.StarN k2 (.running (Data.toVal rPin) (wInit ++ w1)) w2
+      (.running (Data.toVal rNext) (wInit ++ w1 ++ w2))
+  /-- Remaining `k3` steps finish the `steps`-step derivation at `last`. -/
+  tailReach : ctx.sourceSem.StarN k3 (.running (Data.toVal rNext) (wInit ++ w1 ++ w2)) wTail last
+
+/-- Host-key pinning and AEAD activation guarantee for any active channel, SFTP, or PTY state
+reached along a compiled `sshClient` derivation. This is proof-only evidence. -/
+public structure ClientChannelPhasePinnedOk (rInit r : ClientRoot) : Prop where
+  /-- Frozen configuration matches `rInit.cfg`. -/
+  cfgEq : r.cfg = rInit.cfg
+  /-- Expected server host public key matches `rInit.tr.expectedHostPk`. -/
+  hostPkEq : r.tr.expectedHostPk = rInit.tr.expectedHostPk
+  /-- Ed25519 signature of `rInit.tr.expectedHostPk` verified over frozen `r.tr.sessionId`. -/
+  hostPinned : HostKeyPin rInit.tr.expectedHostPk.toList r.tr.sessionId.toList
+  /-- Post-`NEWKEYS` AEAD transport encryption is active. -/
+  aeadActive : r.pipe.cipher.active = true
+
+/-- Whole-trace `Headline.Holds` witness binding a compiled x86-64 `trace` directly to its
+covering `steps`-step source derivation `reaches`, enforcing both phase-gated channel host-key
+pinning and post-KEX AEAD monotonicity along that derivation. This is proof-only evidence. -/
 public structure ClientPostAuthAeadOk (ctx : SshClientHeadlineCtx) (trace longer : List Event)
     (steps : Nat) (last : Reactor.State) : Prop where
-  /-- The observed compiled trace is a prefix of the source run's events. -/
+  /-- Observed compiled x86-64 trace is a prefix of `longer`. -/
   prefixOf : trace <+: longer
-  /-- The source reactor reaches `last` emitting `longer` in `steps` steps. -/
+  /-- Source reactor reaches `last` emitting `longer` in `steps` steps. -/
   reaches : ctx.sourceSem.StarN steps ctx.sourceStart longer last
-  /-- Every post-KEX state reached along the run keeps AEAD active and host-key pinned. -/
-  aeadMonotone :
-    ∀ (rInit rPin rNext : ClientRoot) (wInit w1 w2 : List Event) (k1 k2 : Nat),
-      ctx.sourceSem.StarN 1 ctx.sourceStart wInit (.running (Data.toVal rInit) wInit) →
-        ctx.sourceSem.StarN k1 (.running (Data.toVal rInit) wInit) w1
-          (.running (Data.toVal rPin) (wInit ++ w1)) →
-        IsClientActivePostKex rPin.phase →
-        ctx.sourceSem.StarN k2 (.running (Data.toVal rPin) (wInit ++ w1)) w2
-          (.running (Data.toVal rNext) (wInit ++ w1 ++ w2)) →
-        ClientPostKexContinuationOk rInit rPin rNext
+  /-- Every active channel, SFTP, or PTY state reached along the `steps`-step derivation `reaches`
+  has verified `HostKeyPin` for `rInit.tr.expectedHostPk` and active AEAD encryption. -/
+  channelPhasePinned :
+    ∀ (rInit r : ClientRoot),
+      ClientDerivationSplit1 ctx longer steps last rInit r →
+        IsClientActivePostAuth r.phase → ClientChannelPhasePinnedOk rInit r
+  /-- Every post-KEX continuation along the `steps`-step derivation `reaches` keeps AEAD active,
+  freezes `sessionId` and `expectedHostPk`, retains `HostKeyPin`, and never reverts to plaintext
+  `.init` or `.bannerExchanged`. -/
+  postKexMonotone :
+    ∀ (rInit rPin rNext : ClientRoot),
+      ClientDerivationSplit2 ctx longer steps last rInit rPin rNext →
+        IsClientActivePostKex rPin.phase → ClientPostKexContinuationOk rInit rPin rNext
 
-/-- Whole-trace post-auth AEAD property for compiled `sshClient`: some source run covers `trace`
-and preserves AEAD activation and host-key pinning across every post-KEX continuation. -/
+/-- Whole-trace post-auth AEAD and phase-gated host-key pinning property for compiled `sshClient`
+witnessing a covering source derivation that enforces both invariants on every visited state. -/
 public def ClientPostAuthAeadTrace (ctx : SshClientHeadlineCtx) (trace : List Event) : Prop :=
   ∃ (longer : List Event) (steps : Nat) (last : Reactor.State),
     ClientPostAuthAeadOk ctx trace longer steps last
 
-/-- Whole-trace `Headline.Holds` post-auth AEAD activation theorem for compiled `sshClient`:
-every compiled x86-64 prefix trace is covered by a source reactor run in which, once `sshClient`
-transitions past `NEWKEYS` into `.userAuth`, `.authenticated`, `.sftpReady`, `.sftpOpen`,
-`.sftpHandleOpen`, or `.shellActive`, `r.pipe.cipher.active = true` and `HostKeyPin` hold across
-every subsequent active step (with frozen `sessionId` and `expectedHostPk`, never reverting to
-plaintext `.init`/`.bannerExchanged`).
+private theorem client_sourceStart_preAuth (ctx : SshClientHeadlineCtx) :
+    SourceObligations.AtState ctx.toolchain sshClient ctx.specs ctx.sourceStart ∧
+      clientPreAuthAtState ctx ctx.sourceStart := by
+  have hSt := ctx.starts
+  simp only [Reactor.start, Option.map_eq_some_iff] at hSt
+  obtain ⟨root, hFound, hEq⟩ := hSt
+  rw [← hEq]
+  exact ⟨hFound, rfl⟩
+
+private theorem client_init_det (ctx : SshClientHeadlineCtx) {rA rB : ClientRoot}
+    {wA wB : List Event}
+    (hA : ctx.sourceSem.StarN 1 ctx.sourceStart wA (.running (Data.toVal rA) wA))
+    (hB : ctx.sourceSem.StarN 1 ctx.sourceStart wB (.running (Data.toVal rB) wB)) : rA = rB := by
+  have hStepA := starN_one_step hA
+  have hStepB := starN_one_step hB
+  change
+    Reactor.transition ctx.toolchain.exits (ctx.meaning ctx.oracle) sshClient ctx.sourceStart =
+      some _ at hStepA hStepB
+  rw [hStepA, Option.some.injEq, Reactor.Transition.mk.injEq] at hStepB
+  have hRunEq := Reactor.State.running.inj hStepB.2
+  exact Data.toVal_inj.mp hRunEq.1
+
+/-- Whole-trace `Headline.Holds` post-auth AEAD and phase-gated host-key pinning theorem for
+compiled `sshClient` showing that every compiled x86-64 prefix trace is covered by a `steps`-step
+source reactor derivation `reaches` in which entering any active channel, SFTP, or PTY phase
+requires a verified Ed25519 `HostKeyPin` for `rInit.tr.expectedHostPk` with active AEAD, and once
+`sshClient` transitions past `NEWKEYS` into any active post-KEX phase, `r.pipe.cipher.active = true`
+and `HostKeyPin` hold across every subsequent active step along `reaches` with frozen `sessionId`
+and `expectedHostPk`, never reverting to plaintext `.init` or `.bannerExchanged`.
 Combines `ctx.holds.prefixTraces_of`, `clientPreAuth_step_keeps`, and
 `client_source_postKex_aead_monotone`. -/
 public theorem sshClient_headline_postAuth_aead_active (ctx : SshClientHeadlineCtx) :
@@ -2904,43 +3165,79 @@ public theorem sshClient_headline_postAuth_aead_active (ctx : SshClientHeadlineC
   refine ctx.holds.prefixTraces_of fun trace pref => ?_
   obtain ⟨longer, shorter, rest⟩ := pref
   obtain ⟨last, steps, reaches⟩ := rest
-  refine ⟨longer, steps, last, ⟨shorter, reaches, ?_⟩⟩
-  intro rInit rPin rNext wInit w1 w2 k1 k2 hInit1 hPinReach hActPin hNextReach
-  have hAtStart :
-    (SourceObligations.AtState ctx.toolchain sshClient ctx.specs ctx.sourceStart ∧
-        clientPreAuthAtState ctx ctx.sourceStart) ∧
-      ctx.sourceStart.world = [] := by
-    have hSt := ctx.starts
-    simp only [Reactor.start, Option.map_eq_some_iff] at hSt
-    obtain ⟨root, hFound, hEq⟩ := hSt
-    rw [← hEq]
-    exact ⟨⟨hFound, rfl⟩, rfl⟩
-  have hInitAndPin :
-    ctx.sourceSem.StarN (1 + k1) ctx.sourceStart (wInit ++ w1)
-      (.running (Data.toVal rPin) (wInit ++ w1)) :=
-    hInit1.trans hPinReach
-  obtain ⟨hPinPair, _⟩ :=
-    starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
-      SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s)
-      (world := Reactor.State.world) (fun hk hs => clientPreAuth_step_keeps ctx hk hs) hAtStart.1
-      hInitAndPin
-  obtain ⟨dPin, hdPin⟩ := hPinPair.2
-  have hPinEq : rPin = dPin.r := Data.toVal_inj.mp hdPin.rootEq
-  have hDetInit : dPin.rInit = rInit := by
-    have hStepA := starN_one_step hdPin.initReach
-    have hStepB := starN_one_step hInit1
-    change
-      Reactor.transition ctx.toolchain.exits (ctx.meaning ctx.oracle) sshClient ctx.sourceStart =
-        some _ at hStepA hStepB
-    rw [hStepA, Option.some.injEq, Reactor.Transition.mk.injEq] at hStepB
-    have hRunEq := Reactor.State.running.inj hStepB.2
-    exact Data.toVal_inj.mp hRunEq.1
-  subst hPinEq
-  subst hDetInit
-  exact
-    client_source_postKex_aead_monotone
-      ⟨ctx, dPin.rInit, dPin.r, rNext, wInit ++ w1, wInit ++ w1 ++ w2, w2, k2,
-        ⟨hPinPair.1, hdPin.inv, hdPin.cfgEq, hdPin.hostPkEq, hActPin⟩, hNextReach⟩
+  refine ⟨longer, steps, last, ⟨shorter, reaches, ?_, ?_⟩⟩
+  · intro rInit r hSplit hPostAuth
+    have hReach := hSplit.initReach.trans hSplit.midReach
+    obtain ⟨hPair, _⟩ :=
+      starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
+        SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s)
+        (world := Reactor.State.world) (fun hk hs => clientPreAuth_step_keeps ctx hk hs)
+        (client_sourceStart_preAuth ctx) hReach
+    obtain ⟨d, hd⟩ := hPair.2
+    have hEq : r = d.r := Data.toVal_inj.mp hd.rootEq
+    have hDet := client_init_det ctx hd.initReach hSplit.initReach
+    subst hEq
+    subst hDet
+    have hPostKex : IsClientActivePostKex d.r.phase :=
+      ⟨Nat.le_trans (by decide : SessionPhase.userAuth.rank ≤ SessionPhase.authenticated.rank)
+          hPostAuth.1,
+        hPostAuth.2.1, hPostAuth.2.2⟩
+    have hPin : HostKeyPin d.rInit.tr.expectedHostPk.toList d.r.tr.sessionId.toList := by
+      rw [← hd.hostPkEq]
+      exact hd.inv.modelInv.hostKeyPinned hPostKex
+    have hAead : d.r.pipe.cipher.active = true := hd.inv.modelInv.postAuthCipher hPostAuth
+    exact ⟨hd.cfgEq, hd.hostPkEq, hPin, hAead⟩
+  · intro rInit rPin rNext hSplit hActPin
+    have hInitAndPin := hSplit.initReach.trans hSplit.pinReach
+    obtain ⟨hPinPair, _⟩ :=
+      starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
+        SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s)
+        (world := Reactor.State.world) (fun hk hs => clientPreAuth_step_keeps ctx hk hs)
+        (client_sourceStart_preAuth ctx) hInitAndPin
+    obtain ⟨dPin, hdPin⟩ := hPinPair.2
+    have hPinEq : rPin = dPin.r := Data.toVal_inj.mp hdPin.rootEq
+    have hDetInit := client_init_det ctx hdPin.initReach hSplit.initReach
+    subst hPinEq
+    subst hDetInit
+    exact
+      client_source_postKex_aead_monotone
+        ⟨ctx, dPin.rInit, dPin.r, rNext, hSplit.wInit ++ hSplit.w1,
+          hSplit.wInit ++ hSplit.w1 ++ hSplit.w2, hSplit.w2, hSplit.k2,
+          ⟨hPinPair.1, hdPin.inv, hdPin.cfgEq, hdPin.hostPkEq, hActPin⟩, hSplit.nextReach⟩
+
+/-- Whole-trace `Headline.Holds` witness binding a compiled x86-64 `trace` to its covering
+`steps`-step source derivation `reaches` and certifying that no active channel, SFTP, or PTY phase
+can be entered along `reaches` without verified `HostKeyPin` for `rInit.tr.expectedHostPk` and
+active AEAD encryption. This is proof-only evidence. -/
+public structure ClientChannelPhaseOk (ctx : SshClientHeadlineCtx) (trace longer : List Event)
+    (steps : Nat) (last : Reactor.State) : Prop where
+  /-- Observed compiled x86-64 trace is a prefix of `longer`. -/
+  prefixOf : trace <+: longer
+  /-- Source reactor reaches `last` emitting `longer` in `steps` steps. -/
+  reaches : ctx.sourceSem.StarN steps ctx.sourceStart longer last
+  /-- Every active channel, SFTP, or PTY state visited along `reaches` has verified `HostKeyPin`
+  for `rInit.tr.expectedHostPk` and active AEAD encryption. -/
+  channelPhasePinned :
+    ∀ (rInit r : ClientRoot),
+      ClientDerivationSplit1 ctx longer steps last rInit r →
+        IsClientActivePostAuth r.phase → ClientChannelPhasePinnedOk rInit r
+
+/-- Whole-trace channel-phase host-key pinning property for compiled `sshClient`. -/
+public def ClientChannelPhaseTrace (ctx : SshClientHeadlineCtx) (trace : List Event) : Prop :=
+  ∃ (longer : List Event) (steps : Nat) (last : Reactor.State),
+    ClientChannelPhaseOk ctx trace longer steps last
+
+/-- Whole-trace `Headline.Holds` phase-gated channel security theorem showing that along the
+covering source derivation of any compiled x86-64 `sshClient` prefix trace, entering any active
+channel, SFTP, or PTY phase requires a verified Ed25519 `HostKeyPin` for the configured
+`rInit.tr.expectedHostPk` and active AEAD transport encryption.
+Projects `channelPhasePinned` directly from `sshClient_headline_postAuth_aead_active`. -/
+public theorem sshClient_headline_channel_phase_requires_hostkey_pin (ctx : SshClientHeadlineCtx) :
+    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → ClientChannelPhaseTrace ctx trace := by
+  intro trace htr
+  obtain ⟨longer, steps, hRest⟩ := sshClient_headline_postAuth_aead_active ctx trace htr
+  obtain ⟨last, hOk⟩ := hRest
+  exact ⟨longer, steps, last, ⟨hOk.prefixOf, hOk.reaches, hOk.channelPhasePinned⟩⟩
 
 /-- Permitted abstract phase transitions for `SshClientModel`. -/
 public abbrev SshClientPhaseStep : SessionPhase → SessionPhase → Prop :=
@@ -2965,11 +3262,12 @@ public structure SshClientSpec (m m' : SshClientModel) (ev : List SshEvent) : Pr
   closedStaysClosed : m.closed = true → m'.closed = true
   /-- Closed client reactors remain in their terminal phase. -/
   closedStaysPhase : m.closed = true → m'.phase = m.phase
-  /-- Pre-auth client steps emit only pre-auth-safe `SshEvent`s. -/
+  /-- Pre-auth client steps emit only `SshEvent`s excluding the 13 filesystem `SshEvent`
+  constructors, not raw channel wire data. -/
   preAuthSafe : m.phase.rank < SessionPhase.authenticated.rank → ∀ e ∈ ev, e.isPreAuthFsSafe = true
 
-/-- High-level client state-machine refinement: every step of compiled `clientStep` refines
-`SshClientSpec` over `ClientRoot.model` and `SshEvent.ofEvent`.
+/-- High-level client state-machine refinement showing that every step of compiled `clientStep`
+refines `SshClientSpec` over `ClientRoot.model` and `SshEvent.ofEvent`.
 Projects `clientStep.Post` fields directly into `SshClientSpec` and lifts `IsSyscallEvent` via
 `preAuthFsSafe_of_isSyscallEvent`. -/
 public theorem clientStep_refines_spec {r r' : ClientRoot} {w : World} {events : List Event}

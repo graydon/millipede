@@ -1897,6 +1897,227 @@ private theorem take_reader_rest_win {s x : Slice UInt8} {n alo ahi blo bhi : Na
       ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n :=
   take_reader_rest_raw ht hoff
 
+private theorem window_hi_le_len {s : Slice UInt8} (w : Window 0 s.toList.length) :
+    w.hi ≤ s.toList.length := by
+  obtain ⟨_, h1⟩ := w.inside
+  obtain ⟨_, hhi, _⟩ := h1
+  exact hhi
+
+private theorem chan_req_lp_ok {bs mid typ rem : List UInt8} {n : Nat}
+    (hbe : be4 bs = some (n, mid)) (hmax : ¬32 < n) (hlen : ¬mid.length < n)
+    (htr : typ = mid.take n ∧ rem = mid.drop n) :
+    lengthPrefixed maxChanReqTypeLen bs = some (typ, rem) := by
+  rw [lengthPrefixed_eq_some]
+  refine ⟨n, mid, hbe, ?_, by omega, htr.1, htr.2⟩
+  dsimp only [maxChanReqTypeLen]
+  omega
+
+/-- Parsed component witnesses for closing the success branch of `decodeChannelRequestExec`. This
+is proof-only evidence. -/
+private structure ChanReqOkParts (bs m1 m2 typ m3 m4 : List UInt8) (ch ch' : UInt32)
+    (wr : Bool) (body : ChannelReq) : Prop where
+  /-- Outer wire length fits within `maxChanReqWireLen`. -/
+  hlen : bs.length ≤ maxChanReqWireLen
+  /-- First byte parsed as `sshMsgChannelRequest`. -/
+  hu1 : u8 bs = some (sshMsgChannelRequest, m1)
+  /-- Recipient channel parsed as `ch`. -/
+  hu2 : sshU32 m1 = some (ch, m2)
+  /-- Request-type string parsed as `typ`. -/
+  hlp : lengthPrefixed maxChanReqTypeLen m2 = some (typ, m3)
+  /-- Want-reply flag parsed as `wr`. -/
+  hbool : sshBool m3 = some (wr, m4)
+  /-- Request body parsed to `body` consuming all remaining bytes. -/
+  hbd : parseChannelReqBody typ wr m4 = some (body, [])
+  /-- Returned channel ID matches `ch`. -/
+  hch : ch'.toNat = ch.toNat
+
+private theorem chan_req_ok_close {bs m1 m2 typ m3 m4 : List UInt8} {ch ch' : UInt32}
+    {wr : Bool} {body : ChannelReq}
+    (h : ChanReqOkParts bs m1 m2 typ m3 m4 ch ch' wr body) :
+    decodeChannelRequest bs = some ⟨ch', body⟩ := by
+  rw [decodeChannelRequest, ite_eq_left h.hlen, within, channelRequestP, parser_bind, bindP, h.hu1]
+  simp only [parser_bind, parser_pure, guardP,
+    beq_self_eq_true, ↓reduceIte, bindP, h.hu2, h.hlp, h.hbool, h.hbd, pureP, Option.some.injEq,
+    ChannelReqPacket.mk.injEq]
+  exact ⟨UInt32.toNat_inj.mp h.hch.symm, trivial⟩
+
+private theorem chan_req_err_u8 {bs : List UInt8} (h : u8 bs = none) :
+    within bs channelRequestP = none := by
+  rw [within, channelRequestP, parser_bind, bindP, h]
+
+private theorem chan_req_err_op {bs m1 : List UInt8} {op : UInt8}
+    (hu1 : u8 bs = some (op, m1)) (hne : op ≠ 98) :
+    within bs channelRequestP = none := by
+  rw [within, channelRequestP, parser_bind, bindP, hu1]
+  simp only [parser_bind, guardP, bindP, sshMsgChannelRequest,
+    beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte]
+
+private theorem chan_req_err_u32 {bs m1 : List UInt8} {op : UInt8}
+    (hu1 : u8 bs = some (op, m1)) (hop : op = sshMsgChannelRequest) (hu2e : sshU32 m1 = none) :
+    within bs channelRequestP = none := by
+  rw [within, channelRequestP, parser_bind, bindP, hu1]
+  simp only [parser_bind, parser_pure, guardP, bindP, hop, sshMsgChannelRequest,
+    beq_self_eq_true, ↓reduceIte, hu2e]
+
+private theorem chan_req_err_lp {bs m1 m2 : List UInt8} {ch : UInt32}
+    (hu1 : u8 bs = some (sshMsgChannelRequest, m1))
+    (hu2 : sshU32 m1 = some (ch, m2)) (hlpN : lengthPrefixed maxChanReqTypeLen m2 = none) :
+    within bs channelRequestP = none := by
+  rw [within, channelRequestP, parser_bind, bindP, hu1]
+  simp only [parser_bind, parser_pure, guardP, bindP, beq_self_eq_true,
+    ↓reduceIte, hu2, hlpN]
+
+/-- Prefix witnesses shared by post-request-type error branches of `decodeChannelRequestExec`.
+This is proof-only evidence. -/
+private structure ChanReqPrefix (bs m1 m2 typ m3 : List UInt8) (op : UInt8) (ch : UInt32) :
+    Prop where
+  /-- First byte parsed as `op`. -/
+  hu1 : u8 bs = some (op, m1)
+  /-- Opcode equals `sshMsgChannelRequest`. -/
+  hop : op = sshMsgChannelRequest
+  /-- Recipient channel parsed as `ch`. -/
+  hu2 : sshU32 m1 = some (ch, m2)
+  /-- Request type parsed as `typ`. -/
+  hlp : lengthPrefixed maxChanReqTypeLen m2 = some (typ, m3)
+
+/-- Request-type string does not match any supported SSH channel request type. -/
+private abbrev UnknownChanReqType (typ : List UInt8) : Prop :=
+  typ ≠ (#b"pty-req").toList ∧ typ ≠ (#b"window-change").toList ∧
+    typ ≠ (#b"shell").toList ∧ typ ≠ (#b"exec").toList ∧
+    typ ≠ (#b"subsystem").toList ∧ typ ≠ (#b"env").toList
+
+private theorem chan_req_err_after_lp {bs m1 m2 typ m3 : List UInt8} {op : UInt8} {ch : UInt32}
+    (hp : ChanReqPrefix bs m1 m2 typ m3 op ch)
+    (hfail :
+      sshBool m3 = none ∨
+        UnknownChanReqType typ ∨
+        (∃ wr m4, sshBool m3 = some (wr, m4) ∧ parseChannelReqBody typ wr m4 = none) ∨
+        (∃ wr m4 body rem,
+          sshBool m3 = some (wr, m4) ∧ parseChannelReqBody typ wr m4 = some (body, rem) ∧
+            rem ≠ [])) :
+    within bs channelRequestP = none := by
+  rw [within, channelRequestP, parser_bind, bindP, hp.hu1]
+  simp only [parser_bind, parser_pure, guardP, bindP, hp.hop, sshMsgChannelRequest,
+    beq_self_eq_true, ↓reduceIte, hp.hu2, hp.hlp]
+  rcases hfail with hboole | hbad | hbodyNone | htrail
+  · simp only [hboole]
+  · obtain ⟨h1, h2, hrest⟩ := hbad
+    obtain ⟨h3, h4, hrest2⟩ := hrest
+    obtain ⟨h5, h6⟩ := hrest2
+    cases hsb : sshBool m3 with
+    | none => rfl
+    | some p =>
+      rcases p with ⟨wr, rem⟩
+      simp only [parseChannelReqBody, h1, h2, h3, h4, h5, h6, ↓reduceIte, parser_failure, failP]
+  · obtain ⟨wr, m4, hpair⟩ := hbodyNone
+    obtain ⟨hbool, hbn⟩ := hpair
+    simp only [hbool, hbn]
+  · obtain ⟨wr, m4, hrest⟩ := htrail
+    obtain ⟨body, rem, hrest2⟩ := hrest
+    obtain ⟨hbool, hbd, hne⟩ := hrest2
+    simp only [hbool, hbd, pureP]
+    cases rem with
+    | nil => exact absurd rfl hne
+    | cons _ _ => rfl
+
+private theorem chan_req_be4_none {bs : List UInt8} (h : be4 bs = none) :
+    lengthPrefixed maxChanReqTypeLen bs = none :=
+  (lengthPrefixed_eq_none maxChanReqTypeLen bs).mpr (Or.inl ((be4_eq_none bs).mp h))
+
+private theorem chan_req_be4_overflow {bs mid : List UInt8} {n : Nat}
+    (hbe : be4 bs = some (n, mid)) (hbad : 32 < n ∨ mid.length < n) :
+    lengthPrefixed maxChanReqTypeLen bs = none :=
+  (lengthPrefixed_eq_none maxChanReqTypeLen bs).mpr (Or.inr ⟨n, mid, hbe, hbad⟩)
+
+private theorem chan_req_rewr_none {α : Type} {p : List UInt8 → Option α} {xs ys : List UInt8}
+    (heq : xs = ys) (h : p xs = none) : p ys = none := by
+  rwa [heq] at h
+
+private theorem chan_req_rewr_some {α : Type} {p : List UInt8 → Option (α × List UInt8)}
+    {xs ys rem1 rem2 : List UInt8} {v : α}
+    (h : p xs = some (v, rem1)) (heq : xs = ys ∧ rem1 = rem2) :
+    p ys = some (v, rem2) := by
+  rw [← heq.1, ← heq.2]
+  exact h
+
+private theorem chan_req_hlt_of_ok {u : UInt64} (h : u < (2 ^ 32 : UInt64)) :
+    u.toNat < 4294967296 := by
+  rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at h
+  exact h
+
+/-- Body-failure witness after parsing `sshBool` in `decodeChannelRequestExec`. This is
+proof-only evidence. -/
+private structure ChanReqBodyNone (typ m3 m4 s : List UInt8) (wr : Bool) : Prop where
+  /-- `sshBool` parsed `wr` and `m4`. -/
+  hbool : sshBool m3 = some (wr, m4)
+  /-- Body parser returned `none`. -/
+  hbn : parseChannelReqBody s wr m4 = none
+  /-- Slice bytes match `typ`. -/
+  htyp : s = typ
+
+private theorem chan_req_err_body_none {bs m1 m2 typ m3 m4 s : List UInt8} {op : UInt8}
+    {ch : UInt32} {wr : Bool}
+    (hp : ChanReqPrefix bs m1 m2 typ m3 op ch) (hf : ChanReqBodyNone typ m3 m4 s wr) :
+    within bs channelRequestP = none := by
+  have hbn := hf.hbn
+  rw [hf.htyp] at hbn
+  exact chan_req_err_after_lp hp (Or.inr (Or.inr (Or.inl ⟨wr, m4, hf.hbool, hbn⟩)))
+
+/-- Trailing-bytes failure witness after parsing a channel request body. This is proof-only
+evidence. -/
+private structure ChanReqBodyTrail (typ m3 m4 s rem : List UInt8) (wr : Bool) (body : ChannelReq) :
+    Prop where
+  /-- `sshBool` parsed `wr` and `m4`. -/
+  hbool : sshBool m3 = some (wr, m4)
+  /-- Body parser produced `(body, rem)`. -/
+  hbd : parseChannelReqBody s wr m4 = some (body, rem)
+  /-- Slice bytes match `typ`. -/
+  htyp : s = typ
+  /-- Trailing bytes are non-empty. -/
+  hne : rem ≠ []
+
+private theorem chan_req_err_body_trail {bs m1 m2 typ m3 m4 s rem : List UInt8} {op : UInt8}
+    {ch : UInt32} {wr : Bool} {body : ChannelReq}
+    (h : ChanReqPrefix bs m1 m2 typ m3 op ch ∧ ChanReqBodyTrail typ m3 m4 s rem wr body) :
+    within bs channelRequestP = none := by
+  have hbd := h.2.hbd
+  rw [h.2.htyp] at hbd
+  exact chan_req_err_after_lp h.1 (Or.inr (Or.inr (Or.inr ⟨wr, m4, body, rem, h.2.hbool, hbd, h.2.hne⟩)))
+
+private theorem chan_req_unknown_rw {s : Slice UInt8} {a1 b1 a2 b2 : Nat}
+    {w1 : Window a1 b1} {w2 : Window a2 b2}
+    (h : UnknownChanReqType (Window.rest s w1)) (hw : w1.lo = w2.lo ∧ w1.hi = w2.hi) :
+    UnknownChanReqType (List.take (w2.hi - w2.lo) (List.drop w2.lo s.toList)) := by
+  have heq := rest_eq_target (rfl : s.toList = s.toList) hw
+  simp only [Window.rest] at heq
+  rwa [← heq]
+
+private theorem chan_req_be4_len_lt {s : Slice UInt8} {r : Window 0 s.toList.length} {a n : Nat}
+    {u : Window a r.hi} (hlt : u.hi - u.lo < n) : (Window.rest s u).length < n := by
+  rw [rest_len_sub (r := r) u]
+  exact hlt
+
+private theorem chan_req_be4_len_le {s : Slice UInt8} {r : Window 0 s.toList.length} {a n : Nat}
+    {u : Window a r.hi} (hle : ¬u.hi - u.lo < n) : ¬(Window.rest s u).length < n := by
+  rw [rest_len_sub (r := r) u]
+  exact hle
+
+private theorem decode_chan_req_gt_none {s : Slice UInt8} {r : Window 0 s.toList.length}
+    (hgt : decide (1024 < r.hi - r.lo) = true) : decodeChannelRequest (Window.rest s r) = none := by
+  rw [decodeChannelRequest, ite_eq_right]
+  rw [Window.rest_length_of_slice]
+  dsimp only [maxChanReqWireLen]
+  have := of_decide_eq_true hgt
+  omega
+
+private theorem chan_req_ok_intro {d : ChannelReqData} {P : ChannelReqData → Prop} {Q : Prop}
+    (h : P d) :
+    (∀ d', (ok d : Result Unit ChannelReqData) = ok d' → P d') ∧
+      ((ok d : Result Unit ChannelReqData) = err () → Q) := by
+  refine ⟨fun _ hc => ?_, fun hc => nomatch hc⟩
+  cases hc
+  exact h
+
 mp prove decodeChannelRequestExec by
   mp_vcgen
   all_goals try have := r.inside
@@ -1910,207 +2131,54 @@ mp prove decodeChannelRequestExec by
       Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq, decide_eq_true_eq, bne_iff_ne,
       Scalar.toNat, Scalar.bound, id_eq] at *
   all_goals try first
-    | exact trivial | exact slice_le_max _ | exact slice_bounds_self _
-    | exact slice_bounds_zero_self _ | exact slice_len_eq (by assumption)
-    | exact slice_ofVector_bounds _ (by assumption)
-    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-        (window_bounds_eq _ (by assumption))
-    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-        (window_sub_bounds_eq _ _ (by assumption))
-    | exact window_sub_bounds _ _
-    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-        (window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
-    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-        (window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩)
-    | (intro _ hd
-       cases hd)
-    | omega
+    | exact trivial | exact slice_le_max _ | exact slice_bounds_self _ | exact slice_bounds_zero_self _
+    | exact slice_len_eq (by assumption) | exact slice_ofVector_bounds _ (by assumption) | exact window_sub_bounds _ _
+    | exact fun _ hd => nomatch hd | omega
+    | (have hb := by first | exact window_bounds_eq _ (by assumption) | exact window_sub_bounds_eq _ _ (by assumption) | exact window_sub_bounds_via _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩ | exact window_sub_bounds_chain _ _ _ ⟨And.left (by assumption), And.right (by assumption)⟩
+       exact ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
   mp_case obligation =>
     exfalso
-    try (
-      obtain ⟨_, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-      rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt)
+    try have _ := chan_req_hlt_of_ok (h_readBE4.1.1 _ h_ok_3).2
     grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq]
   mp_case pre =>
     have := slice_len_eq (by assumption : _ = str1Out.toList)
     have := slice_len_eq (by assumption : _ = str2Out.toList)
     have hcls := h_classifyReqType.1 _ h_ok_4
-    have hteq := chan_req_type_slice_eq ⟨by assumption, by assumption, by assumption, by assumption⟩
-    simp only [Window.rest] at hcls
-    rw [hteq] at hcls
+    rw [Window.rest, chan_req_type_slice_eq ⟨by assumption, by assumption, by assumption, by assumption⟩] at hcls
     exact ⟨by omega, by omega, classify_to_body_pre hcls⟩
-  case post.then =>
-    refine ⟨(fun _ h => nomatch h), fun _ => ?_⟩
-    rw [decodeChannelRequest, ite_eq_right (by
-      rw [Window.rest_length_of_slice]
-      dsimp only [maxChanReqWireLen]
-      have hgt := of_decide_eq_true h_then
-      omega)]
+  case post.then => exact ⟨(fun _ h => nomatch h), fun _ => decode_chan_req_gt_none h_then⟩
   all_goals try (
     fail_if_success show (∀ _, _) ∧ _
-    try (
-      obtain ⟨_, hlt⟩ := h_readBE4.1.1 _ (by assumption)
-      rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt)
-    try (
-      have := take_len_eq (by assumption)
-        (by grind only [Window.inside, Slice.bounded, sizeMax_eq]))
-    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
-      = List.length_take, = List.length_drop])
+    try have _ := chan_req_hlt_of_ok (h_readBE4.1.1 _ (by assumption)).2
+    try have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq, = List.length_take, = List.length_drop])
+  all_goals
+    try have hu1 := chan_req_rewr_some (h_readU8.1.1 _ h_ok) ⟨rest_eq_target (by assumption) (by assumption), rest_eq_target_symm (by assumption) (by assumption)⟩
+    try have hu2 := chan_req_rewr_some (h_readSshU32.1.1 _ h_ok_2) ⟨rest_eq_target (by assumption) (by assumption), rest_eq_target_symm (by assumption) (by assumption)⟩
+    try have hlt := chan_req_hlt_of_ok (h_readBE4.1.1 _ h_ok_3).2
+    try have hbe := chan_req_rewr_some (h_readBE4.1.1 _ h_ok_3).1 ⟨rest_eq_target (by assumption) (by assumption), rest_eq_target_symm (by assumption) (by assumption)⟩
+    try have htr := take_reader_rest_win (by assumption) ⟨And.left (by assumption), And.right (by assumption), And.left (by assumption), And.right (by assumption), by omega⟩
+    try have hlp := chan_req_lp_ok hbe h_else_3 (chan_req_be4_len_le (r := r) (by omega)) htr
+    try have hbool := chan_req_rewr_some (h_readSshBool.1.1 _ h_ok_5) ⟨rest_eq_target (by assumption) (by assumption), rest_eq_target_symm (by assumption) (by assumption)⟩
   case post.else.ok.else.ok.ok.else.else.ok.ok.ok.else =>
-    obtain ⟨hbe, hlt⟩ := h_readBE4.1.1 _ h_ok_3
-    rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-    have hbe' := rhs_eq_target hbe
-      (rest_eq_target_symm (by assumption) (by assumption))
-    rw [rest_eq_target (by assumption) (by assumption)] at hbe'
-    have htr := take_reader_rest_win (by assumption)
-      ⟨And.left (by assumption), And.right (by assumption),
-        And.left (by assumption), And.right (by assumption), by omega⟩
-    have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
-      (lengthPrefixed_eq_some maxChanReqTypeLen _ _ _).mpr
-        ⟨_, _, hbe',
-          by
-            dsimp only [maxChanReqTypeLen]
-            omega,
-          by
-            rw [rest_len_sub (r := r) _]
-            omega,
-          htr.1, htr.2⟩
-    rcases h_decodeChannelReqBodyExec.1 _ h_ok_6 with ⟨hbd, hch, h1, h2⟩
-    have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok)
-      (rest_eq_target_symm (by assumption) (by assumption))
-    rw [rest_eq_target (by assumption) (by assumption)] at hu1
-    have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2)
-      (rest_eq_target_symm (by assumption) (by assumption))
-    rw [rest_eq_target (by assumption) (by assumption)] at hu2
-    have hbool := rhs_eq_target (h_readSshBool.1.1 _ h_ok_5)
-      (rest_eq_target_symm (by assumption) (by assumption))
-    rw [rest_eq_target (by assumption) (by assumption)] at hbool
-    have htmp := rhs_eq_target hbd (rest_eq_target_symm (by assumption) (by assumption))
-    rw [rest_eq_target (by assumption) (by assumption)] at htmp
-    have hbd' := rhs_eq_target htmp (window_rest_nil (s := r_data) (u := w) (by omega))
-    rw [slice_eq_take_rest (by assumption)
-      ⟨WinSpanEq.of_and (by assumption), by omega, r.inside.2.2.1⟩,
-      ← htr.1] at hbd'
-    refine ⟨fun _ hd' => ?_, fun h => by cases h⟩
-    cases hd'
-    refine ⟨?_, h1, h2, Window.rest_empty r_data _ (by omega)⟩
-    rw [decodeChannelRequest, ite_eq_left (decode_chan_req_prefix h_else)]
-    simp only [Window.rest] at hu1 hu2 hlp hbool hbd' ⊢
-    rw [within, channelRequestP, parser_bind, bindP, hu1]
-    simp only [parser_seqRight, parser_bind, parser_pure, seqRightP, guardP,
-      op_eq_chan_req h_else_2, beq_self_eq_true, ↓reduceIte, bindP, hu2, hlp, hbool, hbd', pureP,
-      Option.some.injEq, ChannelReqPacket.mk.injEq, ChannelReqData.toSpec]
-    refine ⟨UInt32.eq_of_toBitVec_eq (BitVec.eq_of_toNat_eq hch.symm), ?_⟩
-    clear h_readU8 h_readSshU32 h_readBE4 h_classifyReqType h_readSshBool h_decodeChannelReqBodyExec
-      hbe htr hlp hu1 hu2 hbool hbd hbd'
-    simp_all only []
+    obtain ⟨hbd, hch, hLens⟩ := h_decodeChannelReqBodyExec.1 _ h_ok_6
+    have hbd' := chan_req_rewr_some hbd ⟨rest_eq_target (by assumption) (by assumption), (rest_eq_target_symm (by assumption) (by assumption)).trans (window_rest_nil (s := r_data) (u := w) (by omega))⟩
+    rw [slice_eq_take_rest (by assumption) ⟨WinSpanEq.of_and (by assumption), by omega, window_hi_le_len r⟩, ← htr.1] at hbd'
+    apply chan_req_ok_intro
+    exact ⟨by simpa [ChannelReqData.toSpec, *] using chan_req_ok_close ⟨decode_chan_req_prefix h_else, by rwa [op_eq_chan_req h_else_2] at hu1, hu2, hlp, hbool, hbd', hch⟩, hLens.1, hLens.2, Window.rest_empty r_data _ (by omega)⟩
   all_goals
     refine ⟨(fun _ h => nomatch h), fun _ => chanReq_within_fail (decode_chan_req_prefix h_else) ?_⟩
-    try (
-      have hu1 := rhs_eq_target (h_readU8.1.1 _ h_ok)
-        (rest_eq_target_symm (by assumption) (by assumption))
-      rw [rest_eq_target (by assumption) (by assumption)] at hu1)
-    try (
-      have hu2 := rhs_eq_target (h_readSshU32.1.1 _ h_ok_2)
-        (rest_eq_target_symm (by assumption) (by assumption))
-      rw [rest_eq_target (by assumption) (by assumption)] at hu2)
-    try (
-      have hbe := (h_readBE4.1.1 _ h_ok_3).1
-      have hlt := (h_readBE4.1.1 _ h_ok_3).2
-      rw [UInt64.lt_iff_toNat_lt, pow32_toNat] at hlt
-      have hbe := rhs_eq_target hbe
-        (rest_eq_target_symm (by assumption) (by assumption))
-      rw [rest_eq_target (by assumption) (by assumption)] at hbe)
-    try (
-      have htr := take_reader_rest_win (by assumption)
-        ⟨And.left (by assumption), And.right (by assumption),
-          And.left (by assumption), And.right (by assumption), by omega⟩
-      have hlp : lengthPrefixed maxChanReqTypeLen _ = some (_, _) :=
-        (lengthPrefixed_eq_some maxChanReqTypeLen _ _ _).mpr
-          ⟨_, _, hbe,
-            by
-              dsimp only [maxChanReqTypeLen]
-              omega,
-            by
-              rw [rest_len_sub (r := r) _]
-              omega,
-            htr.1, htr.2⟩)
-    try (
-      have hbool := rhs_eq_target (h_readSshBool.1.1 _ h_ok_5)
-        (rest_eq_target_symm (by assumption) (by assumption))
-      rw [rest_eq_target (by assumption) (by assumption)] at hbool)
-    try (
-      have hnone : u8 (Window.rest r_data r) = none := by
-        rw [← rest_eq_target (by assumption) (by assumption)]
-        exact h_readU8.1.2 h_err)
-    try (
-      have hu2e := h_readSshU32.1.2 h_err
-      rw [rest_eq_target (by assumption) (by assumption)] at hu2e)
-    try (
-      have hlpN := (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr (Or.inl <| by
-        have := (be4_eq_none _).mp (h_readBE4.1.2 h_err)
-        rwa [rest_eq_target (by assumption) (by assumption)] at this))
-    try (
-      have hlpN := (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr
-        (Or.inr ⟨_, _, hbe, Or.inl (by omega)⟩))
-    try (
-      have hlpN := (lengthPrefixed_eq_none maxChanReqTypeLen _).mpr
-        (Or.inr ⟨_, _, hbe, Or.inr (by
-          rw [rest_len_sub (r := r) w]
-          omega)⟩))
-    try (
-      have hboole := h_readSshBool.1.2 h_err
-      rw [rest_eq_target (by assumption) (by assumption)] at hboole)
-    try (
-      have hbn := h_decodeChannelReqBodyExec.2 h_err
-      rw [rest_eq_target (by assumption) (by assumption)] at hbn
-      rw [slice_eq_take_rest (by assumption)
-        ⟨WinSpanEq.of_and (by assumption), by omega, r.inside.2.2.1⟩,
-        ← htr.1] at hbn)
-    try (
-      have hbad := h_classifyReqType.2 h_err
-      rw [rest_eq_target rfl (by assumption)] at hbad
-      simp only [Vector.toList_mk] at hbad)
-    try (
-      have hbd_ne := rhs_eq_target (h_decodeChannelReqBodyExec.1 _ h_ok_6).1
-        (rest_eq_target_symm (by assumption) (by assumption))
-      rw [rest_eq_target (by assumption) (by assumption)] at hbd_ne
-      have hne' : Window.rest r_data w ≠ [] := by
-        apply window_rest_ne_nil
-        · omega
-        · exact r.inside.2.2.1
-      rw [slice_eq_take_rest (by assumption)
-        ⟨WinSpanEq.of_and (by assumption), by omega, r.inside.2.2.1⟩,
-        ← htr.1] at hbd_ne)
-    try have hop := op_eq_chan_req h_else_2
-    simp only [Window.rest] at *
     first
-    | (simp only [within, channelRequestP, parser_bind, bindP, hnone])
-    | (rw [within, channelRequestP, parser_bind, bindP, hu1]
-       simp only [parser_seqRight, parser_bind, parser_pure, parser_failure, seqRightP, guardP,
-         failP, bindP, sshMsgChannelRequest]
-       first
-       | (have hne : (_ == (98 : UInt8)) = false := beq_false_of_ne h_then
-          simp only [hne, Bool.false_eq_true, ↓reduceIte])
-       | (simp only [hop, sshMsgChannelRequest, beq_self_eq_true, ↓reduceIte]
-          first
-          | (simp only [hu2e])
-          | (simp only [hu2]
-             first
-             | (simp only [hlpN])
-             | (simp only [hlp]
-                first
-                | (simp only [hboole])
-                | (simp only [hbool, hbn])
-                | (simp only [hbool, hbd_ne, pureP]
-                   cases hrem : List.take (w.hi - w.lo) (List.drop w.lo r_data.toList) with
-                   | nil => exact absurd hrem hne'
-                   | cons _ _ => rfl)
-                | (cases sshBool _ with
-                   | none => rfl
-                   | some p =>
-                     rcases p with ⟨wr, rem⟩
-                     simp [parseChannelReqBody, hbad, Vector.toList_mk, parser_failure, failP])))))
+    | exact chan_req_err_u8 (chan_req_rewr_none (rest_eq_target (by assumption) (by assumption)) (h_readU8.1.2 h_err))
+    | exact chan_req_err_op hu1 h_then
+    | exact chan_req_err_u32 hu1 (op_eq_chan_req h_else_2) (chan_req_rewr_none (rest_eq_target (by assumption) (by assumption)) (h_readSshU32.1.2 h_err))
+    | exact chan_req_err_lp (by rwa [op_eq_chan_req h_else_2] at hu1) hu2 (chan_req_be4_none (chan_req_rewr_none (rest_eq_target (by assumption) (by assumption)) (h_readBE4.1.2 h_err)))
+    | exact chan_req_err_lp (by rwa [op_eq_chan_req h_else_2] at hu1) hu2 (chan_req_be4_overflow hbe (Or.inl (by omega)))
+    | exact chan_req_err_lp (by rwa [op_eq_chan_req h_else_2] at hu1) hu2 (chan_req_be4_overflow hbe (Or.inr (chan_req_be4_len_lt (r := r) (u := w) (by omega))))
+    | exact chan_req_err_after_lp ⟨hu1, op_eq_chan_req h_else_2, hu2, hlp⟩ (Or.inl (chan_req_rewr_none (rest_eq_target (by assumption) (by assumption)) (h_readSshBool.1.2 h_err)))
+    | exact chan_req_err_after_lp ⟨hu1, op_eq_chan_req h_else_2, hu2, hlp⟩ (Or.inr (Or.inl (chan_req_unknown_rw (h_classifyReqType.2 h_err) (by assumption))))
+    | exact chan_req_err_body_none ⟨hu1, op_eq_chan_req h_else_2, hu2, hlp⟩ ⟨hbool, chan_req_rewr_none (rest_eq_target (by assumption) (by assumption)) (h_decodeChannelReqBodyExec.2 h_err), (slice_eq_take_rest (by assumption) ⟨WinSpanEq.of_and (by assumption), by omega, window_hi_le_len r⟩).trans htr.1.symm⟩
+    | exact chan_req_err_body_trail ⟨⟨hu1, op_eq_chan_req h_else_2, hu2, hlp⟩, ⟨hbool, chan_req_rewr_some (h_decodeChannelReqBodyExec.1 _ h_ok_6).1 ⟨rest_eq_target (by assumption) (by assumption), rest_eq_target_symm (by assumption) (by assumption)⟩, (slice_eq_take_rest (by assumption) ⟨WinSpanEq.of_and (by assumption), by omega, window_hi_le_len r⟩).trans htr.1.symm, window_rest_ne_nil (s := r_data) (u := w) (by omega) (window_hi_le_len r)⟩⟩
 
 private mp def writeChanPrefix (w : &mut Writer UInt8) (ch : UInt32) (reqType : &[UInt8])
   (wr : Bool) requires reqType.len ≤ maxChanReqTypeLen ∧ w.pos + 10 + reqType.len ≤ w.end ensures

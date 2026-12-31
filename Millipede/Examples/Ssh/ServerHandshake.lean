@@ -270,8 +270,8 @@ public def ServerAuthStepOk (auth auth' : UserAuthState) (pipe pipe' : PacketPip
   Spec.UserAuthWf auth' ∧ auth'.maxAttempts = auth.maxAttempts ∧
   pipe.cipher.SameMeta pipe'.cipher
 
-/-- Outcome relation for `serverStageAuth`: either stays in `.userAuth` (`ok false`) or reaches
-`.connected` with verified `AuthBinding` (`ok true`). -/
+/-- Outcome relation for `serverStageAuth`, which either stays in `.userAuth` (`ok false`) or
+reaches `.connected` with verified `AuthBinding` (`ok true`). -/
 @[expose, grind =]
 public def ServerAuthOutcome (tr' : TransportSession) (auth' : UserAuthState)
     (expectedUserPk sessionId : Vector UInt8 32) (result : Result Unit Bool) : Prop :=

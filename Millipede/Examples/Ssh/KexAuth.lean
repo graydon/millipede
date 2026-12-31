@@ -2261,16 +2261,16 @@ public mp def stepUserAuth (st : &mut UserAuthState) (method : AuthMethod)
 mp prove stepUserAuth by
   mp_vcgen
   all_goals try have := st.maxAttempts.toNat_lt
-  all_goals try rcases st with ⟨phase, attempts, maxAttempts, allowNone⟩
+  all_goals try cases st
   all_goals
     simp only [stepUserAuth.Pre, stepUserAuth.Post, UserAuthStepTransitions, Spec.UserAuthWf,
       beq_iff_eq, Bool.not_eq_true,
       ← UInt64.toNat_inj, UInt64.toNat_add, UInt64.toNat_ofNat, Scalar.toNat_u64, Scalar.bound_u64,
       Nat.reducePow, reduceCtorEq, false_implies, true_implies, true_or, or_true, or_self,
       and_self] at *
-  all_goals try subst phase
+  all_goals try subst_vars
   all_goals
-    simp only [reduceCtorEq, false_implies, true_implies, true_or, or_true, or_self, and_self] at *
+    try simp only [reduceCtorEq, false_implies, true_implies, true_or, or_true, or_self, and_self] at *
   all_goals mp_split_hyps
   all_goals repeat any_goals apply And.intro
   all_goals try exact fun _ => trivial

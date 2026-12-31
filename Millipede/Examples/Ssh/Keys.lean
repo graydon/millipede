@@ -1903,8 +1903,24 @@ private theorem takeLine_eq_stripTrailingEol {maxLen : Nat} {bs trimmed : List U
     · cases h
   · cases h
 
+/-- Base64 alphabet character excludes whitespace, quote, backslash, and line breaks. This is
+proof-only evidence. -/
+private structure B64SafeChar (c : UInt8) : Prop where
+  /-- Not an ASCII space. -/
+  neSpace : c ≠ ' '
+  /-- Not an ASCII tab. -/
+  neTab : c ≠ '\t'
+  /-- Not a double quote. -/
+  neQuote : c ≠ '"'
+  /-- Not a backslash. -/
+  neBackslash : c ≠ '\\'
+  /-- Not a carriage return. -/
+  neCr : c ≠ '\r'
+  /-- Not a line feed. -/
+  neLf : c ≠ '\n'
+
 private theorem b64Val_safe {c : UInt8} {v : Nat} (h : Base64.b64Val c = some v) :
-    c ≠ ' ' ∧ c ≠ '\t' ∧ c ≠ '"' ∧ c ≠ '\\' ∧ c ≠ '\r' ∧ c ≠ '\n' := by
+    B64SafeChar c := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals
     intro hc
@@ -1915,8 +1931,7 @@ private theorem b64Val_safe {c : UInt8} {v : Nat} (h : Base64.b64Val c = some v)
 
 private theorem decodeQuad_safe {c0 c1 c2 c3 : UInt8} {bs : List UInt8}
     (h : Base64.decodeQuad c0 c1 c2 c3 = some bs) :
-    ∀ c ∈ [c0, c1, c2, c3],
-      c ≠ ' ' ∧ c ≠ '\t' ∧ c ≠ '"' ∧ c ≠ '\\' ∧ c ≠ '\r' ∧ c ≠ '\n' := by
+    ∀ c ∈ [c0, c1, c2, c3], B64SafeChar c := by
   simp only [Base64.decodeQuad] at h
   cases hu0 : Base64.b64Val c0 <;> simp [hu0] at h
   cases hu1 : Base64.b64Val c1 <;> simp [hu1] at h
@@ -1931,10 +1946,8 @@ private theorem decodeQuad_safe {c0 c1 c2 c3 : UInt8} {bs : List UInt8}
   · exact b64Val_safe hu3
 
 private theorem decode_safe {cs bs : List UInt8} (h : Base64.decode cs = some bs) :
-    ∀ c ∈ cs,
-      c ≠ ' ' ∧ c ≠ '\t' ∧ c ≠ '"' ∧ c ≠ '\\' ∧ c ≠ '\r' ∧ c ≠ '\n' := by
-  have hpad : Base64.padByte ≠ ' ' ∧ Base64.padByte ≠ '\t' ∧ Base64.padByte ≠ '"' ∧
-      Base64.padByte ≠ '\\' ∧ Base64.padByte ≠ '\r' ∧ Base64.padByte ≠ '\n' := by decide
+    ∀ c ∈ cs, B64SafeChar c := by
+  have hpad : B64SafeChar Base64.padByte := ⟨by decide, by decide, by decide, by decide, by decide, by decide⟩
   match cs with
   | [] =>
     intro c hc
@@ -2050,9 +2063,9 @@ private theorem scanToken_ed25519_b64 {b64 blob cmt : List UInt8}
       b ≠ '\r' ∧ b ≠ '\n' ∧ b ≠ '"' ∧ isHorizSpace b = false := by
     intro b hb
     have hds := decode_safe hb64Dec b hb
-    refine ⟨hds.2.2.2.2.1, hds.2.2.2.2.2, hds.2.2.1, ?_⟩
+    refine ⟨hds.neCr, hds.neLf, hds.neQuote, ?_⟩
     simp only [isHorizSpace, Bool.or_eq_false_iff, decide_eq_false_iff_not]
-    exact ⟨hds.1, hds.2.1⟩
+    exact ⟨hds.neSpace, hds.neTab⟩
   have hb64Ne : b64.isEmpty = false := by
     cases b64 with
     | nil => simp [ed25519PubB64Len] at hb64Len
@@ -2066,7 +2079,8 @@ private theorem scanToken_ed25519_b64 {b64 blob cmt : List UInt8}
       rw [hb64] at hb
       simp only [List.cons_append, List.head?_cons, Option.some.injEq] at hb
       subst hb
-      exact (hb64Safe x (by simp [hb64])).2.2.2
+      obtain ⟨_, _, hq⟩ := hb64Safe x (by simp [hb64])
+      exact hq.2
   · have hrest : (if cmt.isEmpty then [] else (' ' : UInt8) :: cmt) = [] ∨
         ∃ b tl, (if cmt.isEmpty then [] else (' ' : UInt8) :: cmt) = b :: tl ∧
           isHorizSpace b = true := by
@@ -2547,6 +2561,29 @@ private theorem take_reader_rest_win {s x : Slice UInt8} {n alo ahi blo bhi : Na
       ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n :=
   take_reader_rest_raw ht ⟨hoff.sloEq, hoff.shiEq, hoff.rloEq, hoff.rhiEq, hoff.nLe⟩
 
+private theorem auth_take_len_68 {xs : List UInt8} {lo hi : Nat} (hle : 68 ≤ hi - lo)
+    (hhi : hi ≤ xs.length) :
+    (List.take 68 (List.take (hi - lo) (List.drop lo xs))).length = ed25519PubB64Len := by
+  simp only [List.length_take, List.length_drop, ed25519PubB64Len]
+  exact Nat.min_eq_left (Nat.le_min.mpr ⟨hle, by omega⟩)
+
+private theorem auth_drop_take_align {xs : List UInt8} {lo1 hi1 lo2 hi2 : Nat}
+    (hlen : hi1 - lo1 - 12 = hi2 - lo2) (hlo : lo1 + 12 = lo2) :
+    List.drop 12 (List.take (hi1 - lo1) (List.drop lo1 xs)) =
+      List.take (hi2 - lo2) (List.drop lo2 xs) := by
+  simp only [List.drop_take, List.drop_drop, hlen, hlo]
+
+private theorem win_start_eq_bounds {a b : Nat} {w : Window a b} {v : Window w.lo w.hi}
+    (h : v = w.start) : v.lo = w.lo ∧ v.hi = w.hi := by
+  rw [h]
+  exact ⟨rfl, rfl⟩
+
+private theorem auth_body_len_ge {xs : List UInt8} {lo hi : Nat} (hle : 12 ≤ hi - lo)
+    (hhi : hi ≤ xs.length) :
+    12 ≤ (List.take (hi - lo) (List.drop lo xs)).length := by
+  simp only [List.length_take, List.length_drop]
+  exact Nat.le_min.mpr ⟨hle, by omega⟩
+
 mp prove decodeAuthEd25519LineExec by
   mp_vcgen
   all_goals try have := r_data.bounded
@@ -2561,99 +2598,37 @@ mp prove decodeAuthEd25519LineExec by
       Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Nat.zero_add,
       Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq,
       decide_eq_true_eq, beq_iff_eq, bne_iff_ne, Scalar.toNat, Scalar.bound, id_eq] at *
-  all_goals try exact trivial
-  all_goals try (
-    have hfb1_lo : _ = _ := congrArg Window.lo h_findByte.2.2
-    have hfb1_hi : _ = _ := congrArg Window.hi h_findByte.2.2
-    simp only [Window.start_lo, Window.start_hi] at hfb1_lo hfb1_hi)
-  all_goals try (
-    have hfb2_lo : _ = _ := congrArg Window.lo h_findByte_2.2.2
-    have hfb2_hi : _ = _ := congrArg Window.hi h_findByte_2.2.2
-    simp only [Window.start_lo, Window.start_hi] at hfb2_lo hfb2_hi)
-  all_goals try (
-    have hreq_lo : _ = _ := congrArg Window.lo h_readerEq.2
-    have hreq_hi : _ = _ := congrArg Window.hi h_readerEq.2
-    simp only [Window.start_lo, Window.start_hi] at hreq_lo hreq_hi)
-  all_goals try (
-    show Lean.Order.bot PUnit.unit
-    exfalso
-    grind only [Window.inside, Slice.bounded, sizeMax_eq])
-  all_goals try exact ⟨(fun h => by contradiction), (fun _ => trivial)⟩
-  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
-    = List.length_take, = List.length_drop]
-  all_goals try (
-    have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
-    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
+  all_goals try have ⟨hfb1_lo, hfb1_hi⟩ := win_start_eq_bounds h_findByte.2.2
+  all_goals try have ⟨hfb2_lo, hfb2_hi⟩ := win_start_eq_bounds h_findByte_2.2.2
+  all_goals try have ⟨hreq_lo, hreq_hi⟩ := win_start_eq_bounds h_readerEq.2
+  all_goals try first
+    | exact trivial
+    | exact ⟨(fun h => by contradiction), (fun _ => trivial)⟩
+    | (show Lean.Order.bot PUnit.unit
+       exfalso
+       grind only [Window.inside, Slice.bounded, sizeMax_eq])
+    | grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+        = List.length_take, = List.length_drop]
+    | (have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+       grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq])
   all_goals
     refine ⟨fun _ => ?_, fun _ => trivial⟩
-    obtain ⟨out, hb64Raw, hwbRaw, hbwLo, _, _⟩ := h_decodeBase64.1.1 h_ok_2
-    have htl' := rw_takeLine_rest (h_stripLineEnd.1.1 h_ok)
-      (window_rest_eq_pair (by assumption) (by assumption))
-      (window_rest_eq_pair_symm (by assumption) (by assumption))
-    obtain ⟨hlineLen, htrim⟩ := takeLine_eq_stripTrailingEol htl'
-    have hsp1_eq := rw_findByte_rest h_findByte.2.1
-      (window_rest_eq_pair (by assumption) (by assumption))
-    have hdec_alg := readerEq_eq_true h_readerEq.1 h_else_3
-    have halg_pre := (rw_readerEq_rest hdec_alg
-      ((window_rest_eq_pair rfl (by assumption)).trans
-        (window_slice_eq_take (s := r_data)
-          ⟨by assumption, And.left (by assumption), And.right (by assumption),
-            by grind only [Window.inside], by grind only [Window.inside]⟩))).trans
-      (lit_eq_ed25519 (by assumption))
-    have htr68 := take_reader_rest_win (s := r_data) (n := 68) (by assumption)
-      ⟨And.right (by assumption), And.left (by assumption),
-        And.left (by assumption), And.right (by assumption), by grind only [Window.inside]⟩
-    have hdec_b64 := rw_b64_rest hb64Raw
-      ((window_rest_eq_pair rfl (by assumption)).trans
-        (window_slice_eq_take (s := r_data)
-          ⟨by assumption, And.left (by assumption), And.right (by assumption),
-            by grind only [Window.inside], by grind only [Window.inside]⟩))
-    have hdec_blob := (rw_blob_out
-      ⟨(h_decodeEd25519PubBlobExec.1 h_ok_3).1,
-        ⟨by assumption, by assumption, Vector.length_toList⟩,
-        ⟨by
-          have hb2_51 : _ = 51 := hbwLo.trans (by omega)
-          simpa only [hb2_51] using hwbRaw, by omega⟩,
-        by assumption, by assumption⟩).trans
-      (congrArg (fun l => some (List.take 32 l)) (by assumption : a.toList = _).symm)
-    have htw11 := hsp1_eq.symm.trans (Classical.not_not.mp h_else_2)
-    have hsplit_body := auth_body_of_parts
-      ⟨htw11, by
-        simp only [Window.rest, List.length_take, List.length_drop]
-        exact Nat.le_min.mpr ⟨by grind only [Window.inside], by grind only [Window.inside]⟩⟩
-      ⟨(congrArg (List.take 11)
-          (window_rest_eq_pair rfl ⟨by grind only, by grind only⟩)).trans halg_pre,
-        by
-          simp only [Window.rest, List.drop_take, List.drop_drop]
-          congr 1
-          · grind only [Window.inside]
-          · congr 1
-            grind only [Window.inside]⟩
-      htr68.2
-    have hbody := AuthEd25519Body.mk (by simpa [maxAuthLineLen] using hlineLen) htrim
-      hsplit_body
-      (by
-        simp only [List.length_take, Window.rest, List.length_drop, ed25519PubB64Len]
-        exact Nat.min_eq_left
-          (Nat.le_min.mpr ⟨by grind only [Window.inside], by grind only [Window.inside]⟩))
-      ⟨out, hdec_b64, by simpa [ed25519PubKeyLen] using hdec_blob⟩
-    have hvc := h_validateAuthComment.1 h_ok_4
+    obtain ⟨out, hb64Raw, hdecRest⟩ := h_decodeBase64.1.1 h_ok_2
+    obtain ⟨hwbRaw, hbwLo, _⟩ := hdecRest
+    obtain ⟨hlineLen, htrim⟩ := takeLine_eq_stripTrailingEol (rw_takeLine_rest (h_stripLineEnd.1.1 h_ok) (window_rest_eq_pair (by assumption) (by assumption)) (window_rest_eq_pair_symm (by assumption) (by assumption)))
+    have hsp1_eq := rw_findByte_rest h_findByte.2.1 (window_rest_eq_pair (by assumption) (by assumption))
+    have halg_pre := (rw_readerEq_rest (readerEq_eq_true h_readerEq.1 h_else_3) ((window_rest_eq_pair rfl (by assumption)).trans (window_slice_eq_take (s := r_data) ⟨by assumption, And.left (by assumption), And.right (by assumption), by grind only [Window.inside], by grind only [Window.inside]⟩))).trans (lit_eq_ed25519 (by assumption))
+    have htr68 := take_reader_rest_win (s := r_data) (n := 68) (by assumption) ⟨And.right (by assumption), And.left (by assumption), And.left (by assumption), And.right (by assumption), by grind only [Window.inside]⟩
+    have hdec_b64 := rw_b64_rest hb64Raw ((window_rest_eq_pair rfl (by assumption)).trans (window_slice_eq_take (s := r_data) ⟨by assumption, And.left (by assumption), And.right (by assumption), by grind only [Window.inside], by grind only [Window.inside]⟩))
+    have hdec_blob := (rw_blob_out ⟨(h_decodeEd25519PubBlobExec.1 h_ok_3).1, ⟨by assumption, by assumption, Vector.length_toList⟩, ⟨by simpa only [hbwLo.trans (by omega : _ = 51)] using hwbRaw, by omega⟩, by assumption, by assumption⟩).trans (congrArg (fun l => some (List.take 32 l)) (by assumption : a.toList = _).symm)
+    have hsplit_body := auth_body_of_parts ⟨hsp1_eq.symm.trans (Classical.not_not.mp h_else_2), auth_body_len_ge (by grind only [Window.inside]) (by grind only [Window.inside])⟩ ⟨(congrArg (List.take 11) (window_rest_eq_pair rfl ⟨by grind only, by grind only⟩)).trans halg_pre, auth_drop_take_align (by grind only [Window.inside]) (by grind only [Window.inside])⟩ htr68.2
+    have hbody := AuthEd25519Body.mk (by simpa [maxAuthLineLen] using hlineLen) htrim hsplit_body (auth_take_len_68 (by grind only [Window.inside]) (by grind only [Window.inside])) ⟨out, hdec_b64, by simpa [ed25519PubKeyLen] using hdec_blob⟩
+    obtain ⟨hvc1, hvc2, hvcRest⟩ := h_validateAuthComment.1 h_ok_4
+    have hrem_cmt := rw_cmt_rest hvcRest.2 (window_rest_eq_pair (by assumption) (by assumption)) (window_rest_eq_pair_symm (by assumption) (by assumption))
   case post.ok.else.else.else.else.ok.else.ok.then.else.else.ok =>
-    have hrem_cmt := rw_cmt_rest hvc.2.2.2
-      (window_rest_eq_pair (by assumption) (by assumption))
-      (window_rest_eq_pair_symm (by assumption) (by assumption))
-    have hcons := auth_rem_cons_space (s := r_data)
-      ⟨by assumption, h_then, by grind only [Window.inside]⟩
-      (fun _ => by simpa using h_else_6)
-    exact ⟨_, auth_finish_cmt hbody hcons
-      (auth_cmt_ok_of_vc ⟨hvc.1, hvc.2.1, hvc.2.2.1⟩
-        ⟨⟨by assumption, by grind only, by grind only⟩,
-          by grind only [Window.inside], by grind only [Window.inside]⟩),
-      hrem_cmt⟩
+    have hcons := auth_rem_cons_space (s := r_data) ⟨by assumption, h_then, by grind only [Window.inside]⟩ (fun _ => by simpa using h_else_6)
+    exact ⟨_, auth_finish_cmt hbody hcons (auth_cmt_ok_of_vc ⟨hvc1, hvc2, hvcRest.1⟩ ⟨⟨by assumption, by grind only, by grind only⟩, by grind only [Window.inside], by grind only [Window.inside]⟩), hrem_cmt⟩
   case post.ok.else.else.else.else.ok.else.ok.else.ok =>
-    have hrem_cmt := rw_cmt_rest hvc.2.2.2
-      (window_rest_eq_pair (by assumption) (by assumption))
-      (window_rest_eq_pair_symm (by assumption) (by assumption))
     have hrem_nil := hrem_cmt.trans (Window.rest_empty r_data _ (by grind only [Window.inside]))
     exact ⟨[], auth_finish_nocmt hbody (hrem_cmt.symm.trans hrem_nil), hrem_nil⟩
 
@@ -2754,314 +2729,194 @@ private theorem kdf_advance_drop {r_data : Slice UInt8} {a b c d n : Nat}
   congr 1
   omega
 
-/-- Slices, windows, and length value for one `lengthPrefixed` step in `decodeKdfExec`. This is
-proof-only data. -/
-private structure KdfStepCtx where
-  /-- Backing input slice. -/
-  r_data : Slice UInt8
-  /-- Reborrowed slice passed to `readBE4`. -/
-  s_be : Slice UInt8
-  /-- Sub-slice returned by `takeReader`. -/
-  s_sub : Slice UInt8
-  /-- Lower bound of `u`. -/
-  a : Nat
-  /-- Upper bound of `u`. -/
-  b : Nat
-  /-- Lower bound of `u_be`. -/
-  c : Nat
-  /-- Upper bound of `u_be`. -/
-  d : Nat
-  /-- Lower bound of `u'`. -/
-  e : Nat
-  /-- Upper bound of `u'`. -/
-  f : Nat
-  /-- Lower bound of `v_sub`. -/
-  g : Nat
-  /-- Upper bound of `v_sub`. -/
-  h : Nat
-  /-- Lower bound of `z`. -/
-  i : Nat
-  /-- Upper bound of `z`. -/
-  j : Nat
-  /-- Input window before `readBE4`. -/
-  u : Window a b
-  /-- Reborrowed window passed to `readBE4`. -/
-  u_be : Window c d
-  /-- Post-`readBE4` window returned by `readBE4`. -/
-  b_be : Window u_be.lo u_be.hi
-  /-- Remainder window after `readBE4`. -/
-  u' : Window e f
-  /-- Sub-reader window inside `s_sub`. -/
-  v_sub : Window g h
-  /-- Remainder window after `takeReader`. -/
-  z : Window i j
-  /-- Decoded 64-bit length prefix. -/
-  n : UInt64
-
-/-- Endpoint equality between two `Window` values. This is proof-only evidence. -/
-private structure WinBoundsEq {a b c d : Nat} (w1 : Window a b) (w2 : Window c d) : Prop where
-  /-- Lower endpoints agree. -/
-  loEq : w1.lo = w2.lo
-  /-- Upper endpoints agree. -/
-  hiEq : w1.hi = w2.hi
-
-private theorem WinBoundsEq.of_and {a b c d : Nat} {w1 : Window a b} {w2 : Window c d}
-    (h : w1.lo = w2.lo ∧ w1.hi = w2.hi) : WinBoundsEq w1 w2 :=
-  ⟨h.1, h.2⟩
-
-/-- Target offset and length equality for a `Window`. This is proof-only evidence. -/
-private structure WinSpanEq {a b : Nat} (w : Window a b) (lo hi : Nat) : Prop where
-  /-- Lower endpoint matches `lo`. -/
-  loEq : w.lo = lo
-  /-- Upper endpoint matches `hi`. -/
-  hiEq : w.hi = hi
-
-private theorem WinSpanEq.of_and {a b lo hi : Nat} {w : Window a b}
-    (h : w.lo = lo ∧ w.hi = hi) : WinSpanEq w lo hi :=
-  ⟨h.1, h.2⟩
-
 /-- Bounds and sub-reader witnesses for one `lengthPrefixed` step in `decodeKdfExec`. This is
 proof-only evidence. -/
-private structure KdfStepCond (maxLen : Nat) (c : KdfStepCtx) : Prop where
-  /-- Outer `be4` read on `c.s_be` from `c.u_be` to `c.b_be`. -/
-  hbe : be4 (Window.rest c.s_be c.u_be) = some (c.n.toNat, Window.rest c.s_be c.b_be)
-  /-- Backing slice equality for `c.s_be`. -/
-  hs_be : c.s_be.toList = c.r_data.toList
-  /-- Reborrowed window `u_be` matches `u`. -/
-  hu_be : WinBoundsEq c.u_be c.u
-  /-- Remainder window `u'` matches `b_be`. -/
-  hu' : WinBoundsEq c.u' c.b_be
+private structure KdfStepCond (maxLen uLo uHi ubeLo ubeHi bbeLo bbeHi u'Lo u'Hi vLo vHi zLo zHi : Nat)
+    (r_data s_be s_sub : Slice UInt8) (n : UInt64) : Prop where
+  /-- Outer `be4` read on `s_be`. -/
+  hbe :
+    be4 (List.take (ubeHi - ubeLo) (List.drop ubeLo s_be.toList)) =
+      some (n.toNat, List.take (bbeHi - bbeLo) (List.drop bbeLo s_be.toList))
+  /-- Backing slice equality for `s_be`. -/
+  hs_be : s_be.toList = r_data.toList
+  /-- Reborrowed window matches `(uLo, uHi)`. -/
+  hu_be : ubeLo = uLo ∧ ubeHi = uHi
+  /-- Remainder window `(u'Lo, u'Hi)` matches `(bbeLo, bbeHi)`. -/
+  hu' : u'Lo = bbeLo ∧ u'Hi = bbeHi
   /-- Decoded length fits within `maxLen`. -/
-  hmax : ¬maxLen < c.n.toNat
-  /-- Decoded length fits within `c.u'`. -/
-  hlen : ¬c.u'.hi - c.u'.lo < c.n.toNat
-  /-- Upper endpoint of `c.u'` fits inside `c.r_data`. -/
-  hhi : c.u'.hi ≤ c.r_data.toList.length
-  /-- `takeReader` sub-slice equation for `c.s_sub`. -/
+  hmax : ¬maxLen < n.toNat
+  /-- Decoded length fits within `u'Hi - u'Lo`. -/
+  hlen : ¬u'Hi - u'Lo < n.toNat
+  /-- Remainder endpoints are ordered and within `r_data`. -/
+  hhi : u'Lo ≤ u'Hi ∧ u'Hi ≤ r_data.toList.length
+  /-- `takeReader` sub-slice equation for `s_sub`. -/
   ht :
-    if c.u'.lo = 0 ∧ c.u'.lo + c.n.toNat - c.u'.lo = c.r_data.toList.length then
-      c.s_sub.toList = c.r_data.toList
-    else c.s_sub.toList = List.take (c.u'.lo + c.n.toNat - c.u'.lo) (List.drop c.u'.lo c.r_data.toList)
+    if u'Lo = 0 ∧ u'Lo + n.toNat - u'Lo = r_data.toList.length then
+      s_sub.toList = r_data.toList
+    else s_sub.toList = List.take (u'Lo + n.toNat - u'Lo) (List.drop u'Lo r_data.toList)
   /-- Sub-window bounds from `takeReader`. -/
-  hv : WinSpanEq c.v_sub 0 (c.u'.lo + c.n.toNat - c.u'.lo)
+  hv : vLo = 0 ∧ vHi = u'Lo + n.toNat - u'Lo
   /-- Remainder window bounds from `takeReader`. -/
-  hz : WinSpanEq c.z (c.u'.lo + c.n.toNat) c.u'.hi
+  hz : zLo = u'Lo + n.toNat ∧ zHi = u'Hi
 
-private theorem kdf_step_lp {maxLen : Nat} {c : KdfStepCtx} (hc : KdfStepCond maxLen c) :
-    lengthPrefixed maxLen (Window.rest c.r_data c.u) =
-      some (Window.rest c.s_sub c.v_sub, Window.rest c.r_data c.z) := by
-  have hu'_in := c.u'.inside
-  have hbe' : be4 (Window.rest c.r_data c.u) = some (c.n.toNat, Window.rest c.r_data c.u') := by
-    simpa only [Window.rest, hc.hs_be, hc.hu_be.loEq, hc.hu_be.hiEq, hc.hu'.loEq, hc.hu'.hiEq] using
-      hc.hbe
+private theorem kdf_step_lp
+    {maxLen uLo uHi ubeLo ubeHi bbeLo bbeHi u'Lo u'Hi vLo vHi zLo zHi : Nat}
+    {r_data s_be s_sub : Slice UInt8} {n : UInt64}
+    (hc : KdfStepCond maxLen uLo uHi ubeLo ubeHi bbeLo bbeHi u'Lo u'Hi vLo vHi zLo zHi
+      r_data s_be s_sub n) :
+    lengthPrefixed maxLen (List.take (uHi - uLo) (List.drop uLo r_data.toList)) =
+      some (List.take (vHi - vLo) (List.drop vLo s_sub.toList),
+        List.take (zHi - zLo) (List.drop zLo r_data.toList)) := by
+  have hbe' :
+      be4 (List.take (uHi - uLo) (List.drop uLo r_data.toList)) =
+        some (n.toNat, List.take (u'Hi - u'Lo) (List.drop u'Lo r_data.toList)) := by
+    simpa only [hc.hs_be, hc.hu_be.1, hc.hu_be.2, hc.hu'.1, hc.hu'.2] using hc.hbe
   have hmax := hc.hmax
   have hlen := hc.hlen
   have hhi := hc.hhi
-  have hn_le : c.n.toNat ≤ c.u'.hi - c.u'.lo := by omega
-  have htake : Window.rest c.s_sub c.v_sub = List.take c.n.toNat (Window.rest c.r_data c.u') :=
-    window_slice_eq_take ⟨hc.ht, hc.hv.loEq, hc.hv.hiEq, hn_le, hhi⟩
-  have hdrop : Window.rest c.r_data c.z = List.drop c.n.toNat (Window.rest c.r_data c.u') :=
-    kdf_advance_drop ⟨hc.hz.loEq, hc.hz.hiEq⟩
-  have hrlen : (Window.rest c.r_data c.u').length = c.u'.hi - c.u'.lo := by
-    simp only [Window.rest, List.length_take, List.length_drop]
+  have hn_le : n.toNat ≤ u'Hi - u'Lo := by omega
+  have htake :
+      List.take (vHi - vLo) (List.drop vLo s_sub.toList) =
+        List.take n.toNat (List.take (u'Hi - u'Lo) (List.drop u'Lo r_data.toList)) := by
+    have ht := hc.ht
+    rw [hc.hv.1, hc.hv.2, Nat.sub_zero, List.drop_zero, List.take_take, Nat.min_eq_left hn_le]
+    split at ht
+    · rename_i hfull
+      rw [ht, hfull.1, List.drop_zero, Nat.zero_add, Nat.sub_zero]
+    · rw [ht, show u'Lo + n.toNat - u'Lo = n.toNat by omega, List.take_take, Nat.min_self]
+  have hdrop :
+      List.take (zHi - zLo) (List.drop zLo r_data.toList) =
+        List.drop n.toNat (List.take (u'Hi - u'Lo) (List.drop u'Lo r_data.toList)) := by
+    rw [hc.hz.1, hc.hz.2, List.drop_take, List.drop_drop, Nat.add_comm u'Lo n.toNat]
+    congr 1
+    omega
+  have hrlen : (List.take (u'Hi - u'Lo) (List.drop u'Lo r_data.toList)).length = u'Hi - u'Lo := by
+    simp only [List.length_take, List.length_drop]
     omega
   rw [lengthPrefixed_eq_some]
-  exact ⟨c.n.toNat, Window.rest c.r_data c.u', hbe', by omega, by omega, htake, hdrop⟩
-
-/-- Slices and windows for a zero-length `lengthPrefixed` step in `decodeKdfExec`. This is
-proof-only data. -/
-private structure KdfZeroCtx where
-  /-- Backing input slice. -/
-  r_data : Slice UInt8
-  /-- Reborrowed slice passed to `readBE4`. -/
-  s_be : Slice UInt8
-  /-- Lower bound of `u`. -/
-  a : Nat
-  /-- Upper bound of `u`. -/
-  b : Nat
-  /-- Lower bound of `u_be`. -/
-  c : Nat
-  /-- Upper bound of `u_be`. -/
-  d : Nat
-  /-- Lower bound of `v`. -/
-  e : Nat
-  /-- Upper bound of `v`. -/
-  f : Nat
-  /-- Input window before `readBE4`. -/
-  u : Window a b
-  /-- Reborrowed window passed to `readBE4`. -/
-  u_be : Window c d
-  /-- Post-`readBE4` window. -/
-  b_be : Window u_be.lo u_be.hi
-  /-- Remainder window after `readBE4`. -/
-  v : Window e f
-  /-- Decoded zero length. -/
-  z : UInt64
+  exact ⟨n.toNat, List.take (u'Hi - u'Lo) (List.drop u'Lo r_data.toList), hbe',
+    by omega, by omega, htake, hdrop⟩
 
 /-- Proof witnesses for `kdf_lp_zero`. This is proof-only evidence. -/
-private structure KdfZeroCond (c : KdfZeroCtx) : Prop where
-  /-- Outer `be4` read on `c.s_be`. -/
-  hbe : be4 (Window.rest c.s_be c.u_be) = some (c.z.toNat, Window.rest c.s_be c.b_be)
+private structure KdfZeroCond (uLo uHi ubeLo ubeHi bbeLo bbeHi vLo vHi : Nat)
+    (r_data s_be : Slice UInt8) (z : UInt64) : Prop where
+  /-- Outer `be4` read on `s_be`. -/
+  hbe :
+    be4 (List.take (ubeHi - ubeLo) (List.drop ubeLo s_be.toList)) =
+      some (z.toNat, List.take (bbeHi - bbeLo) (List.drop bbeLo s_be.toList))
   /-- Decoded length is zero. -/
-  hz : ¬c.z ≠ 0
+  hz : ¬z ≠ 0
   /-- Backing slice equality. -/
-  hs_be : c.s_be.toList = c.r_data.toList
+  hs_be : s_be.toList = r_data.toList
   /-- Input window alignment. -/
-  hu_be : WinBoundsEq c.u_be c.u
+  hu_be : ubeLo = uLo ∧ ubeHi = uHi
   /-- Output window alignment. -/
-  hv : WinBoundsEq c.v c.b_be
+  hv : vLo = bbeLo ∧ vHi = bbeHi
 
-private theorem kdf_lp_zero {maxLen : Nat} {c : KdfZeroCtx} (hc : KdfZeroCond c) :
-    lengthPrefixed maxLen (Window.rest c.r_data c.u) = some ([], Window.rest c.r_data c.v) := by
-  have hz0 : c.z = 0 := Classical.not_not.mp hc.hz
-  have hbe' : be4 (Window.rest c.r_data c.u) = some (0, Window.rest c.r_data c.v) := by
-    simpa only [Window.rest, hc.hs_be, hc.hu_be.loEq, hc.hu_be.hiEq, hc.hv.loEq, hc.hv.hiEq, hz0,
-      UInt64.toNat_zero] using hc.hbe
+private theorem kdf_lp_zero {maxLen uLo uHi ubeLo ubeHi bbeLo bbeHi vLo vHi : Nat}
+    {r_data s_be : Slice UInt8} {z : UInt64}
+    (hc : KdfZeroCond uLo uHi ubeLo ubeHi bbeLo bbeHi vLo vHi r_data s_be z) :
+    lengthPrefixed maxLen (List.take (uHi - uLo) (List.drop uLo r_data.toList)) =
+      some ([], List.take (vHi - vLo) (List.drop vLo r_data.toList)) := by
+  have hz0 : z = 0 := Classical.not_not.mp hc.hz
+  have hbe' :
+      be4 (List.take (uHi - uLo) (List.drop uLo r_data.toList)) =
+        some (0, List.take (vHi - vLo) (List.drop vLo r_data.toList)) := by
+    simpa only [hc.hs_be, hc.hu_be.1, hc.hu_be.2, hc.hv.1, hc.hv.2, hz0, UInt64.toNat_zero] using
+      hc.hbe
   rw [lengthPrefixed_eq_some]
-  exact ⟨0, Window.rest c.r_data c.v, hbe', Nat.zero_le _, Nat.zero_le _, rfl, rfl⟩
+  exact ⟨0, List.take (vHi - vLo) (List.drop vLo r_data.toList), hbe', Nat.zero_le _,
+    Nat.zero_le _, rfl, rfl⟩
 
-/-- Slice and window witnesses identifying a KDF name reader as `"none"`. This is a mix of data
-and proof-only evidence. -/
-private structure KdfNoneNameEq {a1 b1 : Nat} (s1 : Slice UInt8) (w1 : Window a1 b1) where
-  /-- Literal slice containing `"none"`. -/
-  sLit : Slice UInt8
-  /-- Lower bound of `w2`. -/
-  c : Nat
-  /-- Upper bound of `w2`. -/
-  d : Nat
-  /-- Reborrowed window passed to `readerEq`. -/
-  w2 : Window c d
-  /-- Reborrowed window matches `w1`. -/
-  hw : WinBoundsEq w2 w1
+/-- Proof witnesses identifying a KDF name reader as `"none"`. This is proof-only evidence. -/
+private structure KdfNoneNameCond (w1Lo w1Hi w2Lo w2Hi : Nat) (s1 sLit : Slice UInt8) :
+    Prop where
+  /-- Reborrowed window matches `(w1Lo, w1Hi)`. -/
+  hw : w2Lo = w1Lo ∧ w2Hi = w1Hi
   /-- `readerEq` matched `sLit`. -/
-  hname : Window.rest s1 w2 = sLit.toList
+  hname : List.take (w2Hi - w2Lo) (List.drop w2Lo s1.toList) = sLit.toList
   /-- Literal slice equals `noneBytes`. -/
   hlit : sLit.toList = noneBytes
 
-private theorem kdf_eq_none_lp {bs tail : List UInt8} {a1 b1 : Nat} {s1 : Slice UInt8}
-    {w1 : Window a1 b1}
-    (hlp : lengthPrefixed maxKdfNameLen bs = some (Window.rest s1 w1, tail))
-    (heq : KdfNoneNameEq s1 w1) :
+private theorem kdf_eq_none_lp {bs tail : List UInt8} {w1Lo w1Hi w2Lo w2Hi : Nat}
+    {s1 sLit : Slice UInt8}
+    (h : lengthPrefixed maxKdfNameLen bs =
+          some (List.take (w1Hi - w1Lo) (List.drop w1Lo s1.toList), tail) ∧
+      KdfNoneNameCond w1Lo w1Hi w2Lo w2Hi s1 sLit) :
     lengthPrefixed maxKdfNameLen bs = some (noneBytes, tail) := by
-  have h1 : Window.rest s1 w1 = noneBytes :=
-    (window_rest_eq_pair_symm rfl ⟨heq.hw.loEq, heq.hw.hiEq⟩).trans (heq.hname.trans heq.hlit)
+  have h1 : List.take (w1Hi - w1Lo) (List.drop w1Lo s1.toList) = noneBytes := by
+    rw [← h.2.hw.1, ← h.2.hw.2, h.2.hname, h.2.hlit]
+  have hlp := h.1
   rwa [h1] at hlp
 
-/-- Slice and window witnesses identifying a KDF name reader as `"bcrypt"` after a failed `"none"`
-check. This is a mix of data and proof-only evidence. -/
-private structure KdfBcryptNameEq {a1 b1 : Nat} (s1 : Slice UInt8) (w1 : Window a1 b1) where
-  /-- Reborrowed slice passed to the second `readerEq`. -/
-  s2 : Slice UInt8
-  /-- Literal slice containing `"bcrypt"`. -/
-  sLit : Slice UInt8
-  /-- Lower bound of `w2`. -/
-  a2 : Nat
-  /-- Upper bound of `w2`. -/
-  b2 : Nat
-  /-- Lower bound of `w3'`. -/
-  a3 : Nat
-  /-- Upper bound of `w3'`. -/
-  b3 : Nat
-  /-- Lower bound of `w4`. -/
-  a4 : Nat
-  /-- Upper bound of `w4`. -/
-  b4 : Nat
-  /-- First `readerEq` window. -/
-  w2 : Window a2 b2
-  /-- Window returned after first `readerEq`. -/
-  w3 : Window w2.lo w2.hi
-  /-- Restored local window after first `readerEq`. -/
-  w3' : Window a3 b3
-  /-- Second `readerEq` window. -/
-  w4 : Window a4 b4
+/-- Proof witnesses identifying a KDF name reader as `"bcrypt"` after a failed `"none"` check.
+This is proof-only evidence. -/
+private structure KdfBcryptNameCond
+    (w1Lo w1Hi w2Lo w2Hi w3Lo w3Hi w3'Lo w3'Hi w4Lo w4Hi : Nat) (s1 s2 sLit : Slice UInt8) :
+    Prop where
   /-- Second slice has the same bytes as the first. -/
   hs : s1.toList = s2.toList
-  /-- First `readerEq` window matched `w1`. -/
-  hw2 : WinBoundsEq w2 w1
-  /-- First `readerEq` restored `w3` to `w2.start`. -/
-  hstart : w3 = w2.start
-  /-- Restored local window matched `w3`. -/
-  hw3' : WinBoundsEq w3' w3
-  /-- Second `readerEq` window matched `w3'`. -/
-  hw4 : WinBoundsEq w4 w3'
+  /-- First `readerEq` window matched `(w1Lo, w1Hi)`. -/
+  hw2 : w2Lo = w1Lo ∧ w2Hi = w1Hi
+  /-- First `readerEq` restored `(w3Lo, w3Hi)` to `(w2Lo, w2Hi)`. -/
+  hstart : w3Lo = w2Lo ∧ w3Hi = w2Hi
+  /-- Restored local window matched `(w3Lo, w3Hi)`. -/
+  hw3' : w3'Lo = w3Lo ∧ w3'Hi = w3Hi
+  /-- Second `readerEq` window matched `(w3'Lo, w3'Hi)`. -/
+  hw4 : w4Lo = w3'Lo ∧ w4Hi = w3'Hi
   /-- Second `readerEq` matched `sLit`. -/
-  hmatch : Window.rest s2 w4 = sLit.toList
+  hmatch : List.take (w4Hi - w4Lo) (List.drop w4Lo s2.toList) = sLit.toList
   /-- Literal slice equals `bcryptBytes`. -/
   hlit : sLit.toList = bcryptBytes
 
-private theorem kdf_eq_bcrypt_lp {bs tail : List UInt8} {a1 b1 : Nat} {s1 : Slice UInt8}
-    {w1 : Window a1 b1}
-    (hlp : lengthPrefixed maxKdfNameLen bs = some (Window.rest s1 w1, tail))
-    (heq : KdfBcryptNameEq s1 w1) :
+private theorem kdf_eq_bcrypt_lp {bs tail : List UInt8}
+    {w1Lo w1Hi w2Lo w2Hi w3Lo w3Hi w3'Lo w3'Hi w4Lo w4Hi : Nat} {s1 s2 sLit : Slice UInt8}
+    (h : lengthPrefixed maxKdfNameLen bs =
+          some (List.take (w1Hi - w1Lo) (List.drop w1Lo s1.toList), tail) ∧
+      KdfBcryptNameCond w1Lo w1Hi w2Lo w2Hi w3Lo w3Hi w3'Lo w3'Hi w4Lo w4Hi s1 s2 sLit) :
     lengthPrefixed maxKdfNameLen bs = some (bcryptBytes, tail) := by
-  have h1 : Window.rest s1 w1 = Window.rest heq.s2 heq.w4 := by
-    simp only [Window.rest, heq.hs, heq.hw4.loEq, heq.hw4.hiEq, heq.hw3'.loEq, heq.hw3'.hiEq,
-      heq.hstart, Window.start_lo, Window.start_hi, heq.hw2.loEq, heq.hw2.hiEq]
-  rw [h1, heq.hmatch, heq.hlit] at hlp
+  have h1 :
+      List.take (w1Hi - w1Lo) (List.drop w1Lo s1.toList) =
+        List.take (w4Hi - w4Lo) (List.drop w4Lo s2.toList) := by
+    simp only [h.2.hs, h.2.hw4.1, h.2.hw4.2, h.2.hw3'.1, h.2.hw3'.2, h.2.hstart.1, h.2.hstart.2,
+      h.2.hw2.1, h.2.hw2.2]
+  have hlp := h.1
+  rw [h1, h.2.hmatch, h.2.hlit] at hlp
   exact hlp
 
-/-- Slices and windows for a final `readBE4` step that consumes all remaining bytes. This is
-proof-only data. -/
-private structure KdfBe4NilCtx where
-  /-- Slice passed to `readBE4`. -/
-  s1 : Slice UInt8
-  /-- Slice backing the prior `readLengthPrefixed` remainder. -/
-  s2 : Slice UInt8
-  /-- Lower bound of `w1`. -/
-  a : Nat
-  /-- Upper bound of `w1`. -/
-  b : Nat
-  /-- Lower bound of `wMid`. -/
-  cm : Nat
-  /-- Upper bound of `wMid`. -/
-  dm : Nat
-  /-- Lower bound of `w0`. -/
-  c : Nat
-  /-- Upper bound of `w0`. -/
-  d : Nat
-  /-- Lower bound of `wEnd`. -/
-  e : Nat
-  /-- Upper bound of `wEnd`. -/
-  f : Nat
-  /-- Input window passed to `readBE4`. -/
-  w1 : Window a b
-  /-- Post-`readBE4` window. -/
-  b1 : Window w1.lo w1.hi
-  /-- Intermediate local window between `readLengthPrefixed` and `readBE4`. -/
-  wMid : Window cm dm
-  /-- Remainder window from `readLengthPrefixed`. -/
-  w0 : Window c d
-  /-- Reborrowed window checked for zero remaining bytes. -/
-  wEnd : Window e f
-  /-- Decoded 64-bit round count. -/
-  z : UInt64
-
 /-- Proof witnesses for `kdf_be4_eq_nil_win`. This is proof-only evidence. -/
-private structure KdfBe4NilCond (c : KdfBe4NilCtx) : Prop where
-  /-- `be4` parse result on `c.s1` / `c.w1`. -/
-  hbe : be4 (Window.rest c.s1 c.w1) = some (c.z.toNat, Window.rest c.s1 c.b1)
+private structure KdfBe4NilCond (w1Lo w1Hi b1Lo b1Hi wMidLo wMidHi w0Lo w0Hi wEndLo wEndHi : Nat)
+    (s1 s2 : Slice UInt8) (z : UInt64) : Prop where
+  /-- `be4` parse result on `s1`. -/
+  hbe :
+    be4 (List.take (w1Hi - w1Lo) (List.drop w1Lo s1.toList)) =
+      some (z.toNat, List.take (b1Hi - b1Lo) (List.drop b1Lo s1.toList))
   /-- Backing slices agree. -/
-  hs : c.s2.toList = c.s1.toList
+  hs : s2.toList = s1.toList
   /-- Input window alignment to intermediate window. -/
-  hw1 : WinBoundsEq c.w1 c.wMid
+  hw1 : w1Lo = wMidLo ∧ w1Hi = wMidHi
   /-- Intermediate window alignment to remainder window. -/
-  hw0 : WinBoundsEq c.wMid c.w0
+  hw0 : wMidLo = w0Lo ∧ wMidHi = w0Hi
   /-- Post-read window alignment. -/
-  hb : WinBoundsEq c.wEnd c.b1
-  /-- Zero bytes remain in `c.wEnd`. -/
-  hnil : ¬c.wEnd.hi - c.wEnd.lo ≠ 0
+  hb : wEndLo = b1Lo ∧ wEndHi = b1Hi
+  /-- Zero bytes remain. -/
+  hnil : ¬wEndHi - wEndLo ≠ 0
 
-private theorem kdf_be4_eq_nil_win {c : KdfBe4NilCtx} (hc : KdfBe4NilCond c) :
-    be4 (Window.rest c.s2 c.w0) = some (c.z.toNat, []) := by
-  have h1 : Window.rest c.s2 c.w0 = Window.rest c.s1 c.w1 := by
-    simp only [Window.rest, hc.hs, hc.hw1.loEq, hc.hw1.hiEq, hc.hw0.loEq, hc.hw0.hiEq]
-  have h0 : c.wEnd.hi - c.wEnd.lo = 0 := Classical.not_not.mp hc.hnil
-  have hbi : c.b1.hi - c.b1.lo = 0 := by
-    have := hc.hb.loEq
-    have := hc.hb.hiEq
+private theorem kdf_be4_eq_nil_win {w1Lo w1Hi b1Lo b1Hi wMidLo wMidHi w0Lo w0Hi wEndLo wEndHi : Nat}
+    {s1 s2 : Slice UInt8} {z : UInt64}
+    (hc : KdfBe4NilCond w1Lo w1Hi b1Lo b1Hi wMidLo wMidHi w0Lo w0Hi wEndLo wEndHi s1 s2 z) :
+    be4 (List.take (w0Hi - w0Lo) (List.drop w0Lo s2.toList)) = some (z.toNat, []) := by
+  have h1 :
+      List.take (w0Hi - w0Lo) (List.drop w0Lo s2.toList) =
+        List.take (w1Hi - w1Lo) (List.drop w1Lo s1.toList) := by
+    simp only [hc.hs, hc.hw1.1, hc.hw1.2, hc.hw0.1, hc.hw0.2]
+  have h0 : wEndHi - wEndLo = 0 := Classical.not_not.mp hc.hnil
+  have hbi : b1Hi - b1Lo = 0 := by
+    have := hc.hb.1
+    have := hc.hb.2
     omega
-  have hrem : Window.rest c.s1 c.b1 = [] := by
-    simp only [Window.rest, hbi, List.take_zero]
+  have hrem : List.take (b1Hi - b1Lo) (List.drop b1Lo s1.toList) = [] := by
+    simp only [hbi, List.take_zero]
   rw [h1, hc.hbe, hrem]
 
 private theorem kdf_none_close {bs mid tail : List UInt8}
@@ -3551,6 +3406,24 @@ private mp def decodeKdfExec (r : &mut Reader UInt8) (saltOut : &mut [UInt8]) re
     return ok ⟨.bcrypt, saltLen, rounds64.toUInt32⟩
   return err ()
 
+private theorem kdf_u64_lt_pow32 {u : UInt64} (h : u < 2 ^ 32) : u.toNat < 4294967296 := by
+  rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at h
+  exact h
+
+private theorem kdf_salt_pos {salt : List UInt8} {n : Nat} (hle : n ≤ salt.length) (hne : ¬n = 0) :
+    1 ≤ (salt.take n).length := by
+  rw [List.length_take]
+  omega
+
+private theorem kdf_rounds_pos {u : UInt64} (hne : ¬u = 0) : 0 < u.toNat :=
+  Nat.pos_of_ne_zero fun h0 => hne (UInt64.toNat_inj.mp (by simpa using h0))
+
+private theorem kdf_list_rw {s1 s2 : Slice UInt8} {a1 b1 a2 b2 : Nat}
+    (hs : s1.toList = s2.toList) (hw : a2 = a1 ∧ b2 = b1) :
+    List.take (b1 - a1) (List.drop a1 s1.toList) =
+      List.take (b2 - a2) (List.drop a2 s2.toList) := by
+  simp only [hs, hw.1, hw.2]
+
 mp prove decodeKdfExec by
   mp_vcgen
   all_goals try have := r_data.bounded
@@ -3562,96 +3435,49 @@ mp prove decodeKdfExec by
       Window.start_lo, Window.start_hi, Slice.len, Slice.toList_toVector,
       Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self, ↓reduceIte, sizeMax_eq,
       decide_eq_true_eq, beq_iff_eq, bne_iff_ne, Scalar.toNat, Scalar.bound, id_eq] at *
-  all_goals try exact trivial
-  all_goals try exact ⟨fun _ h => by contradiction, fun _ => trivial⟩
-  all_goals try (
-    show Lean.Order.bot PUnit.unit
+  all_goals try simp only [h_readerEq.2, Window.start_lo, Window.start_hi]
+  all_goals try simp only [h_readerEq_2.2, Window.start_lo, Window.start_hi]
+  mp_case obligation =>
     exfalso
-    grind only [Window.inside, Slice.bounded, sizeMax_eq])
-  all_goals try (
-    have hlt := (h_readBE4.1.1 _ h_ok).2
-    rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
-    exfalso
-    omega)
-  all_goals try (
-    have hlt := (h_readBE4_2.1.1 _ h_ok_2).2
-    rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
-    exfalso
-    omega)
-  all_goals try (
-    have hlt := (h_readBE4_3.1.1 _ h_ok_4).2
-    rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
-    exfalso
-    omega)
-  all_goals try (
-    have := h_readerEq.2
-    simp only [this, Window.start_lo, Window.start_hi])
-  all_goals try (
-    have := h_readerEq_2.2
-    simp only [this, Window.start_lo, Window.start_hi])
-  all_goals try grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
-    = Slice.toList_ofVector, = List.length_take, = List.length_drop]
-  all_goals try (
-    have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
-    grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq, = Slice.toList_ofVector])
+    try have _ := kdf_u64_lt_pow32 (h_readBE4.1.1 _ h_ok).2
+    try have _ := kdf_u64_lt_pow32 (h_readBE4_2.1.1 _ h_ok_2).2
+    try have _ := kdf_u64_lt_pow32 (h_readBE4_3.1.1 _ h_ok_4).2
+    first | omega | grind only [Window.inside, Slice.bounded, sizeMax_eq]
+  all_goals try first
+    | exact trivial
+    | exact ⟨fun _ h => by contradiction, fun _ => trivial⟩
+    | grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
+        = Slice.toList_ofVector, = List.length_take, = List.length_drop]
+    | (have := take_len_eq (by assumption) (by grind only [Window.inside, Slice.bounded, sizeMax_eq])
+       grind only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq, = Slice.toList_ofVector])
   case post.ok.else.else.then.ok.else =>
     refine And.intro (fun kd hkd => ?_) (fun h => nomatch h)
-    injection hkd with hkd'
-    subst hkd'
+    cases hkd
     refine And.intro ?_ (by decide)
-    have hbe1 := (h_readBE4.1.1 _ (by assumption)).1
-    have hbe2 := (h_readBE4_2.1.1 _ (by assumption)).1
-    have hlp1 := kdf_step_lp (maxLen := maxKdfNameLen)
-      (c := ⟨r_data, _, _, _, _, _, _, _, _, _, _, _, _, r, _, _, _, _, _, _⟩)
-      ⟨hbe1, by assumption, WinBoundsEq.of_and (by assumption), WinBoundsEq.of_and (by assumption),
-        by assumption, by assumption, kdf_win_hi _, by assumption,
-        WinSpanEq.of_and (by assumption), WinSpanEq.of_and (by assumption)⟩
-    have hname := kdf_eq_lit h_readerEq.1 h_then
-    have hlp2 := kdf_lp_zero (maxLen := maxKdfOptsLen)
-      (c := ⟨r_data, _, _, _, _, _, _, _, _, _, _, _, _⟩)
-      ⟨hbe2, by assumption, by assumption, WinBoundsEq.of_and (by assumption),
-        WinBoundsEq.of_and (by assumption)⟩
-    exact kdf_none_close
-      (kdf_eq_none_lp hlp1 ⟨_, _, _, _, WinBoundsEq.of_and (by assumption), hname, by assumption⟩)
-      hlp2
+    simp only [Window.rest] at *
+    have hlp1 := kdf_step_lp (maxLen := maxKdfNameLen) (r_data := r_data) (uLo := r.lo) (uHi := r.hi)
+      ⟨(h_readBE4.1.1 _ (by assumption)).1, by assumption, by assumption, by assumption, by assumption, by assumption, ⟨by grind only [Window.inside], by grind only [Window.inside]⟩, by assumption, by assumption, by assumption⟩
+    have hlp2 := kdf_lp_zero (maxLen := maxKdfOptsLen) (r_data := r_data)
+      ⟨(h_readBE4_2.1.1 _ (by assumption)).1, by assumption, by assumption, by assumption, by assumption⟩
+    exact kdf_none_close (kdf_eq_none_lp ⟨hlp1, ⟨by assumption, kdf_eq_lit h_readerEq.1 h_then, by assumption⟩⟩) hlp2
   case post.ok.else.else.else.then.ok.else.else.ok.else.ok.else.else =>
     refine And.intro (fun kd hkd => ?_) (fun h => nomatch h)
-    injection hkd with hkd'
-    subst hkd'
-    have hbe1 := (h_readBE4.1.1 _ (by assumption)).1
-    have hbe2 := (h_readBE4_2.1.1 _ (by assumption)).1
-    have hbe3 := (h_readBE4_3.1.1 _ (by assumption)).1
-    have hlpS := (h_readLengthPrefixed.1.1 _ (by assumption)).1
-    refine And.intro ?_ (h_readLengthPrefixed.1.1 _ (by assumption)).2.1
-    have hlp1 := kdf_step_lp (maxLen := maxKdfNameLen)
-      (c := ⟨r_data, _, _, _, _, _, _, _, _, _, _, _, _, r, _, _, _, _, _, _⟩)
-      ⟨hbe1, by assumption, WinBoundsEq.of_and (by assumption), WinBoundsEq.of_and (by assumption),
-        by assumption, by assumption, kdf_win_hi _, by assumption,
-        WinSpanEq.of_and (by assumption), WinSpanEq.of_and (by assumption)⟩
-    have hlp2 := kdf_step_lp (maxLen := maxKdfOptsLen)
-      (c := ⟨r_data, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩)
-      ⟨hbe2, by assumption, WinBoundsEq.of_and (by assumption), WinBoundsEq.of_and (by assumption),
-        by assumption, by assumption, kdf_win_hi _, by assumption,
-        WinSpanEq.of_and (by assumption), WinSpanEq.of_and (by assumption)⟩
-    have hlpS' := kdf_lp_rw hlpS
-      (window_rest_eq_pair_symm (kdf_slice_eq_ite (by assumption) (by assumption)) (by assumption))
-    have hlp1' := kdf_eq_bcrypt_lp hlp1
-      ⟨_, _, _, _, _, _, _, _, _, _, _, _, kdf_slice_eq_ite (by assumption) (by assumption),
-        WinBoundsEq.of_and (by assumption), h_readerEq.2, WinBoundsEq.of_and (by assumption),
-        WinBoundsEq.of_and (by assumption), kdf_eq_lit h_readerEq_2.1 h_then, by assumption⟩
+    cases hkd
+    have hlpS := h_readLengthPrefixed.1.1 _ (by assumption)
+    refine And.intro ?_ hlpS.2.1
+    simp only [Window.rest] at *
+    have hlp1 := kdf_step_lp (maxLen := maxKdfNameLen) (r_data := r_data) (uLo := r.lo) (uHi := r.hi)
+      ⟨(h_readBE4.1.1 _ (by assumption)).1, by assumption, by assumption, by assumption, by assumption, by assumption, ⟨by grind only [Window.inside], by grind only [Window.inside]⟩, by assumption, by assumption, by assumption⟩
+    have hlp2 := kdf_step_lp (maxLen := maxKdfOptsLen) (r_data := r_data)
+      ⟨(h_readBE4_2.1.1 _ (by assumption)).1, by assumption, by assumption, by assumption, by assumption, by assumption, ⟨by grind only [Window.inside], by grind only [Window.inside]⟩, by assumption, by assumption, by assumption⟩
+    have hlpS' := kdf_lp_rw hlpS.1 (kdf_list_rw (kdf_slice_eq_ite (by assumption) (by assumption)).symm (by assumption))
+    have hlp1' := kdf_eq_bcrypt_lp ⟨hlp1, ⟨kdf_slice_eq_ite (by assumption) (by assumption), by assumption, win_start_eq_bounds h_readerEq.2, by assumption, by assumption, kdf_eq_lit h_readerEq_2.1 h_then, by assumption⟩⟩
     dsimp only [KdfData.toSpec]
     rw [show List.take _ a.toList = List.take _ _ from congrArg (List.take _) (by assumption)]
-    apply kdf_bcrypt_close ⟨hlp1', hlp2, hlpS',
-      kdf_be4_eq_nil_win (c := ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _⟩)
-        ⟨hbe3, kdf_slice_eq_ite (by assumption) (by assumption),
-          WinBoundsEq.of_and (by assumption), WinBoundsEq.of_and (by assumption),
-          WinBoundsEq.of_and (by assumption), by assumption⟩,
-      by
-        rw [List.length_take, Vector.length_toList]
-        have := (h_readLengthPrefixed.1.1 _ (by assumption)).2.2
-        omega,
-      Nat.pos_of_ne_zero fun h0 =>
-        (by assumption : ¬_ = (0 : UInt64)) (UInt64.toNat_inj.mp (by simpa using h0))⟩
+    exact kdf_bcrypt_close ⟨hlp1', hlp2, hlpS',
+      kdf_be4_eq_nil_win ⟨(h_readBE4_3.1.1 _ (by assumption)).1, kdf_slice_eq_ite (by assumption) (by assumption), by assumption, by assumption, by assumption, by assumption⟩,
+      kdf_salt_pos (by simpa only [Slice.toList_ofVector, Vector.length_toList] using hlpS.2.2) (by assumption),
+      kdf_rounds_pos (by assumption)⟩
 
 /-- Parsed sections of an `openssh-key-v1` envelope for `env_ok_close`. -/
 private structure EnvOkParts (raw r2 r3 r4 r5 r6 r7 : List UInt8) (cipher : OpenSshCipher)
@@ -3850,6 +3676,25 @@ private theorem take_sub_bounds {s x : Slice UInt8} {a b c d n : Nat}
   rw [sizeMax_eq] at hs
   omega
 
+private theorem env_priv_take_ge {xs ys : List UInt8} {n m : Nat}
+    (hle : n ≤ m) (hxs : xs.length = m) (heq : xs = ys) (h8 : ¬n < 8) :
+    openSshCheckintsBytes ≤ (ys.take n).length := by
+  have hlen : n ≤ ys.length := by
+    rw [← heq, hxs]
+    exact hle
+  rw [env_priv_len hlen]
+  dsimp only [openSshCheckintsBytes]
+  omega
+
+private theorem env_priv_take_mod {xs ys : List UInt8} {n m bs : Nat}
+    (hle : n ≤ m) (hxs : xs.length = m) (heq : xs = ys) (hmod : n % bs = 0) :
+    (ys.take n).length % bs = 0 := by
+  have hlen : n ≤ ys.length := by
+    rw [← heq, hxs]
+    exact hle
+  rw [env_priv_len hlen]
+  exact hmod
+
 mp prove decodeOpenSshEnvelopeExec by
   mp_vcgen
   all_goals try have := r_data.bounded
@@ -3867,45 +3712,22 @@ mp prove decodeOpenSshEnvelopeExec by
       cipherBlockSizeExec.Pre, cipherBlockSizeExec.Post, cipherAuthLenExec.Pre,
       cipherAuthLenExec.Post, copyToSlice.Pre, copyToSlice.Post, Window.start_lo, Window.start_hi,
       Slice.len, Slice.toList_toVector, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
-      ↓reduceIte, sizeMax_eq, decide_eq_true_eq, bne_iff_ne,
-      Scalar.toNat, Scalar.bound, id_eq] at *
+      ↓reduceIte, sizeMax_eq, decide_eq_true_eq, bne_iff_ne, Scalar.toNat, Scalar.bound, id_eq] at *
   all_goals try first
-    | exact trivial
-    | exact ⟨fun _ h => by contradiction, fun _ => trivial⟩
-    | exact slice_le_max _
-    | exact slice_bounds_self _
-    | exact slice_bounds_zero_self _
-    | exact slice_len_eq (by assumption)
-    | exact slice_ofVector_bounds _ (by assumption)
-    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-        (window_bounds_eq _ (by assumption))
-    | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-        (window_sub_bounds_eq _ _ (by assumption))
-    | exact window_sub_bounds _ _
-    | exact Nat.le_refl _
-    | decide
+    | exact trivial | exact ⟨fun _ h => by contradiction, fun _ => trivial⟩
+    | exact slice_le_max _ | exact slice_bounds_self _ | exact slice_bounds_zero_self _
+    | exact slice_len_eq (by assumption) | exact slice_ofVector_bounds _ (by assumption)
+    | (have hb := window_bounds_eq _ (by assumption)
+       exact ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+    | (have hb := window_sub_bounds_eq _ _ (by assumption)
+       exact ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+    | exact window_sub_bounds _ _ | exact Nat.le_refl _ | decide
   mp_case obligation =>
     exfalso
-    try (
-      have hlt := (h_readBE4.1.1 _ h_ok_3).2
-      rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
-      omega)
-    try (
-      have hlt := (h_readBE4_2.1.1 _ h_ok_6).2
-      rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
-      omega)
-    try (
-      have hlt := (h_readBE4_3.1.1 _ h_ok_7).2
-      rw [UInt64.lt_iff_toNat_lt, kdf_pow32] at hlt
-      omega)
-    first
-    | done
-    | (apply cipher_blockSize_ne_zero <;> assumption)
-    | grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq]
-  all_goals try (
-    fail_if_success show (∀ _, _) ∧ _
-    grind (splits := 0) only [Window.inside, Slice.bounded, Vector.length_toList, sizeMax_eq,
-      = Slice.toList_ofVector, = List.length_take, = List.length_drop])
+    try have := kdf_u64_lt_pow32 (h_readBE4.1.1 _ h_ok_3).2
+    try have := kdf_u64_lt_pow32 (h_readBE4_2.1.1 _ h_ok_6).2
+    try have := kdf_u64_lt_pow32 (h_readBE4_3.1.1 _ h_ok_7).2
+    first | omega | (apply cipher_blockSize_ne_zero <;> assumption) | grind (splits := 0) only [Window.inside, Slice.bounded, sizeMax_eq]
   all_goals try exact take_sub_bounds ⟨by assumption, by assumption⟩ (by assumption)
   all_goals try (
     fail_if_success show (∀ _, _) ∧ _
@@ -3913,11 +3735,9 @@ mp prove decodeOpenSshEnvelopeExec by
       = Slice.toList_ofVector, = List.length_take, = List.length_drop])
   case post.else.ok.ok.else.ok.else.else.ok.ok.else.ok.else.ok.else.else.ok.ok.else.else.else.ok =>
     refine And.intro (fun d hd => ?_) (fun h => nomatch h)
-    injection hd with hd'
-    subst hd'
+    cases hd
     have hrawLen := env_raw_len_le (r_data := r_data) h_else
-    simp_all only [Vector.toList_mk, Slice.toList_ofVector, OpenSshEnvelopeData.toSpec,
-      and_self, true_and]
+    simp_all only [Vector.toList_mk, Slice.toList_ofVector, OpenSshEnvelopeData.toSpec, and_self, true_and]
     have hEt := h_expectTag.1.1 trivial
     have hU8 := h_readU8.1.1 _ rfl
     have hB1 := (h_readBE4.1.1 _ rfl).1
@@ -3932,37 +3752,9 @@ mp prove decodeOpenSshEnvelopeExec by
     have hNkeys : _ = (1 : UInt64) := Classical.not_not.mp h_else_6
     have hMod : _ % _ = 0 := Classical.not_not.mp h_else_10
     have hAuth : _ = _ := Classical.not_not.mp h_else_11
-    clear h_expectTag h_readU8 h_readBE4 h_classifyCipherExec h_decodeKdfExec
-      h_readBE4_2 h_readBE4_3 h_decodeEd25519PubBlobExec h_readLengthPrefixed h_copyToSlice
+    clear h_expectTag h_readU8 h_readBE4 h_classifyCipherExec h_decodeKdfExec h_readBE4_2 h_readBE4_3 h_decodeEd25519PubBlobExec h_readLengthPrefixed h_copyToSlice
     simp_all only [Window.rest, UInt64.toNat_one, and_true]
-    have hCLp := env_lp_list hB1 h_else_3 h_else_4 (by grind only [Window.inside])
-    have hBlLp := env_lp_list hB3 h_else_7 h_else_8 (by grind only [Window.inside])
-    have hEnv := env_ok_close ⟨hrawLen, env_magic_tag hEt hU8, hCLp,
-      by
-        apply env_cc_rw (d := r_data.toList) hCc
-        assumption,
-      hKd1, env_cipherKdfOk_eq (env_not_bnot h_else_5), hB2,
-      env_pubBlobField hBlLp (by
-        apply env_pk_rw (d := r_data.toList) hPk
-        assumption),
-      hPr1,
-      by
-        rw [env_priv_len (by
-          rw [Vector.length_toList]
-          exact Nat.le_trans hPr3 (Nat.le_of_eq (congrArg List.length (by
-            symm
-            assumption))))]
-        dsimp only [openSshCheckintsBytes]
-        omega,
-      by
-        rw [env_priv_len (by
-          rw [Vector.length_toList]
-          exact Nat.le_trans hPr3 (Nat.le_of_eq (congrArg List.length (by
-            symm
-            assumption))))]
-        exact hMod,
-      env_take_end (env_lo_add_le_data hAuth (by assumption))⟩
-    exact ⟨hEnv, Nat.le_trans (List.length_take_le _ _) env_auth_le⟩
+    exact ⟨env_ok_close ⟨hrawLen, env_magic_tag hEt hU8, env_lp_list hB1 h_else_3 h_else_4 (by grind only [Window.inside]), env_cc_rw (d := r_data.toList) hCc (by assumption), hKd1, env_cipherKdfOk_eq (env_not_bnot h_else_5), hB2, env_pubBlobField (env_lp_list hB3 h_else_7 h_else_8 (by grind only [Window.inside])) (env_pk_rw (d := r_data.toList) hPk (by assumption)), hPr1, env_priv_take_ge hPr3 Vector.length_toList (by assumption) h_else_9, env_priv_take_mod hPr3 Vector.length_toList (by assumption) hMod, env_take_end (env_lo_add_le_data hAuth (by assumption))⟩, Nat.le_trans (List.length_take_le _ _) env_auth_le⟩
 
 section ConstantTime
 
@@ -4122,7 +3914,9 @@ mp prove encodeEd25519PrivBlockCT by
       Vector.length_toList, Nat.zero_add, Nat.add_zero, Nat.sub_zero, and_self,
       ↓reduceIte, sizeMax_eq, Scalar.toNat, id_eq] at *
   all_goals try rw [show Scalar.bound Nat = 4294967296 from by decide] at *
-  all_goals try rcases h_pre with ⟨⟨h_ci, h_alg, h_pk, h_sk, h_cmt⟩, h_bs, h_cap⟩
+  all_goals try obtain ⟨h_inp, h_bs, h_cap⟩ := h_pre
+  all_goals try obtain ⟨h_ci, h_alg, h_in2⟩ := h_inp
+  all_goals try obtain ⟨h_pk, h_sk, h_cmt⟩ := h_in2
   all_goals try have h11 : ed25519AlgBytes.length = 11 := by decide
   all_goals try first
     | exact trivial | decide | exact Nat.le_refl _ | omega

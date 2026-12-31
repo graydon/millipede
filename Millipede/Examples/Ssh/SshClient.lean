@@ -90,6 +90,11 @@ public mp def clientStepSftp (r : &mut ClientRoot) requires
   | _ =>
     clientFailReject (&mut r)
 
+@[grind →]
+private theorem isSyscallEvent_of_syscall (n : Nat) (e : Event)
+    (h : e.call.name = .syscall n) : IsSyscallEvent e :=
+  Or.inl ⟨n, h⟩
+
 /- Run one step of the SSH/SFTP client reactor. -/
 public mp def clientStep (r : &mut ClientRoot) requires ClientRoot.Inv r ensures
   ClientRoot.Inv r' ∧ ClientStepFrame r r' events ∧ ClientStepIoSafe r events ∧

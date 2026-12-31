@@ -438,26 +438,11 @@ client reactor steps. -/
 public def ClientPostKexFrame (r r' : ClientRoot) : Prop :=
   ClientPreKexFrame r r' ∧ r'.tr.sessionId = r.tr.sessionId
 
-/-- Pre-channel userauth step safety: raw TTY remains off and only raw syscalls are emitted. -/
+/-- Pre-channel userauth step safety asserting that raw TTY remains off and only raw syscalls are
+emitted. -/
 @[expose, grind =]
 public def ClientUserAuthIoSafe (r' : ClientRoot) (events : List Event) : Prop :=
   r'.pty.ttyRawActive = false ∧ Trace.Always IsSyscallEvent events
-
-/-- Every raw Linux syscall event satisfies `IsSyscallEvent`.
-Wraps the syscall number witness in the left disjunct of `IsSyscallEvent`. -/
-@[grind →]
-public theorem client_isSyscallEvent_of_syscall (n : Nat) (e : Event)
-    (h : e.call.name = .syscall n) : IsSyscallEvent e :=
-  Or.inl ⟨n, h⟩
-
-/-- Every trace calling only a single raw Linux syscall satisfies `Trace.Always IsSyscallEvent`.
-Wraps each syscall event witness in the left disjunct of `IsSyscallEvent`. -/
-@[grind →]
-public theorem client_trace_isSyscall_of_syscall {n : Nat} {es : List Event}
-    (h : Trace.Always (Trace.Calls (.syscall n)) es) :
-    Trace.Always IsSyscallEvent es := by
-  intro e he
-  exact Or.inl ⟨n, h e he⟩
 
 /-- Terminal-state postcondition shared by rejected and cleanly closed client sessions. -/
 @[expose, grind =]
@@ -584,7 +569,8 @@ public structure ClientStepFrame (r r' : ClientRoot) (events : List Event) : Pro
       (r.phase.rank < SessionPhase.authenticated.rank ∨ r.phase = .rejected ∨ r.phase = .closed) →
       r'.pty.ttyRawActive = false
 
-/-- Unfolding equivalence for `ClientStepFrame` used by `mp.autoProve`. -/
+/-- Unfolding equivalence for `ClientStepFrame` used by `mp.autoProve`.
+Splits the structure in the forward direction and constructs it from the conjuncts in reverse. -/
 @[grind =]
 public theorem ClientStepFrame.iff (r r' : ClientRoot) (events : List Event) :
     ClientStepFrame r r' events ↔
@@ -615,7 +601,8 @@ public structure ClientStepIoSafe (r : ClientRoot) (events : List Event) : Prop 
     (r.phase = .rejected ∨ r.phase = .closed) → r.pty.ttyRawActive = false →
       Trace.Always IsSyscallEvent events
 
-/-- Unfolding equivalence for `ClientStepIoSafe` used by `mp.autoProve`. -/
+/-- Unfolding equivalence for `ClientStepIoSafe` used by `mp.autoProve`.
+Splits the structure in the forward direction and constructs it from the conjuncts in reverse. -/
 @[grind =]
 public theorem ClientStepIoSafe.iff (r : ClientRoot) (events : List Event) :
     ClientStepIoSafe r events ↔
