@@ -614,11 +614,14 @@ public theorem window_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi) (w 
   simp only [sizeMax_eq] at hr
   exact ⟨by omega, hs.2.1, by omega, by omega⟩
 
+/-- Bounds invariant for a sub-window `[lo, hi]` lying inside `[base, lim]` below `2^32`. -/
+public abbrev WindowBounds (base lo hi lim : Nat) : Prop :=
+  base ≤ lo ∧ lo ≤ hi ∧ hi ≤ lim ∧ lim ≤ 4294967295
+
 -- Lift a doubly nested sub-window matching `w'` back into `r`'s bounds.
 public theorem window_nested_sub_eq_bounds {lo hi lo' hi' : Nat} (r : Window lo hi)
-    (w' : Window r.lo r.hi) (w : Window lo' hi') (heq : w.lo = w'.lo ∧ w.hi = w'.hi)
-    (sub : Window w.lo w.hi) :
-    r.lo ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧ sub.hi ≤ r.hi ∧ r.hi ≤ 4294967295 := by
+    (w' : Window r.lo r.hi) {w : Window lo' hi'} (heq : w.lo = w'.lo ∧ w.hi = w'.hi)
+    (sub : Window w.lo w.hi) : WindowBounds r.lo sub.lo sub.hi r.hi := by
   have hr := r.inside
   have := w'.inside
   have hs := sub.inside
@@ -647,11 +650,20 @@ public theorem window_rest_len {α : Type} {s : Slice α} {lo hi : Nat} (w : Win
   simp only [List.length_take, List.length_drop]
   omega
 
+/-- Proof that two slice-window pairs share identical backing elements and window endpoints. This
+is proof-only evidence. -/
+public structure WindowMatch {α : Type} {lo1 hi1 lo2 hi2 : Nat} (s1 s2 : Slice α)
+    (w1 : Window lo1 hi1) (w2 : Window lo2 hi2) : Prop where
+  /-- backing slices hold the same elements -/
+  sliceEq : s1.toList = s2.toList
+  /-- window lower and upper endpoints agree -/
+  endpointsEq : w1.lo = w2.lo ∧ w1.hi = w2.hi
+
 -- Congruence for `Window.rest` from backing-list equality and matching window endpoints.
 public theorem window_rest_eq_of_eq {α : Type} {s1 s2 : Slice α} {lo1 hi1 lo2 hi2 : Nat}
-    (w1 : Window lo1 hi1) (w2 : Window lo2 hi2) (hs : s1.toList = s2.toList)
-    (hw : w1.lo = w2.lo ∧ w1.hi = w2.hi) : Window.rest s1 w1 = Window.rest s2 w2 :=
-  Window.rest_congr hs hw.1 hw.2
+    (w1 : Window lo1 hi1) (w2 : Window lo2 hi2) (hm : WindowMatch s1 s2 w1 w2) :
+    Window.rest s1 w1 = Window.rest s2 w2 :=
+  Window.rest_congr hm.sliceEq hm.endpointsEq.1 hm.endpointsEq.2
 
 -- Rewrite an upper bound on `lo + b.toList.length` to `lo + a.toList.length`.
 public theorem add_le_of_slice_eq {α : Type} {a b : Slice α} {lo hi : Nat} (h : a.toList = b.toList)
@@ -668,16 +680,37 @@ public theorem sub_slice_len_eq {d x : Slice UInt8} {lo len : Nat}
   rw [slice_sub_eq_take_simp d x lo len hle hsub, List.length_take, List.length_drop]
   omega
 
+/-- Proof witness that slice `x` is the `n`-element subslice carved from window `w` of backing
+slice `s` by `Reader.takeReader`. This is proof-only evidence. -/
+public structure TakeSlice {α : Type} {lo hi : Nat} (s x : Slice α) (w : Window lo hi) (n : Nat) :
+    Prop where
+  /-- requested length fits inside the unread window -/
+  lenLe : n ≤ w.hi - w.lo
+  /-- subslice equality produced by `mp_vcgen` for `&s[w.lo...<w.lo + n]` -/
+  sliceEq :
+    if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+    else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo)
+
+/-- Endpoint alignment and slice witness for `take_reader_bounds`. This is proof-only evidence. -/
+public structure TakeBoundsHyp {α : Type} (s x : Slice α) (lo hi n : Nat)
+    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) : Prop where
+  /-- subslice witness for the `n`-element prefix -/
+  slice : TakeSlice s x w n
+  /-- child lower endpoint is `0` -/
+  loEq : lo = 0
+  /-- child upper endpoint matches the sliced length -/
+  hiEq : hi = w.lo + n - w.lo
+
 -- Bounds witness for the child window returned by `Reader.takeReader`.
 public theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (hn : n ≤ w.hi - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hlo : lo = 0) (hhi : hi = w.lo + n - w.lo) :
-    0 ≤ lo ∧ lo ≤ hi ∧ hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (h : TakeBoundsHyp s x lo hi n r w) :
+    WindowBounds 0 lo hi x.toList.length := by
   have hr := r.inside
   have := w.inside
+  have hn := h.slice.lenLe
+  have ht := h.slice.sliceEq
+  have hlo := h.loEq
+  have hhi := h.hiEq
   simp only [sizeMax_eq] at hr
   split at ht
   · rw [ht]
@@ -685,18 +718,26 @@ public theorem take_reader_bounds {α : Type} {s x : Slice α} {lo hi n : Nat}
   · rw [ht, List.length_take, List.length_drop]
     exact ⟨by omega, by omega, by omega, by omega⟩
 
+/-- Proof witness for a sub-window inside a `Reader.takeReader` child window. This is proof-only
+evidence. -/
+public structure TakeSubBoundsHyp {α : Type} (s x : Slice α) (n : Nat)
+    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (sub : Window 0 s.toList.length) :
+    Prop where
+  /-- subslice witness for the `n`-element prefix -/
+  slice : TakeSlice s x w n
+  /-- sub-window upper bound fits within the child length -/
+  subHiLe : sub.hi ≤ w.lo + n - w.lo
+
 -- Bounds witness for a sub-window inside a `Reader.takeReader` child window.
 public theorem take_reader_sub_bounds {α : Type} {s x : Slice α} {n : Nat}
-    (r : Window 0 s.toList.length) (w : Window r.lo r.hi) (sub : Window 0 s.toList.length)
-    (hn : n ≤ w.hi - w.lo) (hsub : sub.hi ≤ w.lo + n - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo)) :
-    0 ≤ sub.lo ∧ sub.lo ≤ sub.hi ∧
-      sub.hi ≤ x.toList.length ∧ x.toList.length ≤ 4294967295 := by
+    (r sub : Window 0 s.toList.length) (w : Window r.lo r.hi) (h : TakeSubBoundsHyp s x n r w sub) :
+    WindowBounds 0 sub.lo sub.hi x.toList.length := by
   have hr := r.inside
   have := w.inside
   have hs := sub.inside
+  have hn := h.slice.lenLe
+  have hsub := h.subHiLe
+  have ht := h.slice.sliceEq
   simp only [sizeMax_eq] at hr
   split at ht
   · rw [ht]
@@ -705,19 +746,18 @@ public theorem take_reader_sub_bounds {α : Type} {s x : Slice α} {n : Nat}
     exact ⟨by omega, hs.2.1, by omega, by omega⟩
 
 -- Child view equality for `Reader.takeReader`: `sub.bytes = w.bytes.take n`.
-public theorem take_reader_sub {α : Type} {s x : Slice α} {n : Nat} (w : Window 0 s.toList.length)
-    (sub : Window 0 s.toList.length)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) (hn : n ≤ w.hi - w.lo) :
+public theorem take_reader_sub {α : Type} {s x : Slice α} {n : Nat}
+    (w sub : Window 0 s.toList.length) (ht : TakeSlice s x w n)
+    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) :
     Window.rest x sub = (Window.rest s w).take n := by
   have := w.inside
+  have hn := ht.lenLe
+  have hse := ht.sliceEq
   have htake : x.toList = (s.toList.drop w.lo).take n := by
-    split at ht
+    split at hse
     · rename_i hc
-      simp [ht, hc.1, show n = s.toList.length by omega]
-    · simpa using ht
+      simp [hse, hc.1, show n = s.toList.length by omega]
+    · simpa using hse
   change
     (x.toList.drop sub.lo).take (sub.hi - sub.lo) = ((s.toList.drop w.lo).take (w.hi - w.lo)).take n
   rw [htake, hsub.1, hsub.2, List.drop_zero, List.take_take, Nat.min_eq_left (by omega),
@@ -732,18 +772,27 @@ public theorem take_reader_rem {α : Type} {s : Slice α} {n : Nat} (w : Window 
     (s.toList.drop rem.lo).take (rem.hi - rem.lo) = ((s.toList.drop w.lo).take (w.hi - w.lo)).drop n
   rw [hrem.1, hrem.2, List.drop_take, List.drop_drop, Nat.sub_sub]
 
+/-- Endpoint alignment and slice witness for `take_reader_rest`. This is proof-only evidence. -/
+public structure TakeRestHyp {α : Type} (s x : Slice α) (n : Nat) (r : Window 0 s.toList.length)
+    (w : Window r.lo r.hi) (sub : Window 0 s.toList.length) (rem : Window r.lo r.hi) : Prop where
+  /-- subslice witness for the `n`-element prefix -/
+  slice : TakeSlice s x w n
+  /-- child window spans `[0, n)` -/
+  subEq : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo
+  /-- remainder window advances `w` by `n` -/
+  remEq : rem.lo = w.lo + n ∧ rem.hi = w.hi
+
 -- Combined child and remainder view equalities for `Reader.takeReader`.
 public theorem take_reader_rest {α : Type} {s x : Slice α} {n : Nat}
-    (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (sub : Window 0 s.toList.length) (rem : Window r.lo r.hi)
-    (hn : n ≤ w.hi - w.lo)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo) (hrem : rem.lo = w.lo + n ∧ rem.hi = w.hi) :
+    (r sub : Window 0 s.toList.length) (w rem : Window r.lo r.hi)
+    (h : TakeRestHyp s x n r w sub rem) :
     Window.rest x sub = (Window.rest s w).take n ∧
       Window.rest s rem = (Window.rest s w).drop n := by
   have := w.inside
+  have hn := h.slice.lenLe
+  have ht := h.slice.sliceEq
+  have hsub := h.subEq
+  have hrem := h.remEq
   have htake : x.toList = (s.toList.drop w.lo).take n := by
     split at ht
     · rename_i hc
@@ -900,27 +949,27 @@ private theorem decodeLE_two (a b : UInt8) :
 private theorem decodeLE_two_lt (a b : UInt8) : (b.toUInt64 <<< 8 ||| a.toUInt64) < 2 ^ 16 :=
   decodeBE_two_lt b a
 
-private theorem decodeBE_four (a b c d : UInt8) :
+private theorem decodeBE_four {a b c d : UInt8} :
     decodeBE [a, b, c, d] =
       (((a.toUInt64 <<< 8 ||| b.toUInt64) <<< 8 ||| c.toUInt64) <<< 8 ||| d.toUInt64).toNat := by
   rw [← toNat_wordBE [a, b, c, d] (by simp)]
   rfl
 
-private theorem decodeBE_four_lt (a b c d : UInt8) :
+private theorem decodeBE_four_lt {a b c d : UInt8} :
     (((a.toUInt64 <<< 8 ||| b.toUInt64) <<< 8 ||| c.toUInt64) <<< 8 ||| d.toUInt64) < 2 ^ 32 := by
   rw [UInt64.lt_iff_toNat_lt, show (2 ^ 32 : UInt64) = 4294967296 from rfl]
-  exact decodeBE_lt_of_eq (decodeBE_four a b c d) (by simp)
+  exact decodeBE_lt_of_eq (@decodeBE_four a b c d) (by simp)
 
-private theorem decodeLE_four (a b c d : UInt8) :
+private theorem decodeLE_four {a b c d : UInt8} :
     decodeLE [a, b, c, d] =
       (((d.toUInt64 <<< 8 ||| c.toUInt64) <<< 8 ||| b.toUInt64) <<< 8 ||| a.toUInt64).toNat :=
-  decodeBE_four d c b a
+  decodeBE_four
 
-private theorem decodeLE_four_lt (a b c d : UInt8) :
+private theorem decodeLE_four_lt {a b c d : UInt8} :
     (((d.toUInt64 <<< 8 ||| c.toUInt64) <<< 8 ||| b.toUInt64) <<< 8 ||| a.toUInt64) < 2 ^ 32 :=
-  decodeBE_four_lt d c b a
+  decodeBE_four_lt
 
-private theorem decodeBE_eight (a b c d e f g h : UInt8) :
+private theorem decodeBE_eight {a b c d e f g h : UInt8} :
     decodeBE [a, b, c, d, e, f, g, h] =
       (((((((a.toUInt64 <<< 8 ||| b.toUInt64) <<< 8 ||| c.toUInt64) <<< 8 ||| d.toUInt64) <<< 8 |||
                       e.toUInt64) <<<
@@ -933,7 +982,7 @@ private theorem decodeBE_eight (a b c d e f g h : UInt8) :
   rw [← toNat_wordBE [a, b, c, d, e, f, g, h] (by simp)]
   rfl
 
-private theorem decodeLE_eight (a b c d e f g h : UInt8) :
+private theorem decodeLE_eight {a b c d e f g h : UInt8} :
     decodeLE [a, b, c, d, e, f, g, h] =
       (((((((h.toUInt64 <<< 8 ||| g.toUInt64) <<< 8 ||| f.toUInt64) <<< 8 ||| e.toUInt64) <<< 8 |||
                       d.toUInt64) <<<
@@ -943,7 +992,7 @@ private theorem decodeLE_eight (a b c d e f g h : UInt8) :
               b.toUInt64) <<<
             8 |||
           a.toUInt64).toNat :=
-  decodeBE_eight h g f e d c b a
+  decodeBE_eight
 
 section
 
@@ -1094,7 +1143,7 @@ mp prove readBE4 by
     rw [window_rest_eq, window_rest_eq,
       Window.rest_advance r_data r _ 4 ‹x.lo = r.lo + 4› ‹x.hi = r.hi›, Parser.be4_eq_some,
       reader_take4 r (by omega), Window.rest_length_of_slice]
-    exact ⟨⟨by omega, decodeBE_four _ _ _ _, rfl⟩, decodeBE_four_lt _ _ _ _⟩
+    exact ⟨⟨by omega, decodeBE_four, rfl⟩, decodeBE_four_lt⟩
 
 -- Read a little-endian 4-byte unsigned integer from `r`.
 public mp def atomic readLE4 (r : &mut Reader (Labeled ℓ UInt8)) ensures
@@ -1130,7 +1179,7 @@ mp prove readLE4 by
     rw [window_rest_eq, window_rest_eq,
       Window.rest_advance r_data r _ 4 ‹x.lo = r.lo + 4› ‹x.hi = r.hi›, Parser.le4_eq_some,
       reader_take4 r (by omega), Window.rest_length_of_slice]
-    exact ⟨⟨by omega, decodeLE_four _ _ _ _, rfl⟩, decodeLE_four_lt _ _ _ _⟩
+    exact ⟨⟨by omega, decodeLE_four, rfl⟩, decodeLE_four_lt⟩
 
 -- Read a big-endian 8-byte unsigned integer from `r`.
 public mp def atomic readBE8 (r : &mut Reader (Labeled ℓ UInt8)) ensures
@@ -1176,7 +1225,7 @@ mp prove readBE8 by
     rw [window_rest_eq, window_rest_eq,
       Window.rest_advance r_data r _ 8 ‹x.lo = r.lo + 8› ‹x.hi = r.hi›, Parser.be8_eq_some,
       reader_take8 r (by omega), Window.rest_length_of_slice]
-    exact ⟨by omega, decodeBE_eight _ _ _ _ _ _ _ _, rfl⟩
+    exact ⟨by omega, decodeBE_eight, rfl⟩
 
 -- Read a little-endian 8-byte unsigned integer from `r`.
 public mp def atomic readLE8 (r : &mut Reader (Labeled ℓ UInt8)) ensures
@@ -1222,7 +1271,7 @@ mp prove readLE8 by
     rw [window_rest_eq, window_rest_eq,
       Window.rest_advance r_data r _ 8 ‹x.lo = r.lo + 8› ‹x.hi = r.hi›, Parser.le8_eq_some,
       reader_take8 r (by omega), Window.rest_length_of_slice]
-    exact ⟨by omega, decodeLE_eight _ _ _ _ _ _ _ _, rfl⟩
+    exact ⟨by omega, decodeLE_eight, rfl⟩
 
 end
 
@@ -1832,7 +1881,7 @@ mp prove findByte by
   all_goals
     try
       fail_if_success unfold findByte.Post
-      fail_if_success show FindByteInv _ _ _ _ _ _
+      fail_if_success apply FindByteInv.mk
       try have _hi := hinv.posEq
       mp_step [findByte.Pre]
       first
@@ -2887,17 +2936,16 @@ end
 /-! ## Canonical reader bridges -/
 
 /-- Any canonical parser reconstructs the input bytes from the parsed value and unread tail. -/
-public theorem reader_canonical {α : Type} {p : Parser.Parser α} {fmt : Parser.Format α}
-    (hc : Parser.Canonical p fmt) {bytes tail : List UInt8} {v : α}
-    (h : p bytes = some (v, tail)) : bytes = fmt v ++ tail :=
-  hc bytes v tail h
+public theorem reader_canonical {α : Type} (c : Parser.CanonicalParser α) {bytes tail : List UInt8}
+    {v : α} (h : c.parse bytes = some (v, tail)) : bytes = c.fmt v ++ tail :=
+  c.canonical bytes v tail h
 
 /-- Two inputs that parse to the same value with no unread tail under a canonical parser are
 equal. -/
-public theorem reader_canonical_unique {α : Type} {p : Parser.Parser α} {fmt : Parser.Format α}
-    (hc : Parser.Canonical p fmt) {b₁ b₂ : List UInt8} {v : α}
-    (h₁ : p b₁ = some (v, [])) (h₂ : p b₂ = some (v, [])) : b₁ = b₂ :=
-  Parser.canonical_unique hc h₁ h₂
+public theorem reader_canonical_unique {α : Type} (c : Parser.CanonicalParser α)
+    {b₁ b₂ : List UInt8} {v : α} (h₁ : c.parse b₁ = some (v, [])) (h₂ : c.parse b₂ = some (v, [])) :
+    b₁ = b₂ :=
+  Parser.canonical_unique c h₁ h₂
 
 /-- `readU8`'s specification parser is canonical. -/
 public theorem readU8_canonical {bytes tail : List UInt8} {v : UInt8}
@@ -2961,15 +3009,20 @@ public structure WireCodec (T : Type) where
   /-- Encoding any well-formed value followed by `tail` parses back to `(v, tail)`. -/
   roundTrip : ∀ v tail, WellFormed v → parse (encode v ++ tail) = some (v, tail)
 
+/-- View a `WireCodec` as a `Parser.CanonicalParser`. -/
+@[expose]
+public def WireCodec.canonicalParser {T : Type} (c : WireCodec T) : Parser.CanonicalParser T :=
+  ⟨c.parse, c.encode, c.canonical⟩
+
 /-- Two inputs that parse to the same value with no unread tail under `c` are equal. -/
 public theorem WireCodec.unique {T : Type} (c : WireCodec T) {b₁ b₂ : List UInt8} {v : T}
     (h₁ : c.parse b₁ = some (v, [])) (h₂ : c.parse b₂ = some (v, [])) : b₁ = b₂ :=
-  Parser.canonical_unique c.canonical h₁ h₂
+  Parser.canonical_unique c.canonicalParser h₁ h₂
 
 /-- A `WireCodec` rejects trailing bytes whenever it succeeds with an empty tail. -/
 public theorem WireCodec.no_trailing {T : Type} (c : WireCodec T) {b extra : List UInt8} {v : T}
     (h₁ : c.parse b = some (v, [])) (h₂ : c.parse (b ++ extra) = some (v, [])) : extra = [] :=
-  Parser.canonical_no_trailing c.canonical h₁ h₂
+  Parser.canonical_no_trailing c.canonicalParser h₁ h₂
 
 /-- Encoding any well-formed value parses back with an empty tail. -/
 public theorem WireCodec.roundTrip_nil {T : Type} (c : WireCodec T) {v : T} (hv : c.WellFormed v) :
@@ -2978,7 +3031,7 @@ public theorem WireCodec.roundTrip_nil {T : Type} (c : WireCodec T) {v : T} (hv 
 /-- `Parser.within frame c.parse = some v` uniquely determines `frame = c.encode v`. -/
 public theorem WireCodec.within_eq {T : Type} (c : WireCodec T) {frame : List UInt8} {v : T}
     (h : Parser.within frame c.parse = some v) : frame = c.encode v :=
-  Parser.canonical_within c.canonical h
+  Parser.canonical_within c.canonicalParser h
 
 /-- Parsing an encoded well-formed value with `Parser.within` yields that value. -/
 public theorem WireCodec.within_roundTrip {T : Type} (c : WireCodec T) {v : T}

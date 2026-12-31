@@ -1519,7 +1519,7 @@ public theorem decodeSftp_canonical {b : List UInt8} {pkt : SftpPacket}
   | some body =>
     simp only [hw] at h
     split at h
-    · rw [canonical_within (canonical_lengthPrefixed maxSftpPacketLen) hw,
+    · rw [canonical_within ⟨_, _, canonical_lengthPrefixed maxSftpPacketLen⟩ hw,
           decodeSftpBody_canonical h]
       rfl
     · simp at h
@@ -1539,12 +1539,12 @@ public theorem canonical_decodeSftp :
 /-- Two byte lists that decode to the same `SftpPacket` are identical. -/
 public theorem decodeSftp_unique {b₁ b₂ : List UInt8} {pkt : SftpPacket}
     (h₁ : decodeSftp b₁ = some pkt) (h₂ : decodeSftp b₂ = some pkt) : b₁ = b₂ :=
-  canonical_unique canonical_decodeSftp (v := pkt) (by simp [h₁]) (by simp [h₂])
+  canonical_unique ⟨_, _, canonical_decodeSftp⟩ (v := pkt) (by simp [h₁]) (by simp [h₂])
 
 /-- `decodeSftp` rejects trailing bytes appended to a valid SFTP packet. -/
 public theorem decodeSftp_no_trailing {b extra : List UInt8} {pkt : SftpPacket}
     (h₁ : decodeSftp b = some pkt) (h₂ : decodeSftp (b ++ extra) = some pkt) : extra = [] :=
-  canonical_no_trailing canonical_decodeSftp (b := b) (v := pkt) (by simp [h₁]) (by simp [h₂])
+  canonical_no_trailing ⟨_, _, canonical_decodeSftp⟩ (b := b) (v := pkt) (by simp [h₁]) (by simp [h₂])
 
 /-- Whether an `SftpPacket` is a client-to-server request. -/
 @[expose]
