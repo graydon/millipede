@@ -546,7 +546,7 @@ public theorem sha256Blocks_take (j b : Nat) (d h : List Nat) (hjb : j ≤ b) :
     rw [sha256Blocks, sha256Blocks, List.take_take, Nat.min_eq_left (by omega), hdrop]
     exact ih (b - 1) (d.drop 64) _ (by omega)
 
-/-- Exact zero-padding byte count in the one-block (`< 56`) and two-block (`≥ 56`) cases. -/
+/-- Exact zero-padding byte count when the message length modulo 64 is below 56 or at least 56. -/
 public theorem sha256PadZeros_cases (n : Nat) :
     (n % 64 < 56 → sha256PadZeros n = 55 - n % 64) ∧
       (56 ≤ n % 64 → sha256PadZeros n = 119 - n % 64) := by

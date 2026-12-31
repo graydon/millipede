@@ -363,7 +363,9 @@ private theorem chacha_block_step {s : ChachaStep} {b : Nat} (hb : b < s.src.toL
   rw [show min b (s.src.toList.length / 64) = b by omega] at hinv
   rw [hcnt] at hks
   rw [show min (b + 1) (s.src.toList.length / 64) = b + 1 by omega]
-  exact Rfc8439.xorAt_block_step hinv ⟨by simp [nats], by simp [nats]⟩ hks hblk
+  exact
+    Rfc8439.xorAt_block_step hinv (Rfc8439.KeyNonceLen.mk (by simp [nats]) (by simp [nats])) hks
+      hblk
 
 /-- Side conditions for finishing a ChaCha20 encryption loop on its final partial tail block.
 This is proof-only evidence. -/
@@ -783,20 +785,34 @@ private theorem macTag_post {kw : Vector UInt64 8} {nw : Vector UInt64 3} {aad c
   have hBw : Words (nats ev.otk) := by
     rw [hB]
     exact Rfc8439.words_blockOf _
-  obtain ⟨hR, hA, hinitRest⟩ := ev.hinit hBw
-  obtain ⟨h0, hr, hpad⟩ := hinitRest
-  obtain ⟨hA1, hr1, hm1Rest⟩ := ev.hp1 hA hR
-  obtain ⟨hp1', hm1⟩ := hm1Rest
+  have hi := ev.hinit hBw
+  have hi2 := hi.2.2
+  have hR := hi.1
+  have hA := hi.2.1
+  have h0 := hi2.1
+  have hr := hi2.2.1
+  have hpad := hi2.2.2
+  have h1 := ev.hp1 hA hR
+  have h1t := h1.2.2
+  have hr1 := h1.2.1
+  have hp1' := h1t.1
+  have hm1 := h1t.2
   have hR1 : RBound ev.st2.r := by
     rw [hr1]
     exact hR
-  obtain ⟨hA2, hr2, hm2Rest⟩ := ev.hp2 hA1 hR1
-  obtain ⟨hp2', hm2⟩ := hm2Rest
+  have h2 := ev.hp2 h1.1 hR1
+  have h2t := h2.2.2
+  have hr2 := h2.2.1
+  have hp2' := h2t.1
+  have hm2 := h2t.2
   have hR2 : RBound ev.st3.r := by
     rw [hr2]
     exact hR1
-  obtain ⟨hA3, -, hm3Rest⟩ := ev.hp3 hA2 hR2
-  obtain ⟨hp3', hm3⟩ := hm3Rest
+  have h3 := ev.hp3 h2.1 hR2
+  have h3t := h3.2.2
+  have hA3 := h3.1
+  have hp3' := h3t.1
+  have hm3 := h3t.2
   have hpw : Words (nats ev.st4.pad) := by
     rw [hp3', hp2', hp1', hpad]
     exact fun x hx => hBw x (List.mem_of_mem_drop (List.mem_of_mem_take hx))

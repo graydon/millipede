@@ -257,7 +257,7 @@ theorem toNat_xor_shift (a : UInt8) (k s : UInt64) (hs : s.toNat < 64) :
 
 /-- Ordering and length side conditions for joining two adjacent `XorAt` ranges. This is
 proof-only evidence. -/
-structure XorSpanSplit (ks : List Nat) (lo hi top : Nat) : Prop where
+private structure XorSpanSplit (ks : List Nat) (lo hi top : Nat) : Prop where
   /-- The first key-stream slice covers the interval from `lo` to `hi`. -/
   ksLen : ks.length = hi - lo
   /-- The lower bound does not exceed the split point. -/
@@ -267,7 +267,7 @@ structure XorSpanSplit (ks : List Nat) (lo hi top : Nat) : Prop where
 
 /-- Bytes from `lo` to `hi` with the key stream `ks`, then from `hi` to `top` with the block
 `blk`, are the bytes from `lo` to `top` with the key stream followed by the block. -/
-theorem xorAt_trans {prev mid out src ks blk : List Nat} {lo hi top : Nat}
+private theorem xorAt_trans {prev mid out src ks blk : List Nat} {lo hi top : Nat}
     (h1 : XorAt prev mid src ks lo hi) (hsp : XorSpanSplit ks lo hi top)
     (h2 : XorAt mid out src blk hi top) : XorAt prev out src (ks ++ blk) lo top := by
   have hks := hsp.ksLen
@@ -777,7 +777,7 @@ theorem nats_eq_map {α : Type} {n : Nat} (v : Vector UInt64 n) (u : Vector α n
   exact h j (by simpa [nats] using h1)
 
 /-- Four 32-bit words, each below `2^32`. This is proof-only evidence. -/
-structure Words4 (ws : List Nat) : Prop where
+private structure Words4 (ws : List Nat) : Prop where
   /-- Every word is below `2^32`. -/
   words : Words ws
   /-- The list has four words. -/
@@ -791,7 +791,7 @@ structure Bytes16 (bs : List Nat) : Prop where
   lt : ∀ x ∈ bs, x < 256
 
 /-- Four words are equal to four others below `2^32` when their numbers are. -/
-theorem eq_of_wordsNum {v w : List Nat} (hv : Words4 v) (hw : Words4 w)
+private theorem eq_of_wordsNum {v w : List Nat} (hv : Words4 v) (hw : Words4 w)
     (h : wordsNum v = wordsNum w) : v = w := by
   have hlv := hv.len
   have hlw := hw.len
@@ -836,7 +836,7 @@ theorem serialize_padWords (l : List Nat) (hl : l.length = 16) (hb : ∀ x ∈ l
 
 /-- The bytes of four words are sixteen given bytes exactly when each word is the little-endian
 word of its four bytes. -/
-theorem serialize_eq_iff (ws l : List Nat) (hw : Words4 ws) (hl : Bytes16 l) :
+private theorem serialize_eq_iff (ws l : List Nat) (hw : Words4 ws) (hl : Bytes16 l) :
     serialize ws = l ↔ ws = [padWord l 0, padWord l 4, padWord l 8, padWord l 12] := by
   have hp : Words4 [padWord l 0, padWord l 4, padWord l 8, padWord l 12] :=
     ⟨by

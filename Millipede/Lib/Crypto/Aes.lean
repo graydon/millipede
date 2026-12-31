@@ -340,9 +340,10 @@ public def aes256CtrSpec (key iv msg : List UInt8) : List UInt8 :=
 
 /-! ## Boyar-Peralta bitsliced S-box specification -/
 
-/-- Eight bit-planes for a bitsliced byte (`b0` = MSB, `b7` = LSB). This is data. -/
+/-- Eight bit-planes for a bitsliced byte from most-significant `b0` to least-significant `b7`.
+This is data. -/
 public structure Bits8 (α : Type) where
-  /-- bit 7 (MSB) -/
+  /-- Most-significant bit 7. -/
   b0 : α
   /-- bit 6 -/
   b1 : α
@@ -356,7 +357,7 @@ public structure Bits8 (α : Type) where
   b5 : α
   /-- bit 1 -/
   b6 : α
-  /-- bit 0 (LSB) -/
+  /-- Least-significant bit 0. -/
   b7 : α
   deriving Data
 
@@ -365,7 +366,7 @@ public structure Bits8 (α : Type) where
 public def Bits8.map {α β : Type} (f : α → β) (x : Bits8 α) : Bits8 β :=
   ⟨f x.b0, f x.b1, f x.b2, f x.b3, f x.b4, f x.b5, f x.b6, f x.b7⟩
 
-/-- Intermediate wires `(y1..y21, x7)` from Boyar-Peralta stage 1. This is data. -/
+/-- Intermediate wires `y1` through `y21` and `x7` from Boyar-Peralta stage 1. This is data. -/
 public structure BpY (α : Type) where
   /-- wire y1 -/
   y1 : α
@@ -2339,19 +2340,26 @@ private def incCtrCarry (ctr' : Vector UInt8 16) (carry : UInt64) (k : Nat) (hk 
     UInt64 :=
   (((ctr'[15 - k]'(by omega)).toUInt64 + carry) >>> 8) &&& 1
 
+/-- Loop invariant for `incCtr128` after `k` ripple-carry byte steps. This is proof-only
+evidence. -/
+private structure IncCtrInv (ctr ctr' : Vector UInt8 16) (carry : UInt64) (k : Nat) : Prop where
+  /-- Carry into the remaining high bytes is zero or one. -/
+  carryLe : carry.toNat ≤ 1
+  /-- The upper `16 - k` bytes are unchanged from `ctr`. -/
+  hiEq : ∀ j < 16 - k, byteAt ctr'.toList j = byteAt ctr.toList j
+  /-- The processed lower `k` bytes plus shifted carry equal the original lower bytes plus one. -/
+  valEq :
+    decodeBE (ctr'.toList.drop (16 - k)) + carry.toNat * 256 ^ k =
+      decodeBE (ctr.toList.drop (16 - k)) + 1
+
 /-- One ripple-carry byte step of `incCtr128` updates byte `15 - k` and advances the big-endian
 sum invariant from `k` to `k + 1`. -/
 private theorem incCtr128_step {ctr ctr' : Vector UInt8 16} {carry : UInt64} (k : Fin 16)
-    (hc1 : carry.toNat ≤ 1) (hun : ∀ j < 16 - k.1, byteAt ctr'.toList j = byteAt ctr.toList j)
-    (hval :
-      decodeBE (ctr'.toList.drop (16 - k.1)) + carry.toNat * 256 ^ k.1 =
-        decodeBE (ctr.toList.drop (16 - k.1)) + 1) :
-    (incCtrCarry ctr' carry k.1 k.2).toNat ≤ 1 ∧
-      (∀ j < 16 - (k.1 + 1),
-        byteAt (incCtrNext ctr' carry k.1 k.2).toList j = byteAt ctr.toList j) ∧
-      decodeBE ((incCtrNext ctr' carry k.1 k.2).toList.drop (16 - (k.1 + 1))) +
-          (incCtrCarry ctr' carry k.1 k.2).toNat * 256 ^ (k.1 + 1) =
-        decodeBE (ctr.toList.drop (16 - (k.1 + 1))) + 1 := by
+    (hinv : IncCtrInv ctr ctr' carry k.1) :
+    IncCtrInv ctr (incCtrNext ctr' carry k.1 k.2) (incCtrCarry ctr' carry k.1 k.2) (k.1 + 1) := by
+  have hc1 := hinv.carryLe
+  have hun := hinv.hiEq
+  have hval := hinv.valEq
   let s := (ctr'[15 - k.1]'(by omega)).toUInt64 + carry
   have hidx : 15 - k.1 < 16 := by omega
   have hbc : ctr'[15 - k.1].toNat < 256 := UInt8.toNat_lt _
@@ -2429,7 +2437,8 @@ mp prove incCtr128 by
     rw [show min (pref.length + 1) blockLen = pref.length + 1 by omega,
       show min pref.length blockLen = pref.length by omega] at *
     obtain ⟨hc1, hun, hval⟩ := hinv
-    exact incCtr128_step ⟨pref.length, by omega⟩ hc1 hun hval
+    have hstep := incCtr128_step ⟨pref.length, by omega⟩ ⟨hc1, hun, hval⟩
+    exact ⟨hstep.carryLe, hstep.hiEq, hstep.valEq⟩
   mp_case loop_exit.k =>
     simp only [incCtr128.Post, length_range_usize, Nat.min_self] at *
     obtain ⟨_hc1, _hun, hval⟩ := hinv
@@ -2716,24 +2725,30 @@ private theorem scalar_bound_nat : Scalar.bound Nat = 2 ^ 32 := by
   change Scalar.bound usize = 2 ^ 32
   rw [Scalar.bound_usize, sizeMax]
 
-/-- Division and remainder identities modulo 16 for `aes256CtrXor` arithmetic goals. -/
-private theorem div16_bounds (n : Nat) :
-    n / 16 * 16 ≤ n ∧ 16 * (n / 16) + n % 16 = n ∧ n % 16 < 16 :=
-  ⟨Nat.div_mul_le_self n 16, Nat.div_add_mod n 16, Nat.mod_lt n (by decide)⟩
+/-- Slice-length and division-by-16 arithmetic facts for `aes256CtrXor` obligations. This is
+proof-only evidence. -/
+private structure CtrXorArith (src dst : Slice UInt8) : Prop where
+  /-- Source slice fits within `sizeMax`. -/
+  srcLe : src.toList.length ≤ sizeMax
+  /-- Destination slice fits within `sizeMax`. -/
+  dstLe : dst.toList.length ≤ sizeMax
+  /-- Native `Nat` scalar bound is `2^32`. -/
+  boundNat : Scalar.bound Nat = 2 ^ 32
+  /-- Rounded-down block byte count does not exceed source length. -/
+  divMulLe : src.toList.length / 16 * 16 ≤ src.toList.length
+  /-- Block count and remainder reconstruct source length. -/
+  divAddMod : 16 * (src.toList.length / 16) + src.toList.length % 16 = src.toList.length
+  /-- Tail remainder is strictly below one block. -/
+  modLt : src.toList.length % 16 < 16
 
 /-- Reborrow length equality for `aes256CtrXor` slice updates. -/
 private theorem ctrXor_reborrow_len {n : Nat} {x : Slice UInt8} {dst' : Vector UInt8 n}
     (hx : x.toList = dst'.toList) : x.len = n := by rw [Slice.len, hx, Vector.length_toList]
 
 /-- Arithmetic and slice-bound facts shared across `aes256CtrXor` obligations. -/
-private theorem ctrXor_arith_facts (src dst : Slice UInt8) :
-    src.toList.length ≤ sizeMax ∧
-      dst.toList.length ≤ sizeMax ∧
-      Scalar.bound Nat = 2 ^ 32 ∧
-      src.toList.length / 16 * 16 ≤ src.toList.length ∧
-      16 * (src.toList.length / 16) + src.toList.length % 16 = src.toList.length ∧
-      src.toList.length % 16 < 16 :=
-  ⟨Slice.bounded src, Slice.bounded dst, scalar_bound_nat, div16_bounds src.toList.length⟩
+private theorem ctrXor_arith_facts (src dst : Slice UInt8) : CtrXorArith src dst :=
+  ⟨Slice.bounded src, Slice.bounded dst, scalar_bound_nat, Nat.div_mul_le_self _ 16,
+    Nat.div_add_mod _ 16, Nat.mod_lt _ (by decide)⟩
 
 /-- Advance `aes256CtrXor`'s 16-byte IV copy loop invariant directly in `min` form. -/
 private theorem copyBlock16_min_step {iv ctr : Vector UInt8 blockLen} {j : Nat} (hj : j < 16)
@@ -2794,7 +2809,7 @@ mp prove aes256CtrXor by
         Vector.length_toList] at *
       exact ⟨by omega, ctrXor_reborrow_len (by assumption)⟩
   mp_case obligation pre =>
-    have := ctrXor_arith_facts src dst
+    cases ctrXor_arith_facts src dst
     try have := Range.split_usize ‹_ = pref ++ _ :: suff›
     try
       simp_all [aes256CtrXor.Pre, Scalar.toNat_usize, aes256Expand.Pre, aes256EncryptBlock.Pre,

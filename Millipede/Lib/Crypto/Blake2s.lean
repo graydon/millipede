@@ -378,11 +378,20 @@ public theorem Words.initVec {h : List Nat} (hh : Words h) (t : Nat) (last : Boo
     · exact hiv 6
   · exact hiv 7
 
+/-- All four outputs of a BLAKE2s mixing quad fit in 32 bits. This is proof-only evidence. -/
+private structure MixQuad32 (q : Rfc8439.Quad) : Prop where
+  /-- First mixed word fits in 32 bits. -/
+  aLt : q.a < 2 ^ 32
+  /-- Second mixed word fits in 32 bits. -/
+  bLt : q.b < 2 ^ 32
+  /-- Third mixed word fits in 32 bits. -/
+  cLt : q.c < 2 ^ 32
+  /-- Fourth mixed word fits in 32 bits. -/
+  dLt : q.d < 2 ^ 32
+
 /-- A mixing call on 32-bit words produces four 32-bit words. -/
 private theorem mixQuad_lt {va vb vc vd x y : Nat} (hb : vb < 2 ^ 32) (hd : vd < 2 ^ 32) :
-    let q := mixQuad va vb vc vd x y
-    q.a < 2 ^ 32 ∧ q.b < 2 ^ 32 ∧ q.c < 2 ^ 32 ∧ q.d < 2 ^ 32 := by
-  simp only [mixQuad]
+    MixQuad32 (mixQuad va vb vc vd x y) := by
   let a1 := add (add va vb) x
   let d1 := Rfc7693.rotr (vd ^^^ a1) 16
   let c1 := add vc d1
@@ -405,10 +414,7 @@ private theorem Words.mix {v : List Nat} (a b c d x y : Nat) (hv : Words v) :
   unfold Rfc7693.mix
   have hq :=
     mixQuad_lt (va := word v a) (vc := word v c) (x := x) (y := y) (word_lt hv b) (word_lt hv d)
-  simp only [mixQuad] at hq
-  obtain ⟨ha, hb, hcd⟩ := hq
-  obtain ⟨hc, hd⟩ := hcd
-  exact (((hv.set ha a).set hb b).set hc c).set hd d
+  exact (((hv.set hq.aLt a).set hq.bLt b).set hq.cLt c).set hq.dLt d
 
 /-- One round of BLAKE2s keeps all sixteen working-vector words below `2^32`. -/
 private theorem Words.round {m v : List Nat} (r : Nat) (hv : Words v) :
@@ -586,7 +592,7 @@ private theorem eval_mixQuarter {qIn q : Quarter} {x y : UInt64}
     simpa [Quarter.quad, mixQuad] using heq
   refine ⟨heq, ?_⟩
   simp only [Quarter.Words, hfields]
-  exact hlt
+  exact ⟨hlt.aLt, hlt.bLt, hlt.cLt, hlt.dLt⟩
 
 /-- Update the 16-word working vector `v` with the four diagonal quarter outputs `d0..d3`. -/
 private def applyRoundQuarters (v : Vector UInt64 16) (d0 d1 d2 d3 : Quarter) : Vector UInt64 16 :=

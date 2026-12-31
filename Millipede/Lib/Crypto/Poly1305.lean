@@ -211,13 +211,49 @@ private structure Limb5Bounds (x0 x1 x2 x3 x4 b0 b1 b2 b3 b4 : Nat) : Prop where
   /-- Bound on limb 4. -/
   l4 : x4 < b4
 
-/-- Convert a five-way limb bound conjunction into named `Limb5Bounds` fields. -/
-private theorem limb5Bounds_of_and {x0 x1 x2 x3 x4 b0 b1 b2 b3 b4 : Nat}
-    (h : x0 < b0 ∧ x1 < b1 ∧ x2 < b2 ∧ x3 < b3 ∧ x4 < b4) :
-    Limb5Bounds x0 x1 x2 x3 x4 b0 b1 b2 b3 b4 := by
-  obtain ⟨h0, h1, hrest⟩ := h
-  obtain ⟨h2, h3, h4⟩ := hrest
-  exact ⟨h0, h1, h2, h3, h4⟩
+/-- Five limbs each below `2^28`, matching the accumulator-plus-block input of `mulStep`. -/
+@[expose]
+public def Limb28 (a0 a1 a2 a3 a4 : UInt64) : Prop :=
+  a0.toNat < 2 ^ 28 ∧
+    a1.toNat < 2 ^ 28 ∧ a2.toNat < 2 ^ 28 ∧ a3.toNat < 2 ^ 28 ∧ a4.toNat < 2 ^ 28
+
+/-- Five limbs each below `2^26`, matching the multiplier input of `mulStep`. -/
+@[expose]
+public def Limb26 (r0 r1 r2 r3 r4 : UInt64) : Prop :=
+  r0.toNat < 2 ^ 26 ∧
+    r1.toNat < 2 ^ 26 ∧ r2.toNat < 2 ^ 26 ∧ r3.toNat < 2 ^ 26 ∧ r4.toNat < 2 ^ 26
+
+/-- Five accumulator limbs satisfying `AccBound`, passed individually to `finishCarry`. -/
+@[expose]
+public def AccLimbs (a0 a1 a2 a3 a4 : UInt64) : Prop :=
+  a0.toNat < 2 ^ 26 ∧
+    a1.toNat < 2 ^ 27 ∧ a2.toNat < 2 ^ 26 ∧ a3.toNat < 2 ^ 26 ∧ a4.toNat < 2 ^ 26
+
+/-- Four 32-bit `UInt64` words passed individually to `finishWords`. -/
+@[expose]
+public def Words4Bound (p0 p1 p2 p3 : UInt64) : Prop :=
+  p0.toNat < 2 ^ 32 ∧ p1.toNat < 2 ^ 32 ∧ p2.toNat < 2 ^ 32 ∧ p3.toNat < 2 ^ 32
+
+/-- Read `Limb28` bounds by field name. -/
+private theorem limb28_bounds {a0 a1 a2 a3 a4 : UInt64} (ha : Limb28 a0 a1 a2 a3 a4) :
+    Limb5Bounds a0.toNat a1.toNat a2.toNat a3.toNat a4.toNat (2 ^ 28) (2 ^ 28) (2 ^ 28) (2 ^ 28)
+      (2 ^ 28) :=
+  let t := ha.2.2
+  ⟨ha.1, ha.2.1, t.1, t.2.1, t.2.2⟩
+
+/-- Read `Limb26` bounds by field name. -/
+private theorem limb26_bounds {r0 r1 r2 r3 r4 : UInt64} (hr : Limb26 r0 r1 r2 r3 r4) :
+    Limb5Bounds r0.toNat r1.toNat r2.toNat r3.toNat r4.toNat (2 ^ 26) (2 ^ 26) (2 ^ 26) (2 ^ 26)
+      (2 ^ 26) :=
+  let t := hr.2.2
+  ⟨hr.1, hr.2.1, t.1, t.2.1, t.2.2⟩
+
+/-- Read `AccLimbs` bounds by field name. -/
+private theorem accLimbs_bounds {a0 a1 a2 a3 a4 : UInt64} (ha : AccLimbs a0 a1 a2 a3 a4) :
+    Limb5Bounds a0.toNat a1.toNat a2.toNat a3.toNat a4.toNat (2 ^ 26) (2 ^ 27) (2 ^ 26) (2 ^ 26)
+      (2 ^ 26) :=
+  let t := ha.2.2
+  ⟨ha.1, ha.2.1, t.1, t.2.1, t.2.2⟩
 
 /-- Four 32-bit word bounds packaged by field name. This is proof-only evidence. -/
 private structure Words4U64 (t0 t1 t2 t3 : UInt64) : Prop where
@@ -230,10 +266,160 @@ private structure Words4U64 (t0 t1 t2 t3 : UInt64) : Prop where
   /-- Bound on word 3. -/
   lt3 : t3.toNat < 2 ^ 32
 
+/-- Read `Words4Bound` by field name. -/
+private theorem words4Bound_toU64 {p0 p1 p2 p3 : UInt64} (hp : Words4Bound p0 p1 p2 p3) :
+    Words4U64 p0 p1 p2 p3 :=
+  let t := hp.2.2
+  ⟨hp.1, hp.2.1, t.1, t.2⟩
+
 /-- Product of a 26-bit limb with five fits in 64 bits and equals `r.toNat * 5`. -/
 private theorem toNat_mul5 {r : UInt64} (hr : r.toNat < 2 ^ 26) : (r * 5).toNat = r.toNat * 5 := by
   simp only [UInt64.toNat_mul, UInt64.reduceToNat]
   omega
+
+/-- Exact natural-number values of the five column sums in `mulStep`. This is proof-only
+evidence. -/
+private structure MulStepCols (a0 a1 a2 a3 a4 r0 r1 r2 r3 r4 : UInt64) : Prop where
+  /-- Column 0 value without overflow. -/
+  ed0 :
+    (a0 * r0 + a1 * (r4 * (5 : UInt64)) + a2 * (r3 * (5 : UInt64)) + a3 * (r2 * (5 : UInt64)) +
+        a4 * (r1 * (5 : UInt64))).toNat =
+      a0.toNat * r0.toNat + a1.toNat * (r4.toNat * 5) + a2.toNat * (r3.toNat * 5) +
+        a3.toNat * (r2.toNat * 5) + a4.toNat * (r1.toNat * 5)
+  /-- Column 1 value with carry from column 0. -/
+  ed1 :
+    let d0 : UInt64 :=
+      a0 * r0 + a1 * (r4 * (5 : UInt64)) + a2 * (r3 * (5 : UInt64)) + a3 * (r2 * (5 : UInt64)) +
+        a4 * (r1 * (5 : UInt64))
+    (a0 * r1 + a1 * r0 + a2 * (r4 * (5 : UInt64)) + a3 * (r3 * (5 : UInt64)) +
+        a4 * (r2 * (5 : UInt64)) + (d0 >>> 26)).toNat =
+      a0.toNat * r1.toNat + a1.toNat * r0.toNat + a2.toNat * (r4.toNat * 5) +
+        a3.toNat * (r3.toNat * 5) + a4.toNat * (r2.toNat * 5) + d0.toNat / 2 ^ 26
+  /-- Column 2 value with carry from column 1. -/
+  ed2 :
+    let d0 : UInt64 :=
+      a0 * r0 + a1 * (r4 * (5 : UInt64)) + a2 * (r3 * (5 : UInt64)) + a3 * (r2 * (5 : UInt64)) +
+        a4 * (r1 * (5 : UInt64))
+    let d1 : UInt64 :=
+      a0 * r1 + a1 * r0 + a2 * (r4 * (5 : UInt64)) + a3 * (r3 * (5 : UInt64)) +
+        a4 * (r2 * (5 : UInt64)) + (d0 >>> 26)
+    (a0 * r2 + a1 * r1 + a2 * r0 + a3 * (r4 * (5 : UInt64)) + a4 * (r3 * (5 : UInt64)) +
+        (d1 >>> 26)).toNat =
+      a0.toNat * r2.toNat + a1.toNat * r1.toNat + a2.toNat * r0.toNat +
+        a3.toNat * (r4.toNat * 5) + a4.toNat * (r3.toNat * 5) + d1.toNat / 2 ^ 26
+  /-- Column 3 value with carry from column 2. -/
+  ed3 :
+    let d0 : UInt64 :=
+      a0 * r0 + a1 * (r4 * (5 : UInt64)) + a2 * (r3 * (5 : UInt64)) + a3 * (r2 * (5 : UInt64)) +
+        a4 * (r1 * (5 : UInt64))
+    let d1 : UInt64 :=
+      a0 * r1 + a1 * r0 + a2 * (r4 * (5 : UInt64)) + a3 * (r3 * (5 : UInt64)) +
+        a4 * (r2 * (5 : UInt64)) + (d0 >>> 26)
+    let d2 : UInt64 :=
+      a0 * r2 + a1 * r1 + a2 * r0 + a3 * (r4 * (5 : UInt64)) + a4 * (r3 * (5 : UInt64)) +
+        (d1 >>> 26)
+    (a0 * r3 + a1 * r2 + a2 * r1 + a3 * r0 + a4 * (r4 * (5 : UInt64)) + (d2 >>> 26)).toNat =
+      a0.toNat * r3.toNat + a1.toNat * r2.toNat + a2.toNat * r1.toNat + a3.toNat * r0.toNat +
+        a4.toNat * (r4.toNat * 5) + d2.toNat / 2 ^ 26
+  /-- Column 4 value with carry from column 3. -/
+  ed4 :
+    let d0 : UInt64 :=
+      a0 * r0 + a1 * (r4 * (5 : UInt64)) + a2 * (r3 * (5 : UInt64)) + a3 * (r2 * (5 : UInt64)) +
+        a4 * (r1 * (5 : UInt64))
+    let d1 : UInt64 :=
+      a0 * r1 + a1 * r0 + a2 * (r4 * (5 : UInt64)) + a3 * (r3 * (5 : UInt64)) +
+        a4 * (r2 * (5 : UInt64)) + (d0 >>> 26)
+    let d2 : UInt64 :=
+      a0 * r2 + a1 * r1 + a2 * r0 + a3 * (r4 * (5 : UInt64)) + a4 * (r3 * (5 : UInt64)) +
+        (d1 >>> 26)
+    let d3 : UInt64 :=
+      a0 * r3 + a1 * r2 + a2 * r1 + a3 * r0 + a4 * (r4 * (5 : UInt64)) + (d2 >>> 26)
+    (a0 * r4 + a1 * r3 + a2 * r2 + a3 * r1 + a4 * r0 + (d3 >>> 26)).toNat =
+      a0.toNat * r4.toNat + a1.toNat * r3.toNat + a2.toNat * r2.toNat + a3.toNat * r1.toNat +
+        a4.toNat * r0.toNat + d3.toNat / 2 ^ 26
+  /-- Column 4 stays below `2^58`, keeping the wraparound carry small. -/
+  bd4 :
+    let d0 : UInt64 :=
+      a0 * r0 + a1 * (r4 * (5 : UInt64)) + a2 * (r3 * (5 : UInt64)) + a3 * (r2 * (5 : UInt64)) +
+        a4 * (r1 * (5 : UInt64))
+    let d1 : UInt64 :=
+      a0 * r1 + a1 * r0 + a2 * (r4 * (5 : UInt64)) + a3 * (r3 * (5 : UInt64)) +
+        a4 * (r2 * (5 : UInt64)) + (d0 >>> 26)
+    let d2 : UInt64 :=
+      a0 * r2 + a1 * r1 + a2 * r0 + a3 * (r4 * (5 : UInt64)) + a4 * (r3 * (5 : UInt64)) +
+        (d1 >>> 26)
+    let d3 : UInt64 :=
+      a0 * r3 + a1 * r2 + a2 * r1 + a3 * r0 + a4 * (r4 * (5 : UInt64)) + (d2 >>> 26)
+    (a0 * r4 + a1 * r3 + a2 * r2 + a3 * r1 + a4 * r0 + (d3 >>> 26)).toNat < 2 ^ 58
+
+/-- Five products plus a shifted carry fit in a 64-bit word when their natural sum does. -/
+private theorem toNat_dot5_shr26 (a0 a1 a2 a3 a4 b0 b1 b2 b3 b4 c : UInt64)
+    (h :
+      a0.toNat * b0.toNat + a1.toNat * b1.toNat + a2.toNat * b2.toNat + a3.toNat * b3.toNat +
+          a4.toNat * b4.toNat + c.toNat / 2 ^ 26 < 2 ^ 64) :
+    (a0 * b0 + a1 * b1 + a2 * b2 + a3 * b3 + a4 * b4 + (c >>> 26)).toNat =
+      a0.toNat * b0.toNat + a1.toNat * b1.toNat + a2.toNat * b2.toNat + a3.toNat * b3.toNat +
+        a4.toNat * b4.toNat + c.toNat / 2 ^ 26 := by
+  have hc : (c >>> 26).toNat = c.toNat / 2 ^ 26 := toNat_shr26 c
+  have h' := toNat_dot5 a0 a1 a2 a3 a4 b0 b1 b2 b3 b4 (c >>> 26) (by omega)
+  rwa [hc] at h'
+
+/-- Every column sum and carry in `mulStep` fits in a 64-bit word without overflow. -/
+private theorem mulStep_cols {a0 a1 a2 a3 a4 r0 r1 r2 r3 r4 : UInt64}
+    (ha : Limb28 a0 a1 a2 a3 a4) (hr : Limb26 r0 r1 r2 r3 r4) :
+    MulStepCols a0 a1 a2 a3 a4 r0 r1 r2 r3 r4 := by
+  have ba := limb28_bounds ha
+  have br := limb26_bounds hr
+  have hr1 := br.l1
+  have hr2 := br.l2
+  have hr3 := br.l3
+  have hr4 := br.l4
+  let s1 := r1 * (5 : UInt64)
+  let s2 := r2 * (5 : UInt64)
+  let s3 := r3 * (5 : UInt64)
+  let s4 := r4 * (5 : UInt64)
+  have hs1 : s1.toNat = r1.toNat * 5 := toNat_mul5 hr1
+  have hs2 : s2.toNat = r2.toNat * 5 := toNat_mul5 hr2
+  have hs3 : s3.toNat = r3.toNat * 5 := toNat_mul5 hr3
+  have hs4 : s4.toNat = r4.toNat * 5 := toNat_mul5 hr4
+  have hm00 := mul_lt54 ba.l0 br.l0
+  have hm01 := mul_lt54 ba.l0 hr1
+  have hm02 := mul_lt54 ba.l0 hr2
+  have hm03 := mul_lt54 ba.l0 hr3
+  have hm04 := mul_lt54 ba.l0 hr4
+  have hm10 := mul_lt54 ba.l1 br.l0
+  have hm11 := mul_lt54 ba.l1 hr1
+  have hm12 := mul_lt54 ba.l1 hr2
+  have hm13 := mul_lt54 ba.l1 hr3
+  have hm20 := mul_lt54 ba.l2 br.l0
+  have hm21 := mul_lt54 ba.l2 hr1
+  have hm22 := mul_lt54 ba.l2 hr2
+  have hm30 := mul_lt54 ba.l3 br.l0
+  have hm31 := mul_lt54 ba.l3 hr1
+  have hm40 := mul_lt54 ba.l4 br.l0
+  have hf14 := mul_lt57 ba.l1 (show s4.toNat < 2 ^ 29 by omega)
+  have hf23 := mul_lt57 ba.l2 (show s3.toNat < 2 ^ 29 by omega)
+  have hf24 := mul_lt57 ba.l2 (show s4.toNat < 2 ^ 29 by omega)
+  have hf32 := mul_lt57 ba.l3 (show s2.toNat < 2 ^ 29 by omega)
+  have hf33 := mul_lt57 ba.l3 (show s3.toNat < 2 ^ 29 by omega)
+  have hf34 := mul_lt57 ba.l3 (show s4.toNat < 2 ^ 29 by omega)
+  have hf41 := mul_lt57 ba.l4 (show s1.toNat < 2 ^ 29 by omega)
+  have hf42 := mul_lt57 ba.l4 (show s2.toNat < 2 ^ 29 by omega)
+  have hf43 := mul_lt57 ba.l4 (show s3.toNat < 2 ^ 29 by omega)
+  have hf44 := mul_lt57 ba.l4 (show s4.toNat < 2 ^ 29 by omega)
+  let d0 := a0 * r0 + a1 * s4 + a2 * s3 + a3 * s2 + a4 * s1
+  let d1 := a0 * r1 + a1 * r0 + a2 * s4 + a3 * s3 + a4 * s2 + (d0 >>> 26)
+  let d2 := a0 * r2 + a1 * r1 + a2 * r0 + a3 * s4 + a4 * s3 + (d1 >>> 26)
+  let d3 := a0 * r3 + a1 * r2 + a2 * r1 + a3 * r0 + a4 * s4 + (d2 >>> 26)
+  let d4 := a0 * r4 + a1 * r3 + a2 * r2 + a3 * r1 + a4 * r0 + (d3 >>> 26)
+  have hd0 : d0.toNat = _ := toNat_dot5n a0 a1 a2 a3 a4 r0 s4 s3 s2 s1 (by omega)
+  have hd1 : d1.toNat = _ := toNat_dot5_shr26 a0 a1 a2 a3 a4 r1 r0 s4 s3 s2 d0 (by omega)
+  have hd2 : d2.toNat = _ := toNat_dot5_shr26 a0 a1 a2 a3 a4 r2 r1 r0 s4 s3 d1 (by omega)
+  have hd3 : d3.toNat = _ := toNat_dot5_shr26 a0 a1 a2 a3 a4 r3 r2 r1 r0 s4 d2 (by omega)
+  have hd4 : d4.toNat = _ := toNat_dot5_shr26 a0 a1 a2 a3 a4 r4 r3 r2 r1 r0 d3 (by omega)
+  have hbd4 : d4.toNat < 2 ^ 58 := by omega
+  simp only [hs1, hs2, hs3, hs4] at hd0 hd1 hd2 hd3 hd4
+  exact ⟨hd0, hd1, hd2, hd3, hd4, hbd4⟩
 
 /-- The multiplication and reduction of one block, on words: `a` is the accumulator plus the
 block, each limb below `2^28`, and `r` the multiplier, each limb below `2^26`. The limbs that
@@ -243,13 +429,8 @@ numbers of `a` and `r` modulo the prime.
 Every product and column sum fits in a word, so the code's arithmetic is exact. The carries keep
 the number except the carry out of the top limb, which comes back times five, and the columns
 differ from the product by a multiple of the prime, by `limb_product`. -/
-public theorem mulStep (a0 a1 a2 a3 a4 r0 r1 r2 r3 r4 : UInt64)
-    (ha :
-      a0.toNat < 2 ^ 28 ∧
-        a1.toNat < 2 ^ 28 ∧ a2.toNat < 2 ^ 28 ∧ a3.toNat < 2 ^ 28 ∧ a4.toNat < 2 ^ 28)
-    (hr :
-      r0.toNat < 2 ^ 26 ∧
-        r1.toNat < 2 ^ 26 ∧ r2.toNat < 2 ^ 26 ∧ r3.toNat < 2 ^ 26 ∧ r4.toNat < 2 ^ 26) :
+public theorem mulStep (a0 a1 a2 a3 a4 r0 r1 r2 r3 r4 : UInt64) (ha : Limb28 a0 a1 a2 a3 a4)
+    (hr : Limb26 r0 r1 r2 r3 r4) :
     let s1 := r1 * 5
     let s2 := r2 * 5
     let s3 := r3 * 5
@@ -272,65 +453,33 @@ public theorem mulStep (a0 a1 a2 a3 a4 r0 r1 r2 r3 r4 : UInt64)
             val r0.toNat r1.toNat r2.toNat r3.toNat r4.toNat %
           prime := by
   intro s1 s2 s3 s4 d0 d1 d2 d3 d4 e0 h0 h1 h2 h3 h4
-  have ba := limb5Bounds_of_and ha
-  have br := limb5Bounds_of_and hr
-  -- the multiples of `r` by five fit, and so does every product of a limb of each
-  have hs1 : s1.toNat = r1.toNat * 5 := toNat_mul5 br.l1
-  have hs2 : s2.toNat = r2.toNat * 5 := toNat_mul5 br.l2
-  have hs3 : s3.toNat = r3.toNat * 5 := toNat_mul5 br.l3
-  have hs4 : s4.toNat = r4.toNat * 5 := toNat_mul5 br.l4
-  have hm00 := mul_lt54 ba.l0 br.l0
-  have hm01 := mul_lt54 ba.l0 br.l1
-  have hm02 := mul_lt54 ba.l0 br.l2
-  have hm03 := mul_lt54 ba.l0 br.l3
-  have hm04 := mul_lt54 ba.l0 br.l4
-  have hm10 := mul_lt54 ba.l1 br.l0
-  have hm11 := mul_lt54 ba.l1 br.l1
-  have hm12 := mul_lt54 ba.l1 br.l2
-  have hm13 := mul_lt54 ba.l1 br.l3
-  have hm20 := mul_lt54 ba.l2 br.l0
-  have hm21 := mul_lt54 ba.l2 br.l1
-  have hm22 := mul_lt54 ba.l2 br.l2
-  have hm30 := mul_lt54 ba.l3 br.l0
-  have hm31 := mul_lt54 ba.l3 br.l1
-  have hm40 := mul_lt54 ba.l4 br.l0
-  have hf14 := mul_lt57 ba.l1 (show s4.toNat < 2 ^ 29 by omega)
-  have hf23 := mul_lt57 ba.l2 (show s3.toNat < 2 ^ 29 by omega)
-  have hf24 := mul_lt57 ba.l2 (show s4.toNat < 2 ^ 29 by omega)
-  have hf32 := mul_lt57 ba.l3 (show s2.toNat < 2 ^ 29 by omega)
-  have hf33 := mul_lt57 ba.l3 (show s3.toNat < 2 ^ 29 by omega)
-  have hf34 := mul_lt57 ba.l3 (show s4.toNat < 2 ^ 29 by omega)
-  have hf41 := mul_lt57 ba.l4 (show s1.toNat < 2 ^ 29 by omega)
-  have hf42 := mul_lt57 ba.l4 (show s2.toNat < 2 ^ 29 by omega)
-  have hf43 := mul_lt57 ba.l4 (show s3.toNat < 2 ^ 29 by omega)
-  have hf44 := mul_lt57 ba.l4 (show s4.toNat < 2 ^ 29 by omega)
-  -- each column sum and its carry fits in a word
-  have hd0 : d0.toNat = _ := toNat_dot5n a0 a1 a2 a3 a4 r0 s4 s3 s2 s1 (by omega)
-  have hd1 : d1.toNat = _ :=
-    toNat_dot5 a0 a1 a2 a3 a4 r1 r0 s4 s3 s2 (d0 >>> 26)
-      (by
-        simp only [toNat_shr26]
-        omega)
-  simp only [toNat_shr26] at hd1
-  have hd2 : d2.toNat = _ :=
-    toNat_dot5 a0 a1 a2 a3 a4 r2 r1 r0 s4 s3 (d1 >>> 26)
-      (by
-        simp only [toNat_shr26]
-        omega)
-  simp only [toNat_shr26] at hd2
-  have hd3 : d3.toNat = _ :=
-    toNat_dot5 a0 a1 a2 a3 a4 r3 r2 r1 r0 s4 (d2 >>> 26)
-      (by
-        simp only [toNat_shr26]
-        omega)
-  simp only [toNat_shr26] at hd3
-  have hd4 : d4.toNat = _ :=
-    toNat_dot5 a0 a1 a2 a3 a4 r4 r3 r2 r1 r0 (d3 >>> 26)
-      (by
-        simp only [toNat_shr26]
-        omega)
-  simp only [toNat_shr26] at hd4
-  simp only [hs1, hs2, hs3, hs4] at *
+  have hc := mulStep_cols ha hr
+  have hd0 :
+      d0.toNat =
+        a0.toNat * r0.toNat + a1.toNat * (r4.toNat * 5) + a2.toNat * (r3.toNat * 5) +
+          a3.toNat * (r2.toNat * 5) + a4.toNat * (r1.toNat * 5) :=
+    hc.ed0
+  have hd1 :
+      d1.toNat =
+        a0.toNat * r1.toNat + a1.toNat * r0.toNat + a2.toNat * (r4.toNat * 5) +
+          a3.toNat * (r3.toNat * 5) + a4.toNat * (r2.toNat * 5) + d0.toNat / 2 ^ 26 :=
+    hc.ed1
+  have hd2 :
+      d2.toNat =
+        a0.toNat * r2.toNat + a1.toNat * r1.toNat + a2.toNat * r0.toNat +
+          a3.toNat * (r4.toNat * 5) + a4.toNat * (r3.toNat * 5) + d1.toNat / 2 ^ 26 :=
+    hc.ed2
+  have hd3 :
+      d3.toNat =
+        a0.toNat * r3.toNat + a1.toNat * r2.toNat + a2.toNat * r1.toNat + a3.toNat * r0.toNat +
+          a4.toNat * (r4.toNat * 5) + d2.toNat / 2 ^ 26 :=
+    hc.ed3
+  have hd4 :
+      d4.toNat =
+        a0.toNat * r4.toNat + a1.toNat * r3.toNat + a2.toNat * r2.toNat + a3.toNat * r1.toNat +
+          a4.toNat * r0.toNat + d3.toNat / 2 ^ 26 :=
+    hc.ed4
+  have hbd4 : d4.toNat < 2 ^ 58 := hc.bd4
   -- the carries are exact too, and every limb but the second ends below `2^26`
   have he0 : e0.toNat = d0.toNat % 2 ^ 26 + d4.toNat / 2 ^ 26 * 5 := by
     simp only [e0, UInt64.toNat_add, UInt64.toNat_mul, toNat_mask26, toNat_shr26,
@@ -394,19 +543,46 @@ public theorem toNat_top (x : UInt64) (hx : x.toNat < 2 ^ 32) :
   simp [Nat.shiftLeft_eq]
   omega
 
+/-- Lower four 26-bit limbs split from four 32-bit words, with bounds and sum identity. This is
+proof-only evidence. -/
+private structure LowerLimbs4Out (t0 t1 t2 t3 : UInt64) : Prop where
+  /-- Limb 0 is below `2^26`. -/
+  b0 : (t0 &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26
+  /-- Limb 1 is below `2^26`. -/
+  b1 : (((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26
+  /-- Limb 2 is below `2^26`. -/
+  b2 : (((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26
+  /-- Limb 3 is below `2^26`. -/
+  b3 : (((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26
+  /-- Together with `t3 / 2^8`, the four limbs reconstruct the 128-bit word sum. -/
+  sumEq :
+    (t0 &&& (0x3ffffff : UInt64)).toNat +
+        2 ^ 26 * (((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64)).toNat +
+        2 ^ 52 * (((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64)).toNat +
+        2 ^ 78 * (((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64)).toNat +
+        2 ^ 104 * (t3.toNat / 2 ^ 8) =
+      t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat
+
+/-- Five 26-bit limbs together with their reconstructed 130-bit value. This is proof-only
+evidence. -/
+private structure SplitLimbs5 (l0 l1 l2 l3 l4 : UInt64) (target : Nat) : Prop where
+  /-- Limb 0 is below `2^26`. -/
+  b0 : l0.toNat < 2 ^ 26
+  /-- Limb 1 is below `2^26`. -/
+  b1 : l1.toNat < 2 ^ 26
+  /-- Limb 2 is below `2^26`. -/
+  b2 : l2.toNat < 2 ^ 26
+  /-- Limb 3 is below `2^26`. -/
+  b3 : l3.toNat < 2 ^ 26
+  /-- Limb 4 is below `2^26`. -/
+  b4 : l4.toNat < 2 ^ 26
+  /-- Reconstructed value matches `target`. -/
+  valEq : val l0.toNat l1.toNat l2.toNat l3.toNat l4.toNat = target
+
 /-- The four lower 26-bit limbs split from four 32-bit words satisfy their 26-bit bounds and
 reconstruct the low 104 bits of the 128-bit word sum. -/
 private theorem lowerLimbs4 (t0 t1 t2 t3 : UInt64) (hw : Words4U64 t0 t1 t2 t3) :
-    (t0 &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26 ∧
-      (((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26 ∧
-      (((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26 ∧
-      (((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64)).toNat < 2 ^ 26 ∧
-      (t0 &&& (0x3ffffff : UInt64)).toNat +
-          2 ^ 26 * (((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64)).toNat +
-          2 ^ 52 * (((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64)).toNat +
-          2 ^ 78 * (((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64)).toNat +
-          2 ^ 104 * (t3.toNat / 2 ^ 8) =
-        t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat := by
+    LowerLimbs4Out t0 t1 t2 t3 := by
   have j1 := toNat_join t0 t1 26 6 (by decide) hw.lt0 hw.lt1
   have j2 := toNat_join t1 t2 20 12 (by decide) hw.lt1 hw.lt2
   have j3 := toNat_join t2 t3 14 18 (by decide) hw.lt2 hw.lt3
@@ -428,29 +604,41 @@ private theorem lowerLimbs4 (t0 t1 t2 t3 : UInt64) (hw : Words4U64 t0 t1 t2 t3) 
   have hlt1 := hw.lt1
   have hlt2 := hw.lt2
   have hlt3 := hw.lt3
+  refine ⟨by omega, by omega, by omega, by omega, ?_⟩
   simp only [e0, e1, e2, e3]
   omega
 
 /-- The limbs of a block of four words of 32 bits with the bit `2^128` above them: each below
 `2^26`, and together the number of the block. -/
 private theorem blockLimbs (t0 t1 t2 t3 : UInt64) (hw : Words4U64 t0 t1 t2 t3) :
-    let l0 := t0 &&& (0x3ffffff : UInt64)
-    let l1 := ((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64)
-    let l2 := ((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64)
-    let l3 := ((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64)
-    let l4 := (t3 >>> 8) ||| (0x1000000 : UInt64)
-    l0.toNat < 2 ^ 26 ∧
-      l1.toNat < 2 ^ 26 ∧
-      l2.toNat < 2 ^ 26 ∧
-      l3.toNat < 2 ^ 26 ∧
-      l4.toNat < 2 ^ 26 ∧
-      val l0.toNat l1.toNat l2.toNat l3.toNat l4.toNat =
-        t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat + 2 ^ 128 := by
-  intro l0 l1 l2 l3 l4
+    SplitLimbs5 (t0 &&& (0x3ffffff : UInt64))
+      (((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64))
+      (((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64))
+      (((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64))
+      ((t3 >>> 8) ||| (0x1000000 : UInt64))
+      (t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat + 2 ^ 128) := by
   have hlo := lowerLimbs4 t0 t1 t2 t3 hw
   have j4 := toNat_top t3 hw.lt3
   have hlt3 := hw.lt3
-  simp only [val, l0, l1, l2, l3, l4, j4] at hlo ⊢
+  have hsum := hlo.sumEq
+  refine ⟨hlo.b0, hlo.b1, hlo.b2, hlo.b3, by omega, ?_⟩
+  simp only [val, j4]
+  omega
+
+/-- The limbs of `r` from four 32-bit words packaged as `SplitLimbs5` for `polyInit`. -/
+private theorem keyLimbs_split (t0 t1 t2 t3 : UInt64) (hw : Words4U64 t0 t1 t2 t3) :
+    SplitLimbs5 (t0 &&& (0x3ffffff : UInt64))
+      (((t0 >>> 26) ||| (t1 <<< 6)) &&& (0x3ffffff : UInt64))
+      (((t1 >>> 20) ||| (t2 <<< 12)) &&& (0x3ffffff : UInt64))
+      (((t2 >>> 14) ||| (t3 <<< 18)) &&& (0x3ffffff : UInt64)) (t3 >>> 8)
+      (t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat) := by
+  have hlo := lowerLimbs4 t0 t1 t2 t3 hw
+  have j4 : (t3 >>> 8).toNat = t3.toNat / 2 ^ 8 := by
+    simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow]
+  have hlt3 := hw.lt3
+  have hsum := hlo.sumEq
+  refine ⟨hlo.b0, hlo.b1, hlo.b2, hlo.b3, by omega, ?_⟩
+  simp only [val, j4]
   omega
 
 /-- The limbs of `r` from four words of 32 bits: each below `2^26`, and together the number of the
@@ -540,14 +728,12 @@ mp prove polyInit by
     have w2 := hw otk[2].toNat (by simp)
     have w3 := hw otk[3].toNat (by simp)
     have hkl :=
-      keyLimbs (otk[0] &&& 268435455) (otk[1] &&& 268435452) (otk[2] &&& 268435452)
-        (otk[3] &&& 268435452) (toNat_and_lt32 _ (by decide)) (toNat_and_lt32 _ (by decide))
-        (toNat_and_lt32 _ (by decide)) (toNat_and_lt32 _ (by decide))
-    obtain ⟨b0, b1, hrest⟩ := hkl
-    obtain ⟨b2, b3, hrest2⟩ := hrest
-    obtain ⟨b4, hv⟩ := hrest2
-    refine ⟨⟨b0, b1, b2, b3, b4⟩, by simp, by simp [val], ?_, ?_⟩
-    · rw [hv, hn]
+      keyLimbs_split (otk[0] &&& 268435455) (otk[1] &&& 268435452) (otk[2] &&& 268435452)
+        (otk[3] &&& 268435452)
+        ⟨toNat_and_lt32 _ (by decide), toNat_and_lt32 _ (by decide), toNat_and_lt32 _ (by decide),
+          toNat_and_lt32 _ (by decide)⟩
+    refine ⟨⟨hkl.b0, hkl.b1, hkl.b2, hkl.b3, hkl.b4⟩, by simp, by simp [val], ?_, ?_⟩
+    · rw [hkl.valEq, hn]
       simp only [List.take, clamp_words w0 w1 w2 w3, UInt64.toNat_and, UInt64.reduceToNat]
     · rw [hn]
       simp [nats, toList_four]
@@ -616,15 +802,18 @@ mp prove polyBlock by
     intro hacc hr ht0 ht1 ht2 ht3
     -- the block's limbs, added to the accumulator's without overflow, are the `a` of `mulStep`
     have hbl := blockLimbs t0 t1 t2 t3 ⟨ht0, ht1, ht2, ht3⟩
-    obtain ⟨b0, b1, hblRest⟩ := hbl
-    obtain ⟨b2, b3, hblTail⟩ := hblRest
-    obtain ⟨b4, hv⟩ := hblTail
-    have ba := limb5Bounds_of_and hacc
-    have e0 := toNat_add_limb (Nat.lt_trans ba.l0 (by decide)) b0
-    have e1 := toNat_add_limb ba.l1 b1
-    have e2 := toNat_add_limb (Nat.lt_trans ba.l2 (by decide)) b2
-    have e3 := toNat_add_limb (Nat.lt_trans ba.l3 (by decide)) b3
-    have e4 := toNat_add_limb (Nat.lt_trans ba.l4 (by decide)) b4
+    have ba := accLimbs_bounds hacc
+    have e0 := toNat_add_limb (Nat.lt_trans ba.l0 (by decide)) hbl.b0
+    have e1 := toNat_add_limb ba.l1 hbl.b1
+    have e2 := toNat_add_limb (Nat.lt_trans ba.l2 (by decide)) hbl.b2
+    have e3 := toNat_add_limb (Nat.lt_trans ba.l3 (by decide)) hbl.b3
+    have e4 := toNat_add_limb (Nat.lt_trans ba.l4 (by decide)) hbl.b4
+    have b0 := hbl.b0
+    have b1 := hbl.b1
+    have b2 := hbl.b2
+    have b3 := hbl.b3
+    have b4 := hbl.b4
+    have hv := hbl.valEq
     obtain ⟨mb, mv⟩ :=
       mulStep (st.acc[0] + (t0 &&& 67108863)) (st.acc[1] + ((t0 >>> 26 ||| t1 <<< 6) &&& 67108863))
         (st.acc[2] + ((t1 >>> 20 ||| t2 <<< 12) &&& 67108863))
@@ -762,6 +951,77 @@ public mp def polyPadded (st : &mut Poly) (data : &[UInt8]) requires data.len �
     let t3 := wordAt data i12
     polyBlock (&mut st) t0 t1 t2 t3
 
+/-- Loop invariant for `polyPadded` after `n` blocks. -/
+private def PolyPaddedInv (st st' : Poly) (data : Slice UInt8) (n : Nat) : Prop :=
+  AccBound st.acc →
+    RBound st.r →
+    AccBound st'.acc ∧
+      st'.r = st.r ∧
+      st'.pad = st.pad ∧
+      limbs st'.acc % prime =
+        macBlocks (limbs st.r) (min n ((data.toList.length + 15) / 16))
+          (data.toList.map UInt8.toNat ++ pad16 (data.toList.map UInt8.toNat))
+          (limbs st.acc % prime)
+
+/-- Evidence for one block step of `polyPadded`. This is proof-only evidence. -/
+private structure PolyPaddedStep (st st' st'' : Poly) (data : Slice UInt8) (j : Nat)
+    (t0 t1 t2 t3 : UInt64) : Prop where
+  /-- Current block index lies within the padded block count. -/
+  jLt : j < (data.toList.length + 15) / 16
+  /-- Word 0 matches `padWord` at byte `j * 16`. -/
+  w0 : t0.toNat = padWord (data.toList.map UInt8.toNat) (j * 16)
+  /-- Word 1 matches `padWord` at byte `j * 16 + 4`. -/
+  w1 : t1.toNat = padWord (data.toList.map UInt8.toNat) (j * 16 + 4)
+  /-- Word 2 matches `padWord` at byte `j * 16 + 8`. -/
+  w2 : t2.toNat = padWord (data.toList.map UInt8.toNat) (j * 16 + 8)
+  /-- Word 3 matches `padWord` at byte `j * 16 + 12`. -/
+  w3 : t3.toNat = padWord (data.toList.map UInt8.toNat) (j * 16 + 12)
+  /-- Loop invariant holds through block `j`. -/
+  hinv : PolyPaddedInv st st' data j
+  /-- `polyBlock` postcondition on the four loaded words. -/
+  hblk : polyBlock.Post st' t0 t1 t2 t3 () st''
+
+/-- Advance `polyPadded`'s loop invariant by one 16-byte padded block. -/
+private theorem polyPadded_step {st st' st'' : Poly} {data : Slice UInt8} {j : Nat}
+    {t0 t1 t2 t3 : UInt64} (s : PolyPaddedStep st st' st'' data j t0 t1 t2 t3) :
+    PolyPaddedInv st st'' data (j + 1) := by
+  intro hA hR
+  have hi := s.hinv hA hR
+  have hit := hi.2.2
+  have hA' := hi.1
+  have hr' := hi.2.1
+  have hp' := hit.1
+  have hacc := hit.2
+  have hR' : RBound st'.r := by
+    rw [hr']
+    exact hR
+  have hw :=
+    Rfc8439.padWord_lt (data.toList.map UInt8.toNat) fun a ha => by
+      obtain ⟨b, -, rfl⟩ := List.mem_map.mp ha
+      exact b.toNat_lt
+  have ht0 : t0.toNat < 2 ^ 32 := by
+    rw [s.w0]
+    exact hw _
+  have ht1 : t1.toNat < 2 ^ 32 := by
+    rw [s.w1]
+    exact hw _
+  have ht2 : t2.toNat < 2 ^ 32 := by
+    rw [s.w2]
+    exact hw _
+  have ht3 : t3.toNat < 2 ^ 32 := by
+    rw [s.w3]
+    exact hw _
+  have hpb := s.hblk hA' hR' ht0 ht1 ht2 ht3
+  have hpbt := hpb.2.2
+  have hb4 := hpbt.2
+  refine ⟨hpb.1, hpb.2.1.trans hr', hpbt.1.trans hp', ?_⟩
+  rw [hr'] at hb4
+  simp only [Nat.min_eq_left (Nat.le_of_lt s.jLt),
+    Nat.min_eq_left (Nat.succ_le_of_lt s.jLt)] at hacc ⊢
+  exact
+    Rfc8439.padded_step (by simpa using s.jLt) hacc
+      (Rfc8439.BlockWordsAt.mk s.w0 s.w1 s.w2 s.w3) hb4
+
 mp prove polyPadded by
   mp_vcgen
   all_goals try exact ⟨by omega, by simpa [Slice.len] using data.bounded⟩
@@ -776,43 +1036,11 @@ mp prove polyPadded by
   mp_case loop_step.j.else =>
     rename_i x0 e0 r0 x1 e1 r1 x2 e2 x3 e3 a4 b4
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    intro hA hR
-    obtain ⟨hA', hr', hrem⟩ := hinv hA hR
-    obtain ⟨hp', hacc⟩ := hrem
     have hlt : pref.length < (data.toList.length + 15) / 16 := by simp_all
     simp only [Slice.toList_toVector, and_self, ite_true] at e0 e1 e2 e3
     simp only [wordAt.Post, e0, e1, e2, e3] at h_wordAt h_wordAt_2 h_wordAt_3 h_wordAt_4
-    simp only [polyBlock.Post] at h_polyBlock
-    have hw :=
-      Rfc8439.padWord_lt (data.toList.map UInt8.toNat) fun a ha => by
-        obtain ⟨b, -, rfl⟩ := List.mem_map.mp ha
-        exact b.toNat_lt
-    have hR' : RBound st'.r := by
-      rw [hr']
-      exact hR
-    have hpb :=
-      h_polyBlock hA' hR'
-        (by
-          rw [h_wordAt]
-          exact hw _)
-        (by
-          rw [h_wordAt_2]
-          exact hw _)
-        (by
-          rw [h_wordAt_3]
-          exact hw _)
-        (by
-          rw [h_wordAt_4]
-          exact hw _)
-    obtain ⟨hb1, hb2, hbRest⟩ := hpb
-    obtain ⟨hb3, hb4⟩ := hbRest
-    refine ⟨hb1, hb2.trans hr', hb3.trans hp', ?_⟩
-    rw [hr'] at hb4
-    simp only [List.length_append, List.length_singleton, Nat.min_eq_left (Nat.le_of_lt hlt),
-      Nat.min_eq_left (Nat.succ_le_of_lt hlt)] at hacc ⊢
-    exact
-      Rfc8439.padded_step (by simpa using hlt) hacc ⟨h_wordAt, h_wordAt_2, h_wordAt_3, h_wordAt_4⟩
-        hb4
+    simpa only [PolyPaddedInv, List.length_append, List.length_singleton] using
+      polyPadded_step ⟨hlt, h_wordAt, h_wordAt_2, h_wordAt_3, h_wordAt_4, hinv, h_polyBlock⟩
   mp_case loop_exit =>
     simp only [length_range_usize] at hinv
     have hcap : (data.toList.length + 15) / 16 ≤ 4096 := by
@@ -826,15 +1054,8 @@ mp prove polyPadded by
 /-! ## The tag -/
 
 /-- Five limbs carried: every limb below `2^26`, except that the second may be `2^26` when the
-three above it are zero. -/
-@[expose]
-public def Carried (l0 l1 l2 l3 l4 : Nat) : Prop :=
-  l0 < 2 ^ 26 ∧
-    l1 ≤ 2 ^ 26 ∧ l2 < 2 ^ 26 ∧ l3 < 2 ^ 26 ∧ l4 < 2 ^ 26 ∧ (l1 = 2 ^ 26 → l2 = 0 ∧ l3 = 0 ∧ l4 = 0)
-
-/-- Named fields of `Carried` so carry and reduction proofs read bounds by name. This is
-proof-only evidence. -/
-private structure CarriedView (l0 l1 l2 l3 l4 : Nat) : Prop where
+three above it are zero. This is proof-only evidence. -/
+public structure Carried (l0 l1 l2 l3 l4 : Nat) : Prop where
   /-- Limb 0 is below `2^26`. -/
   b0 : l0 < 2 ^ 26
   /-- Limb 1 is at most `2^26`. -/
@@ -848,33 +1069,15 @@ private structure CarriedView (l0 l1 l2 l3 l4 : Nat) : Prop where
   /-- Limb 1 reaches `2^26` only when limbs 2 through 4 are zero. -/
   edge : l1 = 2 ^ 26 → l2 = 0 ∧ l3 = 0 ∧ l4 = 0
 
-/-- Unpack `Carried` into named `CarriedView` fields without wide positional destructuring. -/
-private theorem carriedView_of {l0 l1 l2 l3 l4 : Nat} (h : Carried l0 l1 l2 l3 l4) :
-    CarriedView l0 l1 l2 l3 l4 := by
-  obtain ⟨b0, b1, hrest⟩ := h
-  obtain ⟨b2, b3, htail⟩ := hrest
-  obtain ⟨b4, hedge⟩ := htail
-  exact ⟨b0, b1, b2, b3, b4, hedge⟩
-
-/-- Convert a 4-word bound conjunction into `Words4U64`. -/
-private theorem words4U64_of_and {p0 p1 p2 p3 : UInt64}
-    (h : p0.toNat < 2 ^ 32 ∧ p1.toNat < 2 ^ 32 ∧ p2.toNat < 2 ^ 32 ∧ p3.toNat < 2 ^ 32) :
-    Words4U64 p0 p1 p2 p3 := by
-  obtain ⟨q0, q1, qrest⟩ := h
-  exact ⟨q0, q1, qrest.1, qrest.2⟩
-
 /-- One carry-propagation addition in 64-bit arithmetic is exact when limbs fit in 64 bits. -/
 private theorem toNat_carry_add (x y : UInt64) (h : x.toNat + y.toNat / 2 ^ 26 < 2 ^ 64) :
     (x + (y >>> 26)).toNat = x.toNat + y.toNat / 2 ^ 26 := by
   simp only [UInt64.toNat_add, toNat_shr26]
   omega
 
-/-- Final carry propagation keeps every limb below `2^26` (at most `2^26` for limb 1) and
+/-- Final carry propagation keeps limb 1 at most `2^26`, keeps all other limbs below `2^26`, and
 preserves the represented value modulo `prime`. -/
-public theorem finishCarry (a0 a1 a2 a3 a4 : UInt64)
-    (ha :
-      a0.toNat < 2 ^ 26 ∧
-        a1.toNat < 2 ^ 27 ∧ a2.toNat < 2 ^ 26 ∧ a3.toNat < 2 ^ 26 ∧ a4.toNat < 2 ^ 26) :
+public theorem finishCarry (a0 a1 a2 a3 a4 : UInt64) (ha : AccLimbs a0 a1 a2 a3 a4) :
     let c2 := a2 + (a1 >>> 26)
     let c3 := a3 + (c2 >>> 26)
     let c4 := a4 + (c3 >>> 26)
@@ -888,7 +1091,7 @@ public theorem finishCarry (a0 a1 a2 a3 a4 : UInt64)
       val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % prime =
         val a0.toNat a1.toNat a2.toNat a3.toNat a4.toNat % prime := by
   intro c2 c3 c4 c0 h0 h1 h2 h3 h4
-  have ba := limb5Bounds_of_and ha
+  have ba := accLimbs_bounds ha
   have ha0 := ba.l0
   have ha1 := ba.l1
   have ha2 := ba.l2
@@ -946,13 +1149,12 @@ public theorem finishSelect (h0 h1 h2 h3 h4 k s0 s1 s2 s3 s4 : UInt64)
         val s0.toNat s1.toNat s2.toNat s3.toNat s4.toNat =
           val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % prime := by
   intro g0 g1 g2 g3 g4 hk hs0 hs1 hs2 hs3 hs4
-  have cv := carriedView_of hh
-  have b0 := cv.b0
-  have b1 := cv.b1
-  have b2 := cv.b2
-  have b3 := cv.b3
-  have b4 := cv.b4
-  have b5 := cv.edge
+  have b0 := hh.b0
+  have b1 := hh.b1
+  have b2 := hh.b2
+  have b3 := hh.b3
+  have b4 := hh.b4
+  have b5 := hh.edge
   have e0 : g0.toNat = h0.toNat + 5 := by
     simp only [g0, UInt64.toNat_add, UInt64.reduceToNat]
     omega
@@ -1022,48 +1224,61 @@ public theorem toNat_shr (x : UInt64) (k : Nat) (hk : k < 64) :
     (x >>> k.toUInt64).toNat = x.toNat / 2 ^ k := by
   simp [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow, Nat.mod_eq_of_lt hk]
 
-/-- Reassembling the five carried limbs into four 32-bit words and adding `s` with carries computes
-the Poly1305 tag modulo `2^128`. -/
-public theorem finishWords (h0 h1 h2 h3 h4 p0 p1 p2 p3 : UInt64)
-    (hh : Carried h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat)
-    (hp : p0.toNat < 2 ^ 32 ∧ p1.toNat < 2 ^ 32 ∧ p2.toNat < 2 ^ 32 ∧ p3.toNat < 2 ^ 32) :
-    let f0 := ((h0 ||| (h1 <<< 26)) &&& (0xffffffff : UInt64)) + p0
-    let f1 := (((h1 >>> 6) ||| (h2 <<< 20)) &&& (0xffffffff : UInt64)) + p1 + (f0 >>> 32)
-    let f2 := (((h2 >>> 12) ||| (h3 <<< 14)) &&& (0xffffffff : UInt64)) + p2 + (f1 >>> 32)
-    let f3 := (((h3 >>> 18) ||| (h4 <<< 8)) &&& (0xffffffff : UInt64)) + p3 + (f2 >>> 32)
-    let t0 := f0 &&& (0xffffffff : UInt64)
-    let t1 := f1 &&& (0xffffffff : UInt64)
-    let t2 := f2 &&& (0xffffffff : UInt64)
-    let t3 := f3 &&& (0xffffffff : UInt64)
-    (t0.toNat < 2 ^ 32 ∧ t1.toNat < 2 ^ 32 ∧ t2.toNat < 2 ^ 32 ∧ t3.toNat < 2 ^ 32) ∧
-      t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat =
-        (val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat +
-            (p0.toNat + 2 ^ 32 * p1.toNat + 2 ^ 64 * p2.toNat + 2 ^ 96 * p3.toNat)) %
-          2 ^ 128 := by
-  intro f0 f1 f2 f3 t0 t1 t2 t3
-  have cv := carriedView_of hh
-  have b0 := cv.b0
-  have b1 := cv.b1
-  have b2 := cv.b2
-  have b3 := cv.b3
-  have b4 := cv.b4
-  have b5 := cv.edge
-  have bp := words4U64_of_and hp
-  have q0 := bp.lt0
-  have q1 := bp.lt1
-  have q2 := bp.lt2
-  have q3 := bp.lt3
-  -- the four words of the limbs: the parts joined never overlap
+/-- Reassembled 32-bit words from five carried limbs before adding `s`. This is proof-only
+evidence. -/
+private structure FinishLimbWords (h0 h1 h2 h3 h4 : UInt64) : Prop where
+  /-- Low 32-bit word from `h0` and `h1`. -/
+  w0 :
+    ((h0 ||| (h1 <<< 26)) &&& (0xffffffff : UInt64)).toNat =
+      (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32
+  /-- Second 32-bit word from `h1` and `h2`. -/
+  w1 :
+    (((h1 >>> 6) ||| (h2 <<< 20)) &&& (0xffffffff : UInt64)).toNat =
+      (h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32
+  /-- Third 32-bit word from `h2` and `h3`. -/
+  w2 :
+    (((h2 >>> 12) ||| (h3 <<< 14)) &&& (0xffffffff : UInt64)).toNat =
+      (h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32
+  /-- High 32-bit word from `h3` and `h4`. -/
+  w3 :
+    (((h3 >>> 18) ||| (h4 <<< 8)) &&& (0xffffffff : UInt64)).toNat =
+      (h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32
+  /-- The four reassembled words equal the five-limb value modulo `2^128`. -/
+  sumEq :
+    (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32 +
+        2 ^ 32 * ((h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32) +
+        2 ^ 64 * ((h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32) +
+        2 ^ 96 * ((h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32) =
+      val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % 2 ^ 128
+
+/-- Join a right-shifted limb and left-shifted upper limb into one 32-bit word. -/
+private theorem toNat_join_word32 {x y : UInt64} {a b : Nat} (ha : a < 64) (hb : b < 64)
+    (hy : y.toNat * 2 ^ b < 2 ^ 64) (hdisj : x.toNat / 2 ^ a < 2 ^ b ∨ y.toNat = 0) :
+    (((x >>> a.toUInt64) ||| (y <<< b.toUInt64)) &&& (0xffffffff : UInt64)).toNat =
+      (x.toNat / 2 ^ a + y.toNat * 2 ^ b) % 2 ^ 32 := by
+  have hsh : (x >>> a.toUInt64).toNat = x.toNat / 2 ^ a := toNat_shr x a ha
+  have hbk : b.toUInt64.toNat = b := by
+    simp only [Nat.toUInt64, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt (by omega)
+  have hy' : y.toNat * 2 ^ b.toUInt64.toNat < 2 ^ 64 := by
+    rw [hbk]
+    exact hy
+  have hdisj' : (x >>> a.toUInt64).toNat < 2 ^ b.toUInt64.toNat ∨ y.toNat = 0 := by
+    rw [hsh, hbk]
+    exact hdisj
+  rw [toNat_mask32, toNat_or_shl _ _ _ (by omega) hy' hdisj', hsh, hbk]
+
+/-- Reassemble five carried limbs into four 32-bit words whose sum is the value modulo `2^128`. -/
+private theorem finishWords_limbs {h0 h1 h2 h3 h4 : UInt64}
+    (hh : Carried h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat) :
+    FinishLimbWords h0 h1 h2 h3 h4 := by
+  have b0 := hh.b0
+  have b1 := hh.b1
+  have b2 := hh.b2
+  have b3 := hh.b3
+  have b4 := hh.b4
+  have b5 := hh.edge
   have h1_lt : h1.toNat * 2 ^ (26 : UInt64).toNat < 2 ^ 64 := by
-    simp only [UInt64.reduceToNat]
-    omega
-  have h2_lt : h2.toNat * 2 ^ (20 : UInt64).toNat < 2 ^ 64 := by
-    simp only [UInt64.reduceToNat]
-    omega
-  have h3_lt : h3.toNat * 2 ^ (14 : UInt64).toNat < 2 ^ 64 := by
-    simp only [UInt64.reduceToNat]
-    omega
-  have h4_lt : h4.toNat * 2 ^ (8 : UInt64).toNat < 2 ^ 64 := by
     simp only [UInt64.reduceToNat]
     omega
   have w0 :
@@ -1073,58 +1288,58 @@ public theorem finishWords (h0 h1 h2 h3 h4 p0 p1 p2 p3 : UInt64)
     rfl
   have w1 :
     (((h1 >>> 6) ||| (h2 <<< 20)) &&& (0xffffffff : UInt64)).toNat =
-      (h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32 := by
-    have hsh : (h1 >>> 6).toNat = h1.toNat / 2 ^ 6 := toNat_shr h1 6 (by decide)
-    rw [toNat_mask32,
-      toNat_or_shl _ _ _ (by decide) h2_lt
-        (by
-          by_cases e : h1.toNat = 2 ^ 26
-          · exact .inr (b5 e).1
-          · left
-            simp only [hsh]
-            simp
-            omega),
-      hsh]
-    rfl
+      (h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32 :=
+    toNat_join_word32 (a := 6) (b := 20) (by decide) (by decide) (by omega)
+      (by
+        by_cases e : h1.toNat = 2 ^ 26
+        · exact .inr (b5 e).1
+        · exact .inl (by omega))
   have w2 :
     (((h2 >>> 12) ||| (h3 <<< 14)) &&& (0xffffffff : UInt64)).toNat =
-      (h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32 := by
-    have hsh : (h2 >>> 12).toNat = h2.toNat / 2 ^ 12 := toNat_shr h2 12 (by decide)
-    rw [toNat_mask32,
-      toNat_or_shl _ _ _ (by decide) h3_lt
-        (.inl
-          (by
-            simp only [hsh]
-            simp
-            omega)),
-      hsh]
-    rfl
+      (h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32 :=
+    toNat_join_word32 (a := 12) (b := 14) (by decide) (by decide) (by omega) (.inl (by omega))
   have w3 :
     (((h3 >>> 18) ||| (h4 <<< 8)) &&& (0xffffffff : UInt64)).toNat =
-      (h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32 := by
-    have hsh : (h3 >>> 18).toNat = h3.toNat / 2 ^ 18 := toNat_shr h3 18 (by decide)
-    rw [toNat_mask32,
-      toNat_or_shl _ _ _ (by decide) h4_lt
-        (.inl
-          (by
-            simp only [hsh]
-            simp
-            omega)),
-      hsh]
-    rfl
-  -- the words of the limbs are the limbs' number modulo `2^128`
-  have hw :
-    (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32 +
-        2 ^ 32 * ((h1.toNat / 2 ^ 6 + h2.toNat * 2 ^ 20) % 2 ^ 32) +
-        2 ^ 64 * ((h2.toNat / 2 ^ 12 + h3.toNat * 2 ^ 14) % 2 ^ 32) +
-        2 ^ 96 * ((h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32) =
-      val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat % 2 ^ 128 := by
-    simp only [val]
-    by_cases e : h1.toNat = 2 ^ 26
-    · obtain ⟨z2, z3, z4⟩ := b5 e
-      rw [e, z2, z3, z4]
-      omega
-    · omega
+      (h3.toNat / 2 ^ 18 + h4.toNat * 2 ^ 8) % 2 ^ 32 :=
+    toNat_join_word32 (a := 18) (b := 8) (by decide) (by decide) (by omega) (.inl (by omega))
+  refine ⟨w0, w1, w2, w3, ?_⟩
+  simp only [val]
+  by_cases e : h1.toNat = 2 ^ 26
+  · obtain ⟨z2, z3, z4⟩ := b5 e
+    rw [e, z2, z3, z4]
+    omega
+  · omega
+
+/-- Reassembling the five carried limbs into four 32-bit words and adding `s` with carries computes
+the Poly1305 tag modulo `2^128`. -/
+public theorem finishWords (h0 h1 h2 h3 h4 p0 p1 p2 p3 : UInt64)
+    (hh : Carried h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat)
+    (hp : Words4Bound p0 p1 p2 p3) :
+    let f0 := ((h0 ||| (h1 <<< 26)) &&& (0xffffffff : UInt64)) + p0
+    let f1 := (((h1 >>> 6) ||| (h2 <<< 20)) &&& (0xffffffff : UInt64)) + p1 + (f0 >>> 32)
+    let f2 := (((h2 >>> 12) ||| (h3 <<< 14)) &&& (0xffffffff : UInt64)) + p2 + (f1 >>> 32)
+    let f3 := (((h3 >>> 18) ||| (h4 <<< 8)) &&& (0xffffffff : UInt64)) + p3 + (f2 >>> 32)
+    let t0 := f0 &&& (0xffffffff : UInt64)
+    let t1 := f1 &&& (0xffffffff : UInt64)
+    let t2 := f2 &&& (0xffffffff : UInt64)
+    let t3 := f3 &&& (0xffffffff : UInt64)
+    Words4Bound t0 t1 t2 t3 ∧
+      t0.toNat + 2 ^ 32 * t1.toNat + 2 ^ 64 * t2.toNat + 2 ^ 96 * t3.toNat =
+        (val h0.toNat h1.toNat h2.toNat h3.toNat h4.toNat +
+            (p0.toNat + 2 ^ 32 * p1.toNat + 2 ^ 64 * p2.toNat + 2 ^ 96 * p3.toNat)) %
+          2 ^ 128 := by
+  intro f0 f1 f2 f3 t0 t1 t2 t3
+  have bp := words4Bound_toU64 hp
+  have q0 := bp.lt0
+  have q1 := bp.lt1
+  have q2 := bp.lt2
+  have q3 := bp.lt3
+  have hl := finishWords_limbs hh
+  have w0 := hl.w0
+  have w1 := hl.w1
+  have w2 := hl.w2
+  have w3 := hl.w3
+  have hw := hl.sumEq
   -- the sums with `s`, each with the carry of the word below
   have e0 : f0.toNat = (h0.toNat + h1.toNat * 2 ^ 26) % 2 ^ 32 + p0.toNat := by
     simp only [f0, UInt64.toNat_add, w0]
@@ -1144,7 +1359,7 @@ public theorem finishWords (h0 h1 h2 h3 h4 p0 p1 p2 p3 : UInt64)
     have c : (f2 >>> 32).toNat = f2.toNat / 2 ^ 32 := toNat_shr f2 32 (by decide)
     simp only [f3, UInt64.toNat_add, w3, c]
     omega
-  simp only [t0, t1, t2, t3, toNat_mask32]
+  simp only [t0, t1, t2, t3, Words4Bound, toNat_mask32]
   refine
     ⟨⟨Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide), Nat.mod_lt _ (by decide),
         Nat.mod_lt _ (by decide)⟩,
@@ -1222,7 +1437,7 @@ public theorem finishSpec (st : Poly) (tag : Vector UInt64 4) (k s0 s1 s2 s3 s4 
           2 ^ 128 :=
     finishWords s0 s1 s2 s3 s4 st.pad[0] st.pad[1] st.pad[2] st.pad[3] hs hp
   obtain ⟨htb, ht⟩ := HW
-  have bt := words4U64_of_and htb
+  have bt := words4Bound_toU64 htb
   have hn :
     nats tag' =
       [(f0 &&& 0xffffffff).toNat, (f1 &&& 0xffffffff).toNat, (f2 &&& 0xffffffff).toNat,

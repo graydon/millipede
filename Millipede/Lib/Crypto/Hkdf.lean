@@ -448,15 +448,27 @@ private theorem take_prev_snoc {msg : Vector UInt8 64} {prev : Slice UInt8} {i :
       getElem!_pos prev j hjp]
     rfl
 
+/-- Prefix-copy invariant for `kdfNext`: bytes below `k` match `prev`. -/
+private def KdfCopyInv (prev : Slice UInt8) (msg : Vector UInt8 64) (k : Nat) : Prop :=
+  ∀ j, j < prev.toList.length → j < min k prev.toList.length → msg[j]! = prev[j]!
+
+/-- Index and length bounds for one byte step of `kdfNext`'s copy loop. This is proof-only
+evidence. -/
+private structure KdfCopyBounds (prev : Slice UInt8) (k : Nat) : Prop where
+  /-- Current copy index lies within `prev`. -/
+  kLt : k < prev.toList.length
+  /-- Previous digest length fits in 32 bytes. -/
+  lenLe : prev.toList.length ≤ 32
+
 /-- Advance `kdfNext`'s prefix-copy loop invariant by one byte. -/
 private theorem kdfNext_copy_step {prev : Slice UInt8} {msg : Vector UInt8 64} {k : Nat}
-    (hk : k < prev.toList.length) (h32 : prev.toList.length ≤ 32)
-    (hinv : ∀ j, j < prev.toList.length → j < min k prev.toList.length → msg[j]! = prev[j]!) :
-    ∀ j,
-      j < prev.toList.length →
-        j < min (k + 1) prev.toList.length →
-        (msg.set k (prev.toVector[k]'(by simpa [Slice.len] using hk)) (by omega))[j]! =
-          prev[j]! := by
+    (hb : KdfCopyBounds prev k) (hinv : KdfCopyInv prev msg k) :
+    KdfCopyInv prev
+      (msg.set k (prev.toVector[k]'(by simpa [Slice.len] using hb.kLt))
+        (Nat.lt_of_lt_of_le hb.kLt (Nat.le_trans hb.lenLe (by decide))))
+      (k + 1) := by
+  have hk := hb.kLt
+  have h32 := hb.lenLe
   intro j hj hl
   rw [Nat.min_eq_left (by omega)] at hl
   rw [getElem!_pos _ j (by omega), Vector.getElem_set]
@@ -503,7 +515,7 @@ mp prove kdfNext by
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
     simp only [decide_eq_true_eq, Nat.zero_add, List.length_append, List.length_singleton,
       kdfNext.Pre, Slice.len] at *
-    exact kdfNext_copy_step (by omega) h_pre hinv
+    exact kdfNext_copy_step ⟨by omega, h_pre⟩ hinv
   mp_case
     loop_exit.k =>
     simp only [kdfNext.Post, kdfNext.Pre, hmacInto.Post, Slice.len, length_range_usize, true_and,
