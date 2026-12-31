@@ -968,19 +968,24 @@ Beside the arenas, containers, byte-order fields, parsers and codecs, `Millipede
 verified library modules written in Millipede:
 
 - `Millipede/Lib/Crc32.lean` computes IEEE 802.3 CRC-32 over a generated table;
+- `Millipede/Lib/BitReader.lean` provides LSB-first bit readers `BitBuf` and bit writers `BitOut`
+  over byte readers and sticky writers;
+- `Millipede/Lib/Fmt.lean` formats and parses canonical unsigned and signed 64-bit decimal and
+  fixed-width lowercase hexadecimal values with `WireCodec` instances;
 - `Millipede/Lib/Utf8.lean` validates, decodes and encodes RFC 3629 UTF-8 over slices and readers;
 - `Millipede/Lib/Path.lean` validates and joins normalized safe relative POSIX paths, rejecting
   absolute paths, trailing slashes, empty segments, NUL bytes and dot or dot-dot traversal;
 - `Millipede/Lib/Sys.lean`, `Millipede/Lib/Io.lean`, `Millipede/Lib/BufIo.lean` and
-  `Millipede/Lib/Args.lean` provide Linux system-call wrappers, buffered descriptor I/O and
-  `/proc/self/cmdline` argument reading;
+  `Millipede/Lib/Args.lean` provide Linux system-call wrappers, `openat2` jailed filesystem
+  helpers, socket and PTY helpers, buffered descriptor I/O, reusable `Io.StdioLoop` trace helpers
+  and `/proc/self/cmdline` argument reading;
 - `Millipede/Lib/Crypto/` provides constant-time implementations proved against pure RFC or FIPS
   specifications: ChaCha20-Poly1305 in `CtA.lean`, `Poly1305.lean`, `Aead.lean` and
   `AeadProof.lean`, BLAKE2s and HMAC/HKDF in `Blake2s.lean` and `Hkdf.lean`, X25519 in
-  `Field25519.lean` and `X25519.lean`, SHA-256 in `Sha256.lean`, SHA-512 in `Sha512.lean`, SHA-3
-  and SHAKE in `Sha3.lean`, AES-256-CTR in `Aes.lean`, Ed25519 in `Ed25519.lean`, ML-KEM-768 in
-  `MlKem.lean`, `MlKemNtt.lean` and `MlKemSpec.lean`, and ML-DSA-44/65/87 verification in
-  `MlDsa.lean`.
+  `Field25519.lean` and `X25519.lean`, SHA-256 in `Sha256.lean`, single-shot and streaming SHA-512
+  with `feedSlice` and `hash3` in `Sha512.lean`, SHA-3 and incremental SHAKE via `ShakeState` in
+  `Sha3.lean`, AES-256-CTR in `Aes.lean`, Ed25519 in `Ed25519.lean`, ML-KEM-768 in `MlKem.lean`,
+  `MlKemNtt.lean` and `MlKemSpec.lean`, and ML-DSA-44/65/87 verification in `MlDsa.lean`.
 
 ## Types that carry facts
 
@@ -1284,7 +1289,7 @@ mp extern syscall 1 fdWrite (fd : UInt64) (data : &[UInt8]) : Int64
 
 `let n := fdRead 0 (&mut block[0...<4096])` reads at most 4096 bytes into `block` and returns the count or, on error, the negated error number, so a program tests `n < 0` before calling `n.toUsize`. The event records the bytes of each shared slice a system call passes and of every slice a C function passes, and an exclusive slice afterwards holds the answer's bytes from its front and its old bytes past them. A system call passes only the slices that `SyscallSpec.linux` lists for it, as address then length: `read`, `write`, `connect`, `sendto`, and `bind`. Because a count or descriptor comes from the oracle, a program compares a count with the slice's length before using it.
 
-`Millipede/Lib/Sys.lean` declares these externs answering `Int64`, such as `fdRead`, alongside `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom`, and `sysExit`, which answer a word or size where errors are at least `2^63`. It also declares C wrappers in `scripts/examples/sys.c` for system calls whose arguments a slice does not give: `openAt`, `socketRecvFrom` and `recvFrom`, `clockGet`, `fdPoll` and `fdIoctl`, and `fdNonblock`. `Millipede/Lib/Io.lean` writes a slice, reads a block, and buffers bytes, `Millipede/Lib/BufIo.lean` provides 4096-byte descriptor buffers, and `Millipede/Lib/Args.lean` reads `/proc/self/cmdline`.
+`Millipede/Lib/Sys.lean` declares these externs answering `Int64`, such as `fdRead`, alongside `sysSocket`, `sysBind`, `sysSendTo`, `recvFrom`, and `sysExit`, which answer a word or size where errors are at least `2^63`. It also declares C wrappers in `scripts/examples/sys.c` for system calls whose arguments a slice does not give, together with linear `Result Int64` helpers for sockets, polling and monotonic clocks, `openat2` jailed directory operations such as `tryOpenBeneath` and `tryLstatBeneath`, and PTY management such as `tryOpenPtyMaster` and `tryForkExecPty`. `Millipede/Lib/Io.lean` writes a slice, reads a block, buffers bytes and provides reusable `Io.StdioLoop` trace helpers, `Millipede/Lib/BufIo.lean` provides 4096-byte descriptor buffers, and `Millipede/Lib/Args.lean` reads `/proc/self/cmdline`.
 
 The clause `ensures Q` states a contract of the extern over its parameters and its `result`, which
 is a word, an `Int64`, a byte or `Unit`. The oracle may answer anything, so the contract is an assumption about
@@ -1677,8 +1682,10 @@ machine's traces. A function generic over `n` label variables is checked once fo
 In constant-time mode, `Millipede.CtSound.ctCheck_sound` in `Millipede/Compile/CtSound.lean` proves
 that any Core function accepted by Core's constant-time, type and borrow checks produces identical
 leakage traces `Fn.leak` on secret-equivalent inputs, tested in `Millipede/Tests/CtSound.lean` and
-`Millipede/Tests/MetaLabels.lean`. Carrying leakage-trace preservation through `lower` and the
-backend to machine code remains open.
+`Millipede/Tests/MetaLabels.lean`, and `Millipede.LowerCt.lowerFn_ct_sound` in
+`Millipede/Compile/LowerCt.lean` carries leakage-trace noninterference through `lower` to Flat on
+64-bit targets. Carrying leakage-trace preservation from Flat through `linearize` and the backend
+to machine code remains open.
 
 ## Programs and building
 
@@ -1885,4 +1892,5 @@ The design of the language includes the following, which are not built today:
 - the operator `wrap`, by which a contract would state arithmetic modulo the width of a word;
 - a `stack` clause on `mp def`, so a function's stack bound is always the inferred one;
 - surface syntax on `mp build` to pass fixed-address C symbols;
-- carrying the Core constant-time leakage theorem through `lower` and the backend to machine code.
+- carrying the Flat constant-time leakage theorem from `lower` through `linearize` and the backend
+  to machine code.
