@@ -301,13 +301,16 @@ public mp def clientPollTwoOrOneOk (localEofSent : Bool) (sockFd : UInt64)
 
 /- Send `SSH_MSG_CHANNEL_CLOSE` on shell exit without exposing sub-field mutations. -/
 public mp def clientSendCloseShellInner (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .shellActive ensures ClientRoot.Inv r' ∧ r'.phase = .shellActive :
+  ClientRoot.Inv r ∧ r.phase = .shellActive ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ r'.phase = .shellActive :
   Result Unit Unit := do
   return sendChannelCtrlTo sshMsgChannelClose r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
 
 /- Finish shell step on `done`: send `SSH_MSG_CHANNEL_CLOSE` if not failed, then close/reject. -/
 public mp def clientFinishShellStep (r : &mut ClientRoot) (fail : Bool) requires
-  ClientRoot.Inv r ∧ r.phase = .shellActive ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .shellActive ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ (r'.phase = .closed ∨ r'.phase = .rejected) :
+  Unit := do
   if !fail then
     match clientSendCloseShellInner (&mut r) with
     | ok _ =>
@@ -319,7 +322,8 @@ public mp def clientFinishShellStep (r : &mut ClientRoot) (fail : Bool) requires
 
 /- One `pollTwo`/`pollOne` iteration between local stdin/stdout and encrypted SSH TCP socket. -/
 public mp def clientStepShellPollInner (r : &mut ClientRoot) (failOut : &mut Bool) requires
-  ClientRoot.Inv r ∧ r.phase = .shellActive ensures ClientRoot.Inv r' ∧ r'.phase = .shellActive :
+  ClientRoot.Inv r ∧ r.phase = .shellActive ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ r'.phase = .shellActive :
   Bool := do
   let mut done := false
   let mut fail := false
@@ -336,7 +340,9 @@ public mp def clientStepShellPollInner (r : &mut ClientRoot) (failOut : &mut Boo
 
 /- One `pollTwo`/`pollOne` iteration between local stdin/stdout and encrypted SSH TCP socket. -/
 public mp def clientStepShellPollAndFinish (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .shellActive ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .shellActive ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   let mut fail := false
   let done := clientStepShellPollInner (&mut r) (&mut fail)
   if done then
@@ -363,13 +369,16 @@ public mp def clientDrainOnePkt (pipe : &mut PacketPipe) (psec : &mut PacketSec)
 
 /- Drain one buffered SSH packet from `pipe` during `.shellActive`. -/
 public mp def clientStepShellDrainInner (r : &mut ClientRoot) (failOut : &mut Bool) requires
-  ClientRoot.Inv r ∧ r.phase = .shellActive ensures ClientRoot.Inv r' ∧ r'.phase = .shellActive :
+  ClientRoot.Inv r ∧ r.phase = .shellActive ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ r'.phase = .shellActive :
   Bool := do
   return clientDrainOnePkt (&mut r.pipe) (&mut r.pipeSec) (&mut r.pty.shellInBuf) (&mut failOut)
 
 /- Drain one buffered SSH packet from `pipe` during `.shellActive`. -/
 public mp def clientStepShellDrainAndFinish (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .shellActive ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .shellActive ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   let mut fail := false
   let done := clientStepShellDrainInner (&mut r) (&mut fail)
   if done then
@@ -377,7 +386,9 @@ public mp def clientStepShellDrainAndFinish (r : &mut ClientRoot) requires
 
 /- Poll-based multiplexing step between local stdin/stdout and encrypted SSH TCP socket. -/
 public mp def clientStepShell (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .shellActive ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .shellActive ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .shellActive ∨ r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   if r.pipe.io.inp.pos < r.pipe.io.inp.len then
     clientStepShellDrainAndFinish (&mut r)
   else
@@ -394,7 +405,9 @@ public mp def clientAuthExecInner (r : &mut ClientRoot) requires
 
 /- Start PTY + exec session from `.authenticated`. -/
 public mp def clientStepAuthExec (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .authenticated ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .authenticated ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ (r'.phase = .shellActive ∨ r'.phase = .rejected) :
+  Unit := do
   if r.cfg.execCmdLen == 0 || r.cfg.execCmdLen > 255 then
     clientFailReject (&mut r)
   else
@@ -414,7 +427,9 @@ public mp def clientAuthShellInner (r : &mut ClientRoot) requires
 
 /- Start PTY + interactive shell session from `.authenticated`. -/
 public mp def clientStepAuthShell (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .authenticated ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .authenticated ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ (r'.phase = .shellActive ∨ r'.phase = .rejected) :
+  Unit := do
   match clientAuthShellInner (&mut r) with
   | err _ =>
     clientFailReject (&mut r)

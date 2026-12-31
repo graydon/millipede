@@ -725,6 +725,66 @@ public theorem ServerRoot.Inv_iff_model (r : ServerRoot) :
     ServerRoot.Inv r ↔ r.model.Inv ∧ r.BufWf :=
   ⟨fun h => ⟨h.modelInv, h.bufWf⟩, fun ⟨h1, h2⟩ => ⟨h1, h2⟩⟩
 
+/-- Bounds on recorded banner and `KEXINIT` transcript lengths in `ServerTranscript`. -/
+@[expose, grind =]
+public def ServerTranscriptWf (tr : ServerTranscript) : Prop :=
+  tr.vcLen ≤ 256 ∧ tr.vsLen ≤ 256 ∧ tr.icLen ≤ 2048 ∧ tr.isLen ≤ 512
+
+/-- Exact preservation of all four recorded handshake transcript lengths. -/
+@[expose, grind =]
+public def ServerTranscriptLensEq (t t' : ServerTranscript) : Prop :=
+  t'.vcLen = t.vcLen ∧ t'.vsLen = t.vsLen ∧ t'.icLen = t.icLen ∧ t'.isLen = t.isLen
+
+/-- Core well-formedness predicates required for safe rejection and handshake framing. -/
+@[expose, grind =]
+public def ServerBaseWf (r : ServerRoot) : Prop :=
+  Spec.UserAuthWf r.auth ∧ 0 < r.auth.maxAttempts ∧ Sftp.Channel.Wf r.chan ∧ r.BufWf
+
+/-- Non-secret reactor state preserved by `serverZeroizeSecrets`. -/
+@[expose, grind =]
+public def ServerZeroizeFrame (r r' : ServerRoot) : Prop :=
+  r'.cfg = r.cfg ∧ r'.phase = r.phase ∧ r'.closed = r.closed ∧ r'.failed = r.failed ∧
+  r'.transport = r.transport ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.tr = r.tr ∧
+  r'.pty = r.pty
+
+/-- Terminal-state postcondition shared by rejected and cleanly closed server sessions. -/
+@[expose, grind =]
+public def ServerTerminalPost (r r' : ServerRoot) (phase : SessionPhase) : Prop :=
+  r'.cfg = r.cfg ∧ r'.closed = true ∧ r'.phase = phase ∧
+  ∀ i < 16, r'.sftp.handles.active[i]! = false
+
+/-- Reactor fields preserved unchanged across server handshake stages. -/
+@[expose, grind =]
+public def ServerHandshakeFrame (r r' : ServerRoot) : Prop :=
+  r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
+  r'.sec.hostSk = r.sec.hostSk ∧
+  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen
+
+/-- Pre-`NEWKEYS` framing invariant combining `ServerHandshakeFrame` with unchanged
+`pipe.cipher.active`. -/
+@[expose, grind =]
+public def ServerPreNewKeysFrame (r r' : ServerRoot) : Prop :=
+  ServerHandshakeFrame r r' ∧ r'.pipe.cipher.active = r.pipe.cipher.active
+
+/-- Non-channel server state preserved across SFTP stream, filesystem, and teardown operations. -/
+@[expose, grind =]
+public def ServerSftpCoreFrame (r r' : ServerRoot) : Prop :=
+  Sftp.Channel.Wf r'.chan ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
+  r'.cfg = r.cfg ∧ r'.tr = r.tr ∧ r'.auth = r.auth ∧ r'.phase = r.phase ∧
+  r'.transport = r.transport ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty
+
+/-- Full server state preserved across non-closing SFTP operations. -/
+@[expose, grind =]
+public def ServerSftpFrame (r r' : ServerRoot) : Prop :=
+  ServerSftpCoreFrame r r' ∧ r'.chan = r.chan
+
+/-- Channel-phase outcome contract for SFTP dispatch and teardown routines. -/
+@[expose, grind =]
+public def ServerSftpCloseOutcome (r r' : ServerRoot) (result : Result Unit Bool) : Prop :=
+  (result = ok false → r'.chan = r.chan) ∧
+  (r.chan.phase.toNat ≥ 2 → r'.chan.phase.toNat ≥ 2) ∧
+  (result = ok true → r'.chan.phase.toNat = 3)
+
 /- Close all active SFTP file/directory handles on channel close or error. -/
 public mp def serverSftpCloseAllHandles (handles : &mut Sftp.HandleTable)
   (handleFds : &Arr UInt64 16) ensures
@@ -744,9 +804,7 @@ public mp def serverCloseRootFd (hasRoot : Bool) (rootFd : &mut UInt64)
 
 /- Scrub all secret key material and close open SFTP handles and root directory fd. -/
 public mp def serverZeroizeSecrets (r : &mut ServerRoot) ensures
-  r'.cfg = r.cfg ∧ r'.phase = r.phase ∧ r'.closed = r.closed ∧ r'.failed = r.failed ∧
-  r'.transport = r.transport ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.tr = r.tr ∧
-  r'.pty = r.pty ∧ r'.pipe.cipher.active = false ∧
+  ServerZeroizeFrame r r' ∧ r'.pipe.cipher.active = false ∧
   (∀ i < 16, r'.sftp.handles.active[i]! = false) ∧
   Trace.Always PreAuthFsSafe events : Unit := do
   serverSftpCloseAllHandles (&mut r.sftp.handles) (&r.sftp.handleFds)
@@ -764,11 +822,8 @@ public mp def serverClosePtyIfOpen (ptyOpen : Bool) (ptyMasterFd : UInt64)
 /- Close handles, PTY if open, zeroize all secret material, and transition `r` to `.rejected` /
 `closed`. -/
 public mp def serverFailReject (r : &mut ServerRoot) requires
-  Spec.UserAuthWf r.auth ∧ r.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r.chan ∧
-  r.cfg.rootLen ≤ 255 ∧ r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧
-  r.tr.isLen ≤ 512 ∧ r.pty.ptyCmdLen ≤ 256 ensures
-  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.closed = true ∧ r'.failed = true ∧
-  r'.phase = .rejected ∧ (∀ i < 16, r'.sftp.handles.active[i]! = false) ∧
+  ServerBaseWf r ensures
+  ServerRoot.Inv r' ∧ ServerTerminalPost r r' .rejected ∧ r'.failed = true ∧
   Trace.Always PreAuthFsSafe events : Unit := do
   serverZeroizeSecrets (&mut r)
   serverClosePtyIfOpen r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd
@@ -782,8 +837,7 @@ public mp def serverFailReject (r : &mut ServerRoot) requires
 public mp def serverCloseClean (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧
   (r.phase = .sftpOpen ∨ r.phase = .sftpHandleOpen ∨ r.phase = .shellActive ∨ r.phase = .closed)
-  ensures ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.closed = true ∧ r'.phase = .closed ∧
-  (∀ i < 16, r'.sftp.handles.active[i]! = false) ∧
+  ensures ServerRoot.Inv r' ∧ ServerTerminalPost r r' .closed ∧
   Trace.Always PreAuthFsSafe events : Unit := do
   serverZeroizeSecrets (&mut r)
   serverClosePtyIfOpen r.pty.proc.ptyOpen r.pty.proc.ptyMasterFd

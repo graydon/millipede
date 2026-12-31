@@ -130,8 +130,7 @@ public mp def serverInitRootPath (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 is active. -/
 public mp def serverInitTcpAccept (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
-  ServerRoot.Inv r' ∧ r'.cfg = r.cfg ∧ r'.phase = r.phase ∧
-  r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧ r'.auth = r.auth ∧
+  ServerRoot.Inv r' ∧ ServerHandshakeFrame r r' ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.phase = .init) : Result Unit Unit := do
   if !r.cfg.tcpMode || r.pipe.outFd != stdoutFd then

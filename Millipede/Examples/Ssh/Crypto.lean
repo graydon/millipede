@@ -148,49 +148,78 @@ public theorem hybridClientKexDecapsSpec_none_of_invalid_dk (dk qs : List UInt8)
     hybridClientKexDecapsSpec dk qs xSkC = none := by
   simp [hybridClientKexDecapsSpec, MlKem.mlKemDecapsInternalSpec, hinvalid]
 
-/-- FIPS 203 §7.3 FO implicit rejection in `hybridClientKexDecapsSpec`: when `dk` is valid,
-re-encryption mismatches `ct`, and the X25519 shared secret is nonzero, the client binds its
-hybrid shared secret to the implicit rejection key `J(z || ct)`. -/
--- readability-allow: binders (pre-existing public signature called by Ssh.Theorems)
-public theorem hybridClientKexDecapsSpec_fo_reject (dk qs : List UInt8) (xSkC : List Nat)
-    (hvalid : MlKem.mlKemDecapsValidSpec dk = true)
-    (hneq : MlKem.kPkeEncryptSpec ((dk.drop 1152).take 1184)
+/-- Preconditions for FIPS 203 §7.3 FO implicit rejection in `hybridClientKexDecapsSpec`.
+This is a predicate. -/
+public structure ClientFoRejectCond (dk qs : List UInt8) (xSkC : List Nat) : Prop where
+  /-- `dk` passes FIPS 203 decapsulation-key validation. -/
+  dkValid : MlKem.mlKemDecapsValidSpec dk = true
+  /-- Re-encryption of the decrypted message mismatches the received ciphertext. -/
+  ctMismatch :
+    MlKem.kPkeEncryptSpec ((dk.drop 1152).take 1184)
         (MlKem.kPkeDecryptSpec (dk.take 1152) (qs.take 1088))
         (((Sha3.sha3_512Spec (MlKem.kPkeDecryptSpec (dk.take 1152) (qs.take 1088) ++
-          (dk.drop 2336).take 32)).drop 32).take 32) ≠ qs.take 1088)
-    (hnz : isAllZeroBytes (Rfc7748.x25519 xSkC ((qs.drop 1088).map UInt8.toNat)) = false) :
-    let kBar := Sha3.shake256Spec ((dk.drop 2368).take 32 ++ qs.take 1088) 32
-    let kCl := Rfc7748.x25519 xSkC ((qs.drop 1088).map UInt8.toNat)
-    hybridClientKexDecapsSpec dk qs xSkC =
-      some { kPq := kBar, kCl := kCl, rawK := hybridSharedSecretSpec kBar kCl } := by
-  simp only [hybridClientKexDecapsSpec]
-  rw [MlKem.mlKemDecapsInternalSpec_reject dk (qs.take 1088) hvalid hneq]
-  simp only [Option.bind_some, hnz, Bool.false_eq_true, ↓reduceIte]
+          (dk.drop 2336).take 32)).drop 32).take 32) ≠ qs.take 1088
+  /-- The X25519 shared secret is not all-zero. -/
+  x25519Nonzero :
+    isAllZeroBytes (Rfc7748.x25519 xSkC ((qs.drop 1088).map UInt8.toNat)) = false
 
-/-- Pure hybrid shared-secret agreement: when ML-KEM-768 decapsulation recovers the encapsulated
-key and X25519 Diffie-Hellman commutes, client decapsulation and server encapsulation produce
-identical `(kPq, kCl, rawK)`. -/
--- readability-allow: binders (pre-existing public signature called by Ssh.Theorems)
+/-- Expected FIPS 203 §7.3 implicit-rejection output for `hybridClientKexDecapsSpec`. -/
+@[expose] public def clientFoRejectResult (dk qs : List UInt8) (xSkC : List Nat) :
+    HybridClientKexDecapsSpec :=
+  let kBar := Sha3.shake256Spec ((dk.drop 2368).take 32 ++ qs.take 1088) 32
+  let kCl := Rfc7748.x25519 xSkC ((qs.drop 1088).map UInt8.toNat)
+  { kPq := kBar, kCl := kCl, rawK := hybridSharedSecretSpec kBar kCl }
+
+/-- FIPS 203 §7.3 FO implicit rejection in `hybridClientKexDecapsSpec`: when `h` holds, the client
+binds its hybrid shared secret to the implicit rejection key `J(z || ct)`.
+Rewrites via `MlKem.mlKemDecapsInternalSpec_reject` and reduces the X25519 nonzero branch. -/
+public theorem hybridClientKexDecapsSpec_fo_reject (dk qs : List UInt8) (xSkC : List Nat)
+    (h : ClientFoRejectCond dk qs xSkC) :
+    hybridClientKexDecapsSpec dk qs xSkC = some (clientFoRejectResult dk qs xSkC) := by
+  simp only [hybridClientKexDecapsSpec, clientFoRejectResult]
+  rw [MlKem.mlKemDecapsInternalSpec_reject dk (qs.take 1088) h.dkValid h.ctMismatch]
+  simp only [Option.bind_some, h.x25519Nonzero, Bool.false_eq_true, ↓reduceIte]
+
+/-- Wire-agreement and cryptographic-correctness hypotheses for `hybridKex_shared_secret_agree`.
+This is a predicate. -/
+public structure HybridKexAgreeCond (rand96 rand64 qc qs : List UInt8)
+    (srv : HybridServerKexEncapsSpec) : Prop where
+  /-- `qc` carries the client's ML-KEM-768 encapsulation key `ek`. -/
+  qcEk : qc.take 1184 = (hybridClientKexInitSpec rand96).ek
+  /-- `qc` carries the client's X25519 public key `xPk`. -/
+  qcXpk : (qc.drop 1184).map UInt8.toNat = (hybridClientKexInitSpec rand96).xPk
+  /-- Server encapsulation succeeds with `srv`. -/
+  serverOk : hybridServerKexEncapsSpec qc rand64 = some srv
+  /-- `qs` carries the server's ML-KEM-768 ciphertext `ct`. -/
+  qsCt : qs.take 1088 = srv.ct
+  /-- `qs` carries the server's X25519 public key `xPkS`. -/
+  qsXpk : (qs.drop 1088).map UInt8.toNat = srv.xPkS
+  /-- ML-KEM-768 decapsulation recovers the encapsulated key `srv.kPq`. -/
+  kemOk :
+    MlKem.mlKemDecapsInternalSpec (hybridClientKexInitSpec rand96).dk srv.ct = some srv.kPq
+  /-- X25519 Diffie-Hellman commutes on the client and server keypairs. -/
+  dhComm :
+    Rfc7748.x25519 ((hybridClientKexInitSpec rand96).xSk.map UInt8.toNat)
+        (Rfc7748.x25519 ((rand64.drop 32).map UInt8.toNat) Rfc7748.basePoint) =
+      Rfc7748.x25519 ((rand64.drop 32).map UInt8.toNat)
+        (Rfc7748.x25519 ((hybridClientKexInitSpec rand96).xSk.map UInt8.toNat)
+          Rfc7748.basePoint)
+
+/-- Pure hybrid shared-secret agreement showing that when ML-KEM-768 decapsulation recovers the
+encapsulated key and X25519 Diffie-Hellman commutes, client decapsulation and server encapsulation
+produce identical `(kPq, kCl, rawK)`.
+Unfolds `hybridServerKexEncapsSpec`, extracts `srv`'s fields, and rewrites client decapsulation. -/
 public theorem hybridKex_shared_secret_agree
     (rand96 rand64 qc qs : List UInt8) (srv : HybridServerKexEncapsSpec)
-    (hqc_ek : qc.take 1184 = (hybridClientKexInitSpec rand96).ek)
-    (hqc_xpk : (qc.drop 1184).map UInt8.toNat = (hybridClientKexInitSpec rand96).xPk)
-    (hsrv : hybridServerKexEncapsSpec qc rand64 = some srv)
-    (hqs_ct : qs.take 1088 = srv.ct)
-    (hqs_xpk : (qs.drop 1088).map UInt8.toNat = srv.xPkS)
-    (h_kem_ok :
-      MlKem.mlKemDecapsInternalSpec (hybridClientKexInitSpec rand96).dk srv.ct = some srv.kPq)
-    (h_dh_comm :
-      Rfc7748.x25519 ((hybridClientKexInitSpec rand96).xSk.map UInt8.toNat)
-          (Rfc7748.x25519 ((rand64.drop 32).map UInt8.toNat) Rfc7748.basePoint) =
-        Rfc7748.x25519 ((rand64.drop 32).map UInt8.toNat)
-          (Rfc7748.x25519 ((hybridClientKexInitSpec rand96).xSk.map UInt8.toNat)
-            Rfc7748.basePoint)) :
+    (h : HybridKexAgreeCond rand96 rand64 qc qs srv) :
     hybridClientKexDecapsSpec (hybridClientKexInitSpec rand96).dk qs
         ((hybridClientKexInitSpec rand96).xSk.map UInt8.toNat) =
       some { kPq := srv.kPq, kCl := srv.kCl, rawK := srv.rawK } := by
+  have hsrv := h.serverOk
+  have h_kem_ok := h.kemOk
+  have h_dh_comm := h.dhComm
   simp only [hybridServerKexEncapsSpec] at hsrv
-  rw [hqc_ek, hqc_xpk] at hsrv
+  rw [h.qcEk, h.qcXpk] at hsrv
   have hxsk_eq : (hybridClientKexInitSpec rand96).xSk = (rand96.drop 64).take 32 := by
     simp only [hybridClientKexInitSpec]
   have hxpkC : (hybridClientKexInitSpec rand96).xPk =
@@ -226,7 +255,7 @@ public theorem hybridKex_shared_secret_agree
         rw [hkpq, hkcl]
         exact congrArg HybridServerKexEncapsSpec.rawK hs.symm
       simp only [hybridClientKexDecapsSpec]
-      rw [hqs_ct, hqs_xpk, h_kem_ok, Option.bind_some, hxpk, h_dh_comm, hdec]
+      rw [h.qsCt, h.qsXpk, h_kem_ok, Option.bind_some, hxpk, h_dh_comm, hdec]
       simp only [Bool.false_eq_true, ↓reduceIte, hkcl, hraw]
 
 /-- Contract relation for `serverKexEncaps`, binding success and failure directly to
@@ -459,11 +488,16 @@ mp prove computeHybridSharedSecret by
         simp only [show 32 + (j - 32) = j by omega] at hcl
         simp [hcl]
 
+/-- Length bounds on banner, `KEXINIT`, host-key, and hybrid share inputs to exchange-hash
+computation so the serialized transcript fits inside 6144 bytes. -/
+private abbrev ExchangeTranscriptBounds (vc vs ic is ks qc qs : Slice UInt8) : Prop :=
+  vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len + is.len ≤ 2560 ∧
+    ks.len ≤ 64 ∧ qc.len ≤ 1280 ∧ qs.len ≤ 1200
+
 set_option mp.autoProve false in
 mp def buildExchangeTranscript (vc vs ic is ks qc qs : &[UInt8])
     (rawK : &Arr (Secret UInt8) 32) (tr : &mut Arr (Secret UInt8) 6144) requires
-    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len + is.len ≤ 2560 ∧
-    ks.len ≤ 64 ∧ qc.len ≤ 1280 ∧ qs.len ≤ 1200 ensures
+    ExchangeTranscriptBounds vc vs ic is ks qc qs ensures
     ∀ n, result = ok n → n ≤ 6144 ∧
       (tr'.toList.take n).map UInt8.toNat =
         KexAuth.Spec.exchangeTranscript .mlkem768x25519 (vc.toList.map UInt8.toNat)
@@ -480,27 +514,34 @@ mp def buildExchangeTranscript (vc vs ic is ks qc qs : &[UInt8])
 mp prove buildExchangeTranscript by
   mp_vcgen
   all_goals try simp_all only [buildExchangeTranscript.Pre, buildExchangeTranscript.Post,
-    buildHybridKexTranscript.Pre, buildHybridKexTranscript.Post,
+    ExchangeTranscriptBounds, buildHybridKexTranscript.Pre, buildHybridKexTranscript.Post,
     Window.pos, Window.end, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
     Vector.length_toList, Nat.zero_add, Nat.sub_zero, sizeMax, true_and, and_self,
     ↓reduceIte]
-  all_goals try (intro _ hn; cases hn)
+  all_goals try (
+    intro _ hn
+    cases hn)
   all_goals try (
     rename_i hx
     have hxl := congrArg List.length hx
     simp only [Vector.length_toList] at hxl
     omega)
   all_goals try have := Window.inside ‹_›
-  all_goals try (exfalso; omega)
-  all_goals try (first | trivial | omega | (simp_all; try omega))
+  all_goals try (
+    exfalso
+    omega)
+  all_goals try first
+    | trivial
+    | omega
+    | (simp_all
+       try omega)
   · simpa [written] using h_buildHybridKexTranscript.1
 
 set_option mp.autoProve false in
 mp def computeExchangeHash (vc vs ic is ks qc qs : &[UInt8])
     (rawK : &Arr (Secret UInt8) 32) (tr : &mut Arr (Secret UInt8) 6144)
     (hSec : &mut Arr (Secret UInt8) 32) (hPub : &mut Arr UInt8 32) requires
-    vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len + is.len ≤ 2560 ∧
-    ks.len ≤ 64 ∧ qc.len ≤ 1280 ∧ qs.len ≤ 1200 ensures
+    ExchangeTranscriptBounds vc vs ic is ks qc qs ensures
     result = ok () →
       Sha256.bytes8Arr hPub' =
         Sha256.sha256Spec
@@ -514,17 +555,38 @@ mp def computeExchangeHash (vc vs ic is ks qc qs : &[UInt8])
   releaseArr32 (&hSec) (&mut hPub)
   return ok ()
 
+private theorem computeExchangeHash_finish {t : List Nat}
+    {hSec' hPub hPub' : Vector UInt8 32}
+    (hsha : Sha256.bytes8Arr hSec' = Sha256.sha256Spec t)
+    (hrel : releaseArr32.Post hSec' hPub () hPub') :
+    Sha256.bytes8Arr hPub' = Sha256.sha256Spec t ∧
+      hSec'.toList.map UInt8.toNat = hPub'.toList.map UInt8.toNat := by
+  have heq : hPub'.toList.map UInt8.toNat = hSec'.toList.map UInt8.toNat := by
+    apply List.ext_getElem
+    · simp
+    · intro i hi1 _
+      simp only [List.getElem_map]
+      have hlt : i < 32 := by
+        simp only [List.length_map, Vector.length_toList] at hi1
+        exact hi1
+      exact congrArg UInt8.toNat (hrel i hlt)
+  exact ⟨Eq.trans heq hsha, heq.symm⟩
+
 mp prove computeExchangeHash by
   mp_vcgen
   all_goals try have := vc.bounded
   all_goals try simp only [computeExchangeHash.Pre, computeExchangeHash.Post,
-    buildExchangeTranscript.Pre, buildExchangeTranscript.Post,
+    ExchangeTranscriptBounds, buildExchangeTranscript.Pre, buildExchangeTranscript.Post,
     Sha256.sha256.Pre, releaseArr32.Pre, Slice.len, sizeMax] at *
-  all_goals try (intro hn; cases hn)
+  all_goals try (
+    intro hn
+    cases hn)
   all_goals try (first | trivial | omega)
   case obligation.buildExchangeTranscript_ok =>
     have hle := ‹∀ n, _ = ok n → _› _ ‹_ = ok _›
-    exfalso; have := hle.1; omega
+    exfalso
+    have := hle.1
+    omega
   case pre.Millipede.Examples.Ssh.Crypto.buildExchangeTranscript => simp_all
   mp_case pre.Millipede.Lib.Crypto.Sha256.sha256.buildExchangeTranscript_ok =>
     rename_i hx
@@ -536,7 +598,7 @@ mp prove computeExchangeHash by
       try omega }
   · rename_i h_vc h_vs h_ic h_is h_ks h_qc h_qs h_tr
     have hbt := ‹∀ n, _ = ok n → _› _ ‹_ = ok _›
-    have hsha := ‹Sha256.sha256.Post _ _ _ _›
+    have hsha := h_sha256
     simp only [true_and, ↓reduceIte, Slice.toList_toVector] at h_vc h_vs h_ic h_is h_ks h_qc h_qs
     rw [h_vc, h_vs, h_ic, h_is, h_ks, h_qc, h_qs] at hbt
     simp only [Sha256.sha256.Post, Sha256.bytes8] at hsha
@@ -546,34 +608,10 @@ mp prove computeExchangeHash by
       have h6144 := hbt.2
       rw [List.take_of_length_le (by simp [h6144_eq])] at h6144
       rw [h_tr, h6144] at hsha
-      apply And.symm
-      refine ⟨?_, Eq.trans ?_ hsha⟩
-      · apply List.ext_getElem
-        · simp
-        · intro i hi1 _
-          simp only [List.getElem_map]
-          exact congrArg UInt8.toNat (‹releaseArr32.Post _ _ _ _› i (by simp at hi1; omega)).symm
-      · unfold Sha256.bytes8Arr
-        apply List.ext_getElem
-        · simp
-        · intro i hi1 _
-          simp only [List.getElem_map]
-          exact congrArg UInt8.toNat (‹releaseArr32.Post _ _ _ _› i (by simp at hi1; omega))
+      exact computeExchangeHash_finish hsha h_releaseArr32
     · simp only [Nat.sub_zero, List.drop_zero] at h_tr
       rw [h_tr, hbt.2] at hsha
-      apply And.symm
-      refine ⟨?_, Eq.trans ?_ hsha⟩
-      · apply List.ext_getElem
-        · simp
-        · intro i hi1 _
-          simp only [List.getElem_map]
-          exact congrArg UInt8.toNat (‹releaseArr32.Post _ _ _ _› i (by simp at hi1; omega)).symm
-      · unfold Sha256.bytes8Arr
-        apply List.ext_getElem
-        · simp
-        · intro i hi1 _
-          simp only [List.getElem_map]
-          exact congrArg UInt8.toNat (‹releaseArr32.Post _ _ _ _› i (by simp at hi1; omega))
+      exact computeExchangeHash_finish hsha h_releaseArr32
 
 /- Zeroize a 32-byte `Secret UInt8` buffer. -/
 mp def zeroizeSecret32 (buf : &mut Arr (Secret UInt8) 32) : Unit := do
@@ -1232,104 +1270,103 @@ public mp def serverKexRespond (vc vs ic is : &[UInt8]) (hostSk : &Arr (Secret U
       copyArr32 (&hPub) (&mut sessionIdOut)
       return ok rlen
 
+private theorem kex_err_ok_absurd {x : Result Unit Unit} (h1 : x = err ()) (h2 : x = ok ()) :
+    False := by
+  rw [h1] at h2
+  cases h2
+
+/-- Equality witnesses shared by `kex_deriveKey_rw`. This is proof-only evidence. -/
+private structure KexKeyCtx (rawK hPub sid : Vector UInt8 32) (ch : UInt8)
+    (label : Nat) (specRawK : List Nat) : Prop where
+  /-- Copied session identifier equals `hPub`. -/
+  hcp : sid = hPub
+  /-- Shared secret bytes equal `specRawK`. -/
+  hraw : Sha256.bytes8Arr rawK = specRawK
+  /-- Key-derivation ASCII label byte equals `label`. -/
+  hch : ch.toNat = label
+
+private theorem kex_deriveKey_rw {rawK hPub sid encOut : Vector UInt8 32} {ch : UInt8}
+    {label : Nat} {specRawK : List Nat}
+    (hctx : KexKeyCtx rawK hPub sid ch label specRawK)
+    (hdk : Sha256.bytes8Arr encOut =
+      Sha256.sha256Spec ([0, 0, 0, 32] ++ rawK.toList.map UInt8.toNat ++
+        hPub.toList.map UInt8.toNat ++ [ch.toNat] ++ hPub.toList.map UInt8.toNat)) :
+    Sha256.bytes8Arr encOut =
+      sshDeriveKeySpec specRawK (sid.toList.map UInt8.toNat) label (sid.toList.map UInt8.toNat) := by
+  rw [hctx.hcp, ← hctx.hraw, ← hctx.hch]
+  simpa [sshDeriveKeySpec, Sha256.bytes8Arr, List.append_assoc] using hdk
+
+private theorem kex_deriveExt_rw {rawK hPub sid k0 extOut : Vector UInt8 32} {specRawK : List Nat}
+    (hcp : sid = hPub) (hraw : Sha256.bytes8Arr rawK = specRawK)
+    (hde : Sha256.bytes8Arr extOut =
+      sshDeriveKeyExtSpec (rawK.toList.map UInt8.toNat) (hPub.toList.map UInt8.toNat)
+        (k0.toList.map UInt8.toNat)) :
+    Sha256.bytes8Arr extOut =
+      sshDeriveKeyExtSpec specRawK (sid.toList.map UInt8.toNat) (k0.toList.map UInt8.toNat) := by
+  rw [hcp, ← hraw]
+  exact hde
+
 mp prove serverKexRespond by
   mp_vcgen
   all_goals try clear h_readU8 h_readLengthPrefixed h_serverKexSign
   all_goals try have := initPkt.bounded
   all_goals try have := congrArg List.length ‹Slice.toList _ = Slice.toList initPkt›
-  all_goals try simp only [serverKexRespond.Pre, Codec.readU8.Pre,
-    Codec.readLengthPrefixed.Pre, serverKexEncaps.Pre, encodeEd25519PubBlobExec.Pre,
-    computeExchangeHash.Pre, serverKexSign.Pre, serverKexEncodeReply.Pre,
-    serverKexEncodeReply.Post, deriveKeyChar.Pre, deriveKeyExt.Pre, copyArr32.Pre,
-    Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList,
-    Window.pos, Window.end,
+  all_goals try simp only [serverKexRespond.Pre, Codec.readU8.Pre, Codec.readLengthPrefixed.Pre,
+    serverKexEncaps.Pre, encodeEd25519PubBlobExec.Pre, computeExchangeHash.Pre,
+    ExchangeTranscriptBounds, serverKexSign.Pre, serverKexEncodeReply.Pre,
+    serverKexEncodeReply.Post, deriveKeyChar.Pre, deriveKeyExt.Pre, copyArr32.Pre, Slice.len,
+    Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Window.pos, Window.end,
     Nat.zero_add, Nat.sub_zero, sizeMax, and_self, ↓reduceIte] at *
   all_goals try (have _hse := ‹∀ n, _ = ok n → _› _ rfl)
-  all_goals try (
-    rename_i ha _
-    have hxl := congrArg List.length ha
-    simp only [Vector.length_toList] at hxl
-    (try clear h_serverKexEncaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2)
-    (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash)
-    exfalso; omega)
   all_goals try have := Window.inside ‹_›
-  all_goals try (unfold serverKexRespond.Post; intro _ hn; cases hn)
   all_goals try (
-    exfalso
-    (try clear h_serverKexEncaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2)
-    (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash)
-    omega)
+    unfold serverKexRespond.Post
+    intro _ hn
+    cases hn)
   all_goals try (
-    rename_i ha
-    have hxl := congrArg List.length ha
-    simp only [Vector.length_toList] at hxl
-    (try clear h_serverKexEncaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2)
-    (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash)
-    exfalso; omega)
-  all_goals try first
-    | exact True.intro
-    | exact (slice_le_max _).2
+    fail_if_success have _ := h_copyArr32
+    try clear h_serverKexEncaps
+    try clear h_deriveKeyExt
+    try clear h_deriveKeyExt_2
+    try clear h_deriveKeyChar
+    try clear h_deriveKeyChar_2
+    try clear h_computeExchangeHash
+    first
+    | exact True.intro | exact (slice_le_max _).2 | omega | exact False.elim (by omega)
     | exact (Codec.window_vec_bounds _ _ (by assumption)).2.2.1
     | exact Codec.window_vec_bounds _ _ (by assumption)
     | exact Codec.window_sub_vec_bounds _ _ _ (by assumption)
-    | (fail_if_success (have _ := h_copyArr32);
-       (try clear h_serverKexEncaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2);
-       (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash);
-       omega; done)
-    | (fail_if_success (have _ := h_copyArr32);
-       (try clear h_serverKexEncaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2);
-       (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash);
-       rename_i ha _
-       try split at ha
+    | (try (
+         rename_i ha _
+         try split at ha
+         all_goals have hxl := congrArg List.length ha)
+       try (
+         rename_i ha
+         have hxl := congrArg List.length ha)
        all_goals (
-         try have hxl := congrArg List.length ha
          try simp only [Vector.length_toList] at *
-         first
-           | omega
-           | grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax]);
-       done)
+         first | omega | exact False.elim (by omega) | grind only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax])))
   · have hse := h_serverKexEncodeReply _ (by first | rfl | assumption)
-    have ⟨rawK, hsk, hdk1, hdk2, hde1, hde2, hch'⟩ :
-        ∃ rawK : Vector UInt8 32,
-          serverKexEncaps.Post _ rand64 ekBuf ctBuf qsBuf _ _ _ _ _ rawK ∧
-          deriveKeyChar.Post rawK _ 68 _ _ _ ∧
-          deriveKeyChar.Post rawK _ 67 _ _ _ ∧
-          deriveKeyExt.Post rawK _ _ _ _ _ ∧
-          deriveKeyExt.Post rawK _ _ _ _ _ ∧
-          computeExchangeHash.Post _ _ _ _ _ _ _ rawK _ _ _ _ _ _ _ :=
-      ⟨_, h_serverKexEncaps, h_deriveKeyChar, h_deriveKeyChar_2,
-        h_deriveKeyExt, h_deriveKeyExt_2, h_computeExchangeHash⟩
-    simp only [serverKexEncaps.Post, ServerKexEncapsRel, computeExchangeHash.Post,
-      encodeEd25519PubBlobExec.Post, copyArr32.Post, deriveKeyChar.Post, deriveKeyExt.Post]
-      at hsk hch' h_encodeEd25519PubBlobExec h_copyArr32 hdk1 hdk2 hde1 hde2
+    simp only [serverKexEncaps.Post, ServerKexEncapsRel, computeExchangeHash.Post, encodeEd25519PubBlobExec.Post, copyArr32.Post, deriveKeyChar.Post, deriveKeyExt.Post]
+      at h_serverKexEncaps h_computeExchangeHash h_encodeEd25519PubBlobExec h_copyArr32 h_deriveKeyChar h_deriveKeyChar_2 h_deriveKeyExt h_deriveKeyExt_2
     cases hspec : hybridServerKexEncapsSpec _ rand64.toList with
-    | none =>
-      have herr := hsk.1 hspec
-      have hcontra : ∀ (x : Result Unit Unit), x = err () → x = ok () → False := by
-        rintro _ rfl h; cases h
-      exact False.elim (hcontra _ herr (by first | rfl | assumption))
+    | none => exact False.elim (kex_err_ok_absurd (h_serverKexEncaps.1 hspec) (by first | rfl | assumption))
     | some spec =>
-      rcases hsk.2 spec hspec with ⟨_, hek, hct, hqs1, hqs2, hqs3, hrawK⟩
-      have hch := (hch' (by first | rfl | assumption)).1
-      have hrawK' : rawK.toList.map UInt8.toNat = spec.rawK := hrawK
-      refine ⟨hse.1, hse.2, spec, rfl, hek, hct, hqs1, hqs2, hqs3, ?_, ?_, ?_, ?_, ?_⟩
-      · rw [h_copyArr32, hch, hrawK']
-        congr 2
-        · rw [‹Slice.toList _ = vc.toList›]
-        · rw [‹Slice.toList _ = vs.toList›]
-        · rw [‹Slice.toList _ = ic.toList›]
-        · rw [‹Slice.toList _ = is.toList›]
-        · clear hsk h_serverKexEncaps hspec hek hct hqs1 hqs2 hqs3 hdk1 hdk2 hde1 hde2
-            hch hch' h_computeExchangeHash h_deriveKeyChar h_deriveKeyChar_2 h_deriveKeyExt
-            h_deriveKeyExt_2 hrawK hrawK'
-          simp_all [written, Window.pos]
-          rw [← h_encodeEd25519PubBlobExec.1.1, List.take_of_length_le (by simp_all [Slice.len])]
-        · rw [‹Slice.toList _ = _›]
-        · rw [‹Slice.toList _ = _›]
-      · rw [h_copyArr32, ← hrawK']; simpa [sshDeriveKeySpec, List.append_assoc] using hdk1
-      · rw [h_copyArr32, ← hrawK']; simpa [sshDeriveKeySpec, List.append_assoc] using hdk2
-      · rw [h_copyArr32, ← hrawK']; exact hde1
-      · rw [h_copyArr32, ← hrawK']; exact hde2
+      obtain ⟨_, hek, hrest1⟩ := h_serverKexEncaps.2 spec hspec
+      obtain ⟨hct, hqs1, hrest2⟩ := hrest1
+      obtain ⟨hqs2, hqs3, hrawK⟩ := hrest2
+      have hch := (h_computeExchangeHash (by first | rfl | assumption)).1
+      refine ⟨hse.1, hse.2, spec, rfl, hek, hct, hqs1, hqs2, hqs3, ?_, kex_deriveKey_rw ⟨h_copyArr32, hrawK, rfl⟩ h_deriveKeyChar, kex_deriveKey_rw ⟨h_copyArr32, hrawK, rfl⟩ h_deriveKeyChar_2, kex_deriveExt_rw h_copyArr32 hrawK h_deriveKeyExt, kex_deriveExt_rw h_copyArr32 hrawK h_deriveKeyExt_2⟩
+      dsimp only [Sha256.bytes8Arr] at hrawK
+      rw [h_copyArr32, hch, hrawK]
+      congr 2
+      all_goals try first
+        | rw [‹Slice.toList _ = vc.toList›] | rw [‹Slice.toList _ = vs.toList›]
+        | rw [‹Slice.toList _ = ic.toList›] | rw [‹Slice.toList _ = is.toList›]
+        | rw [‹Slice.toList _ = _›]
+      simp_all only [written, Window.pos, Slice.len, Vector.length_toList, Slice.toList_toVector, Nat.zero_add, Nat.sub_zero, List.take_zero, List.nil_append, ↓reduceIte, true_and]
+      obtain ⟨hBlobEq, hBlobLo, _⟩ := h_encodeEd25519PubBlobExec.1
+      rw [← hBlobEq, hBlobLo, List.take_of_length_le (by simp_all)]
 
 /- Client-side `mlkem768x25519-sha256` initiation: generate ML-KEM-768 and X25519 keypairs
 from `rand96`, write `Q_C` into `qcOut`, and encode `SSH_MSG_KEX_HYBRID_INIT` (30) into
@@ -1368,18 +1405,25 @@ mp prove clientKexEncodeInit by
     | omega
     | (congr 1; omega)
 
+/-- Contract relation for `clientKexInit`, binding the generated keys, `Q_C`, and wire packet
+length to `hybridClientKexInitSpec`. -/
+public abbrev ClientKexInitRel (rand96 : Vector UInt8 96) (result : Result Unit usize)
+    (ekBuf' : Vector UInt8 1184) (dkOut' : Vector UInt8 2400)
+    (xSkOut' : Vector UInt8 32) (qcOut' : Vector UInt8 1216) : Prop :=
+  let spec := hybridClientKexInitSpec rand96.toList
+  result = ok 1221 ∧
+  ekBuf'.toList = spec.ek ∧
+  dkOut'.toList = spec.dk ∧
+  xSkOut'.toList = spec.xSk ∧
+  qcOut'.toList.take 1184 = spec.ek ∧
+  (qcOut'.toList.drop 1184).map UInt8.toNat = spec.xPk ∧
+  qcOut'.toList.map UInt8.toNat = spec.qc
+
 set_option mp.autoProve false in
 public mp def clientKexInit (rand96 : &Arr UInt8 96) (ekBuf : &mut Arr UInt8 1184)
     (dkOut : &mut Arr (Secret UInt8) 2400) (xSkOut : &mut Arr (Secret UInt8) 32)
     (qcOut : &mut Arr UInt8 1216) (initOut : &mut Arr UInt8 1920) ensures
-    let spec := hybridClientKexInitSpec rand96.toList
-    result = ok 1221 ∧
-    ekBuf'.toList = spec.ek ∧
-    dkOut'.toList = spec.dk ∧
-    xSkOut'.toList = spec.xSk ∧
-    qcOut'.toList.take 1184 = spec.ek ∧
-    (qcOut'.toList.drop 1184).map UInt8.toNat = spec.xPk ∧
-    qcOut'.toList.map UInt8.toNat = spec.qc : Result Unit usize := do
+    ClientKexInitRel rand96 result ekBuf' dkOut' xSkOut' qcOut' : Result Unit usize := do
   let mut d : Arr (Secret UInt8) 32 := .replicate _ 0
   let mut z : Arr (Secret UInt8) 32 := .replicate _ 0
   splitRand96 (&rand96) (&mut d) (&mut z) (&mut xSkOut)
@@ -1395,7 +1439,7 @@ mp prove clientKexInit by
   mp_vcgen
   all_goals try exact True.intro
   · rcases h_splitRand96 with ⟨hd, hz, hxsk⟩
-    simp only [clientKexInit.Post, hybridClientKexInitSpec,
+    simp only [clientKexInit.Post, ClientKexInitRel, hybridClientKexInitSpec,
       MlKem.mlKemKeyGenInternal.Post, X25519.publicKey.Post,
       concatQc.Post, clientKexEncodeInit.Post]
       at h_mlKemKeyGenInternal h_publicKey h_concatQc h_clientKexEncodeInit ⊢
@@ -1557,6 +1601,37 @@ mp prove clientKexDecaps by
     refine ⟨True.intro, True.intro, ?_⟩
     rw [hraw, hybridSharedSecretSpec, h_computeHybridSharedSecret, h_x25519, hxpks]
 
+/-- Contract relation for `clientKexFinish`, binding host-key signature verification,
+decapsulation, exchange hash `H`, and directional AEAD + length keys to the pure specs. -/
+public abbrev ClientKexFinishRel (vc vs ic is : Slice UInt8) (expectedHostPk : Vector UInt8 32)
+    (dk : Vector UInt8 2400) (xSkC : Vector UInt8 32) (qc : Vector UInt8 1216)
+    (ctBuf' : Vector UInt8 1088) (qsBuf' : Vector UInt8 1120)
+    (encOut' decOut' encLenOut' decLenOut' : Vector UInt8 32)
+    (sessionIdOut' : Vector UInt8 32) : Prop :=
+  (∃ sig64 : List UInt8, sig64.length = 64 ∧
+    Ed25519.edVerifySpec expectedHostPk.toList sessionIdOut'.toList sig64 = true) ∧
+  ∃ spec : HybridClientKexDecapsSpec,
+    hybridClientKexDecapsSpec dk.toList qsBuf'.toList (xSkC.toList.map UInt8.toNat) = some spec ∧
+    ctBuf'.toList = qsBuf'.toList.take 1088 ∧
+    Sha256.bytes8Arr sessionIdOut' =
+      Sha256.sha256Spec
+        (KexAuth.Spec.exchangeTranscript .mlkem768x25519 (vc.toList.map UInt8.toNat)
+          (vs.toList.map UInt8.toNat) (ic.toList.map UInt8.toNat) (is.toList.map UInt8.toNat)
+          ((encodeEd25519PubBlob expectedHostPk.toList).map UInt8.toNat)
+          (qc.toList.map UInt8.toNat) (qsBuf'.toList.map UInt8.toNat) spec.rawK) ∧
+    Sha256.bytes8Arr encOut' =
+      sshDeriveKeySpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat) 'C'.toNat
+        (sessionIdOut'.toList.map UInt8.toNat) ∧
+    Sha256.bytes8Arr decOut' =
+      sshDeriveKeySpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat) 'D'.toNat
+        (sessionIdOut'.toList.map UInt8.toNat) ∧
+    Sha256.bytes8Arr encLenOut' =
+      sshDeriveKeyExtSpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat)
+        (encOut'.toList.map UInt8.toNat) ∧
+    Sha256.bytes8Arr decLenOut' =
+      sshDeriveKeyExtSpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat)
+        (decOut'.toList.map UInt8.toNat)
+
 /- Client-side `mlkem768x25519-sha256` completion: parse `SSH_MSG_KEX_HYBRID_REPLY` (31), verify
 `K_S` matches `expectedHostPk`, decapsulate `ct`, compute X25519 shared secret and `H`, verify
 the Ed25519 host signature, and derive directional AEAD keys (`encKey` C2S, `decKey` S2C). -/
@@ -1569,29 +1644,8 @@ public mp def clientKexFinish (vc vs ic is : &[UInt8]) (expectedHostPk : &Arr UI
     (sessionIdOut : &mut Arr UInt8 32) requires
     vc.len ≤ 256 ∧ vs.len ≤ 256 ∧ ic.len + is.len ≤ 2560 ensures
     result = ok () →
-      (∃ sig64 : List UInt8, sig64.length = 64 ∧
-        Ed25519.edVerifySpec expectedHostPk.toList sessionIdOut'.toList sig64 = true) ∧
-      ∃ spec : HybridClientKexDecapsSpec,
-        hybridClientKexDecapsSpec dk.toList qsBuf'.toList (xSkC.toList.map UInt8.toNat) = some spec ∧
-        ctBuf'.toList = qsBuf'.toList.take 1088 ∧
-        Sha256.bytes8Arr sessionIdOut' =
-          Sha256.sha256Spec
-            (KexAuth.Spec.exchangeTranscript .mlkem768x25519 (vc.toList.map UInt8.toNat)
-              (vs.toList.map UInt8.toNat) (ic.toList.map UInt8.toNat) (is.toList.map UInt8.toNat)
-              ((encodeEd25519PubBlob expectedHostPk.toList).map UInt8.toNat)
-              (qc.toList.map UInt8.toNat) (qsBuf'.toList.map UInt8.toNat) spec.rawK) ∧
-        Sha256.bytes8Arr encOut' =
-          sshDeriveKeySpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat) 'C'.toNat
-            (sessionIdOut'.toList.map UInt8.toNat) ∧
-        Sha256.bytes8Arr decOut' =
-          sshDeriveKeySpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat) 'D'.toNat
-            (sessionIdOut'.toList.map UInt8.toNat) ∧
-        Sha256.bytes8Arr encLenOut' =
-          sshDeriveKeyExtSpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat)
-            (encOut'.toList.map UInt8.toNat) ∧
-        Sha256.bytes8Arr decLenOut' =
-          sshDeriveKeyExtSpec spec.rawK (sessionIdOut'.toList.map UInt8.toNat)
-            (decOut'.toList.map UInt8.toNat) : Result Unit Unit := do
+      ClientKexFinishRel vc vs ic is expectedHostPk dk xSkC qc ctBuf' qsBuf'
+        encOut' decOut' encLenOut' decLenOut' sessionIdOut' : Result Unit Unit := do
   let mut ks : Arr UInt8 51 := .replicate _ 0
   let mut sig64 : Arr UInt8 64 := .replicate _ 0
   try? clientKexParseReply (&expectedHostPk) replyPkt (&mut ks) (&mut qsBuf) (&mut sig64)
@@ -1620,12 +1674,25 @@ public mp def clientKexFinish (vc vs ic is : &[UInt8]) (expectedHostPk : &Arr UI
     copyArr32 (&hPub) (&mut sessionIdOut)
     return ok ()
 
+private theorem kex_edVerify_pin {expectedHostPk hPub sid : Vector UInt8 32}
+    {hPubS : Slice UInt8} {sig64 : Vector UInt8 64} {rEd : UInt64}
+    (hedV : ((rEd.toNat = 0 ∨ rEd.toNat = 1) ∧
+      (rEd.toNat = 1 ↔ Ed25519.edVerifySpec expectedHostPk.toList hPubS.toList sig64.toList = true)) ∧
+      ¬(rEd != 1) = true)
+    (heq : sid = hPub ∧ hPubS.toList = hPub.toList) :
+    ∃ s : List UInt8, s.length = 64 ∧
+      Ed25519.edVerifySpec expectedHostPk.toList sid.toList s = true := by
+  have hrEd : rEd = 1 := by simpa using hedV.2
+  refine ⟨sig64.toList, by simp, ?_⟩
+  rw [heq.1, ← heq.2]
+  exact hedV.1.2.mp (congrArg UInt64.toNat hrEd)
+
 mp prove clientKexFinish by
   mp_vcgen
   all_goals try have := replyPkt.bounded
   all_goals try simp only [clientKexFinish.Pre, clientKexParseReply.Pre,
-    clientKexDecaps.Pre, computeExchangeHash.Pre, Ed25519.edVerify.Pre, deriveKeyChar.Pre,
-    deriveKeyExt.Pre, copyArr32.Pre, Slice.len, Slice.toList_toVector,
+    clientKexDecaps.Pre, computeExchangeHash.Pre, ExchangeTranscriptBounds, Ed25519.edVerify.Pre,
+    deriveKeyChar.Pre, deriveKeyExt.Pre, copyArr32.Pre, Slice.len, Slice.toList_toVector,
     Nat.zero_add, Nat.sub_zero, eq_self, sizeMax, and_self, ↓reduceIte] at *
   all_goals try (
     have _h1 := congrArg List.length ‹_ = qc.toList›
@@ -1633,66 +1700,49 @@ mp prove clientKexFinish by
   all_goals try (
     have _h2 := congrArg List.length ‹_ = Vector.toList (_ : Vector UInt8 51)›
     simp only [Vector.length_toList] at _h2)
-  all_goals try (unfold clientKexFinish.Post; intro hn; cases hn)
   all_goals try (
-    exfalso
-    (try clear h_clientKexDecaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2)
-    (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash)
-    (try clear h_edVerify)
-    omega)
-  all_goals try first
+    unfold clientKexFinish.Post
+    intro hn
+    cases hn)
+  all_goals try (
+    fail_if_success have _ := h_copyArr32
+    try clear h_clientKexDecaps
+    try clear h_deriveKeyExt
+    try clear h_deriveKeyExt_2
+    try clear h_deriveKeyChar
+    try clear h_deriveKeyChar_2
+    try clear h_computeExchangeHash
+    try clear h_edVerify
+    first
     | exact True.intro
-    | (fail_if_success (have _ := h_copyArr32);
-       (try clear h_clientKexDecaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2);
-       (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash);
-       (try clear h_edVerify); omega; done)
-    | (fail_if_success (have _ := h_copyArr32);
-       (try clear h_clientKexDecaps); (try clear h_deriveKeyExt); (try clear h_deriveKeyExt_2);
-       (try clear h_deriveKeyChar); (try clear h_deriveKeyChar_2); (try clear h_computeExchangeHash);
-       (try clear h_edVerify); simp_all; try omega; done)
-  · have ⟨rawK, hcd, hdk1, hdk2, hde1, hde2, hch'⟩ :
-        ∃ rawK : Vector UInt8 32,
-          clientKexDecaps.Post dk xSkC _ ctBuf _ _ _ rawK ∧
-          deriveKeyChar.Post rawK _ 67 _ _ _ ∧
-          deriveKeyChar.Post rawK _ 68 _ _ _ ∧
-          deriveKeyExt.Post rawK _ _ _ _ _ ∧
-          deriveKeyExt.Post rawK _ _ _ _ _ ∧
-          computeExchangeHash.Post _ _ _ _ _ _ _ rawK _ _ _ _ _ _ _ :=
-      ⟨_, h_clientKexDecaps, h_deriveKeyChar, h_deriveKeyChar_2,
-        h_deriveKeyExt, h_deriveKeyExt_2, h_computeExchangeHash⟩
-    have ⟨sig64, rEd, hPubS, hPub, hedV, hne, hcp32, hhPubS⟩ :
-        ∃ (sig64 : Vector UInt8 64) (rEd : UInt64) (hPubS : Slice UInt8) (hPub : Vector UInt8 32),
-          Ed25519.edVerify.Post expectedHostPk hPubS sig64 rEd ∧
-          ¬(rEd != 1) = true ∧
-          copyArr32.Post hPub sessionIdOut _ _ ∧
-          hPubS.toList = hPub.toList :=
-      ⟨_, _, _, _, h_edVerify, h_else, h_copyArr32, by assumption⟩
-    have hrEd : rEd = 1 := by simpa using hne
-    simp only [clientKexParseReply.Post, clientKexDecaps.Post, ClientKexDecapsRel,
+    | omega
+    | (exfalso
+       omega)
+    | (simp_all
+       try omega
+       done))
+  · simp only [clientKexParseReply.Post, clientKexDecaps.Post, ClientKexDecapsRel,
       computeExchangeHash.Post, Ed25519.edVerify.Post, deriveKeyChar.Post, deriveKeyExt.Post,
       copyArr32.Post]
-      at h_clientKexParseReply hcd hch' hedV hdk1 hdk2 hde1 hde2 h_copyArr32 hcp32
+      at h_clientKexParseReply h_clientKexDecaps h_computeExchangeHash h_edVerify
+        h_deriveKeyChar h_deriveKeyChar_2 h_deriveKeyExt h_deriveKeyExt_2 h_copyArr32
     cases hspec : hybridClientKexDecapsSpec dk.toList _ (xSkC.toList.map UInt8.toNat) with
     | none =>
-      have herr := hcd.1 hspec
-      have hcontra : ∀ (x : Result Unit Unit), x = err () → x = ok () → False := by
-        rintro _ rfl h; cases h
-      exact False.elim (hcontra _ herr (by first | rfl | assumption))
+      exact False.elim (kex_err_ok_absurd (h_clientKexDecaps.1 hspec) (by first | rfl | assumption))
     | some spec =>
-      rcases hcd.2 spec hspec with ⟨_, hct, hrawK⟩
+      obtain ⟨_, hct, hrawK⟩ := h_clientKexDecaps.2 spec hspec
       have hks := h_clientKexParseReply (by first | rfl | assumption)
-      have hch := (hch' (by first | rfl | assumption)).1
-      have _hed := hedV.2.mp (congrArg UInt64.toNat hrEd)
-      have hrawK' : rawK.toList.map UInt8.toNat = spec.rawK := hrawK
-      refine ⟨⟨sig64.toList, by simp, ?_⟩, spec, rfl, hct, ?_, ?_, ?_, ?_, ?_⟩
-      · rw [hcp32, ← hhPubS]; exact _hed
-      · rw [h_copyArr32, hch, hrawK']
-        congr 3
-        rw [← hks]; assumption
-      · rw [h_copyArr32, ← hrawK']; simpa [sshDeriveKeySpec, List.append_assoc] using hdk1
-      · rw [h_copyArr32, ← hrawK']; simpa [sshDeriveKeySpec, List.append_assoc] using hdk2
-      · rw [h_copyArr32, ← hrawK']; exact hde1
-      · rw [h_copyArr32, ← hrawK']; exact hde2
+      have hch := (h_computeExchangeHash (by first | rfl | assumption)).1
+      refine ⟨kex_edVerify_pin ⟨h_edVerify, h_else⟩ ⟨h_copyArr32, by assumption⟩, spec, hspec, hct, ?_,
+        kex_deriveKey_rw ⟨h_copyArr32, hrawK, rfl⟩ h_deriveKeyChar,
+        kex_deriveKey_rw ⟨h_copyArr32, hrawK, rfl⟩ h_deriveKeyChar_2,
+        kex_deriveExt_rw h_copyArr32 hrawK h_deriveKeyExt,
+        kex_deriveExt_rw h_copyArr32 hrawK h_deriveKeyExt_2⟩
+      dsimp only [Sha256.bytes8Arr] at hrawK
+      rw [h_copyArr32, hch, hrawK]
+      congr 3
+      rw [← hks]
+      assumption
 
 end Millipede.Examples.Ssh.Crypto
 

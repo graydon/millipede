@@ -28,17 +28,24 @@ open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
+attribute [local grind =] Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Inner helper for TCP connect + banner exchange. -/
 public mp def clientBannerInner (r : &mut ClientRoot) requires
   ClientRoot.Inv r ∧ r.phase = .init ensures
-  ClientBannerFrame r' ∧ (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit :=
+  ClientBannerFrame r r' ∧ Trace.Always IsSyscallEvent events ∧
+  (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit :=
   do
   try? clientInitTcpConnect (&mut r)
   return clientStageBanner (&mut r)
 
 /- Run `.init` banner exchange step of the SSH/SFTP client reactor. -/
 public mp def clientStepBanner (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .init ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .init ensures
+  ClientRoot.Inv r' ∧ ClientPreAuthFrame r r' ∧
+  (r'.phase = .bannerExchanged ∨ r'.phase = .rejected) ∧
+  Trace.Always IsSyscallEvent events : Unit := do
   if !r.cfg.keysLoaded then
     clientFailReject (&mut r)
   else
@@ -50,7 +57,9 @@ public mp def clientStepBanner (r : &mut ClientRoot) requires
 
 /- Run `.authenticated` channel-open step of the SSH/SFTP client reactor. -/
 public mp def clientStepAuthenticated (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .authenticated ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .authenticated ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .sftpReady ∨ r'.phase = .shellActive ∨ r'.phase = .rejected) : Unit := do
   if r.cfg.sessionMode == 0 then
     clientStepAuthSftp (&mut r)
   else if r.cfg.sessionMode == 2 then
@@ -59,8 +68,10 @@ public mp def clientStepAuthenticated (r : &mut ClientRoot) requires
     clientStepAuthShell (&mut r)
 
 /- Run one post-channel step of the SSH/SFTP client reactor. -/
-public mp def clientStepSftp (r : &mut ClientRoot) requires ClientRoot.Inv r ensures
-  ClientRoot.Inv r' : Unit := do
+public mp def clientStepSftp (r : &mut ClientRoot) requires
+  ClientRoot.Inv r ∧ r.closed = false ensures
+  ClientRoot.Inv r' ∧ ClientStepFrame r r' events ∧ ClientStepIoSafe r events ∧
+  ClientSftpPhaseStep r.phase r'.phase : Unit := do
   match r.phase with
   | .shellActive =>
     clientStepShell (&mut r)
@@ -79,8 +90,15 @@ public mp def clientStepSftp (r : &mut ClientRoot) requires ClientRoot.Inv r ens
   | _ =>
     clientFailReject (&mut r)
 
+@[grind →]
+private theorem isSyscallEvent_of_syscall (n : Nat) (e : Event)
+    (h : e.call.name = .syscall n) : IsSyscallEvent e :=
+  Or.inl ⟨n, h⟩
+
 /- Run one step of the SSH/SFTP client reactor. -/
-public mp def clientStep (r : &mut ClientRoot) requires ClientRoot.Inv r ensures ClientRoot.Inv r' :
+public mp def clientStep (r : &mut ClientRoot) requires ClientRoot.Inv r ensures
+  ClientRoot.Inv r' ∧ ClientStepFrame r r' events ∧ ClientStepIoSafe r events ∧
+  ClientPhaseStep r.phase r'.phase :
   Unit := do
   if r.closed then
     clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)

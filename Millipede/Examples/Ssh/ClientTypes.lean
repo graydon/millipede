@@ -296,6 +296,8 @@ public structure SshClientModel where
   expectedHostPk : List UInt8
   /-- 32-byte client Ed25519 user public key. -/
   userPk : List UInt8
+  /-- Whether local stdin TTY was switched to raw mode. -/
+  ttyRawActive : Bool
 
 /-- Project concrete `ClientRoot` onto its abstract `SshClientModel`. -/
 public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
@@ -316,7 +318,8 @@ public abbrev ClientRoot.model (r : ClientRoot) : SshClientModel :=
     is := r.tr.isBuf.toList.take r.tr.isLen
     sessionId := r.tr.sessionId.toList
     expectedHostPk := r.tr.expectedHostPk.toList
-    userPk := r.tr.userPk.toList }
+    userPk := r.tr.userPk.toList
+    ttyRawActive := r.pty.ttyRawActive }
 
 /-- Verified Ed25519 host-key pinning witness over `sessionId`. -/
 @[expose, grind =]
@@ -370,18 +373,22 @@ public def PipeActiveFrame (pipe pipe' : PacketPipe) (psec psec' : PacketSec) : 
   pipe'.outFd = pipe.outFd ∧
     pipe'.cipher.active = pipe.cipher.active ∧ psec'.cipherKeys = psec.cipherKeys
 
-/-- Preservation of core client reactor phase, channel, config, and cipher activation. -/
+/-- Preservation of core client reactor phase, channel, config, expected host key, raw-TTY flag,
+and cipher activation. -/
 @[expose, grind =]
 public def ClientFrame (r r' : ClientRoot) : Prop :=
   r'.phase = r.phase ∧
-    r'.chan = r.chan ∧ r'.cfg = r.cfg ∧ r'.pipe.cipher.active = r.pipe.cipher.active
+    r'.chan = r.chan ∧ r'.cfg = r.cfg ∧ r'.tr.expectedHostPk = r.tr.expectedHostPk ∧
+    r'.pty.ttyRawActive = r.pty.ttyRawActive ∧ r'.pipe.cipher.active = r.pipe.cipher.active
 
-/-- Preservation of transcript bounds, phase, channel, config, and expected host key across KEX. -/
+/-- Preservation of transcript bounds, phase, channel, config, expected host key, and raw-TTY
+flag across KEX. -/
 @[expose, grind =]
 public def ClientKexFrame (r r' : ClientRoot) : Prop :=
   ClientTranscriptWf r'.tr ∧
     r'.phase = r.phase ∧
-    r'.chan = r.chan ∧ r'.cfg = r.cfg ∧ r'.tr.expectedHostPk = r.tr.expectedHostPk
+    r'.chan = r.chan ∧ r'.cfg = r.cfg ∧ r'.tr.expectedHostPk = r.tr.expectedHostPk ∧
+    r'.pty.ttyRawActive = r.pty.ttyRawActive
 
 /-- Preservation of client reactor invariants across TCP SFTP request helpers. -/
 @[expose, grind =]
@@ -403,13 +410,44 @@ public def ClientAuthChannelFrame (r r' : ClientRoot) : Prop :=
 public def ClientUserAuthFrame (r r' : ClientRoot) : Prop :=
   Sftp.Channel.Wf r'.chan ∧
     r'.BufWf ∧
+    r'.cfg = r.cfg ∧
     r'.tr.expectedHostPk = r.tr.expectedHostPk ∧
-    r'.tr.sessionId = r.tr.sessionId ∧ r'.phase = .userAuth ∧ r'.pipe.cipher.active = true
+    r'.tr.sessionId = r.tr.sessionId ∧ r'.phase = .userAuth ∧
+    r'.pty.ttyRawActive = false ∧ r'.pipe.cipher.active = true
 
 /-- Preservation of `.init` invariants across TCP connect and banner exchange. -/
 @[expose, grind =]
-public def ClientBannerFrame (r' : ClientRoot) : Prop :=
-  Sftp.Channel.Wf r'.chan ∧ r'.BufWf ∧ r'.phase = .init ∧ r'.pipe.cipher.active = false
+public def ClientBannerFrame (r r' : ClientRoot) : Prop :=
+  Sftp.Channel.Wf r'.chan ∧ r'.BufWf ∧ r'.cfg = r.cfg ∧
+    r'.tr.expectedHostPk = r.tr.expectedHostPk ∧ r'.phase = .init ∧
+    r'.pty.ttyRawActive = false ∧ r'.pipe.cipher.active = false
+
+/-- Preserves frozen config and expected host key across pre-KEX client reactor steps. -/
+@[expose, grind =]
+public def ClientPreKexFrame (r r' : ClientRoot) : Prop :=
+  r'.cfg = r.cfg ∧ r'.tr.expectedHostPk = r.tr.expectedHostPk
+
+/-- Preserves frozen config, expected host key, and inactive raw TTY across pre-auth steps. -/
+@[expose, grind =]
+public def ClientPreAuthFrame (r r' : ClientRoot) : Prop :=
+  ClientPreKexFrame r r' ∧ r'.pty.ttyRawActive = false
+
+/-- Preserves frozen config, expected host key, and post-KEX session identifier across post-KEX
+client reactor steps. -/
+@[expose, grind =]
+public def ClientPostKexFrame (r r' : ClientRoot) : Prop :=
+  ClientPreKexFrame r r' ∧ r'.tr.sessionId = r.tr.sessionId
+
+/-- Pre-channel userauth step safety asserting that raw TTY remains off and only raw syscalls are
+emitted. -/
+@[expose, grind =]
+public def ClientUserAuthIoSafe (r' : ClientRoot) (events : List Event) : Prop :=
+  r'.pty.ttyRawActive = false ∧ Trace.Always IsSyscallEvent events
+
+/-- Terminal-state postcondition shared by rejected and cleanly closed client sessions. -/
+@[expose, grind =]
+public def ClientTerminalPost (r r' : ClientRoot) (phase : SessionPhase) : Prop :=
+  ClientPostKexFrame r r' ∧ r'.closed = true ∧ r'.phase = phase ∧ r'.pty.ttyRawActive = false
 
 /-- Active client post-auth phase predicate (`≥ .authenticated`, neither `.rejected` nor
 `.closed`). -/
@@ -452,6 +490,8 @@ public structure SshClientModel.Inv (m : SshClientModel) : Prop where
   sftpReadyPhase : IsClientActiveSftp m.phase → m.chan.phase.toNat ≥ 2
   /-- Post-KEX active phases carry a verified Ed25519 host-key signature over `sessionId`. -/
   hostKeyPinned : IsClientActivePostKex m.phase → HostKeyPin m.expectedHostPk m.sessionId
+  /-- Pre-auth phases never enable raw local TTY mode. -/
+  preAuthNoTtyRaw : m.phase.rank < SessionPhase.authenticated.rank → m.ttyRawActive = false
 
 /-- Unfolding equivalence for `SshClientModel.Inv` used by `mp.autoProve`. -/
 @[grind =]
@@ -466,7 +506,109 @@ public theorem SshClientModel.Inv.iff (m : SshClientModel) :
         (m.phase.rank ≥ SessionPhase.sftpReady.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
           m.chan.phase.toNat ≥ 2) ∧
         (m.phase.rank ≥ SessionPhase.userAuth.rank ∧ m.phase ≠ .rejected ∧ m.phase ≠ .closed →
-          HostKeyPin m.expectedHostPk m.sessionId) := by
+          HostKeyPin m.expectedHostPk m.sessionId) ∧
+        (m.phase.rank < SessionPhase.authenticated.rank → m.ttyRawActive = false) := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
+
+/-- Permitted single-step phase transitions for `clientStep`. -/
+@[expose, grind =]
+public def ClientPhaseStep (p p' : SessionPhase) : Prop :=
+  match p with
+  | .init => p' = .init ∨ p' = .bannerExchanged ∨ p' = .rejected
+  | .bannerExchanged => p' = .bannerExchanged ∨ p' = .userAuth ∨ p' = .rejected
+  | .kexInit => p' = .kexInit ∨ p' = .rejected
+  | .kexDone => p' = .kexDone ∨ p' = .rejected
+  | .newKeys => p' = .newKeys ∨ p' = .rejected
+  | .userAuth => p' = .userAuth ∨ p' = .authenticated ∨ p' = .rejected
+  | .authenticated => p' = .authenticated ∨ p' = .sftpReady ∨ p' = .shellActive ∨ p' = .rejected
+  | .channelOpen => p' = .channelOpen ∨ p' = .rejected
+  | .shellActive => p' = .shellActive ∨ p' = .closed ∨ p' = .rejected
+  | .sftpReady => p' = .sftpReady ∨ p' = .sftpOpen ∨ p' = .rejected
+  | .sftpOpen => p' = .sftpOpen ∨ p' = .sftpHandleOpen ∨ p' = .closed ∨ p' = .rejected
+  | .sftpHandleOpen => p' = .sftpHandleOpen ∨ p' = .closed ∨ p' = .rejected
+  | .closed => p' = .closed
+  | .rejected => p' = .rejected
+
+/-- Permitted single-step phase transitions for `clientStepSftp`. -/
+@[expose, grind =]
+public def ClientSftpPhaseStep (p p' : SessionPhase) : Prop :=
+  match p with
+  | .shellActive => p' = .shellActive ∨ p' = .closed ∨ p' = .rejected
+  | .sftpReady => p' = .sftpOpen ∨ p' = .rejected
+  | .sftpOpen => p' = .sftpHandleOpen ∨ p' = .closed ∨ p' = .rejected
+  | .sftpHandleOpen => p' = .closed ∨ p' = .rejected
+  | .closed => p' = .closed
+  | .rejected => p' = .rejected
+  | _ => p' = .rejected
+
+/-- Frame preservation and closed-state stability across one `clientStep`. This is proof-only
+evidence. -/
+public structure ClientStepFrame (r r' : ClientRoot) (events : List Event) : Prop where
+  /-- Client configuration loaded at `clientInit` is frozen across every step. -/
+  cfgEq : r'.cfg = r.cfg
+  /-- Expected server Ed25519 host key loaded at `clientInit` is frozen across every step. -/
+  hostPkEq : r'.tr.expectedHostPk = r.tr.expectedHostPk
+  /-- Once past KEX into an active post-KEX phase, the verified exchange hash `sessionId` is
+  frozen across all subsequent steps. -/
+  postKexSidEq : IsClientActivePostKex r.phase → r'.tr.sessionId = r.tr.sessionId
+  /-- Once closed, the reactor stays closed. -/
+  closedStaysClosed : r.closed = true → r'.closed = true
+  /-- Once closed, the reactor stays in its terminal phase. -/
+  closedStaysPhase : r.closed = true → r'.phase = r.phase
+  /-- A closed reactor with inactive raw TTY emits only raw syscall cleanup/exit events. -/
+  closedSyscallOnly :
+    r.closed = true → r.pty.ttyRawActive = false → Trace.Always IsSyscallEvent events
+  /-- Pre-auth and terminal steps never enable local raw TTY mode. -/
+  preAuthTtyFalse :
+    r.pty.ttyRawActive = false →
+      (r.phase.rank < SessionPhase.authenticated.rank ∨ r.phase = .rejected ∨ r.phase = .closed) →
+      r'.pty.ttyRawActive = false
+
+/-- Unfolding equivalence for `ClientStepFrame` used by `mp.autoProve`.
+Splits the structure in the forward direction and constructs it from the conjuncts in reverse. -/
+@[grind =]
+public theorem ClientStepFrame.iff (r r' : ClientRoot) (events : List Event) :
+    ClientStepFrame r r' events ↔
+      r'.cfg = r.cfg ∧ r'.tr.expectedHostPk = r.tr.expectedHostPk ∧
+      (IsClientActivePostKex r.phase → r'.tr.sessionId = r.tr.sessionId) ∧
+      (r.closed = true →
+        r'.closed = true ∧ r'.phase = r.phase ∧
+          (r.pty.ttyRawActive = false → Trace.Always IsSyscallEvent events)) ∧
+      (r.pty.ttyRawActive = false →
+        (r.phase.rank < SessionPhase.authenticated.rank ∨ r.phase = .rejected ∨ r.phase = .closed) →
+        r'.pty.ttyRawActive = false) := by
+  constructor
+  · intro h
+    cases h
+    grind
+  · intro h
+    constructor <;> grind
+
+/-- Per-step I/O confinement obligations for `clientStep` / `clientStepSftp`. This is proof-only
+evidence. -/
+public structure ClientStepIoSafe (r : ClientRoot) (events : List Event) : Prop where
+  /-- Pre-auth steps (`.init`, `.bannerExchanged`, `.userAuth`, or any unauthenticated phase)
+  emit only `IsSyscallEvent` wire/socket syscalls, excluding all TTY/poll/FS externs. -/
+  preAuthSyscallOnly :
+    r.phase.rank < SessionPhase.authenticated.rank → Trace.Always IsSyscallEvent events
+  /-- Terminal steps with inactive raw TTY emit only `IsSyscallEvent` events. -/
+  terminalSyscallOnly :
+    (r.phase = .rejected ∨ r.phase = .closed) → r.pty.ttyRawActive = false →
+      Trace.Always IsSyscallEvent events
+
+/-- Unfolding equivalence for `ClientStepIoSafe` used by `mp.autoProve`.
+Splits the structure in the forward direction and constructs it from the conjuncts in reverse. -/
+@[grind =]
+public theorem ClientStepIoSafe.iff (r : ClientRoot) (events : List Event) :
+    ClientStepIoSafe r events ↔
+      (r.phase.rank < SessionPhase.authenticated.rank → Trace.Always IsSyscallEvent events) ∧
+      ((r.phase = .rejected ∨ r.phase = .closed) → r.pty.ttyRawActive = false →
+        Trace.Always IsSyscallEvent events) := by
   constructor
   · intro h
     cases h
@@ -489,43 +631,6 @@ public structure ClientRoot.Inv (r : ClientRoot) : Prop where
 public theorem ClientRoot.Inv_iff_model (r : ClientRoot) :
     ClientRoot.Inv r ↔ r.model.Inv ∧ r.BufWf :=
   ⟨fun h => ⟨h.modelInv, h.bufWf⟩, fun ⟨h1, h2⟩ => ⟨h1, h2⟩⟩
-
-/-- Calling-convention admission lemma for `Channel.encodeChannelRequestExec` used by `mp_vcgen`
-in `ClientSftp` and `ClientPty`.
-Unfolds `Core.Sig.admitsArgs` and discharges scalar range bounds by `omega` and `decide`. -/
--- readability-allow: binders (mp_vcgen lookup requires explicit signature matching encodeChannelRequestExec)
-public theorem _root_.Millipede.Examples.Ssh.Channel.encodeChannelRequestExec.admits_mp
-    (width : Core.Width) (w_data : Slice UInt8) (w : Window 0 w_data.len) (d : ChannelReqData)
-    (str1 str2 : Slice UInt8) (hpre : encodeChannelRequestExec.Pre w_data w d str1 str2) :
-    Core.Sig.admitsArgs encodeChannelRequestExec.sig width
-        [Data.toVal w_data, Data.toVal w, Data.toVal d, Data.toVal str1, Data.toVal str2] =
-      true := by
-  have hw := Effect.pow_bits_ge width
-  have hsm := sizeMax_eq
-  have hwd := w_data.bounded
-  have hwi := w.inside
-  have hs1 := str1.bounded
-  have hs2 := str2.bounded
-  simp [encodeChannelRequestExec.Pre, Slice.len, Window.pos, Window.end] at hpre
-  simp [encodeChannelRequestExec.sig, Core.Sig.admitsArgs, Core.admitsArgList, Core.Ty.admitsPassed,
-    Core.Ty.admits, Core.TyList.admitsAll, Core.Scalar.size, Data.toVal_usize, Data.toVal_bool,
-    Data.toVal_u32, List.all_map, List.all_eq_true, Millipede.toNat_lt_u8, Bool.and_eq_true]
-  repeat' apply And.intro
-  all_goals
-    apply decide_eq_true
-    first
-    | omega
-    | (cases d.wantReply <;> decide)
-    | ( have := d.recipientChannel.toNat_lt
-        omega)
-    | ( have := d.cols.toNat_lt
-        omega)
-    | ( have := d.rows.toNat_lt
-        omega)
-    | ( have := d.xpixel.toNat_lt
-        omega)
-    | ( have := d.ypixel.toNat_lt
-        omega)
 
 /- Encode `SSH_MSG_CHANNEL_OPEN` for `"session"` into `openBuf`. -/
 public mp def encodeChannelOpen (openBuf : &mut Arr UInt8 sessionChannelOpenLen) ensures
@@ -619,9 +724,12 @@ public mp def clientRecvChannelSuccess (pipe : &mut PacketPipe) (psec : &mut Pac
     return err ()
   return ok ()
 
+attribute [local grind =] Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Restore local stdin TTY if `ttyRawActive` is set. -/
 public mp def clientRestoreTtyIfActive (ttyRawActive : Bool) (savedTermios : &Arr UInt8 64) requires
-  True ensures True : Unit := do
+  True ensures ttyRawActive = false → events = [] : Unit := do
   if ttyRawActive then
     match tryTtyRestore stdinFd (&savedTermios) with
     | ok _ =>
@@ -633,7 +741,8 @@ public mp def clientRestoreTtyIfActive (ttyRawActive : Bool) (savedTermios : &Ar
 `closed`. -/
 public mp def clientFailReject (r : &mut ClientRoot) requires
   Sftp.Channel.Wf r.chan ∧ r.BufWf ensures
-  ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.failed = true ∧ r'.phase = .rejected : Unit := do
+  ClientRoot.Inv r' ∧ ClientTerminalPost r r' .rejected ∧ r'.failed = true ∧
+    (r.pty.ttyRawActive = false → Trace.Always IsSyscallEvent events) : Unit := do
   clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
   zeroizeSec32 (&mut r.sec.userSk)
   PacketSec.zeroize (&mut r.pipeSec)
@@ -648,7 +757,8 @@ public mp def clientCloseClean (r : &mut ClientRoot) requires
   ClientRoot.Inv r ∧
     (r.phase = .sftpOpen ∨
       r.phase = .sftpHandleOpen ∨ r.phase = .shellActive ∨ r.phase = .closed) ensures
-  ClientRoot.Inv r' ∧ r'.closed = true ∧ r'.phase = .closed : Unit := do
+  ClientRoot.Inv r' ∧ ClientTerminalPost r r' .closed ∧
+    (r.pty.ttyRawActive = false → Trace.Always IsSyscallEvent events) : Unit := do
   clientRestoreTtyIfActive r.pty.ttyRawActive (&r.pty.savedTermios)
   zeroizeSec32 (&mut r.sec.userSk)
   PacketSec.zeroize (&mut r.pipeSec)

@@ -28,12 +28,8 @@ open Millipede.Examples.Ssh.SshWire
 
 /- Stage 1: exchange SSH-2.0 banners, record `V_S` and `V_C`, and step transport. -/
 public mp def serverStageBanner (r : &mut ServerRoot)
-  requires r.transport.state = .init ∧ r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧
-    r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
-  r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen = r.tr.icLen ∧ r'.tr.isLen = r.tr.isLen ∧
-  r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
-  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧
-  r'.pipe.cipher.active = r.pipe.cipher.active ∧
+  requires r.transport.state = .init ∧ ServerTranscriptWf r.tr ensures
+  ServerTranscriptWf r'.tr ∧ ServerPreNewKeysFrame r r' ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
   try? sessionSendBanner r.pipe.outFd true (&mut r.scratch.bufB)
@@ -50,11 +46,8 @@ public mp def serverStageBanner (r : &mut ServerRoot)
 `first_kex_packet_follows`). -/
 public mp def serverExchangeKexInit (r : &mut ServerRoot) requires
   r.transport.state = .bannerSent ∧ r.pipe.cipher.active = false ∧
-  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
-  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen ≤ 2048 ∧ r'.tr.isLen ≤ 512 ∧
-  r'.phase = r.phase ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧ r'.auth = r.auth ∧
-  r'.chan = r.chan ∧ r'.sec.hostSk = r.sec.hostSk ∧ r'.cfg = r.cfg ∧
-  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧
+  ServerTranscriptWf r.tr ensures
+  ServerTranscriptWf r'.tr ∧ ServerPreNewKeysFrame r r' ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .kexInit) : Result Unit Unit := do
   let mut c0 : UInt64 := 0
@@ -90,9 +83,7 @@ public mp def copyRand64 (randBuf : &Arr UInt8 96) (rand64 : &mut Arr UInt8 64) 
 /- Receive `KEXDH_INIT` (skipping one misguessed packet first if `!r.tr.kexGuessOk`). -/
 public mp def serverRecvKexDhInit (r : &mut ServerRoot) requires
   r.pipe.cipher.active = false ensures
-  r'.tr = r.tr ∧ r'.phase = r.phase ∧ r'.pipe.cipher.active = false ∧
-  r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
-  r'.sec.hostSk = r.sec.hostSk ∧ r'.pty = r.pty ∧
+  ServerPreNewKeysFrame r r' ∧ r'.tr = r.tr ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
   Trace.Always PreAuthFsSafe events : Result Unit usize := do
   if !r.tr.kexGuessOk then
@@ -104,12 +95,8 @@ public mp def serverRecvKexDhInit (r : &mut ServerRoot) requires
 /- Run `mlkem768x25519-sha256` KEX exchange and derive directional AEAD + length-encryption keys. -/
 public mp def serverKexExchange (r : &mut ServerRoot) requires
   r.transport.state = .kexInit ∧ r.pipe.cipher.active = false ∧
-  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
-  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
-  r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.pipe.cipher.active = false ∧
-  r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
-  r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧
+  ServerTranscriptWf r.tr ensures
+  ServerTranscriptLensEq r.tr r'.tr ∧ ServerPreNewKeysFrame r r' ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .kexExchange) : Result Unit Unit := do
   let klen := try? serverRecvKexDhInit (&mut r)
@@ -159,11 +146,8 @@ public mp def serverKexExchange (r : &mut ServerRoot) requires
 keys with sequence numbers reset to 0. -/
 public mp def serverExchangeNewKeys (r : &mut ServerRoot) requires
   r.transport.state = .kexExchange ∧ r.pipe.cipher.active = false ∧
-  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
-  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
-  r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧
-  r'.cfg = r.cfg ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧
+  ServerTranscriptWf r.tr ensures
+  ServerTranscriptLensEq r.tr r'.tr ∧ ServerHandshakeFrame r r' ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .newKeys ∧ r'.pipe.cipher.active = true) :
   Result Unit Unit := do
@@ -203,11 +187,8 @@ public mp def isServiceReqUserauth (pkt : &[UInt8]) (slen : usize)
 /- Exchange `SSH_MSG_SERVICE_REQUEST` / `SSH_MSG_SERVICE_ACCEPT` (`"ssh-userauth"`) under AEAD. -/
 public mp def serverExchangeServiceReq (r : &mut ServerRoot) requires
   r.transport.state = .newKeys ∧ r.pipe.cipher.active = true ∧
-  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
-  r'.tr.vcLen = r.tr.vcLen ∧ r'.tr.vsLen = r.tr.vsLen ∧ r'.tr.icLen = r.tr.icLen ∧
-  r'.tr.isLen = r.tr.isLen ∧ r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧
-  r'.cfg = r.cfg ∧ r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧
+  ServerTranscriptWf r.tr ensures
+  ServerTranscriptLensEq r.tr r'.tr ∧ ServerHandshakeFrame r r' ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .userAuth ∧ r'.pipe.cipher.active = true) :
   Result Unit Unit := do
@@ -228,11 +209,8 @@ public mp def serverExchangeServiceReq (r : &mut ServerRoot) requires
 and exchange `SSH_MSG_SERVICE_REQUEST` / `SSH_MSG_SERVICE_ACCEPT` (`"ssh-userauth"`) under AEAD. -/
 public mp def serverStageKex (r : &mut ServerRoot) requires
   r.transport.state = .bannerSent ∧ r.pipe.cipher.active = false ∧
-  r.tr.vcLen ≤ 256 ∧ r.tr.vsLen ≤ 256 ∧ r.tr.icLen ≤ 2048 ∧ r.tr.isLen ≤ 512 ensures
-  r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧ r'.tr.isLen ≤ 512 ∧
-  r'.phase = r.phase ∧ r'.auth = r.auth ∧ r'.chan = r.chan ∧ r'.cfg = r.cfg ∧
-  r'.sec.hostSk = r.sec.hostSk ∧
-  r'.pty.ptyCmdLen = r.pty.ptyCmdLen ∧ r'.pty.proc.ptyOpen = r.pty.proc.ptyOpen ∧
+  ServerTranscriptWf r.tr ensures
+  ServerTranscriptWf r'.tr ∧ ServerHandshakeFrame r r' ∧
   Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .userAuth ∧ r'.pipe.cipher.active = true) :
   Result Unit Unit := do
@@ -286,6 +264,21 @@ public mp def serverSendAuthSuccess (pipe : &mut PacketPipe) (psec : &mut Packet
   | .connected => return ok ()
   | _ => return err ()
 
+/-- Preserved user-authentication state and cipher metadata across `serverStageAuth`. -/
+@[expose, grind =]
+public def ServerAuthStepOk (auth auth' : UserAuthState) (pipe pipe' : PacketPipe) : Prop :=
+  Spec.UserAuthWf auth' ∧ auth'.maxAttempts = auth.maxAttempts ∧
+  pipe.cipher.SameMeta pipe'.cipher
+
+/-- Outcome relation for `serverStageAuth`, which either stays in `.userAuth` (`ok false`) or
+reaches `.connected` with verified `AuthBinding` (`ok true`). -/
+@[expose, grind =]
+public def ServerAuthOutcome (tr' : TransportSession) (auth' : UserAuthState)
+    (expectedUserPk sessionId : Vector UInt8 32) (result : Result Unit Bool) : Prop :=
+  (result = ok false → tr'.state = .userAuth ∧ auth'.phase ≠ .succeeded) ∧
+  (result = ok true → auth'.phase = .succeeded ∧ tr'.state = .connected ∧
+    AuthBinding expectedUserPk.toList sessionId.toList)
+
 /- Stage 3: process one RFC 4252 `SSH_MSG_USERAUTH_REQUEST` step. Returns `ok true` on verified
 Ed25519 public-key authentication (`USERAUTH_SUCCESS` sent), `ok false` to remain in `.userAuth`
 (after sending `USERAUTH_PK_OK` or `USERAUTH_FAILURE`), or `err ()` on fatal failure or exhausted
@@ -296,15 +289,9 @@ public mp def serverStageAuth (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   (signDataBuf : &mut Arr UInt8 512) (bufB : &mut Arr UInt8 sessionBannerMax) requires
   tr.state = .userAuth ∧ Spec.UserAuthWf auth ∧ 0 < auth.maxAttempts ∧
   auth.phase ≠ .succeeded ensures
-  Spec.UserAuthWf auth' ∧ auth'.maxAttempts = auth.maxAttempts ∧
-  pipe'.cipher.active = pipe.cipher.active ∧ pipe'.cipher.epoch = pipe.cipher.epoch ∧
-  Trace.Always PreAuthFsSafe events ∧
-  (result = ok false → tr'.state = .userAuth ∧ auth'.phase ≠ .succeeded) ∧
-  (result = ok true → auth'.phase = .succeeded ∧ tr'.state = .connected ∧
-    ∃ (user service pkBlob sig64 : List UInt8),
-      user.length ≤ 64 ∧ service.length ≤ 64 ∧ pkBlob.length ≤ 128 ∧ sig64.length = 64 ∧
-      Ed25519.edVerifySpec expectedUserPk.toList
-        (userAuthSignDataSpec sessionId.toList user service pkBlob) sig64 = true) :
+  ServerAuthStepOk auth auth' pipe pipe' ∧
+  ServerAuthOutcome tr' auth' expectedUserPk sessionId result ∧
+  Trace.Always PreAuthFsSafe events :
   Result Unit Bool := do
   let n := try? recvAppPkt (&mut pipe) (&mut psec)
   if n < 1 || n > sessionPayloadMax then
@@ -413,18 +400,19 @@ public mp def serverStepKex (r : &mut ServerRoot) requires
   | err _ => serverFailReject (&mut r)
   | ok _ => r.phase := .userAuth
 
+/-- Frame fields preserved during `.userAuth` authentication exchanges. -/
+@[expose, grind =]
+public def ServerAuthFrame (r r' : ServerRoot) : Prop :=
+  ServerBaseWf r' ∧ r'.cfg = r.cfg ∧ r'.phase = .userAuth ∧
+  r'.pty.proc.ptyOpen = false ∧ r'.pipe.cipher.active = true ∧
+  r'.pipe.cipher.epoch = r.pipe.cipher.epoch ∧ r'.tr.sessionId = r.tr.sessionId
+
 /- Inner helper for `.userAuth` stage. -/
 public mp def serverStageAuthInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .userAuth ensures
-  Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
-  r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.proc.ptyOpen = false ∧ r'.phase = .userAuth ∧
-  r'.pipe.cipher.active = true ∧ r'.pipe.cipher.epoch = r.pipe.cipher.epoch ∧
-  r'.tr.sessionId = r.tr.sessionId ∧
-  r'.cfg.expectedUserPk = r.cfg.expectedUserPk ∧ Trace.Always PreAuthFsSafe events ∧
-  (result = ok false → r'.transport.state = .userAuth ∧ r'.auth.phase ≠ .succeeded) ∧
-  (result = ok true → r'.transport.state = .connected ∧ r'.auth.phase = .succeeded ∧
-    AuthBinding r'.cfg.expectedUserPk.toList r'.tr.sessionId.toList) :
+  ServerAuthFrame r r' ∧
+  ServerAuthOutcome r'.transport r'.auth r'.cfg.expectedUserPk r'.tr.sessionId result ∧
+  Trace.Always PreAuthFsSafe events :
   Result Unit Bool := do
   return serverStageAuth (&mut r.pipe) (&mut r.pipeSec) (&mut r.transport) (&mut r.auth)
     (&r.tr.sessionId) (&r.cfg.expectedUserPk) (&mut r.scratch.signDataBuf) (&mut r.scratch.bufB)
@@ -441,16 +429,18 @@ public mp def serverStepUserAuth (r : &mut ServerRoot) requires
     if authed then
       r.phase := .authenticated
 
+/-- Frame fields preserved during `.authenticated` channel-open exchanges. -/
+@[expose, grind =]
+public def ServerChanOpenFrame (r r' : ServerRoot) : Prop :=
+  ServerBaseWf r' ∧ r'.cfg = r.cfg ∧ r'.phase = .authenticated ∧
+  r'.transport = r.transport ∧ r'.pipe.cipher.active = true ∧
+  r'.auth = r.auth ∧ r'.tr.sessionId = r.tr.sessionId ∧ r'.pty.proc.ptyOpen = false
+
 /- Inner helper for `.authenticated` channel open. -/
 public mp def serverOpenChannelInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .authenticated ensures
-  Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
-  r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.phase = .authenticated ∧
-  r'.transport = r.transport ∧ r'.pipe.cipher.active = true ∧ r'.auth = r.auth ∧
-  r'.tr.sessionId = r.tr.sessionId ∧ r'.cfg.expectedUserPk = r.cfg.expectedUserPk ∧
-  Trace.Always PreAuthFsSafe events ∧
-  (result = ok () → r'.chan.phase.toNat = 1 ∧ r'.pty.proc.ptyOpen = false) : Result Unit Unit := do
+  ServerChanOpenFrame r r' ∧ Trace.Always PreAuthFsSafe events ∧
+  (result = ok () → r'.chan.phase.toNat = 1) : Result Unit Unit := do
   return serverOpenChannel (&mut r.pipe) (&mut r.pipeSec) (&mut r.chan)
 
 /- Run `.authenticated` channel open step of the SSH/SFTP server reactor. -/

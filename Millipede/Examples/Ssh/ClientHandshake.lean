@@ -25,10 +25,14 @@ open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.Session
 open Millipede.Examples.Ssh.SshWire
 
+attribute [local grind =] Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Stage 1: exchange SSH-2.0 banners, record `V_S` and `V_C`, and step transport. -/
 public mp def clientStageBanner (r : &mut ClientRoot)
   requires r.transport.state = .init ∧ ClientTranscriptWf r.tr ensures
   ClientTranscriptWf r'.tr ∧ ClientFrame r r' ∧
+  Trace.Always IsSyscallEvent events ∧
   (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
   try? sessionReadBanner (&mut r.pipe.io) (&mut r.scratch.bufA)
   r.tr.vsLen := extractBannerId (&r.scratch.bufA) (&mut r.tr.vsBuf)
@@ -45,6 +49,7 @@ cookie, record `I_S`/`I_C`, and negotiate algorithms (including `strict-kex` and
 public mp def clientExchangeKexInit (r : &mut ClientRoot) requires
   r.transport.state = .bannerSent ∧ r.pipe.cipher.active = false ∧ ClientTranscriptWf r.tr ensures
   ClientKexFrame r r' ∧ r'.pipe.cipher.active = r.pipe.cipher.active ∧
+  Trace.Always IsSyscallEvent events ∧
   (result = ok () → r'.transport.state = .kexInit) : Result Unit Unit := do
   let sLen := try? recvPkt (&mut r.pipe) (&mut r.pipeSec)
   if sLen < sessionKexInitMin then return err ()
@@ -74,15 +79,19 @@ public mp def clientExchangeKexInit (r : &mut ClientRoot) requires
 /- Skip one misguessed `first_kex_packet_follows` packet if `!kexGuessOk`. -/
 public mp def clientSkipMisguessedKex (kexGuessOk : Bool) (pipe : &mut PacketPipe)
   (psec : &mut PacketSec) requires pipe.cipher.active = false ensures
-  pipe'.cipher.active = false : Result Unit Unit := do
+  pipe'.cipher.active = false ∧ Trace.Always IsSyscallEvent events : Result Unit Unit := do
   if !kexGuessOk then
-    let _ := try? recvPkt (&mut pipe) (&mut psec)
-  return ok ()
+    match recvPkt (&mut pipe) (&mut psec) with
+    | err _ => return err ()
+    | ok _ => return ok ()
+  else
+    return ok ()
 
 /- Run `mlkem768x25519-sha256` KEX exchange, verify host signature, and derive AEAD keys. -/
 public mp def clientKexExchange (r : &mut ClientRoot) requires
   r.transport.state = .kexInit ∧ r.pipe.cipher.active = false ∧ ClientTranscriptWf r.tr ensures
   ClientKexFrame r r' ∧ r'.pipe.cipher.active = false ∧
+  Trace.Always IsSyscallEvent events ∧
   (result = ok () → r'.transport.state = .kexExchange ∧
     HostKeyPin r'.tr.expectedHostPk.toList r'.tr.sessionId.toList) :
   Result Unit Unit := do
@@ -142,6 +151,7 @@ public mp def clientIsServiceAcceptUserauth (pkt : &[UInt8]) (slen : usize)
 public mp def clientExchangeNewKeys (r : &mut ClientRoot) requires
   r.transport.state = .kexExchange ∧ r.pipe.cipher.active = false ∧ ClientTranscriptWf r.tr ensures
   ClientKexFrame r r' ∧ r'.tr.sessionId = r.tr.sessionId ∧
+  Trace.Always IsSyscallEvent events ∧
   (result = ok () → r'.transport.state = .newKeys ∧ r'.pipe.cipher.active = true) :
   Result Unit Unit := do
   r.scratch.bufB[0] := msgNewKeys
@@ -160,6 +170,7 @@ public mp def clientExchangeNewKeys (r : &mut ClientRoot) requires
 public mp def clientExchangeServiceReq (r : &mut ClientRoot) requires
   r.transport.state = .newKeys ∧ r.pipe.cipher.active = true ∧ ClientTranscriptWf r.tr ensures
   ClientKexFrame r r' ∧ r'.tr.sessionId = r.tr.sessionId ∧
+  Trace.Always IsSyscallEvent events ∧
   (result = ok () → r'.transport.state = .userAuth ∧ r'.pipe.cipher.active = true) :
   Result Unit Unit := do
   let reqLen := clientEncodeServiceReqBuf (&mut r.scratch.bufB)
@@ -180,7 +191,7 @@ install AEAD keys on `NEWKEYS`, and exchange `SSH_MSG_SERVICE_REQUEST` / `SSH_MS
 (`"ssh-userauth"`) under AEAD. -/
 public mp def clientStageKex (r : &mut ClientRoot) requires
   r.transport.state = .bannerSent ∧ r.pipe.cipher.active = false ∧ ClientTranscriptWf r.tr ensures
-  ClientKexFrame r r' ∧
+  ClientKexFrame r r' ∧ Trace.Always IsSyscallEvent events ∧
   (result = ok () → r'.transport.state = .userAuth ∧ r'.pipe.cipher.active = true ∧
     HostKeyPin r'.tr.expectedHostPk.toList r'.tr.sessionId.toList) :
   Result Unit Unit := do
@@ -196,11 +207,13 @@ private abbrev msgUserauthBanner : UInt8 :=
 /- Await `SSH_MSG_USERAUTH_SUCCESS` (52), skipping optional `SSH_MSG_USERAUTH_BANNER` (53) and
 `SSH_MSG_USERAUTH_PK_OK` (60) packets. -/
 private mp def clientAwaitAuthSuccess (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  ensures pipe'.cipher.active = pipe.cipher.active : Result Unit Unit := do
+  ensures pipe'.cipher.active = pipe.cipher.active ∧
+    Trace.Always IsSyscallEvent events : Result Unit Unit := do
   let mut done := false
   let mut failed := false
   for _ in 0...<8
-      invariant _ _ => pipe'.cipher.active = pipe.cipher.active do
+      invariant _ _ => pipe'.cipher.active = pipe.cipher.active ∧
+        Trace.Always IsSyscallEvent events do
     if !done && !failed then
       match recvAppPkt (&mut pipe) (&mut psec) with
       | err _ => failed := true
@@ -226,7 +239,7 @@ public mp def clientStageAuth (user : &[UInt8]) (pipe : &mut PacketPipe) (psec :
   (userSkSec : &Arr (Secret UInt8) 32) (userPk : &Arr UInt8 32)
   (signDataBuf : &mut Arr UInt8 512) (authOutBuf : &mut Arr UInt8 512)
   requires tr.state = .userAuth ∧ 1 ≤ user.len ∧ user.len ≤ 64 ensures
-  pipe'.cipher.active = pipe.cipher.active ∧
+  pipe'.cipher.active = pipe.cipher.active ∧ Trace.Always IsSyscallEvent events ∧
   (result = ok () → tr'.state = .connected) : Result Unit Unit := do
   let mut sdSecBuf : Arr (Secret UInt8) 512 := signDataBuf
   let rlen := try? signPubkeyAuthPayloadFor user (&sessionId) (&userSkSec) (&userPk)
@@ -242,7 +255,10 @@ public mp def clientStageAuth (user : &[UInt8]) (pipe : &mut PacketPipe) (psec :
 
 /- Run `.bannerExchanged` key-exchange step of the SSH/SFTP client reactor. -/
 public mp def clientStepKex (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .bannerExchanged ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .bannerExchanged ensures
+  ClientRoot.Inv r' ∧ ClientPreAuthFrame r r' ∧
+  (r'.phase = .userAuth ∨ r'.phase = .rejected) ∧
+  Trace.Always IsSyscallEvent events : Unit := do
   match clientStageKex (&mut r) with
   | err _ => clientFailReject (&mut r)
   | ok _ => r.phase := .userAuth
@@ -250,7 +266,7 @@ public mp def clientStepKex (r : &mut ClientRoot) requires
 /- Inner helper for `.userAuth` stage. -/
 public mp def clientStageAuthInner (r : &mut ClientRoot) requires
   ClientRoot.Inv r ∧ r.phase = .userAuth ensures
-  ClientUserAuthFrame r r' ∧
+  ClientUserAuthFrame r r' ∧ Trace.Always IsSyscallEvent events ∧
   (result = ok () → r'.transport.state = .connected) : Result Unit Unit := do
   let ulen := r.cfg.userNameLen.toUsize
   return clientStageAuth (&r.cfg.userName[0...<ulen]) (&mut r.pipe) (&mut r.pipeSec)
@@ -259,7 +275,10 @@ public mp def clientStageAuthInner (r : &mut ClientRoot) requires
 
 /- Run `.userAuth` step of the SSH/SFTP client reactor. -/
 public mp def clientStepUserAuth (r : &mut ClientRoot) requires
-  ClientRoot.Inv r ∧ r.phase = .userAuth ensures ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r ∧ r.phase = .userAuth ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .authenticated ∨ r'.phase = .rejected) ∧
+  ClientUserAuthIoSafe r' events : Unit := do
   match clientStageAuthInner (&mut r) with
   | err _ => clientFailReject (&mut r)
   | ok _ => r.phase := .authenticated

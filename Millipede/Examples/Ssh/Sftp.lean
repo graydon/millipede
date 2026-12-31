@@ -261,7 +261,9 @@ private theorem lengthPrefixed_encode_nil {maxLen : Nat} {x : List UInt8} (hf : 
 
 private theorem lengthPrefixed_le {maxLen : Nat} {b x r : List UInt8}
     (h : lengthPrefixed maxLen b = some (x, r)) : x.length ≤ maxLen := by
-  obtain ⟨_, _, _, hmax, _, rfl, _⟩ := (lengthPrefixed_eq_some maxLen b x r).mp h
+  obtain ⟨_, _, h1⟩ := (lengthPrefixed_eq_some maxLen b x r).mp h
+  obtain ⟨_, hmax, h2⟩ := h1
+  obtain ⟨_, rfl, _⟩ := h2
   exact Nat.le_trans (List.length_take_le _ _) hmax
 
 @[simp]
@@ -280,13 +282,23 @@ private theorem takeChecked_encode_nil {maxLen : Nat} {pred : List UInt8 → Boo
     takeChecked maxLen pred (encodeSshBytes x) = some (x, []) := by
   simpa using takeChecked_encode x [] hp hf h32
 
-private theorem takeIdBytes_encode {maxLen : Nat} {pred : List UInt8 → Bool} (id : UInt32)
-    (x : List UInt8) (hp : pred x = true) (hf : x.length ≤ maxLen)
-    (h32 : x.length ≤ maxSftpPacketLen) :
+/-- Bounds and predicate witness for `takeIdBytes_encode`. This is proof-only evidence. -/
+private structure CheckedBytesOk (maxLen : Nat) (pred : List UInt8 → Bool) (x : List UInt8) :
+    Prop where
+  /-- Predicate `pred` accepts `x`. -/
+  predOk : pred x = true
+  /-- Length of `x` fits within `maxLen`. -/
+  leMax : x.length ≤ maxLen
+  /-- Length of `x` fits within `maxSftpPacketLen`. -/
+  lePkt : x.length ≤ maxSftpPacketLen
+
+private theorem takeIdBytes_encode {maxLen : Nat} {pred : List UInt8 → Bool} {id : UInt32}
+    {x : List UInt8} (hok : CheckedBytesOk maxLen pred x) :
     takeIdBytes maxLen pred (fmtBE 4 id.toNat ++ encodeSshBytes x) = some (id, x) := by
   rw [takeIdBytes, within_some]
   simp only [parser_bind, parser_pure]
-  rw [bindP_some (u32BE_encode id _), bindP_some (takeChecked_encode_nil hp hf h32), pureP_eq]
+  rw [bindP_some (u32BE_encode id _),
+    bindP_some (takeChecked_encode_nil hok.predOk hok.leMax hok.lePkt), pureP_eq]
 
 private theorem takeChecked_bound {maxLen : Nat} {pred : List UInt8 → Bool} {b x r : List UInt8}
     (h : takeChecked maxLen pred b = some (x, r)) : x.length ≤ maxLen ∧ pred x = true := by
@@ -335,7 +347,7 @@ public def takePairsAll (maxStr : Nat) : Nat → List UInt8 → Option (List (Li
     | some (p, r1) => (takePairsAll maxStr fuel r1).map (p :: ·)
     | none => none
 
-private theorem takePair_encode {maxStr : Nat} (p : List UInt8 × List UInt8) (r : List UInt8)
+private theorem takePair_encode {maxStr : Nat} {p : List UInt8 × List UInt8} {r : List UInt8}
     (hk : p.1.length ≤ maxStr) (hv : p.2.length ≤ maxStr) (h32 : maxStr ≤ maxSftpPacketLen) :
     takePair maxStr (encodePair p ++ r) = some (p, r) := by
   unfold takePair encodePair encodeSshBytes
@@ -349,8 +361,8 @@ private theorem takePair_wf {maxStr : Nat} {b r : List UInt8} {p : List UInt8 ×
   rcases h with ⟨_, _, hk, _, hv, rfl⟩
   exact ⟨lengthPrefixed_le hk, lengthPrefixed_le hv⟩
 
-private theorem takePairsCount_encode (maxStr : Nat) (ps : List (List UInt8 × List UInt8))
-    (r : List UInt8) (hf : ∀ p ∈ ps, p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr)
+private theorem takePairsCount_encode {maxStr : Nat} {ps : List (List UInt8 × List UInt8)}
+    {r : List UInt8} (hf : ∀ p ∈ ps, p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr)
     (h32 : maxStr ≤ maxSftpPacketLen) :
     takePairsCount maxStr ps.length (encodePairs ps ++ r) = some (ps, r) := by
   induction ps with
@@ -359,11 +371,11 @@ private theorem takePairsCount_encode (maxStr : Nat) (ps : List (List UInt8 × L
     have hp := hf p (by simp)
     simp only [List.length_cons, takePairsCount, encodePairs, List.append_assoc]
     simp only [parser_bind]
-    rw [bindP_some (takePair_encode p _ hp.1 hp.2 h32)]
+    rw [bindP_some (takePair_encode hp.1 hp.2 h32)]
     simp [mapP, ih (fun q hq => hf q (by simp [hq]))]
 
-private theorem takePairsAll_encode (maxStr : Nat) (ps : List (List UInt8 × List UInt8))
-    (fuel : Nat) (hfu : ps.length ≤ fuel) (hf : ∀ p ∈ ps, p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr)
+private theorem takePairsAll_encode {maxStr fuel : Nat} {ps : List (List UInt8 × List UInt8)}
+    (hfu : ps.length ≤ fuel) (hf : ∀ p ∈ ps, p.1.length ≤ maxStr ∧ p.2.length ≤ maxStr)
     (h32 : maxStr ≤ maxSftpPacketLen) : takePairsAll maxStr fuel (encodePairs ps) = some ps := by
   induction ps generalizing fuel with
   | nil => cases fuel <;> rfl
@@ -380,15 +392,11 @@ private theorem takePairsAll_encode (maxStr : Nat) (ps : List (List UInt8 × Lis
         simp only [encodePairs]
         unfold takePairsAll
         simp only [hb]
-        rw [← hb, takePair_encode p _ hp.1 hp.2 h32]
+        rw [← hb, takePair_encode hp.1 hp.2 h32]
         simp only [Option.map_eq_some_iff]
-        exact
-          ⟨ps,
-            ih fuel
-              (by
-                simp at hfu; omega)
-              (fun q hq => hf q (by simp [hq])),
-            rfl⟩
+        refine ⟨ps, ih ?_ (fun q hq => hf q (by simp [hq])), rfl⟩
+        simp at hfu
+        omega
 
 private theorem takePairsCount_wf {maxStr cnt : Nat} {b r : List UInt8}
     {ps : List (List UInt8 × List UInt8)} (h : takePairsCount maxStr cnt b = some (ps, r)) :
@@ -435,10 +443,15 @@ private theorem takePairsAll_wf {maxStr fuel : Nat} {b : List UInt8}
 
 /-- SFTP v3 file attributes (`ATTRS`). This is proof-and-model data. -/
 public structure FileAttrs where
+  /-- Optional 64-bit file size in bytes. -/
   size : Option UInt64 := none
+  /-- Optional POSIX `(uid, gid)` ownership pair. -/
   uidGid : Option (UInt32 × UInt32) := none
+  /-- Optional POSIX file mode and permission bits. -/
   permissions : Option UInt32 := none
+  /-- Optional `(atime, mtime)` Unix timestamp pair. -/
   acmodtime : Option (UInt32 × UInt32) := none
+  /-- Optional list of vendor `(type, data)` extension pairs. -/
   extended : List (List UInt8 × List UInt8) := []
   deriving DecidableEq, Repr, Inhabited
 
@@ -533,34 +546,37 @@ private theorem takeExtPairs_encode (ext : List (List UInt8 × List UInt8)) (r :
   cases ext with
   | nil => rfl
   | cons p ps =>
-    have htake := takePairsCount_encode maxAttrStrLen (p :: ps) r hstr (by decide)
+    have htake := takePairsCount_encode (maxStr := maxAttrStrLen) (ps := p :: ps) (r := r) hstr
+      (by decide)
     have hlt := lt_u32_of_le_pkt (le_pkt hlen (by decide))
     simp only [List.isEmpty_cons, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
       List.append_assoc] at hlen htake ⊢
     unfold takeExtPairs
     simp only [↓reduceIte]
     simp only [parser_bind]
-    rw [bindP_some (be4_encode (p :: ps).length hlt _),
-      bindP_guard_true
-        (by
-          simp only [decide_eq_true_eq]; exact ⟨Nat.succ_pos _, hlen⟩)]
+    have hguard : decide (1 ≤ (p :: ps).length ∧ (p :: ps).length ≤ maxExtCount) = true := by
+      simp only [decide_eq_true_eq]
+      exact ⟨Nat.succ_pos _, hlen⟩
+    rw [bindP_some (be4_encode (p :: ps).length hlt _), bindP_guard_true hguard]
     exact htake
 
-/-- Decoding `encodeAttrs a ++ r` returns `a` and `r` for any well-formed `a`. -/
+/-- Decoding `encodeAttrs a ++ r` returns `a` and `r` for any well-formed `a`.
+Rewrites each optional attribute field in wire order using `flags_spec` and `takeOpt_encode`. -/
 public theorem takeAttrs_encode (a : FileAttrs) (r : List UInt8) (hw : a.WellFormed) :
     takeAttrs (encodeAttrs a ++ r) = some (a, r) := by
   rcases a with ⟨sz, ug, pm, tm, ext⟩
   rcases hw with ⟨hl, hs⟩
-  obtain ⟨h0, h1, h2, h3, h4, h5⟩ :=
-    flags_spec sz.isSome ug.isSome pm.isSome tm.isSome (!ext.isEmpty)
+  obtain ⟨hfl0, hfl1, hflRest1⟩ := flags_spec sz.isSome ug.isSome pm.isSome tm.isSome (!ext.isEmpty)
+  obtain ⟨hfl2, hfl3, hflRest2⟩ := hflRest1
+  obtain ⟨hfl4, hfl5⟩ := hflRest2
   unfold takeAttrs encodeAttrs FileAttrs.flags
   simp only [List.append_assoc]
   simp only [parser_bind]
-  rw [bindP_some (u32BE_encode _ _), h0, bindP_guard_true rfl, h1,
-    bindP_some (takeOpt_encode (fun v : UInt64 => fmtBE 8 v.toNat) u64BE_encode sz _), h2,
-    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode ug _), h3,
-    bindP_some (takeOpt_encode (fun v : UInt32 => fmtBE 4 v.toNat) u32BE_encode pm _), h4,
-    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode tm _), h5]
+  rw [bindP_some (u32BE_encode _ _), hfl0, bindP_guard_true rfl, hfl1,
+    bindP_some (takeOpt_encode (fun v : UInt64 => fmtBE 8 v.toNat) u64BE_encode sz _), hfl2,
+    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode ug _), hfl3,
+    bindP_some (takeOpt_encode (fun v : UInt32 => fmtBE 4 v.toNat) u32BE_encode pm _), hfl4,
+    bindP_some (takeOpt_encode encodeU32Pair takeU32Pair_encode tm _), hfl5]
   dsimp only [mapP]
   rw [takeExtPairs_encode ext r hl hs]
 
@@ -576,9 +592,9 @@ private theorem takeExtPairs_wf {on : Bool} {b r : List UInt8}
   · simp only [parser_bind, bindP_eq_some, guardP_eq_some, decide_eq_true_eq] at h
     rcases h with ⟨cnt, _, _, _, _, ⟨hc, _, rfl⟩, hp⟩
     obtain ⟨hl, hs⟩ := takePairsCount_wf hp
-    exact
-      ⟨by
-        rw [hl]; exact hc.2, hs⟩
+    refine ⟨?_, hs⟩
+    rw [hl]
+    exact hc.2
   · simp [parser_pure, pureP] at h
     rcases h with ⟨rfl, rfl⟩
     simp
@@ -599,8 +615,11 @@ private theorem takeAttrs_wf {b r : List UInt8} {a : FileAttrs} (h : takeAttrs b
 
 /-- One entry of an `SSH_FXP_NAME` directory listing. This is proof-and-model data. -/
 public structure NameEntry where
+  /-- Basename or path string of the entry. -/
   filename : List UInt8
+  /-- Human-readable `ls -l`-style longname string. -/
   longname : List UInt8
+  /-- File attributes associated with the entry. -/
   attrs : FileAttrs
   deriving DecidableEq, Repr, Inhabited
 
@@ -809,7 +828,7 @@ private theorem length_encodePairs_ge (ps : List (List UInt8 × List UInt8)) :
     simp [encodePairs, encodePair, encodeSshBytes]
     omega
 
-private theorem takeInitOrVer_encode (ver : UInt32) (exts : List (List UInt8 × List UInt8))
+private theorem takeInitOrVer_encode {ver : UInt32} {exts : List (List UInt8 × List UInt8)}
     (hv : 0 < ver.toNat) (hl : exts.length ≤ maxExtCount)
     (hs : ∀ p ∈ exts, p.1.length ≤ maxAttrStrLen ∧ p.2.length ≤ maxAttrStrLen) :
     takeInitOrVer (fmtBE 4 ver.toNat ++ encodePairs exts) = some (ver, exts) := by
@@ -817,21 +836,43 @@ private theorem takeInitOrVer_encode (ver : UInt32) (exts : List (List UInt8 × 
   rw [u32BE_encode]
   dsimp only
   rw [ite_eq_left hv,
-    takePairsAll_encode maxAttrStrLen exts (encodePairs exts).length (length_encodePairs_ge exts) hs
-      (by decide)]
+    takePairsAll_encode (maxStr := maxAttrStrLen) (length_encodePairs_ge exts) hs (by decide)]
   dsimp only
   rw [ite_eq_left hl]
 
-/-- Round-trip of SFTP v3 packet bodies for well-formed packets. -/
+private theorem decodeSftpBody_encode_read_write (id : UInt32) (h : List UInt8) (off : UInt64)
+    (hh : ValidHandle h) :
+    (∀ len : UInt32, len.toNat ≤ maxIoLen →
+      decodeSftpBody (encodeSftpBody (.read id h off len)) = some (.read id h off len)) ∧
+    (∀ pay : List UInt8, pay.length ≤ maxIoLen →
+      decodeSftpBody (encodeSftpBody (.write id h off pay)) = some (.write id h off pay)) := by
+  refine ⟨fun len hlen => ?_, fun pay hpay => ?_⟩
+  · simp only [encodeSftpBody, decodeSftpBody, fxpRead, List.cons_append, List.nil_append,
+      List.append_assoc, show (5 : UInt8).toNat = 5 from rfl, within_some, parser_bind, parser_pure]
+    rw [bindP_some (u32BE_encode id _),
+      bindP_some
+        (takeChecked_encode h _ ((nonEmptyB_eq _).mpr hh.1) hh.2 (le_pkt hh.2 (by decide))),
+      bindP_some (u64BE_encode off _), bindP_some (by simpa using u32BE_encode len []),
+      bindP_guard_true (by simp [hlen])]
+    rfl
+  · simp only [encodeSftpBody, decodeSftpBody, fxpWrite, List.cons_append, List.nil_append,
+      List.append_assoc, show (6 : UInt8).toNat = 6 from rfl, within_some, parser_bind]
+    rw [bindP_some (u32BE_encode id _),
+      bindP_some
+        (takeChecked_encode h _ ((nonEmptyB_eq _).mpr hh.1) hh.2 (le_pkt hh.2 (by decide))),
+      bindP_some (u64BE_encode off _)]
+    simp [mapP, encodeSshBytes, lengthPrefixed_encode_nil hpay (le_pkt hpay (by decide))]
+
+/-- Round-trip of SFTP v3 packet bodies for well-formed packets.
+Case-splits on the packet constructor and applies the per-field parser round-trip lemmas. -/
 public theorem decodeSftpBody_encode (pkt : SftpPacket) (hw : pkt.WellFormed) :
     decodeSftpBody (encodeSftpBody pkt) = some pkt := by
   cases pkt with
   | init ver exts
   | version ver exts =>
     simp [encodeSftpBody, decodeSftpBody, fxpInit, fxpVersion,
-      takeInitOrVer_encode ver exts hw.1 hw.2.1 hw.2.2]
-  | openFile id fn fl
-    a =>
+      takeInitOrVer_encode hw.1 hw.2.1 hw.2.2]
+  | openFile id fn fl a =>
     simp only [encodeSftpBody, decodeSftpBody, fxpOpen, List.cons_append, List.nil_append,
       List.append_assoc, show (3 : UInt8).toNat = 3 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _),
@@ -845,32 +886,14 @@ public theorem decodeSftpBody_encode (pkt : SftpPacket) (hw : pkt.WellFormed) :
   | readdir id h
   | handle id h =>
     simp [encodeSftpBody, decodeSftpBody, fxpClose, fxpFstat, fxpReaddir, fxpHandle,
-      takeIdBytes_encode id h ((nonEmptyB_eq _).mpr hw.1) hw.2 (le_pkt hw.2 (by decide))]
-  | read id h off
-    len =>
-    simp only [encodeSftpBody, decodeSftpBody, fxpRead, List.cons_append, List.nil_append,
-      List.append_assoc, show (5 : UInt8).toNat = 5 from rfl, within_some, parser_bind, parser_pure]
-    rw [bindP_some (u32BE_encode id _),
-      bindP_some
-        (takeChecked_encode h _ ((nonEmptyB_eq _).mpr hw.1.1) hw.1.2 (le_pkt hw.1.2 (by decide))),
-      bindP_some (u64BE_encode off _), bindP_some (by simpa using u32BE_encode len []),
-      bindP_guard_true (by simp [hw.2])]
-    rfl
-  | write id h off
-    pay =>
-    simp only [encodeSftpBody, decodeSftpBody, fxpWrite, List.cons_append, List.nil_append,
-      List.append_assoc, show (6 : UInt8).toNat = 6 from rfl, within_some, parser_bind]
-    rw [bindP_some (u32BE_encode id _),
-      bindP_some
-        (takeChecked_encode h _ ((nonEmptyB_eq _).mpr hw.1.1) hw.1.2 (le_pkt hw.1.2 (by decide))),
-      bindP_some (u64BE_encode off _)]
-    simp [mapP, encodeSshBytes, lengthPrefixed_encode_nil hw.2 (le_pkt hw.2 (by decide))]
+      takeIdBytes_encode ⟨(nonEmptyB_eq _).mpr hw.1, hw.2, le_pkt hw.2 (by decide)⟩]
+  | read id h off len => exact (decodeSftpBody_encode_read_write id h off hw.1).1 len hw.2
+  | write id h off pay => exact (decodeSftpBody_encode_read_write id h off hw.1).2 pay hw.2
   | opendir id p
   | realpath id p =>
     simp [encodeSftpBody, decodeSftpBody, fxpOpendir, fxpRealpath,
-      takeIdBytes_encode id p ((validPathB_eq _).mpr hw) hw.2.1 (le_pkt hw.2.1 (by decide))]
-  | status id code msg
-    lang =>
+      takeIdBytes_encode ⟨(validPathB_eq _).mpr hw, hw.2.1, le_pkt hw.2.1 (by decide)⟩]
+  | status id code msg lang =>
     simp only [encodeSftpBody, decodeSftpBody, fxpStatus, List.cons_append, List.nil_append,
       List.append_assoc, show (101 : UInt8).toNat = 101 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _), bindP_some (u32BE_encode code _),
@@ -878,17 +901,15 @@ public theorem decodeSftpBody_encode (pkt : SftpPacket) (hw : pkt.WellFormed) :
     simp [mapP, encodeSshBytes, lengthPrefixed_encode_nil hw.2 (le_pkt hw.2 (by decide))]
   | data id pay =>
     simp [encodeSftpBody, decodeSftpBody, fxpData,
-      takeIdBytes_encode (pred := fun _ => true) id pay rfl hw (le_pkt hw (by decide))]
-  | name id
-    es =>
+      takeIdBytes_encode (pred := fun _ => true) ⟨rfl, hw, le_pkt hw (by decide)⟩]
+  | name id es =>
     simp only [encodeSftpBody, decodeSftpBody, fxpName, List.cons_append, List.nil_append,
       List.append_assoc, show (104 : UInt8).toNat = 104 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _),
       bindP_some (be4_encode es.length (lt_u32_of_le_pkt (le_pkt hw.1 (by decide))) _),
       bindP_guard_true (by simp [hw.1])]
     simp [mapP, takeEntries_encode_nil es hw.2]
-  | attrs id
-    a =>
+  | attrs id a =>
     simp only [encodeSftpBody, decodeSftpBody, fxpAttrs, List.cons_append, List.nil_append,
       show (105 : UInt8).toNat = 105 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode id _)]
@@ -1081,11 +1102,17 @@ private theorem takePairsAll_canonical {maxStr fuel : Nat} {b : List UInt8}
   induction fuel generalizing b ps with
   | zero =>
     cases b with
-    | nil => simp [takePairsAll] at h; subst h; rfl
+    | nil =>
+      simp [takePairsAll] at h
+      subst h
+      rfl
     | cons _ _ => simp [takePairsAll] at h
   | succ fuel ih =>
     cases b with
-    | nil => simp [takePairsAll] at h; subst h; rfl
+    | nil =>
+      simp [takePairsAll] at h
+      subst h
+      rfl
     | cons x xs =>
       simp only [takePairsAll] at h
       cases hp : takePair maxStr (x :: xs) with
@@ -1141,7 +1168,7 @@ private theorem canonical_takeExtPairs (on : Bool) :
         canonical_takePairsCount maxAttrStrLen cnt r1' ext tail h2]
     simp [hne, List.append_assoc]
 
-private theorem bit_check_eq (fl mask : UInt32) (k : Nat) (hk : k < 32)
+private theorem bit_check_eq {fl mask : UInt32} {k : Nat} (hk : k < 32)
     (hmask1 : mask.toBitVec.getLsbD k = true)
     (hmask2 : ∀ j, j < 32 → j ≠ k → mask.toBitVec.getLsbD j = false) :
     ((fl &&& mask) != 0) = fl.toBitVec.getLsbD k := by
@@ -1158,9 +1185,12 @@ private theorem bit_check_eq (fl mask : UInt32) (k : Nat) (hk : k < 32)
     symm
     cases hf : fl.toBitVec.getLsbD k
     · exfalso
-      apply hne; apply BitVec.eq_of_getLsbD_eq; intro j hj
+      apply hne
+      apply BitVec.eq_of_getLsbD_eq
+      intro j hj
       by_cases hjk : j = k
-      · subst hjk; simp [hf]
+      · subst hjk
+        simp [hf]
       · simp [hmask2 j hj hjk]
     · rfl
 
@@ -1181,7 +1211,7 @@ private theorem flagsOf_eq_of_masked (fl : UInt32) (h : (fl &&& (0x7FFFFFF0 : UI
       ((List.range 32).all (fun j => if j == k then mask.toBitVec.getLsbD j else !mask.toBitVec.getLsbD j) = true) →
       ((fl &&& mask) != 0) = fl.toBitVec.getLsbD k := fun mask k hk hall => by
     rw [List.all_eq_true] at hall
-    exact bit_check_eq fl mask k hk (by simpa using hall k (List.mem_range.mpr hk))
+    exact bit_check_eq hk (by simpa using hall k (List.mem_range.mpr hk))
       (fun j hj hne => by simpa [beq_iff_eq, hne] using hall j (List.mem_range.mpr hj))
   rw [hsingle attrFlagSize 0 (by omega) (by decide), hsingle attrFlagUidGid 1 (by omega) (by decide),
       hsingle attrFlagPerms 2 (by omega) (by decide), hsingle attrFlagAcmodtime 3 (by omega) (by decide),
@@ -1221,9 +1251,11 @@ private theorem takeOpt_isSome {α : Type} (on : Bool) {p : Parser α} {bs r : L
     {x : Option α} (h : takeOpt on p bs = some (x, r)) : x.isSome = on := by
   cases on
   · simp only [takeOpt, Bool.false_eq_true, ↓reduceIte, parser_pure] at h
-    rcases pureP_eq_some.mp h with ⟨rfl, _⟩; rfl
+    rcases pureP_eq_some.mp h with ⟨rfl, _⟩
+    rfl
   · simp only [takeOpt, ↓reduceIte] at h
-    rcases mapP_eq_some.mp h with ⟨_, _, rfl⟩; rfl
+    rcases mapP_eq_some.mp h with ⟨_, _, rfl⟩
+    rfl
 
 private theorem canonical_takeAttrs : Parser.Canonical takeAttrs encodeAttrs := by
   intro bs a tail h
@@ -1323,32 +1355,46 @@ private theorem takeIdBytes_canonical {maxLen : Nat} {pred : List UInt8 → Bool
   subst hr2
   rw [canonical_u32BE r id r1 h1, canonical_takeChecked r1 x [] h2, List.append_nil]
 
-private theorem decodeSftpBody_initOrVer_canonical {tag : UInt8}
-    {ctor : UInt32 → List (List UInt8 × List UInt8) → SftpPacket}
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = tag.toNat)
-    (henc : ∀ ver exts,
-      encodeSftpBody (ctor ver exts) = [tag] ++ fmtBE 4 ver.toNat ++ encodePairs exts)
-    (h : (takeInitOrVer rest).map (fun p => ctor p.1 p.2) = some pkt) :
+/-- Constructor and encoding specification for an SFTP `INIT`/`VERSION` body. This is a mix of
+data and proof-only evidence. -/
+private structure InitOrVerSpec (tag : UInt8) where
+  /-- Packet constructor from version and extension pairs. -/
+  ctor : UInt32 → List (List UInt8 × List UInt8) → SftpPacket
+  /-- Encoding law matching `[tag] ++ fmtBE 4 ver ++ encodePairs exts`. -/
+  encEq : ∀ ver exts,
+    encodeSftpBody (ctor ver exts) = [tag] ++ fmtBE 4 ver.toNat ++ encodePairs exts
+
+/-- Constructor and encoding specification for an SFTP `(reqId, bytes)` body. This is a mix of
+data and proof-only evidence. -/
+private structure IdBytesSpec (tag : UInt8) where
+  /-- Maximum byte-string length accepted by `takeIdBytes`. -/
+  maxLen : Nat
+  /-- Byte-string validity predicate checked by `takeIdBytes`. -/
+  pred : List UInt8 → Bool
+  /-- Packet constructor from request ID and payload bytes. -/
+  ctor : UInt32 → List UInt8 → SftpPacket
+  /-- Encoding law matching `[tag] ++ fmtBE 4 id ++ encodeSshBytes x`. -/
+  encEq : ∀ id x,
+    encodeSftpBody (ctor id x) = [tag] ++ fmtBE 4 id.toNat ++ encodeSshBytes x
+
+private theorem decodeSftpBody_initOrVer_canonical {tag pktType : UInt8} {rest : List UInt8}
+    {pkt : SftpPacket} (spec : InitOrVerSpec tag) (htag : pktType.toNat = tag.toNat)
+    (h : (takeInitOrVer rest).map (fun p => spec.ctor p.1 p.2) = some pkt) :
     pktType :: rest = encodeSftpBody pkt := by
   rw [Option.map_eq_some_iff] at h
   rcases h with ⟨⟨ver, exts⟩, ht, rfl⟩
   have htp : pktType = tag := UInt8.toNat_inj.mp htag
-  rw [htp, takeInitOrVer_canonical ht, henc]
+  rw [htp, takeInitOrVer_canonical ht, spec.encEq]
   simp
 
-private theorem decodeSftpBody_idBytes_canonical {tag : UInt8} {maxLen : Nat}
-    {pred : List UInt8 → Bool} {ctor : UInt32 → List UInt8 → SftpPacket}
-    {pktType : UInt8} {rest : List UInt8} {pkt : SftpPacket}
-    (htag : pktType.toNat = tag.toNat)
-    (henc : ∀ id x,
-      encodeSftpBody (ctor id x) = [tag] ++ fmtBE 4 id.toNat ++ encodeSshBytes x)
-    (h : (takeIdBytes maxLen pred rest).map (fun p => ctor p.1 p.2) = some pkt) :
+private theorem decodeSftpBody_idBytes_canonical {tag pktType : UInt8} {rest : List UInt8}
+    {pkt : SftpPacket} (spec : IdBytesSpec tag) (htag : pktType.toNat = tag.toNat)
+    (h : (takeIdBytes spec.maxLen spec.pred rest).map (fun p => spec.ctor p.1 p.2) = some pkt) :
     pktType :: rest = encodeSftpBody pkt := by
   rw [Option.map_eq_some_iff] at h
   rcases h with ⟨⟨id, x⟩, ht, rfl⟩
   have htp : pktType = tag := UInt8.toNat_inj.mp htag
-  rw [htp, takeIdBytes_canonical ht, henc]
+  rw [htp, takeIdBytes_canonical ht, spec.encEq]
   simp
 
 /-- Canonicality for the 10 SFTP v3 client/init/open/read/write/dir/realpath bodies (`1..16`). -/
@@ -1357,10 +1403,10 @@ private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt
     pktType :: rest = encodeSftpBody pkt := by
   simp only [decodeSftpBody] at h
   split at h
-  · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpInit] using ‹pktType.toNat = 1›)
-      (fun _ _ => rfl) h
-  · exact decodeSftpBody_initOrVer_canonical (by simpa [fxpVersion] using ‹pktType.toNat = 2›)
-      (fun _ _ => rfl) h
+  · exact decodeSftpBody_initOrVer_canonical ⟨.init, fun _ _ => rfl⟩
+      (by simpa [fxpInit] using ‹pktType.toNat = 1›) h
+  · exact decodeSftpBody_initOrVer_canonical ⟨.version, fun _ _ => rfl⟩
+      (by simpa [fxpVersion] using ‹pktType.toNat = 2›) h
   · have htp : pktType = fxpOpen :=
       UInt8.toNat_inj.mp (by simpa [fxpOpen] using ‹pktType.toNat = 3›)
     rw [htp]
@@ -1373,8 +1419,8 @@ private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt
         rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 fn r2 h2,
           canonical_u32BE r2 fl r3 h3, canonical_takeAttrs r3 a t h4]
         simp [encodeSftpBody, List.append_assoc]
-  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpClose] using ‹pktType.toNat = 4›)
-      (fun _ _ => rfl) h
+  · exact decodeSftpBody_idBytes_canonical ⟨maxHandleLen, nonEmptyB, .close, fun _ _ => rfl⟩
+      (by simpa [fxpClose] using ‹pktType.toNat = 4›) h
   · have htp : pktType = fxpRead :=
       UInt8.toNat_inj.mp (by simpa [fxpRead] using ‹pktType.toNat = 5›)
     rw [htp]
@@ -1402,14 +1448,14 @@ private theorem decodeSftpBody_low_canonical {pktType : UInt8} {rest : List UInt
         rw [canonical_u32BE bs id r1 h1, canonical_takeChecked r1 hd r2 h2,
           canonical_u64BE r2 off r3 h3, canonical_lengthPrefixed maxIoLen r3 data t h4]
         simp [encodeSftpBody, encodeSshBytes, List.append_assoc]
-  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpFstat] using ‹pktType.toNat = 8›)
-      (fun _ _ => rfl) h
-  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpOpendir] using ‹pktType.toNat = 11›)
-      (fun _ _ => rfl) h
-  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpReaddir] using ‹pktType.toNat = 12›)
-      (fun _ _ => rfl) h
-  · exact decodeSftpBody_idBytes_canonical (by simpa [fxpRealpath] using ‹pktType.toNat = 16›)
-      (fun _ _ => rfl) h
+  · exact decodeSftpBody_idBytes_canonical ⟨maxHandleLen, nonEmptyB, .fstat, fun _ _ => rfl⟩
+      (by simpa [fxpFstat] using ‹pktType.toNat = 8›) h
+  · exact decodeSftpBody_idBytes_canonical ⟨maxPathLen, validPathB, .opendir, fun _ _ => rfl⟩
+      (by simpa [fxpOpendir] using ‹pktType.toNat = 11›) h
+  · exact decodeSftpBody_idBytes_canonical ⟨maxHandleLen, nonEmptyB, .readdir, fun _ _ => rfl⟩
+      (by simpa [fxpReaddir] using ‹pktType.toNat = 12›) h
+  · exact decodeSftpBody_idBytes_canonical ⟨maxPathLen, validPathB, .realpath, fun _ _ => rfl⟩
+      (by simpa [fxpRealpath] using ‹pktType.toNat = 16›) h
   all_goals first | omega | simp at h
 
 /-- Every unframed SFTP v3 body accepted by `decodeSftpBody` equals `encodeSftpBody pkt`. -/
@@ -1436,10 +1482,10 @@ public theorem decodeSftpBody_canonical {b : List UInt8} {pkt : SftpPacket}
               canonical_lengthPrefixed maxChanTextLen r2 msg r3 h3,
               canonical_lengthPrefixed maxChanTextLen r3 lang t h4]
             simp [encodeSftpBody, encodeSshBytes, List.append_assoc]
-      · exact decodeSftpBody_idBytes_canonical (by simpa [fxpHandle] using ‹pktType.toNat = 102›)
-          (fun _ _ => rfl) h
-      · exact decodeSftpBody_idBytes_canonical (by simpa [fxpData] using ‹pktType.toNat = 103›)
-          (fun _ _ => rfl) h
+      · exact decodeSftpBody_idBytes_canonical ⟨maxHandleLen, nonEmptyB, .handle, fun _ _ => rfl⟩
+          (by simpa [fxpHandle] using ‹pktType.toNat = 102›) h
+      · exact decodeSftpBody_idBytes_canonical ⟨maxIoLen, fun _ => true, .data, fun _ _ => rfl⟩
+          (by simpa [fxpData] using ‹pktType.toNat = 103›) h
       · have htp : pktType = fxpName :=
           UInt8.toNat_inj.mp (by simpa [fxpName] using ‹pktType.toNat = 104›)
         rw [htp]
@@ -1552,7 +1598,8 @@ public theorem sftpPacketP_encodeSftp {pkt : SftpPacket} (tail : List UInt8)
   have hge := length_encodeSftpBody_ge_5 pkt
   unfold sftpPacketP encodeSftp
   rw [lengthPrefixed_fmt maxSftpPacketLen (encodeSftpBody pkt) tail hlen (by
-    unfold maxSftpPacketLen at hlen; omega)]
+    unfold maxSftpPacketLen at hlen
+    omega)]
   dsimp only
   rw [ite_eq_left hge, decodeSftpBody_encode pkt hw]
 
@@ -1705,12 +1752,14 @@ public def decodeChanMsg : List UInt8 → Option ChanMsg
     | 100 => (takeIdOnly rest).map .failure
     | _ => none
 
-/-- Round-trip for RFC 4254 channel messages. -/
-public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed) :
+private theorem decodeChanMsg_encode_open (msg : ChanMsg) (hw : msg.WellFormed)
+    (hopen : (∃ ct sc iw maxPkt, msg = .openChan ct sc iw maxPkt) ∨
+      (∃ rc sc iw maxPkt, msg = .openConfirm rc sc iw maxPkt) ∨
+      (∃ rc rs d l, msg = .openFailure rc rs d l)) :
     decodeChanMsg (encodeChanMsg msg) = some msg := by
-  cases msg with
-  | openChan ct sc iw
-    maxPkt =>
+  rcases hopen with h1 | h2 | h3
+  · obtain ⟨ct, sc, h1'⟩ := h1
+    obtain ⟨iw, maxPkt, rfl⟩ := h1'
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpen, List.cons_append, List.nil_append,
       List.append_assoc, show (90 : UInt8).toNat = 90 from rfl, within_some, parser_bind,
       parser_pure]
@@ -1719,8 +1768,8 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
       bindP_some (u32BE_encode sc _), bindP_some (u32BE_encode iw _),
       bindP_some (by simpa using u32BE_encode maxPkt []), bindP_guard_true (by simp [hw.2.2])]
     rfl
-  | openConfirm rc sc iw
-    maxPkt =>
+  · obtain ⟨rc, sc, h2'⟩ := h2
+    obtain ⟨iw, maxPkt, rfl⟩ := h2'
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenConfirm, List.cons_append,
       List.nil_append, List.append_assoc, show (91 : UInt8).toNat = 91 from rfl, within_some,
       parser_bind, parser_pure]
@@ -1729,8 +1778,8 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
       bindP_guard_true
         (decide_eq_true (show 0 < maxPkt.toNat ∧ maxPkt.toNat ≤ sshMaxPacket from hw))]
     rfl
-  | openFailure rc rs d
-    l =>
+  · obtain ⟨rc, rs, h3'⟩ := h3
+    obtain ⟨d, l, rfl⟩ := h3'
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelOpenFailure, List.cons_append,
       List.nil_append, List.append_assoc, show (92 : UInt8).toNat = 92 from rfl, within_some,
       parser_bind]
@@ -1739,8 +1788,20 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
     dsimp only [mapP]
     rw [show encodeSshBytes l = fmtLengthPrefixed l from rfl,
       lengthPrefixed_encode_nil hw.2 (le_pkt hw.2 (by decide))]
-  | windowAdjust rc
-    add =>
+
+/-- Round-trip for RFC 4254 channel messages.
+Dispatches open-channel variants to `decodeChanMsg_encode_open` and closes the remaining cases by
+per-field parser round-trip rewrites. -/
+public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed) :
+    decodeChanMsg (encodeChanMsg msg) = some msg := by
+  cases msg with
+  | openChan ct sc iw maxPkt =>
+    exact decodeChanMsg_encode_open _ hw (Or.inl ⟨ct, sc, iw, maxPkt, rfl⟩)
+  | openConfirm rc sc iw maxPkt =>
+    exact decodeChanMsg_encode_open _ hw (Or.inr (Or.inl ⟨rc, sc, iw, maxPkt, rfl⟩))
+  | openFailure rc rs d l =>
+    exact decodeChanMsg_encode_open _ hw (Or.inr (Or.inr ⟨rc, rs, d, l, rfl⟩))
+  | windowAdjust rc add =>
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelWindowAdjust, List.cons_append,
       List.nil_append, show (93 : UInt8).toNat = 93 from rfl, within_some, parser_bind]
     rw [bindP_some (u32BE_encode rc _)]
@@ -1766,13 +1827,11 @@ public theorem decodeChanMsg_encodeChanMsg (msg : ChanMsg) (hw : msg.WellFormed)
   | eof rc
   | close rc
   | success rc
-  | failure
-    rc =>
+  | failure rc =>
     simp [encodeChanMsg, decodeChanMsg, takeIdOnly, sshMsgChannelEof, sshMsgChannelClose,
       sshMsgChannelSuccess, sshMsgChannelFailure, within_some]
     exact by simpa using u32BE_encode rc []
-  | request rc rt wr
-    sp =>
+  | request rc rt wr sp =>
     simp only [encodeChanMsg, decodeChanMsg, sshMsgChannelRequest, List.cons_append,
       List.nil_append, List.append_assoc, show (98 : UInt8).toNat = 98 from rfl, parser_bind,
       parser_pure]
@@ -2025,10 +2084,14 @@ mp prove putSshBytes by
         omega⟩
     · exact Window.rest_empty src_data _ (by omega)
 
-/-- Parsed header of a framed SFTP v3 packet (`uint32 length`, `byte type`, `uint32 reqId`). -/
+/-- Parsed header of a framed SFTP v3 packet (`uint32 length`, `byte type`, `uint32 reqId`).
+This is data. -/
 public structure SftpHdr where
+  /-- Outer 4-byte SFTP packet length prefix. -/
   length : UInt32
+  /-- SFTP packet type code (`SSH_FXP_*`). -/
   pktType : UInt8
+  /-- 32-bit SFTP request identifier. -/
   reqId : UInt32
   deriving Data
 
@@ -2343,15 +2406,18 @@ private theorem parse_hdr_post {c : SftpHdrCtx} (h : SftpHdrRaw c) :
   simp only [Window.rest, h.hwins.2.2.1, h.hwins.2.2.2, List.drop_take, List.drop_drop,
     show c.b_r.hi - c.b_r.lo - 5 = c.b_r.hi - (c.b_r.lo + 5) by omega]
 
+/-- Postcondition relation for a parsed 9-byte SFTP v3 packet header (`length`, `pktType`,
+`reqId`) over `raw`, leaving remaining body bytes `rem`. -/
+public abbrev SftpHdrParsed (raw rem : List UInt8) (hdr : SftpHdr) : Prop :=
+  5 ≤ hdr.length.toNat ∧
+    hdr.length.toNat ≤ maxSftpPacketLen ∧
+    be4 raw = some (hdr.length.toNat, raw.drop 4) ∧
+    4 + hdr.length.toNat ≤ raw.length ∧
+    u8 (raw.drop 4) = some (hdr.pktType, raw.drop 5) ∧
+    u32BE (raw.drop 5) = some (hdr.reqId, raw.drop 9) ∧ rem = raw.drop 9
+
 public mp def parseSftpHdr (r : &mut Reader UInt8) ensures
-  ∀ hdr,
-    result = ok hdr →
-      5 ≤ hdr.length.toNat ∧
-        hdr.length.toNat ≤ maxSftpPacketLen ∧
-        be4 r.bytes = some (hdr.length.toNat, r.bytes.drop 4) ∧
-        4 + hdr.length.toNat ≤ r.bytes.length ∧
-        u8 (r.bytes.drop 4) = some (hdr.pktType, r.bytes.drop 5) ∧
-        u32BE (r.bytes.drop 5) = some (hdr.reqId, r.bytes.drop 9) ∧ r'.bytes = r.bytes.drop 9 :
+  ∀ hdr, result = ok hdr → SftpHdrParsed r.bytes r'.bytes hdr :
   Result Unit SftpHdr := do
   let len64 := try? readBE4 (&mut r)
   let len := len64.toUInt32
@@ -2463,7 +2529,8 @@ private theorem allInRange_eq_noNulB (bs : List UInt8) :
     simp only [List.all_cons, ih]
     have hb : decide ((1 : UInt8) ≤ b ∧ b ≤ (255 : UInt8)) = !(b == (0 : UInt8)) := by
       by_cases h0 : b = 0
-      · subst h0; decide
+      · subst h0
+        decide
       · have hne : (b == (0 : UInt8)) = false := beq_false_of_ne h0
         have hne0 : b.toNat ≠ 0 := fun hz => h0 (UInt8.toNat_inj.mp hz)
         have hge : 1 ≤ b.toNat := by omega
@@ -2472,7 +2539,8 @@ private theorem allInRange_eq_noNulB (bs : List UInt8) :
     rw [show UInt8.ofNat 1 = (1 : UInt8) from rfl, show UInt8.ofNat 255 = (255 : UInt8) from rfl,
       hb]
     by_cases h0 : b = 0
-    · subst h0; simp [noNulB]
+    · subst h0
+      simp [noNulB]
     · have h0' : (0 : UInt8) ≠ b := fun h => h0 h.symm
       simp [noNulB, h0, h0']
 
@@ -2524,12 +2592,17 @@ mp prove checkPath by
       simp_all [Window.start]
 
 /-- Bounded SFTP handle table (`0..maxHandles - 1`) tracking open file/dir slots
-and `uint64` offsets. -/
+and `uint64` offsets. This is data. -/
 public structure HandleTable where
+  /-- Per-slot active flag. -/
   active : Arr Bool 16
+  /-- Per-slot directory-handle flag. -/
   isDir : Arr Bool 16
+  /-- Per-slot read permission flag. -/
   canRead : Arr Bool 16
+  /-- Per-slot write permission flag. -/
   canWrite : Arr Bool 16
+  /-- Per-slot 64-bit byte/readdir cursor offset. -/
   offsets : Arr UInt64 16
   deriving Data
 
@@ -2789,15 +2862,23 @@ mp prove HandleTable.checkIoMode by
     simp_all
     try omega)
 
-/-- RFC 4254 SSH channel state machine with checked flow-control window accounting. -/
+/-- RFC 4254 SSH channel state machine with checked flow-control window accounting. This is data. -/
 public structure Channel where
+  /-- Channel lifecycle phase (`0` opening, `1` open, `2` active subsystem/shell, `3` closed). -/
   phase : UInt8
+  /-- Local channel identifier. -/
   localId : UInt32
+  /-- Peer remote channel identifier. -/
   remoteId : UInt32
+  /-- Remaining local receive flow-control window in bytes. -/
   localWin : UInt32
+  /-- Remaining peer send flow-control window in bytes. -/
   remoteWin : UInt32
+  /-- Negotiated maximum channel packet size in bytes. -/
   maxPacket : UInt32
+  /-- Whether local side has sent `SSH_MSG_CHANNEL_EOF`. -/
   eofLocal : Bool
+  /-- Whether remote side has sent `SSH_MSG_CHANNEL_EOF`. -/
   eofRemote : Bool
   deriving Data
 
@@ -2986,8 +3067,10 @@ public theorem jailedPath_confined {root rel : List UInt8} (h : JailedPathOk roo
     rw [show root ++ [47] ++ rel = (root ++ [47]) ++ rel by simp,
       show root.length + 1 = (root ++ [47]).length by simp]
     exact List.take_left
-  · simp [resolveJailedPathPure, List.length_append]; omega
-  · simp [resolveJailedPathPure, List.length_append]; omega
+  · simp [resolveJailedPathPure, List.length_append]
+    omega
+  · simp [resolveJailedPathPure, List.length_append]
+    omega
   · simp only [resolveJailedPathPure, List.mem_append, List.mem_singleton, not_or]
     exact ⟨⟨hnulRoot, by decide⟩, hnulRel⟩
 
@@ -3011,7 +3094,9 @@ private theorem splitSlash_ne_nil (bs : List UInt8) : splitSlash bs ≠ [] := by
 private theorem splitSlash_head_empty (cs : List UInt8) (rest : List (List UInt8))
     (h : splitSlash cs = [] :: rest) : cs = [] ∨ ∃ cs', cs = 47 :: cs' := by
   cases cs with
-  | nil => left; rfl
+  | nil =>
+    left
+    rfl
   | cons c cs' =>
     right
     simp only [splitSlash] at h
@@ -3062,12 +3147,14 @@ private theorem isDotDotAt_cons_succ {b : UInt8} {bs : List UInt8} {i : Nat} (hi
   | succ j =>
     simp [isDotDotAt]
 
-private theorem splitSlash_tail_dotdot (bs : List UInt8) (cur : List UInt8)
-    (rest : List (List UInt8)) (hbs : splitSlash bs = cur :: rest)
-    (hmem : [46, 46] ∈ rest) :
+private theorem splitSlash_tail_dotdot {bs cur : List UInt8} {rest : List (List UInt8)}
+    (hbs : splitSlash bs = cur :: rest) (hmem : [46, 46] ∈ rest) :
     ∃ i < bs.length, 0 < i ∧ isDotDotAt bs i = true := by
   induction bs generalizing cur rest with
-  | nil => simp [splitSlash] at hbs; cases hbs.2 ▸ hmem
+  | nil =>
+    simp [splitSlash] at hbs
+    rw [hbs.2] at hmem
+    cases hmem
   | cons b bs ih =>
     simp only [splitSlash] at hbs
     cases hsub : splitSlash bs with
@@ -3082,47 +3169,58 @@ private theorem splitSlash_tail_dotdot (bs : List UInt8) (cur : List UInt8)
         subst hb47
         rcases hmem with rfl | hr
         · rcases splitSlash_head_dotdot bs r hsub with ⟨hlen, h0, h1, h2⟩
-          refine ⟨1, by simp; omega, by omega, ?_⟩
-          simp only [isDotDotAt, Nat.sub_self, List.getElem!_cons_zero, beq_self_eq_true,
-            List.length_cons, List.getElem!_cons_succ, h0, h1, Nat.reduceAdd]
-          rcases h2 with h2 | h2
-          · simp [h2]
-          · rcases Nat.lt_or_ge 2 bs.length with hlt2 | hge
-            · have hne3 : (3 == bs.length + 1) = false := beq_false_of_ne (by omega)
-              rw [getElem!_pos bs 2 hlt2] at h2
-              simp [hlt2, hne3, h2]
-              omega
-            · have : bs[2]! = (0 : UInt8) := getElem!_neg _ _ (by omega)
-              rw [this] at h2
-              exact absurd h2 (by decide)
-        · rcases ih c r hsub hr with ⟨i, hi, hpos, hid⟩
-          refine ⟨i + 1, by simp; omega, by omega, ?_⟩
-          rw [isDotDotAt_cons_succ hpos]
-          exact hid
+          refine ⟨1, ?_, by omega, ?_⟩
+          · simp
+            omega
+          · simp only [isDotDotAt, Nat.sub_self, List.getElem!_cons_zero, beq_self_eq_true,
+              List.length_cons, List.getElem!_cons_succ, h0, h1, Nat.reduceAdd]
+            rcases h2 with h2 | h2
+            · simp [h2]
+            · rcases Nat.lt_or_ge 2 bs.length with hlt2 | hge
+              · have hne3 : (3 == bs.length + 1) = false := beq_false_of_ne (by omega)
+                rw [getElem!_pos bs 2 hlt2] at h2
+                simp [hlt2, hne3, h2]
+                omega
+              · have : bs[2]! = (0 : UInt8) := getElem!_neg _ _ (by omega)
+                rw [this] at h2
+                exact absurd h2 (by decide)
+        · obtain ⟨i, hi, hrest⟩ := ih hsub hr
+          obtain ⟨hpos, hid⟩ := hrest
+          refine ⟨i + 1, ?_, by omega, ?_⟩
+          · simp
+            omega
+          · rw [isDotDotAt_cons_succ hpos]
+            exact hid
       · simp only [hb, Bool.false_eq_true, ↓reduceIte, List.cons.injEq] at hbs
         rcases hbs with ⟨_, rfl⟩
-        rcases ih c r hsub hmem with ⟨i, hi, hpos, hid⟩
-        refine ⟨i + 1, by simp; omega, by omega, ?_⟩
-        rw [isDotDotAt_cons_succ hpos]
-        exact hid
+        obtain ⟨i, hi, hrest⟩ := ih hsub hmem
+        obtain ⟨hpos, hid⟩ := hrest
+        refine ⟨i + 1, ?_, by omega, ?_⟩
+        · simp
+          omega
+        · rw [isDotDotAt_cons_succ hpos]
+          exact hid
 
 private theorem splitSlash_mem_dotdot_imp (bs : List UInt8)
     (h : [46, 46] ∈ splitSlash bs) :
     ∃ i < bs.length, isDotDotAt bs i = true := by
   cases hbs : splitSlash bs with
-  | nil => rw [hbs] at h; simp at h
+  | nil =>
+    rw [hbs] at h
+    simp at h
   | cons cur rest =>
     rw [hbs] at h
     rcases List.mem_cons.mp h with rfl | hmem
-    · rcases splitSlash_head_dotdot bs rest hbs with ⟨hlen, h0, h1, h2⟩
+    · obtain ⟨hlen, h0, hrest⟩ := splitSlash_head_dotdot bs rest hbs
+      obtain ⟨h1, h2⟩ := hrest
       refine ⟨0, by omega, ?_⟩
       simp only [isDotDotAt, beq_self_eq_true, Bool.true_or, Bool.true_and, hlen,
         h0, h1, Nat.zero_add]
       rcases h2 with h2 | h2
       · simp [h2]
       · simp [h2]
-    · rcases splitSlash_tail_dotdot bs cur rest hbs hmem with ⟨i, hi, _, hid⟩
-      exact ⟨i, hi, hid⟩
+    · obtain ⟨i, hi, hrest⟩ := splitSlash_tail_dotdot hbs hmem
+      exact ⟨i, hi, hrest.2⟩
 
 /- Check that `s` (`s.len ≤ 255`) contains no NUL byte. -/
 public mp def checkNoNul (s : &[UInt8]) requires s.len ≤ 255
@@ -3183,43 +3281,70 @@ private theorem isDotDotAt_true_elim (rel : Slice UInt8) (i : Nat)
     rfl
   refine ⟨?_, h2, ⟨hlt, ?_⟩, ⟨h2, ?_⟩, ?_⟩
   · rcases h1 with rfl | h1
-    · left; rfl
-    · right; refine ⟨hlt1, ?_⟩
-      rw [← hvec (i - 1) hlt1]; exact h1
-  · rw [← hvec i hlt]; exact h3
-  · rw [← hvec (i + 1) h2]; exact h4
+    · left
+      rfl
+    · right
+      refine ⟨hlt1, ?_⟩
+      rw [← hvec (i - 1) hlt1]
+      exact h1
+  · rw [← hvec i hlt]
+    exact h3
+  · rw [← hvec (i + 1) h2]
+    exact h4
   · rcases h5 with h5 | h5
-    · left; exact h5
+    · left
+      exact h5
     · right
       rcases Nat.lt_or_ge (i + 2) rel.toList.length with hlt2 | hle
       · refine ⟨hlt2, ?_⟩
-        rw [← hvec (i + 2) hlt2]; exact h5
+        rw [← hvec (i + 2) hlt2]
+        exact h5
       · have hz := getElem!_neg rel.toList (i + 2) (by omega)
         rw [hz] at h5
         exact absurd h5 (by decide)
 
+/-- Witness that `rel` has a `".."` path component starting at index `i`. This is proof-only
+evidence. -/
+private structure DotDotAtCond (rel : Slice UInt8) (i : Nat) : Prop where
+  /-- Component starts at index 0 or immediately after `'/'`. -/
+  prevSlash : i = 0 ∨ ∃ h : i - 1 < rel.toList.length, rel.toVector[i - 1] = 47
+  /-- Second dot byte lies inside `rel`. -/
+  inBounds : i + 1 < rel.toList.length
+  /-- Byte at index `i` is `'.'`. -/
+  dot0 : ∃ h : i < rel.toList.length, rel.toVector[i] = 46
+  /-- Byte at index `i + 1` is `'.'`. -/
+  dot1 : ∃ h : i + 1 < rel.toList.length, rel.toVector[i + 1] = 46
+  /-- Component ends at the end of `rel` or immediately before `'/'`. -/
+  nextSlash : i + 2 = rel.toList.length ∨ ∃ h : i + 2 < rel.toList.length, rel.toVector[i + 2] = 47
+
 private theorem isDotDotAt_eq_true_of (rel : Slice UInt8) (i : Nat)
-    (h1 : i = 0 ∨ ∃ h : i - 1 < rel.toList.length, rel.toVector[i - 1] = 47)
-    (h2 : i + 1 < rel.toList.length)
-    (h3 : ∃ h : i < rel.toList.length, rel.toVector[i] = 46)
-    (h4 : ∃ h : i + 1 < rel.toList.length, rel.toVector[i + 1] = 46)
-    (h5 : i + 2 = rel.toList.length ∨ ∃ h : i + 2 < rel.toList.length, rel.toVector[i + 2] = 47) :
+    (hc : DotDotAtCond rel i) :
     isDotDotAt rel.toList i = true := by
   have hvec : ∀ k (hk : k < rel.toList.length),
       rel.toList[k]! = rel.toVector[k]'(by simpa [Slice.toList_toVector] using hk) := by
-    intro k hk; rw [getElem!_pos rel.toList k hk]; rfl
+    intro k hk
+    rw [getElem!_pos rel.toList k hk]
+    rfl
   simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq]
-  rcases h3 with ⟨hi, h3⟩
-  rcases h4 with ⟨hi1, h4⟩
-  refine ⟨⟨⟨⟨?_, h2⟩, ?_⟩, ?_⟩, ?_⟩
-  · rcases h1 with rfl | ⟨hi0, h1⟩
-    · left; rfl
-    · right; rw [hvec (i - 1) hi0]; exact h1
-  · rw [hvec i hi]; exact h3
-  · rw [hvec (i + 1) hi1]; exact h4
-  · rcases h5 with h5 | ⟨hi2, h5⟩
-    · left; exact h5
-    · right; rw [hvec (i + 2) hi2]; exact h5
+  rcases hc.dot0 with ⟨hi, h3⟩
+  rcases hc.dot1 with ⟨hi1, h4⟩
+  refine ⟨⟨⟨⟨?_, hc.inBounds⟩, ?_⟩, ?_⟩, ?_⟩
+  · rcases hc.prevSlash with rfl | ⟨hi0, h1⟩
+    · left
+      rfl
+    · right
+      rw [hvec (i - 1) hi0]
+      exact h1
+  · rw [hvec i hi]
+    exact h3
+  · rw [hvec (i + 1) hi1]
+    exact h4
+  · rcases hc.nextSlash with h5 | ⟨hi2, h5⟩
+    · left
+      exact h5
+    · right
+      rw [hvec (i + 2) hi2]
+      exact h5
 
 /- Check that `rel` (`rel.len ≤ 255`) contains no `".."` path component. -/
 public mp def checkNoDotDot (rel : &[UInt8]) requires rel.len ≤ 255
@@ -3236,6 +3361,47 @@ public mp def checkNoDotDot (rel : &[UInt8]) requires rel.len ≤ 255
             okDot := false
   return okDot
 
+private theorem dotdot_false_iff_of_found {rel : Slice UInt8} {k : Nat}
+    (hlt : k < min (k + 1) rel.toList.length) (hgood : isDotDotAt rel.toList k = true) :
+    False ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  constructor
+  · exact False.elim
+  · intro h
+    have hbad := h k hlt
+    rw [hbad] at hgood
+    exact absurd hgood (by decide)
+
+private theorem dotdot_step_of_false {rel : Slice UInt8} {k : Nat} {okDot : Bool}
+    (hinv : okDot = true ↔ ∀ j < min k rel.toList.length, isDotDotAt rel.toList j = false)
+    (hcur : isDotDotAt rel.toList k = false) :
+    okDot = true ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  rw [hinv]
+  constructor
+  · intro h j hj
+    by_cases hjp : j < min k rel.toList.length
+    · exact h j hjp
+    · have hjEq : j = k := by omega
+      subst hjEq
+      exact hcur
+  · intro h j hj
+    exact h j (by omega)
+
+private theorem dotdot_step_of_not_true {rel : Slice UInt8} {k : Nat} {okDot : Bool}
+    (hinv : okDot = true ↔ ∀ j < min k rel.toList.length, isDotDotAt rel.toList j = false)
+    (hno : isDotDotAt rel.toList k = true → False) :
+    okDot = true ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  apply dotdot_step_of_false hinv
+  cases hval : isDotDotAt rel.toList k
+  · rfl
+  · exact False.elim (hno hval)
+
+private theorem dotdot_step_past_len {rel : Slice UInt8} {k : Nat} {okDot : Bool}
+    (hinv : okDot = true ↔ ∀ j < min k rel.toList.length, isDotDotAt rel.toList j = false)
+    (hle : rel.toList.length ≤ k) :
+    okDot = true ↔ ∀ j < min (k + 1) rel.toList.length, isDotDotAt rel.toList j = false := by
+  rw [Nat.min_eq_right hle] at hinv
+  rw [Nat.min_eq_right (by omega : rel.toList.length ≤ k + 1), hinv]
+
 mp prove checkNoDotDot by
   mp_vcgen
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
@@ -3246,63 +3412,33 @@ mp prove checkNoDotDot by
   all_goals try contradiction
   all_goals try (obtain ⟨rfl, _⟩ := ‹i = pref.length ∧ _›)
   all_goals try omega
-  all_goals try (rw [Nat.min_eq_right ‹rel.toList.length ≤ 255›] at hinv; exact hinv)
-  all_goals
-    try (
-      rw [Nat.min_eq_right (by omega : rel.toList.length ≤ pref.length + 1)] at *
-      rw [hinv]
-      constructor <;> intro h j hj <;> exact h j (by omega))
+  all_goals try (
+    rw [Nat.min_eq_right ‹rel.toList.length ≤ 255›] at hinv
+    exact hinv)
+  all_goals try exact dotdot_step_past_len hinv (by omega)
   all_goals try (simp only [Nat.zero_min, Nat.not_lt_zero, false_implies, implies_true, iff_self])
+  all_goals try (
+    refine dotdot_false_iff_of_found (by omega) (isDotDotAt_eq_true_of rel pref.length
+      ⟨?_, by omega, ⟨by omega, by assumption⟩, ⟨by omega, by assumption⟩, ?_⟩)
+    · first
+      | exact Or.inl (by assumption)
+      | exact Or.inr ⟨by omega, by assumption⟩
+    · first
+      | exact Or.inl (by assumption)
+      | exact Or.inr ⟨by omega, by assumption⟩)
+  all_goals try (
+    refine dotdot_step_of_not_true hinv fun hval => ?_
+    obtain ⟨h1, h2, hrest⟩ := isDotDotAt_true_elim rel pref.length hval
+    obtain ⟨hdot0, hdot1, h5⟩ := hrest
+    obtain ⟨_, h3⟩ := hdot0
+    obtain ⟨_, h4⟩ := hdot1
+    simp_all
+    try omega)
   all_goals
-    try (
-      constructor
-      · intro hf; exact False.elim hf
-      · intro h
-        have hbad := h pref.length (by omega)
-        have hgood := isDotDotAt_eq_true_of rel pref.length
-          (by first | left; assumption | right; exact ⟨by omega, by assumption⟩)
-          (by omega) ⟨by omega, by assumption⟩ ⟨by omega, by assumption⟩
-          (by first | left; assumption | right; exact ⟨by omega, by assumption⟩)
-        rw [hbad] at hgood
-        exact absurd hgood (by decide))
-  all_goals
-    try (
-      rw [hinv]
-      constructor
-      · intro h j hj
-        by_cases hjp : j < min pref.length rel.toList.length
-        · exact h j hjp
-        · have hj_eq : j = pref.length := by omega
-          subst hj_eq
-          cases hval : isDotDotAt rel.toList pref.length
-          · rfl
-          · exfalso
-            rcases isDotDotAt_true_elim rel pref.length hval with ⟨h1, h2, ⟨_, h3⟩, ⟨_, h4⟩, h5⟩
-            simp_all
-            try omega
-      · intro h j hj
-        exact h j (by omega))
-  all_goals
-    try (
-      constructor
-      · intro hok j hj
-        by_cases hjp : j < min pref.length rel.toList.length
-        · first
-          | exact (‹okDot = true ↔ _›.mp hok) j hjp
-          | exact (‹(okDot = true) ↔ _›.mp hok) j hjp
-          | exact hok j hjp
-        · have hj_eq : j = pref.length := by omega
-          subst hj_eq
-          simp only [isDotDotAt, Bool.and_eq_false_eq_eq_false_or_eq_false,
-            Bool.or_eq_false_iff, beq_eq_false_iff_ne, ne_eq, decide_eq_false_iff_not, not_lt]
-          simp_all [getElem!_pos]
-      · intro hforall
-        first
-        | (intro j hj; exact hforall j (by omega))
-        | (have hpref := hforall pref.length (by omega)
-           simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
-             decide_eq_true_eq] at hpref
-           simp_all [getElem!_pos]))
+    refine dotdot_step_of_not_true (by first | exact hinv | exact Iff.rfl) fun hval => ?_
+    simp only [isDotDotAt, Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq,
+      decide_eq_true_eq] at hval
+    simp_all [getElem!_pos]
 
 /- Validate `rel` against `root` and write `root ++ "/" ++ rel` into `out`, proving
 `JailedPathOk root.toList rel.toList` and that `out` holds `resolveJailedPathPure`. -/
@@ -3501,11 +3637,15 @@ public theorem parseDirents64_wf {bs : List UInt8} {ds : List Dirent64}
   | zero =>
     intro bs ds haux
     cases bs <;> simp [parseDirents64Aux] at haux
-    subst haux; simp
+    subst haux
+    simp
   | succ fuel ih =>
     intro bs ds haux
     cases bs with
-    | nil => simp [parseDirents64Aux] at haux; subst haux; simp
+    | nil =>
+      simp [parseDirents64Aux] at haux
+      subst haux
+      simp
     | cons b bs' =>
       simp only [parseDirents64Aux] at haux
       cases h1 : parseOneDirent64 (b :: bs') with
@@ -3545,23 +3685,28 @@ private theorem parseOneDirent64_encode (d : Dirent64) (hw : d.WellFormed) (tail
     omega
   simp only [hcond]
   have ht := take_append (d.name ++ [0]).length (d.name ++ [0]) tail rfl
-  rw [show dirent64HeaderLen + d.name.length + 1 - dirent64HeaderLen = (d.name ++ [0]).length by
-        simp [dirent64HeaderLen]; omega,
-      show d.name ++ [0] ++ tail = (d.name ++ [0]) ++ tail by simp, ht]
+  have hsub : dirent64HeaderLen + d.name.length + 1 - dirent64HeaderLen = (d.name ++ [0]).length := by
+    simp [dirent64HeaderLen]
+    omega
+  rw [hsub, show d.name ++ [0] ++ tail = (d.name ++ [0]) ++ tail by simp, ht]
   simp only [Option.bind_some]
   have hnot : (d.name.all (· != (0 : UInt8))) = true := by
     rw [List.all_eq_true]
     intro b hb
-    exact bne_iff_ne.mpr (fun heq => hw.nameNoNul (heq ▸ hb))
+    exact bne_iff_ne.mpr (fun heq => by
+      rw [heq] at hb
+      exact hw.nameNoNul hb)
   rw [splitByte_append 0 d.name [] hnot]
   have hne : d.name.isEmpty = false := by
     cases hnm : d.name with
     | nil => exact absurd hnm hw.nameNonEmpty
     | cons _ _ => rfl
   simp [UInt64.ofNat_toNat]
-  exact ⟨by simp only [dirent64HeaderLen, encodeDirent64, fmtLE, encodeLE, List.length_append,
+  refine ⟨?_, hw.nameNonEmpty⟩
+  simp only [dirent64HeaderLen, encodeDirent64, fmtLE, encodeLE, List.length_append,
     List.length_reverse, show ∀ w v, (encodeBE w v).length = w from length_fmtBE,
-    List.length_cons, List.length_nil] at *; omega, hw.nameNonEmpty⟩
+    List.length_cons, List.length_nil] at *
+  omega
 
 /-- `parseDirents64` inverts `encodeDirents64` on every list of well-formed `Dirent64` records. -/
 public theorem parseDirents64_encodeDirents64 (ds : List Dirent64)
@@ -3770,15 +3915,23 @@ public theorem FdTracker.dir_cannot_rw {t : FdTracker} (hnd : t.Nodup) {e : Open
       rcases List.mem_cons.mp he with rfl | he'
       · rcases List.mem_cons.mp hx with rfl | hx'
         · rfl
-        · exfalso; exact hnd.1 (List.mem_map.mpr ⟨x, hx', hxfd⟩)
+        · exfalso
+          exact hnd.1 (List.mem_map.mpr ⟨x, hx', hxfd⟩)
       · rcases List.mem_cons.mp hx with rfl | hx'
-        · exfalso; exact hnd.1 (List.mem_map.mpr ⟨e, he', hxfd.symm⟩)
+        · exfalso
+          exact hnd.1 (List.mem_map.mpr ⟨e, he', hxfd.symm⟩)
         · exact ih hnd.2 he' x hx' hxfd
   simp only [FdTracker.canRead, FdTracker.canWrite, Bool.eq_false_iff, ne_eq,
     List.any_eq_true, Bool.and_eq_true, beq_iff_eq, not_exists, not_and]
   refine ⟨fun x hx ⟨hfd, hkind⟩ _ => ?_, fun x hx ⟨hfd, hkind⟩ _ => ?_⟩
-  · have := huniq x hx hfd; subst this; rw [hdir] at hkind; cases hkind
-  · have := huniq x hx hfd; subst this; rw [hdir] at hkind; cases hkind
+  · have hxe := huniq x hx hfd
+    subst hxe
+    rw [hdir] at hkind
+    cases hkind
+  · have hxe := huniq x hx hfd
+    subst hxe
+    rw [hdir] at hkind
+    cases hkind
 
 /-- Coupling invariant between a `HandleTable`, its OS FD array, and `FdTracker` (no aliasing,
 active slots match open FDs). -/

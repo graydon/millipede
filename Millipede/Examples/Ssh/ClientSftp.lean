@@ -740,20 +740,22 @@ public mp def clientSftpTcpRun (r : &mut ClientRoot) requires
 /- Inner helper for `clientSftpInitLarge` in `.sftpReady`. -/
 public mp def clientSftpInitInner (r : &mut ClientRoot)
   requires ClientRoot.Inv r ∧ r.phase = .sftpReady ensures
-  ClientRoot.Inv r' ∧ r'.phase = .sftpReady : Result Unit Unit := do
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ r'.phase = .sftpReady : Result Unit Unit := do
   return clientSftpInitLarge r.chan.remoteId (&mut r.pipe) (&mut r.pipeSec)
     (&mut r.scratch.bufA) (&mut r.scratch.sftpBuf) (&mut r.kex.kexOutBuf)
 
 /- Inner helper for stdio `clientSftpOpen`. -/
 public mp def clientSftpOpenInner (r : &mut ClientRoot)
   requires ClientRoot.Inv r ∧ r.phase = .sftpOpen ensures
-  ClientRoot.Inv r' ∧ r'.phase = .sftpOpen : Result Unit Unit := do
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧ r'.phase = .sftpOpen : Result Unit Unit := do
   return clientSftpOpen (&mut r.pipe) (&mut r.pipeSec)
     (&mut r.scratch.bufA) (&mut r.scratch.bufB) (&mut r.scratch.bufC) (&mut r.handleSlot)
 
 /- Run `.sftpOpen` step of the SSH/SFTP client reactor. -/
 public mp def clientStepSftpOpen (r : &mut ClientRoot)
-  requires ClientRoot.Inv r ∧ r.phase = .sftpOpen ensures ClientRoot.Inv r' : Unit := do
+  requires ClientRoot.Inv r ∧ r.phase = .sftpOpen ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .sftpHandleOpen ∨ r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   if r.cfg.tcpMode then
     match clientSftpTcpRun (&mut r) with
     | err _ => clientFailReject (&mut r)
@@ -773,7 +775,9 @@ public mp def clientSftpCloseInner (r : &mut ClientRoot)
 
 /- Run `.sftpHandleOpen` step of the SSH/SFTP client reactor. -/
 public mp def clientStepSftpHandle (r : &mut ClientRoot)
-  requires ClientRoot.Inv r ∧ r.phase = .sftpHandleOpen ensures ClientRoot.Inv r' : Unit := do
+  requires ClientRoot.Inv r ∧ r.phase = .sftpHandleOpen ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .closed ∨ r'.phase = .rejected) : Unit := do
   match clientSftpCloseInner (&mut r) with
   | err _ => clientFailReject (&mut r)
   | ok _ => clientCloseClean (&mut r)
@@ -787,7 +791,9 @@ public mp def clientAuthSftpInner (r : &mut ClientRoot)
 
 /- Start SFTP channel from `.authenticated`. -/
 public mp def clientStepAuthSftp (r : &mut ClientRoot)
-  requires ClientRoot.Inv r ∧ r.phase = .authenticated ensures ClientRoot.Inv r' : Unit := do
+  requires ClientRoot.Inv r ∧ r.phase = .authenticated ensures
+  ClientRoot.Inv r' ∧ ClientPostKexFrame r r' ∧
+  (r'.phase = .sftpReady ∨ r'.phase = .rejected) : Unit := do
   match clientAuthSftpInner (&mut r) with
   | err _ => clientFailReject (&mut r)
   | ok _ => r.phase := .sftpReady
