@@ -8,7 +8,7 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `905c35cd` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
+At `ab329540` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
 `test-readability` with Rule 13 `requires`/`ensures` <= 4 conjuncts, `mp prove` length/semicolons/
 destructure/wildcards/transport, `stale-escape`/`orphan-escape`, `:= fun ... => by`, `where`
 blocks, and 10 diff-only anti-gaming ratchets; `test-meta-audit` across 612 modules; and
@@ -17,9 +17,9 @@ all 16/16 checks passing, covering `/usr/bin/ssh` exec & `-tt` PTY, `/usr/bin/sf
 batch/traversal/symlink-escape, AND `sshClient.run -> /usr/sbin/sshd` `--exec`, `--shell` PTY,
 `internal-sftp` v3 roundtrip, and pre-auth host-key mismatch rejection `rc=1, accepted=3`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (620 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh` reports **172,791** compiler LOC (`Compile` `67,940` `-22.3%`,
-`Target` `23,532` `-38.0%`, down **`-37,348` net LOC** from the 8/8 enforcement peak) against the
-temporary 220,000 rollout ceiling, 47,370 stdlib LOC, 68,686 examples LOC, and 18,777 test LOC.
+are green. `scripts/loc.sh` reports **173,106** compiler LOC (`Compile` `68,255` `-22.0%`,
+`Target` `23,532` `-38.0%`, down **`-37,033` net LOC** from the 8/8 enforcement peak) against the
+temporary 220,000 rollout ceiling, 50,377 stdlib LOC, 69,668 examples LOC, and 18,777 test LOC.
 All six verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
 `arm64-macos`, `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` /
 `ServiceCallsSpec` parametric link stack and have all 12/12 three-axiom headline and `CHeadline`
@@ -29,43 +29,38 @@ run within `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directori
 `Millipede/Object`, `Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS`
 at 0 readability findings under the hardened linter, `102` total `-- readability-allow` escapes
 (`0` `length`, `0` stale/orphan), and 100% `lean-fmt` compliance. All 4 original abstraction
-waves, all 10/10 Round 2 tracks, **all 10/10 Round 3 tracks**, Round 4 Wave 4A tracks `R4-2`,
-`R4-5`, and `R4-6` (`StubFrameExec` + `SelOk*`, `-402` code LOC, `windowsOverlay 66 -> 22L`),
-Wave L tracks `L1`–`L5` and `L9`, **all 6 SSH Stages (1–6)** (including Rule 13 `0` `>4`-conjunct
-contracts across all 26 SSH files and non-vacuous derivation-bound client `Headline.Holds` host-key
-pinning & post-auth AEAD theorems), `Linter-Hardening`, and the targeted refresh of
-`doc/{PHASES,PROOFS,REFERENCE}.md` have landed.
+waves, all 10/10 Round 2 tracks, **all 10/10 Round 3 tracks**, **all 4/4 Round 4 Wave 4A tracks**
+(`R4-1`, `R4-2`, `R4-5`, `R4-6`), **all 9/9 Wave L tracks** (`L1`–`L9`, including 0 findings across
+all 18 `Wg` files, `MlKem` `6 -> 0` heartbeat overrides, and `Lib/Crypto/*` hygiene), **all 6/6
+SSH Stages (1–6)** (including Rule 13 `0` `>4`-conjunct contracts across all 26 SSH files and
+non-vacuous derivation-bound client `Headline.Holds` host-key pinning & post-auth AEAD theorems),
+`Linter-Hardening`, and the targeted refresh of `doc/{PHASES,PROOFS,REFERENCE}.md` have landed.
 
 ## Active tracks
 
-The following remaining tracks are finishing up cleanly (quota-aware consolidation):
+Quota-aware consolidation tracks (checkpointing incrementally):
 
-- `Track R4-1-IFlowRelHoareProduct` (Wave 4A, final consolidation) on `--mem 24G --cpus 0-11`.
-- `Track L6-WgNoiseStepAndPeerMon` (in final `CLEAN` re-check: 0 findings across all 18 `Wg` files)
-  on `--cpus 12-23`.
-- `Track R4-3-LowerSimScopeValueAndEscapes` (Wave 4B, checkpointing incrementally) on
+- `Track R4-3-LowerSimScopeValueAndEscapes` (Wave 4B, clearing 18–20 `Compile` escapes) on
   `--mem 24G --cpus 24-35`.
-- `Track L8-CryptoBlockLoopAndHygiene` (final polish) on `--mem 24G --cpus 36-47`.
-- `Track L7-MlKemLoopSplitAndNttCrt` (final polish) on `--mem 24G --cpus 48-59`.
+- `Track P1-ExamplesToLibPromotions` (Wave `P1` proof-only promotions: `Lib/WireCodec`,
+  `Lib/Proof` `Effect.Exact` + `slice_copy_step`, `Lib/Reactor` `PhaseSplit`/`HeadlineCtx`,
+  `Lib/BitReader` `BitAppends`) on `--mem 24G --cpus 36-47`.
 
 ## Live queue
 
 The following work items are queued in priority order.
 
-1. Finish Wave L (`L3` gating, `L6`–`L9`) and ratchet `Millipede/Lib/` into `ENFORCED_DIRS` (9/9)
-   after migrating the remaining frozen `Io.Reactor.prefixInvariant` / `Codec` caller signatures.
-2. Finish `Ssh-Stage6` (SSH contract/proof readability pass capping `requires`/`ensures` at <= 4
-   conjuncts via named domain invariants + client-side whole-trace `Headline.Holds` security
-   theorems).
-3. Execute **Round 4 Compiler Abstractions** (`doc/plans/proof_abstraction_roadmap.md`): Wave 4A
-   proof-only (`R4-1`, `R4-2` active; `R4-5`, `R4-6` next) → Wave 4B proof-only (`R4-3`, `R4-4`,
-   clearing 19–21 `Compile` escapes) → Wave 4C `MillipedeElab` (`R4-7`..`R4-10`, clearing `Backend`
-   `6 -> 0`, `Meta/Link` bridge `14 -> 0`, and `26–34` logic/surface escapes; est. `-14.5k` to
-   `-22.6k` net LOC toward `~151k–159k`).
-4. Execute **Examples-to-Lib Promotion Waves (`P1`–`P3`)** from `doc/plans/proof_abstraction_roadmap.md`
-   once Wave L and `Ssh-Stage6` settle (`Lib/WireCodec.lean`, `Effect.Exact` + `slice_copy_step` in
-   `Lib/Proof.lean`, `Lib/Reactor.lean`, `BitAppends`, `CtA.zeroize*`/`Aead` helpers,
-   `Crypto/ReplayWindow.lean`, `Lib/Base64.lean`, CLI/TCP/jailed-path/`Dirent`/`Net`).
+1. Finish `R4-3-LowerSimScopeValueAndEscapes` (Wave 4B) and `P1-ExamplesToLibPromotions` (Wave
+   `P1`), audit cold-reader `CLEAN`, and land on `main`.
+2. Clean the remaining 165 pre-hardening `mp prove` findings in `Millipede/Lib/` (mainly
+   `Sha3`/`Ed25519`/`Sha512`/`MlDsa` from `L1`/`L2`) and ratchet `Millipede/Lib/` into
+   `ENFORCED_DIRS` (9/9).
+3. Continue **Round 4 Compiler Abstractions** (`doc/plans/proof_abstraction_roadmap.md`):
+   `R4-4` (Wave 4B proof-only) → Wave 4C `MillipedeElab` (`R4-7`..`R4-10`, clearing `Backend`
+   `6 -> 0`, `Meta/Link` bridge `14 -> 0`, and `26–34` logic/surface escapes).
+4. Execute **Examples-to-Lib Promotion Waves (`P2`–`P3`)** from `doc/plans/proof_abstraction_roadmap.md`
+   (`CtA.zeroize*`/`Aead` helpers, `Crypto/ReplayWindow.lean`, `Lib/Base64.lean`,
+   CLI/TCP/jailed-path/`Dirent`/`Net`).
 5. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
    `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
 
