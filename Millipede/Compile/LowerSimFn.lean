@@ -819,18 +819,22 @@ public theorem tempFor_shape {width : Width} {ty : Ty} {a : Alloc} (out : TempFo
     rw [← hTriple.1, ← hTriple.2.1, ← hTriple.2.2, ← hAfter]
     exact ⟨.frame off, .frame off a1 (by simp) (by simp) h1.1, by simp [TempSrc]⟩
 
+/-- A `HomeShape` with `.none` destination implies the type is `.unit`. -/
+private theorem homeShape_none_ty {width : Width} {ty : Ty} {a a' : Alloc} {h : Home}
+    {code : Flat.Stmt} (sh : HomeShape width ty a h code .none a') : ty = .unit := by
+  cases sh with
+  | none hUnit => exact hUnit
+
 /-- A destination stays one in a state whose slots that hold its address are the same. -/
--- readability-allow: binders (public LowerSimFn API called by LowerCt)
-public theorem DestOk.reframe {width : Width} {run : Run width} {scope : Scope} {a : Alloc}
-    {fst fst' : Flat.State width.bits} {ty : Ty} {dest : Dest} (h : DestOk run scope a fst ty dest)
-    (kept : ∀ n ∈ destReads dest, fst'.frame.slots n = fst.frame.slots n) :
-    DestOk run scope a fst' ty dest :=
+public theorem DestOk.reframe {width : Width} {d : DestCtx width} {fst' : Flat.State width.bits}
+    (h : DestOk d.run d.scope d.alloc d.fst d.ty d.dest)
+    (kept : ∀ n ∈ destReads d.dest, fst'.frame.slots n = d.fst.frame.slots n) :
+    DestOk d.run d.scope d.alloc fst' d.ty d.dest :=
   ⟨h.below, h.fits, by
     rw [destCell_congr kept]
     exact h.fresh, fun a o hd pos => by
-    subst hd
-    rw [kept a (by simp [destReads])]
-    exact h.noWrap a o rfl pos⟩
+    rw [kept a (by simp [hd, destReads])]
+    exact h.noWrap a o hd pos⟩
 
 /-! ## What a call leaves -/
 
@@ -1562,7 +1566,12 @@ private theorem fn_body_return {width : Width} {p : FnPrep width} {fuel : Nat} (
             p.lowered.afterTemp, p.lowered.afterBody, p.meaning.out.state, fstB, p.lowered.src,
             p.meaning.result⟩)
           (tempReady
-            ⟨⟨invB, ok.destStart.reframe (keeps.reads ok.destStart), ok.fitsAt _ (g3.trans g4)⟩,
+            ⟨⟨invB,
+                DestOk.reframe (d :=
+                  ⟨p.entry.run, { p.entry.scope with vars := p.lowered.params.vars.reverse },
+                    p.lowered.afterTemp, p.fstStart, p.entry.fn.sig.result, p.lowered.dest⟩)
+                  ok.destStart (keeps.reads ok.destStart),
+                ok.fitsAt _ (g3.trans g4)⟩,
               ok.srcIs, fun h => ⟨ok.noneUnit h, unitOk (ok.noneUnit h)⟩, fun cell hc =>
               holdsB _ cell ht hc⟩
             (ofSig_parts ok.ok.conv).2 g3.slots)
@@ -1624,7 +1633,9 @@ private theorem fn_sim_realises_finals {width : Width} {p : FnPrep width} {data 
     ⟨v, by
       dsimp only
       rw [Nat.zero_add, State.cellAt_index (by omega), same]
-      exact hv, (retOut.inv.cells.2 _ _ _ idx hv).congrMem rfl fun addr len _ _ => rfl⟩
+      exact hv,
+      Holds.congrMem (c := ⟨homeIn p.entry.run sc, data.fstOut, c, v⟩)
+        (retOut.inv.cells.2 _ _ _ idx hv) rfl fun _s _hs _a _ha => rfl⟩
 
 /-- A completed return yields the `Runs` and `Represents` witnesses of `fn_sim`. -/
 private theorem fn_sim_realises {width : Width} {p : FnPrep width} {data : ReturnData width}
@@ -1788,20 +1799,14 @@ public theorem fn_sim {width : Width} (c : FnSimCtx width) (simBody : ExpSim wid
   obtain ⟨fst2, initOut⟩ :=
     fn_init_dest (c := ⟨e.run, sc, l.afterParams, st0, fstQ⟩) (l := tgt) srcIs hTemp.home
   obtain ⟨tyB, hChk⟩ := fn_checked_body convOk premises.checked
-  have noneUnit : l.dest = .none → c.fn.sig.result = .unit := by
-    generalize l.afterTemp = aT at shape
-    generalize l.tempCode = tc at shape
-    generalize l.dest = d at shape
-    intro h
-    cases shape <;>
-      first
-      | assumption
-      | cases h
+  have noneUnit : l.dest = .none → c.fn.sig.result = .unit := fun h =>
+    homeShape_none_ty (by simpa [h] using shape)
   have prepOk : FnPrepOk ⟨e, l, md, r, tyB, fst2⟩ :=
     ⟨ok, premises, lOk, mOk, hChk.typed, hChk.tyIs, hChk.borrowed, paramTys, paramW, srcIs,
       noneUnit, fitsAt,
       ((hTemp.fresh.trans initOut.fresh).inv invP).realloc (invP.allocated.grow g2),
-      hTemp.home.dest.reframe initOut.post⟩
+      DestOk.reframe (d := ⟨e.run, sc, l.afterTemp, fstQ, c.fn.sig.result, l.dest⟩) hTemp.home.dest
+        initOut.post⟩
   obtain ⟨fuel, finish⟩ := simBody e.run _ _ _ fst2 md.out (fn_sim_before prepOk) mOk.evalBody
   obtain ⟨retData, retOut⟩ := fn_body_return prepOk finish
   have ran :

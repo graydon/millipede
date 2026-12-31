@@ -1128,7 +1128,7 @@ private theorem found_deref_mem {width : Width} (d : DerefStep width)
     readNat_natBytes_word wAccBytes (by simpa [← hBytesEq, hTgt.addrEq] using pv.read)
   have grows : d.st.alloc.nextSlot ≤ rW.mid.nextSlot := by simpa [hMidW] using d.growBase.slots
   have temp := allocated_temp d.inv.allocated grows
-  have hFitsTgt := (inv₁.pathValue hTgt.homeEq).1
+  have hFitsTgt := (Inv.pathValue (c := { d.st with flatState := d.fst₁ }) inv₁ hTgt.homeEq).1
   refine ⟨?_, hTgt.writable⟩
   rw [← hResEq, ← hMidEq, hMidT, hSlotEq]
   refine
@@ -1177,7 +1177,9 @@ private theorem found_deref_slot {width : Width} (d : DerefStep width)
       (d.inv.allocated.slots d.addr
           (List.mem_flatMap.2 ⟨c, List.mem_of_getElem? (cellAt_index cl.cellEq).2, inN⟩)).1
     rw [d.foundBase.fresh.slots d.addr hLtN, hW.2, hTgt.addrEq]
-  have hFitsTgt := ((d.foundBase.fresh.inv d.inv).pathValue hTgt.homeEq).1
+  have hFitsTgt :=
+    (Inv.pathValue (c := { d.st with flatState := d.fst₁ }) (d.foundBase.fresh.inv d.inv)
+        hTgt.homeEq).1
   rw [← hResEq, ← hMidEq]
   exact
     ⟨⟨d.fst₁, d.foundBase.reach, d.foundBase.fresh,
@@ -1370,7 +1372,7 @@ private theorem found_index_mem {width : Width} (s : IndexMem width) :
         ⟨seqs [s.ready.rBase.val.code, s.ready.rIdx.val.1, s.rAddr.val.1], .mem s.rAddr.val.2 s.off,
           s.elem⟩
         s.ready.cs.st.flatState fst₃ s.path' := by
-  have fits := (s.ready.inv.pathValue s.newHome).1
+  have fits := (Inv.pathValue (c := s.ready.cs.st) s.ready.inv s.newHome).1
   simp only at fits
   have hFits :
     s.baseAddr + s.ready.idxVal * Ty.size width s.elem + Ty.size width s.elem ≤ 2 ^ width.bits :=
@@ -1522,7 +1524,7 @@ private theorem found_index_slice {width : Width} {t : Ty} (b : IndexReady width
     have hFits :
       sv.home.addr + sv.start * Ty.size width t + b.idxVal * Ty.size width t + Ty.size width t ≤
         2 ^ width.bits :=
-      (b.inv.pathValue newHome).1
+      (Inv.pathValue (c := b.cs.st) b.inv newHome).1
     rw [← hREq, ← hMidEq, ← hRes]
     refine
       ⟨rfl,

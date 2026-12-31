@@ -497,7 +497,9 @@ private theorem assign_copy_temp {width : Width} {c : AssignAfterRhs width}
   obtain ⟨srcR, srcIn⟩ :=
     StoreReady.tempSrc (c :=
       ⟨b.run, b.low.scope, l.afterTemp, c.stRhs, c.fstRhs, c.ty, l.tempDest, l.tempSrc, c.val⟩)
-      ⟨⟨c.norm.inv, c.temp.dest.reframe c.norm.kept,
+      ⟨⟨c.norm.inv,
+          DestOk.reframe (d := ⟨b.run, b.low.scope, l.afterTemp, c.fstHome, c.ty, l.tempDest⟩)
+            c.temp.dest c.norm.kept,
           Nat.le_trans (g3.trans (l.g4.trans l.g5)).size c.before.fits⟩,
         by simpa [c.before.inv.scopeWidth] using c.srcIs, fun h => by
         dsimp only at h

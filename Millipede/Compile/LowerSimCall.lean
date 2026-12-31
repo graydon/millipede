@@ -112,7 +112,8 @@ private theorem inv_afterCall {width : Width} {c : InvStateCtx width}
           cost := inp.stepsLe
           cells :=
             ⟨inp.inv.cells.1, fun i cell v hc hv =>
-              (inp.inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha =>
+              Holds.congrMem (c := ⟨homeIn c.run c.scope, c.flatState, cell, v⟩)
+                (inp.inv.cells.2 i cell v hc hv) rfl fun s hs a ha =>
                 inp.bytes a (.inr ⟨cell, List.mem_of_getElem? hc, s, hs, ha⟩)⟩
           spans := by
             simpa only [SpansOk, Memory.readable, Memory.writable, inp.regions] using inp.inv.spans

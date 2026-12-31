@@ -1,6 +1,6 @@
 module
 
-import Millipede.Compile.LowerSimBytes
+public import Millipede.Compile.LowerSimScope
 public import Millipede.Compile.LowerSimLayout
 
 /-!
@@ -284,20 +284,20 @@ public theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {pa
 type, whose bytes memory holds at the home's address, and the home's bytes end below
 `2 ^ bits`. The value is the part of the root cell's value at the path's selectors, which
 `Ty.encodeIn_set` finds in the cell's bytes. -/
--- readability-allow: binders (public LowerSimPath API called by LowerSimStore, LowerCtAtoms, LowerCtExpr, LowerSimAssign, LowerSimCallArgs, and LowerSimMatch)
-public theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
-    {home : PathHome} (h : homeIn run scope path = some home) :
+public theorem Inv.pathValue {width : Width} {c : InvStateCtx width} {path : Path} {home : PathHome}
+    (inv : Inv c.run c.scope c.alloc c.state c.flatState)
+    (h : homeIn c.run c.scope path = some home) :
     home.addr + home.ty.size width ≤ 2 ^ width.bits ∧
       ∃ v,
-        st.get path = some v ∧
-          Holds width (homeIn run scope) fst ⟨home.ty, .mem home.addr, home.writable⟩ v := by
+        c.state.get path = some v ∧
+          Holds width (homeIn c.run c.scope) c.flatState ⟨home.ty, .mem home.addr, home.writable⟩
+            v := by
   obtain ⟨ty, base, hPair⟩ := homeIn_cell h
   have hcell := hPair.1
   have hsel := hPair.2
   obtain ⟨lt, hidx⟩ := cellAt_index hcell
   have len := inv.cells.1
-  obtain ⟨v₀, hv₀⟩ : ∃ v₀, st.cells[st.cells.length - 1 - path.root]? = some v₀ :=
+  obtain ⟨v₀, hv₀⟩ : ∃ v₀, c.state.cells[c.state.cells.length - 1 - path.root]? = some v₀ :=
     ⟨_, List.getElem?_eq_getElem (by omega)⟩
   obtain ⟨bytes, enc, read⟩ :=
     inv.cells.2 _ _ _
@@ -315,7 +315,7 @@ public theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {
     ⟨by
       simp only at span
       omega, slice.part, ?_, slice.partBytes, hSlice.enc, ?_⟩
-  · simp only [State.get, State.cellAt_index (show path.root < st.cells.length by omega), hv₀,
+  · simp only [State.get, State.cellAt_index (show path.root < c.state.cells.length by omega), hv₀,
       hSlice.getEq]
   · rw [← hAddr]
     rw [hSlice.bytesEq] at read

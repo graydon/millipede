@@ -493,12 +493,13 @@ private theorem entry_init_one {run : Run .w64} {ctx : Flat.Ctx 64} {scope a₁ 
   | slot n =>
     exact
       ⟨OnlyFresh.set (habove n (by simp [destSlots])) (0 : Word 64), ⟨1, rfl⟩,
-        hd.reframe (by simp [destReads])⟩
+        DestOk.reframe (d := ⟨run, scope, a₂, fstQ, ty, .slot n⟩) hd (by simp [destReads])⟩
   | pair n =>
     exact
       ⟨(OnlyFresh.set (habove n (by simp [destSlots])) (0 : Word 64)).trans
           (OnlyFresh.set (habove (n + 1) (by simp [destSlots])) 0),
-        Reaches.seq ⟨1, rfl⟩ ⟨1, rfl⟩, hd.reframe (by simp [destReads])⟩
+        Reaches.seq ⟨1, rfl⟩ ⟨1, rfl⟩,
+        DestOk.reframe (d := ⟨run, scope, a₂, fstQ, ty, .pair n⟩) hd (by simp [destReads])⟩
   | _ => exact ⟨OnlyFresh.refl _ _, ⟨1, rfl⟩, hd⟩
 
 /-- Unpacked pieces of `lowerFn .w64 f = .ok flatFn`. This is data. -/
