@@ -2912,7 +2912,7 @@ private theorem loop_lowered_ok {low : Lowered} {ty lo hi limit body}
       ⟨⟨loCode, loOp, afterLo, hiCode, hiOp, afterHi, _, _, _, innerCode, _⟩, hnw, loOk.1, hiOk.1,
         by
         simp only [CounterHome, hb, ite_true]
-        exact ⟨off, _, _, w, offOk.1, rfl, rfl, wBytes, rfl, rfl⟩, innerOk.1, after, codeEq.symm⟩
+        exact ⟨⟨off, _, _, w, offOk.1, rfl, rfl, wBytes, rfl, rfl⟩⟩, innerOk.1, after, codeEq.symm⟩
 
 /-- Shared paired loop context built on `ExpCtx` and two `Lower.Sim.LoopRun`s. This mixes data and
 proof evidence. -/
@@ -3272,11 +3272,8 @@ private theorem loop_iter_store_step {pe ty lo hi limit body rem idx st f fstS}
     have home := (lc.ok .left).code.home
     unfold CounterHome at home
     split at home
-    · obtain ⟨_, _, h1⟩ := home
-      obtain ⟨_, _, h2⟩ := h1
-      obtain ⟨_, _, h3⟩ := h2
-      obtain ⟨_, _, h4⟩ := h3
-      rw [h4.2]
+    · obtain ⟨hB⟩ := home
+      rw [hB.storeEq]
       exact ⟨_, SafeFlatBr.seq .frameAddr (.store (by simp))⟩
     · rw [home.2.1]
       exact ⟨_, .skip⟩

@@ -1415,15 +1415,24 @@ private theorem opSlot_below {width : Width} {q : AtomWordQuery width}
     subst hm
     exact atomOperand_below inv ⟨q.atom, q.code, m, q.after⟩ (by simpa [hOp] using hLow)
 
+/-- Unpacked store width and equations for `copy_scalar_word_mem_ok`. This is proof-only
+evidence. -/
+private structure CopyScalarWordMem (width : Width) (ty : Scalar) (valSlot addr off : Nat)
+    (alloc after : Alloc) (code : Flat.Stmt) (acc : Flat.Width) : Prop where
+  /-- allocator is unchanged -/
+  afterEq : after = alloc
+  /-- store access width matches `ty.bytes width` -/
+  accBytes : acc.bytes = ty.bytes width
+  /-- emitted statement stores `valSlot` at `(addr, off)` -/
+  codeEq : code = .store acc (.slot addr) off (.slot valSlot)
+
 /-- Unpacks `copy width (.scalar ty) (.word (.slot valSlot)) (.mem addr off)` into allocator
 preservation, store width, and statement. -/
 private theorem copy_scalar_word_mem_ok {width : Width} {ty : Scalar} {valSlot addr off : Nat}
     {alloc after : Alloc} {code : Flat.Stmt}
     (h :
       copy width (.scalar ty) (.word (.slot valSlot)) (.mem addr off) alloc = .ok (code, after)) :
-    after = alloc ∧
-      ∃ acc : Flat.Width,
-        acc.bytes = ty.bytes width ∧ code = .store acc (.slot addr) off (.slot valSlot) := by
+    ∃ acc : Flat.Width, CopyScalarWordMem width ty valSlot addr off alloc after code acc := by
   simp only [copy] at h
   obtain ⟨rK, sK⟩ := BindStep.of_bind h
   obtain ⟨hK, hKA⟩ := wordBytes_ok sK.first
@@ -1431,7 +1440,7 @@ private theorem copy_scalar_word_mem_ok {width : Width} {ty : Scalar} {valSlot a
   obtain ⟨accBytes, hAccA⟩ := accessOf_ok sAcc.first
   obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 sAcc.next
   exact
-    ⟨by rw [← hAfter, hAccA, hKA], rAcc.val, by simpa [hK, Ty.size, Ty.shape] using accBytes,
+    ⟨rAcc.val, by rw [← hAfter, hAccA, hKA], by simpa [hK, Ty.size, Ty.shape] using accBytes,
       hCode.symm⟩
 
 /-- Builds `ComputeNarrow` for the narrow memory-destination branch of `checked_sim`. -/
@@ -1578,21 +1587,20 @@ private theorem lowerChecked_narrow_mem_ok {width : Width} {c : CheckedSim width
       obtain ⟨rTag, sTag⟩ := BindStep.of_bind hRest
       obtain ⟨hTagB, hTagA⟩ := accessOf_word_ok sTag.first
       obtain ⟨rCp, sCp⟩ := BindStep.of_bind sTag.next
-      obtain ⟨hCpAfter, hCp⟩ := copy_scalar_word_mem_ok sCp.first
-      obtain ⟨acc, hAccB, hCpCode⟩ := hCp
+      obtain ⟨acc, hCp⟩ := copy_scalar_word_mem_ok sCp.first
       obtain ⟨hFullCode, hFullAfter⟩ := M.pure_ok.1 sCp.next
       have hTagEq := flatWidth_eq_of_bytes hTagB
-      have hAccEq := flatWidth_eq_of_bytes hAccB
+      have hAccEq := flatWidth_eq_of_bytes hCp.accBytes
       exact
         ⟨by
           try
             rename_i hfull
             simp only [narrowCompStmt, hfull, ↓reduceIte]
-          simpa [hCpCode, pieces_two_words hTagB, hTagEq, hAccEq, hOp, narrowCompStmt, tailCode,
+          simpa [hCp.codeEq, pieces_two_words hTagB, hTagEq, hAccEq, hOp, narrowCompStmt, tailCode,
             TailStore.stmt, List.range_succ, flatWidthOfBytes_word_bytes width, seqs] using
             hFullCode.symm,
           by
-          simpa [← hFullAfter, hCpAfter, hTagA, Nat.add_assoc] using
+          simpa [← hFullAfter, hCp.afterEq, hTagA, Nat.add_assoc] using
             checked_slot_grow (m₂ := q.after)⟩
 
 /-- Unpacks the narrow `lowerChecked` memory branch and finishes via `EvalCommit.Ready.toMem`. -/
