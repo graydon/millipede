@@ -185,6 +185,14 @@ public def MulColPost (x0 x1 x2 x3 x4 y0 y1 y2 y3 y4 lo hi : Nat) : Prop :=
   lo < 5 * 2 ^ 53 ∧
     hi < 5 * 2 ^ 58 ∧ lo + 2 ^ 53 * hi = x0 * y0 + x1 * y1 + x2 * y2 + x3 * y3 + x4 * y4
 
+/-- Postcondition for `feDecode255`: decoded reduced coordinate, sign bit, and canonical flag. -/
+public abbrev FeDecode255Post (y : Fe) (signOut ok : Nat) (s : Arr UInt8 32) : Prop :=
+  FeReduced y ∧
+    (signOut = 0 ∨ signOut = 1) ∧
+    (ok = 0 ∨ ok = 1) ∧
+    feVal y = leNum s.toList % 2 ^ 255 ∧
+    signOut = leNum s.toList / 2 ^ 255 ∧ (ok = 1 ↔ leNum s.toList % 2 ^ 255 < prime)
+
 /-! ## Pure Mathematical & `UInt64` Lemmas -/
 
 /-- A carry-reduced element satisfies the weak limb bound. -/
@@ -1911,6 +1919,66 @@ private theorem feEncode_step_inv {out init : Vector UInt8 32} {ws : Vector UInt
     · simp [hlt, show j < i + 1 by omega]
     · simp [hlt, show ¬(j < i + 1) by omega]
 
+private theorem feAdd_carryIn {f g : Fe} (hf : FeWeak f) (hg : FeWeak g) :
+    FeCarryIn ⟨f.l0 + g.l0, f.l1 + g.l1, f.l2 + g.l2, f.l3 + g.l3, f.l4 + g.l4⟩ := by
+  dsimp only [FeWeak, FeCarryIn, FeBound] at *
+  have h0 := u64_add_lt (a := f.l0) (b := g.l0) (by omega)
+  have h1 := u64_add_lt (a := f.l1) (b := g.l1) (by omega)
+  have h2 := u64_add_lt (a := f.l2) (b := g.l2) (by omega)
+  have h3 := u64_add_lt (a := f.l3) (b := g.l3) (by omega)
+  have h4 := u64_add_lt (a := f.l4) (b := g.l4) (by omega)
+  exact ⟨by omega, by omega, by omega, by omega, by omega⟩
+
+private theorem feAdd_val_eq {f g : Fe} (hf : FeWeak f) (hg : FeWeak g) :
+    feVal ⟨f.l0 + g.l0, f.l1 + g.l1, f.l2 + g.l2, f.l3 + g.l3, f.l4 + g.l4⟩ % prime =
+      fadd (feVal f) (feVal g) := by
+  dsimp only [FeWeak, FeBound, feVal, val, fadd] at *
+  rw [u64_add_lt (by omega), u64_add_lt (by omega), u64_add_lt (by omega), u64_add_lt (by omega),
+    u64_add_lt (by omega)]
+  congr 1
+  omega
+
+/-- Proof-only column preconditions for the five `mulCol` calls in `feMul`. -/
+private structure FeMulColsPre (f g : Fe) : Prop where
+  /-- Column 0 precondition. -/
+  col0 :
+    MulColPre f.l0.toNat f.l1.toNat f.l2.toNat f.l3.toNat f.l4.toNat g.l0.toNat
+      (g.l4 * wrapFactor).toNat (g.l3 * wrapFactor).toNat (g.l2 * wrapFactor).toNat
+      (g.l1 * wrapFactor).toNat
+  /-- Column 1 precondition. -/
+  col1 :
+    MulColPre f.l0.toNat f.l1.toNat f.l2.toNat f.l3.toNat f.l4.toNat g.l1.toNat g.l0.toNat
+      (g.l4 * wrapFactor).toNat (g.l3 * wrapFactor).toNat (g.l2 * wrapFactor).toNat
+  /-- Column 2 precondition. -/
+  col2 :
+    MulColPre f.l0.toNat f.l1.toNat f.l2.toNat f.l3.toNat f.l4.toNat g.l2.toNat g.l1.toNat
+      g.l0.toNat (g.l4 * wrapFactor).toNat (g.l3 * wrapFactor).toNat
+  /-- Column 3 precondition. -/
+  col3 :
+    MulColPre f.l0.toNat f.l1.toNat f.l2.toNat f.l3.toNat f.l4.toNat g.l3.toNat g.l2.toNat
+      g.l1.toNat g.l0.toNat (g.l4 * wrapFactor).toNat
+  /-- Column 4 precondition. -/
+  col4 :
+    MulColPre f.l0.toNat f.l1.toNat f.l2.toNat f.l3.toNat f.l4.toNat g.l4.toNat g.l3.toNat
+      g.l2.toNat g.l1.toNat g.l0.toNat
+
+private theorem feMul_cols_pre {f g : Fe} (hf : FeLoose f) (hg : FeLoose g) : FeMulColsPre f g := by
+  dsimp only [FeLoose, FeBound] at hf hg
+  have ⟨hf0, hf1, hfr⟩ := hf
+  have ⟨hf2, hf3, hf4⟩ := hfr
+  have ⟨hg0, hg1, hgr⟩ := hg
+  have ⟨hg2, hg3, hg4⟩ := hgr
+  have hw1 := u64_mul_wrap_lt hg1
+  have hw2 := u64_mul_wrap_lt hg2
+  have hw3 := u64_mul_wrap_lt hg3
+  have hw4 := u64_mul_wrap_lt hg4
+  exact
+    { col0 := ⟨hf0, hf1, hf2, hf3, hf4, by omega, hw4, hw3, hw2, hw1⟩
+      col1 := ⟨hf0, hf1, hf2, hf3, hf4, by omega, by omega, hw4, hw3, hw2⟩
+      col2 := ⟨hf0, hf1, hf2, hf3, hf4, by omega, by omega, by omega, hw4, hw3⟩
+      col3 := ⟨hf0, hf1, hf2, hf3, hf4, by omega, by omega, by omega, by omega, hw4⟩
+      col4 := ⟨hf0, hf1, hf2, hf3, hf4, by omega, by omega, by omega, by omega, by omega⟩ }
+
 section
 
 -- Secrecy label shared by the compiled constant-time field operations.
@@ -1958,31 +2026,14 @@ public mp def feAdd (h : &mut Labeled ℓ Fe) (f g : &Labeled ℓ Fe) requires
 mp prove feAdd by
   mp_vcgen
   mp_case pre =>
-    dsimp only [feAdd.Pre, feCarry.Pre, FeWeak, FeCarryIn, FeBound] at *
-    rcases h_pre with ⟨⟨_ha0, _ha1, _ha2, _ha3, _ha4⟩, ⟨_hb0, _hb1, _hb2, _hb3, _hb4⟩⟩
-    exact
-      ⟨by
-        rw [u64_add_lt (by omega)]
-        omega, by
-        rw [u64_add_lt (by omega)]
-        omega, by
-        rw [u64_add_lt (by omega)]
-        omega, by
-        rw [u64_add_lt (by omega)]
-        omega, by
-        rw [u64_add_lt (by omega)]
-        omega⟩
+    dsimp only [feAdd.Pre, feCarry.Pre] at *
+    exact feAdd_carryIn h_pre.1 h_pre.2
   mp_case post =>
-    dsimp only [feAdd.Pre, feAdd.Post, feCarry.Post, FeWeak, FeBound] at *
-    rcases h_pre with ⟨⟨_ha0, _ha1, _ha2, _ha3, _ha4⟩, ⟨_hb0, _hb1, _hb2, _hb3, _hb4⟩⟩
-    rcases h_feCarry with ⟨_, hw, hm, _⟩
+    dsimp only [feAdd.Pre, feAdd.Post, feCarry.Post] at *
+    rcases h_feCarry with ⟨_, hw, hrest⟩
     refine ⟨hw, ?_⟩
-    rw [hm]
-    dsimp only [feVal, val, fadd]
-    rw [u64_add_lt (by omega), u64_add_lt (by omega), u64_add_lt (by omega), u64_add_lt (by omega),
-      u64_add_lt (by omega)]
-    congr 1
-    omega
+    rw [hrest.1]
+    exact feAdd_val_eq h_pre.1 h_pre.2
 
 -- Subtract two weakly reduced field elements `f - g` into `h` and carry-reduce to weak bounds.
 public mp def feSub (h : &mut Labeled ℓ Fe) (f g : &Labeled ℓ Fe) requires
@@ -1999,8 +2050,8 @@ mp prove feSub by
     exact (feSub_pre_eq f g h_pre.1 h_pre.2).1
   mp_case post =>
     dsimp only [feSub.Pre, feSub.Post, feCarry.Post] at *
-    rcases h_feCarry with ⟨_, hw, hm, _⟩
-    exact ⟨hw, by rw [hm, (feSub_pre_eq f g h_pre.1 h_pre.2).2]⟩
+    rcases h_feCarry with ⟨_, hw, hrest⟩
+    exact ⟨hw, by rw [hrest.1, (feSub_pre_eq f g h_pre.1 h_pre.2).2]⟩
 
 -- Negate a weakly reduced field element `-f` into `h`.
 public mp def feNeg (h : &mut Labeled ℓ Fe) (f : &Labeled ℓ Fe) requires FeWeak f ensures
@@ -2133,23 +2184,12 @@ public mp def feMul (h : &mut Labeled ℓ Fe) (f g : &Labeled ℓ Fe) requires
 mp prove feMul by
   mp_vcgen
   mp_case obligation => simp_all [Scalar.toNat]
-  all_goals dsimp only [feMul.Pre, feMul.Post, MulColPre, FeLoose, FeBound] at *
-  · rcases h_pre with ⟨⟨ha0, ha1, ha2, ha3, ha4⟩, ⟨_hb0, hb1, hb2, hb3, hb4⟩⟩
-    exact
-      ⟨ha0, ha1, ha2, ha3, ha4, by omega, u64_mul_wrap_lt hb4, u64_mul_wrap_lt hb3,
-        u64_mul_wrap_lt hb2, u64_mul_wrap_lt hb1⟩
-  · rcases h_pre with ⟨⟨ha0, ha1, ha2, ha3, ha4⟩, ⟨_hb0, _hb1, hb2, hb3, hb4⟩⟩
-    exact
-      ⟨ha0, ha1, ha2, ha3, ha4, by omega, by omega, u64_mul_wrap_lt hb4, u64_mul_wrap_lt hb3,
-        u64_mul_wrap_lt hb2⟩
-  · rcases h_pre with ⟨⟨ha0, ha1, ha2, ha3, ha4⟩, ⟨_hb0, _hb1, _hb2, hb3, hb4⟩⟩
-    exact
-      ⟨ha0, ha1, ha2, ha3, ha4, by omega, by omega, by omega, u64_mul_wrap_lt hb4,
-        u64_mul_wrap_lt hb3⟩
-  · rcases h_pre with ⟨⟨ha0, ha1, ha2, ha3, ha4⟩, ⟨_hb0, _hb1, _hb2, _hb3, hb4⟩⟩
-    exact ⟨ha0, ha1, ha2, ha3, ha4, by omega, by omega, by omega, by omega, u64_mul_wrap_lt hb4⟩
-  · rcases h_pre with ⟨⟨ha0, ha1, ha2, ha3, ha4⟩, ⟨_hb0, _hb1, _hb2, _hb3, _hb4⟩⟩
-    exact ⟨ha0, ha1, ha2, ha3, ha4, by omega, by omega, by omega, by omega, by omega⟩
+  all_goals dsimp only [feMul.Pre, feMul.Post] at *
+  · exact (feMul_cols_pre h_pre.1 h_pre.2).col0
+  · exact (feMul_cols_pre h_pre.1 h_pre.2).col1
+  · exact (feMul_cols_pre h_pre.1 h_pre.2).col2
+  · exact (feMul_cols_pre h_pre.1 h_pre.2).col3
+  · exact (feMul_cols_pre h_pre.1 h_pre.2).col4
   · exact feMul_post_eq ⟨h_pre.1, h_pre.2, h_mulCol, h_mulCol_2, h_mulCol_3, h_mulCol_4, h_mulCol_5⟩
 
 -- Square a loose field element `f * f` into `h`.
@@ -2213,10 +2253,10 @@ mp prove feCanon by
   all_goals dsimp only [feCanon.Pre, feCanon.Post, feCarry.Pre, feCarry.Post] at *
   · exact feCarryIn_of_weak h_pre
   · exact feCarryIn_of_weak h_feCarry.2.1
-  · rcases h_feCarry with ⟨hco1, _, hm1, _⟩
-    rcases h_feCarry_2 with ⟨_, _, hm2, hred⟩
-    have key := feCanon_post_eq _ (hred hco1)
-    exact ⟨key.1, key.2.1, by rw [key.2.2, hm2, hm1]⟩
+  · rcases h_feCarry with ⟨hco1, _, hrest1⟩
+    rcases h_feCarry_2 with ⟨_, _, hrest2⟩
+    have key := feCanon_post_eq _ (hrest2.2 hco1)
+    exact ⟨key.1, key.2.1, by rw [key.2.2, hrest2.1, hrest1.1]⟩
 
 -- Constant-time zero test (`1` if `feVal f ≡ 0 (mod prime)`, else `0`).
 public mp def feIsZero (f : &Labeled ℓ Fe) requires FeWeak f ensures
@@ -2372,7 +2412,7 @@ mp prove feInvert by
     have h1 : feVal ⟨1, 0, 0, 0, 0⟩ = 1 := rfl
     dsimp only [finv]
     rw [hev, h1, ← powBits_base_mod (feVal z), show (255 : Nat) = 254 + 1 by rfl,
-      Nat.mod_eq_of_lt (powBits_lt_prime _ _ _ _)] at hm
+      Nat.mod_eq_of_lt (powBits_lt_prime (feVal z % prime) (prime - 2) 254 1)] at hm
     exact hm
 
 -- Compute `z^((p - 5) / 8) mod p` into `out`, used in RFC 8032 point decompression.
@@ -2401,7 +2441,7 @@ mp prove fePow2523 by
     have h1 : feVal ⟨1, 0, 0, 0, 0⟩ = 1 := rfl
     dsimp only [fpow2523]
     rw [hev, h1, ← powBits_base_mod (feVal z), show (252 : Nat) = 251 + 1 by rfl,
-      Nat.mod_eq_of_lt (powBits_lt_prime _ _ _ _)] at hm
+      Nat.mod_eq_of_lt (powBits_lt_prime (feVal z % prime) ((prime - 5) / 8) 251 1)] at hm
     exact hm
 
 -- Encode a weakly reduced field element into canonical little-endian 32-byte form.
@@ -2472,13 +2512,8 @@ mp prove feEncode by
 
 -- Decode 32 little-endian bytes into `y`, `signOut`, and canonical `< prime` flag (`1` iff `< prime`).
 public mp def feDecode255 (y : &mut Labeled ℓ Fe) (signOut : &mut Labeled ℓ UInt64)
-  (s : &Arr (Labeled ℓ UInt8) 32) ensures
-  FeReduced y' ∧
-    (signOut' = 0 ∨ signOut' = 1) ∧
-    (result = 0 ∨ result = 1) ∧
-    feVal y' = leNum s.toList % 2 ^ 255 ∧
-    signOut' = leNum s.toList / 2 ^ 255 ∧ (result = 1 ↔ leNum s.toList % 2 ^ 255 < prime) :
-  Labeled ℓ UInt64 := do
+  (s : &Arr (Labeled ℓ UInt8) 32) ensures FeDecode255Post y' signOut' result s : Labeled ℓ UInt64 :=
+  do
   let mut ws : Arr (Labeled ℓ UInt64) 4 := .replicate 4 0
   for i in 0...<32
       invariant pref _ =>
