@@ -778,26 +778,37 @@ public theorem ScopeBracket.run {width : Width} {sb : ScopeBody width} (h : sb.R
 
 /-! ## Writing the hidden result buffer -/
 
+/-- Context for `Holds` preservation across state changes with matching frame. This is data. -/
+public structure HoldsCtx (width : Width) where
+  /-- path-to-home map used to encode references -/
+  homeOf : Path → Option PathHome
+  /-- starting Flat state -/
+  fst : Flat.State width.bits
+  /-- cell whose stored value is preserved -/
+  cell : Cell
+  /-- Core value held by `cell` -/
+  val : Val
+
 /-- A cell holds a value in a state whose frame is the same and whose memory agrees with it on
 the cell's bytes. -/
--- readability-allow: binders (public LowerSimScope API called by LowerSimStore, LowerSimCall, and LowerSimFn)
-public theorem Holds.congrMem {width : Width} {homeOf : Path → Option PathHome}
-    {fst fst' : Flat.State width.bits} {cell : Cell} {v : Val} (h : Holds width homeOf fst cell v)
-    (frame : fst'.frame = fst.frame)
+public theorem Holds.congrMem {width : Width} {c : HoldsCtx width} {fst' : Flat.State width.bits}
+    (h : Holds width c.homeOf c.fst c.cell c.val) (frame : fst'.frame = c.fst.frame)
     (mem :
       ∀ s,
-        cell.span width = some s → ∀ a, s.contains a = true → fst'.mem.bytes a = fst.mem.bytes a) :
-    Holds width homeOf fst' cell v := by
+        c.cell.span width = some s →
+          ∀ a, s.contains a = true → fst'.mem.bytes a = c.fst.mem.bytes a) :
+    Holds width c.homeOf fst' c.cell c.val := by
   unfold Holds at h ⊢
   split at h <;> try simpa only [SliceHolds, frame] using h
   next addr place =>
     obtain ⟨bytes, enc, read⟩ := h
-    have len := Ty.encodeIn_length width homeOf cell.ty v bytes enc
+    have len := Ty.encodeIn_length width c.homeOf c.cell.ty c.val bytes enc
     exact
       ⟨bytes, enc,
         Eq.trans
           (List.map_congr_left fun i hi =>
-            mem ⟨addr, cell.ty.size width, cell.writable⟩ (by simp [Cell.span, place]) (addr + i)
+            mem ⟨addr, c.cell.ty.size width, c.cell.writable⟩ (by simp [Cell.span, place])
+              (addr + i)
               (by
                 have := List.mem_range.1 hi
                 simp only [Span.contains, Bool.and_eq_true, decide_eq_true_eq]
@@ -843,7 +854,8 @@ public theorem Inv.writeOnly {span : Span} {mem' : Memory} (inv : Inv run scope 
     { inv with
       cells :=
         ⟨inv.cells.1, fun i cell v hc hv =>
-          (inv.cells.2 i cell v hc hv).congrMem rfl fun s hs a ha =>
+          Holds.congrMem (c := ⟨homeIn run scope, fst, cell, v⟩) (inv.cells.2 i cell v hc hv) rfl
+            fun s hs a ha =>
             writes.eq_of_disjoint (ok.apart cell (List.mem_of_getElem? hc) s hs) ha⟩
       spans := by
         simpa only [SpansOk, Memory.readable, Memory.writable, writes.regions] using inv.spans

@@ -120,7 +120,7 @@ public theorem viewPlace_of_placeLabel' {cells : List LabelCheck.Cell} {p : Core
 public theorem arr_len_eq {run : Run .w64} {scope alloc st fst path home elem len}
     (hinv : Inv run scope alloc st fst) (hhome : homeIn run scope path = some home)
     (hty : home.ty = .arr elem len) : ∃ es, st.get path = some (.agg es) ∧ es.length = len := by
-  obtain ⟨_, v, hv⟩ := hinv.pathValue hhome
+  obtain ⟨_, v, hv⟩ := Inv.pathValue (c := ⟨run, scope, alloc, st, fst⟩) hinv hhome
   obtain ⟨gv, _, hbe⟩ := hv
   have enc := hbe.1
   cases v <;> simp only [hty, Ty.encodeIn, reduceCtorEq] at enc

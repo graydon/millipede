@@ -101,7 +101,8 @@ private theorem Inv.update_otherCell {i j : Nat} {c d : Cell} {w : Val}
     (inv : Inv run scope alloc st fst₀) (write : CellWrite run scope st fst₀ fst i c v)
     (hCell : j ≠ i ∧ (cellsOf run scope)[j]? = some d) :
     Holds width (homeIn run scope) fst₀ d w → Holds width (homeIn run scope) fst d w := fun hPre =>
-  (hPre.congrMem (fst' := { fst₀ with mem := fst.mem }) rfl fun s hs a ha => by
+  (Holds.congrMem (c := ⟨homeIn run scope, fst₀, d, w⟩) hPre (fst' := { fst₀ with mem := fst.mem })
+        rfl fun s hs a ha => by
         rcases write.memOnly with hEq | ⟨hWrt, t, hSpanC, hWrites⟩
         · rw [hEq]
         · have hEx : t.exclusive = true := by
@@ -616,7 +617,7 @@ private theorem stored_place_mem {a o : Nat} (inv : Inv run scope alloc st fst�
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
   obtain ⟨addr, home, at_⟩ := destOk.home.1
   obtain ⟨bytes, enc, fresh⟩ := stored
-  obtain ⟨-, old, hPathVal⟩ := inv.pathValue home
+  obtain ⟨-, old, hPathVal⟩ := Inv.pathValue (c := ⟨run, scope, alloc, st, fst₀⟩) inv home
   obtain ⟨ob, oenc, -⟩ := hPathVal.2
   simp only [Ty.encodeIn_eq width _ ty destOk.noRef] at enc oenc
   have len := (Layout.roundTrip width _ _ _ enc).1

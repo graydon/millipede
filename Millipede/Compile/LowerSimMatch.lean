@@ -406,7 +406,10 @@ private theorem matchEnum_copy_payload {width : Width} {c : MatchCtx width} {sel
     rw [ah.freshH.slots c.addrSlot (Nat.lt_of_lt_of_le hAddrLt sel.growsIn.slots),
       sel.freshT.slots c.addrSlot hAddrLt, ok.loadKept]
   have memH : ah.fstHome.mem = c.base.flatState.mem := by rw [ah.freshH.mem, freshA.mem]
-  have fits := (ok.before.inv.tick.pathValue ok.homeLookup).1
+  have fits :=
+    (Inv.pathValue (c :=
+        ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state, c.base.flatState⟩)
+        ok.before.inv ok.homeLookup).1
   have payIn := ok.enumInfo.payIn
   have srcAt :
     (ah.fstHome.frame.slots c.addrSlot).toNat +
@@ -783,7 +786,10 @@ private theorem matchEnum_dispatch {width : Width} {c : MatchCtx width} (ok : c.
           (seqs [.load c.afterPlace.nextSlot c.tagW (.slot c.addrSlot) c.addrOff, c.chain])
           c.fstPlace o ∧
         c.finish o := by
-  have fits := (ok.before.inv.tick.pathValue ok.homeLookup).1
+  have fits :=
+    (Inv.pathValue (c :=
+        ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state, c.base.flatState⟩)
+        ok.before.inv ok.homeLookup).1
   have sizeGe := ok.enumInfo.sizeGe
   have wPos : 0 < width.bytes := by rcases width.valid with h | h <;> simp [Width.bytes, h]
   have tagBytes : c.tagW.bytes = width.bytes := by simpa [ok.before.inv.scopeWidth] using tagBytes0

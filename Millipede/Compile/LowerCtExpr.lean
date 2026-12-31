@@ -614,7 +614,9 @@ private theorem read_core_sameLeak {cs low chk place pl path} {v : Side → Val}
             | simp [destFits, not_isWide_w64] at hfits
         subst hsp
         obtain ⟨_, hh, hty_h⟩ := by simpa only [hloc] using (pok.found .left).at_
-        obtain ⟨_, v', hpv⟩ := (ct.inv .left).pathValue hh
+        obtain ⟨_, v', hpv⟩ :=
+          Inv.pathValue (c := ⟨cs.pr.run .left, cs.scope, cs.alloc, cs.st .left, cs.fst .left⟩)
+            (ct.inv .left) hh
         obtain ⟨_, bytes, henc⟩ := hpv
         have :
           Ty.encodeIn .w64 (homeIn (cs.pr.run .left) cs.scope) (.slice ex el) v' = some bytes := by
@@ -2325,7 +2327,11 @@ private theorem matchEnum_load_tag {pe scrut arms tagW} {g : ExpCtx pe (.matchEn
         rw [Operand.eval_slot,
           effectiveAddr_of_fits (size := Width.w64.bytes) (by decide)
             (by
-              have := ((hg.ct.inv s).tick.pathValue (mc.homeEq s)).1
+              have :=
+                (Inv.pathValue (c :=
+                    ⟨pe.run s, g.low.scope, g.low.before, (g.st s).tick,
+                      { g.fst s with cost := (g.fst s).cost + 1 }⟩)
+                    (hg.ct.inv s).tick (mc.homeEq s)).1
               have : Width.w64.bits = 64 := rfl
               have := (mc.enumInfo s).sizeGe
               rw [mc.addrEq s hpos]
@@ -2476,7 +2482,9 @@ private theorem matchEnum_copy_ready {pe scrut arms} {g : ExpCtx pe (.matchEnum 
     ⟨Nat.le_refl _,
       ⟨mc.pb s, (mc.enumInfo s).penc, fun _ => by
         rw [srcAt]
-        have := ((ctA.inv s).pathValue (mc.homeEq s)).1
+        have :=
+          (Inv.pathValue (c := ⟨pe.run s, g.low.scope, as.m₀, (g.st s).tick, as.fstA s⟩) (ctA.inv s)
+              (mc.homeEq s)).1
         have := (mc.enumInfo s).payIn
         omega, by simpa [srcAt, hmem] using (mc.enumInfo s).payRd, by
         simpa [srcAt, hmem] using (mc.enumInfo s).payRead⟩,
