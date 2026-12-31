@@ -336,7 +336,6 @@ private theorem finalsRepresent_append {width : Width} {mem : Memory} :
 
 /-- Cursor walking a C call's remaining parameters from argument word `index`, holding the
 call-site width, entry memory, argument words, and current parameter suffix. This is data. -/
-@[ext]
 private structure CArgCursor where
   /-- the target word width -/
   width : Width
@@ -999,7 +998,9 @@ private theorem cAgree :
             { cur with
               tys := tys, classes := rest, vals := vals, params := later }
           have hCur : tail.cons ⟨ty, cls, v, here⟩ = cur := by
-            ext <;> simp [tail, hTys, hCls', hVals, hParams]
+            cases cur
+            simp only [CArgCursor.cons, tail, CArgCursor.mk.injEq, true_and]
+            exact ⟨hTys.symm, hCls'.symm, hVals.symm, hParams.symm⟩
           have ih' : (tail.advance cls.wordCount).Agree :=
             cAgree tys (cur := tail.advance cls.wordCount) (k := k + 1) rfl
               ⟨pre.bounded, tailOk, by simpa [CArgCursor.view, tail, List.drop_drop] using view.2,
