@@ -928,8 +928,8 @@ public theorem canonical_unique {α : Type} {p : Parser α} {fmt : Format α}
   simp only [List.append_nil] at e₁ e₂
   exact e₁.trans e₂.symm
 
-/-- A parser paired with its canonical byte format. This is a mix of data (`parse`, `fmt`) and
-proof-only evidence (`canonical`). -/
+/-- A parser paired with its canonical byte format. This is a mix of data and proof-only
+evidence. -/
 public structure CanonicalParser (α : Type) where
   /-- the byte parser -/
   parse : Parser α

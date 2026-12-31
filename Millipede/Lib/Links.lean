@@ -95,7 +95,8 @@ public def before (L : List Nat) (i : Nat) : Option Nat :=
   if i = 0 then none else L[i - 1]?
 
 /-- The arrays of `l` link the slots `L` in order: they are distinct slots of the row, the head
-and the tail are the first and the last, and each slot's next and prev are its neighbours. -/
+and the tail are the first and the last, and each slot's next and prev are its neighbours. This is
+proof-only evidence. -/
 public structure Wf (l : Links n) (L : List Nat) : Prop where
   /-- no slot is linked twice -/
   nodup : L.Nodup

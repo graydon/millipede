@@ -57,7 +57,7 @@ public def rank (l : List (Keyed T)) (k : Nat) : Nat :=
   l.countP (fun e => e.key.toNat ≤ k)
 
 /-- Indices and proofs witnessing that entry `a` sits at or before entry `b` in list `l`. This is
-a mix of data (`loIdx`, `hiIdx`) and proof-only evidence (`le`, `loAt`, `hiAt`). -/
+a mix of data and proof-only evidence. -/
 private structure OrderedAt (l : List (Keyed T)) (a b : Keyed T) where
   /-- index of the earlier entry -/
   loIdx : Nat

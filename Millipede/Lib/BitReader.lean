@@ -1217,7 +1217,7 @@ mp prove put by
   case loop_entry => exact put_entry h_pre
   -- a byte written out moves eight bits from those held to the bytes
   case loop_step.else =>
-    obtain ⟨⟨hput, hputRoom, hputEnd⟩, -⟩ := h_stickyPut
+    obtain ⟨hput, hputRoom, hputEnd⟩ := h_stickyPut.1
     mp_split_hyps
     have e1 : x.toList = w_data'.toList := ‹_›
     have e2 : a.toList = _ := ‹a.toList = _›
@@ -1263,21 +1263,28 @@ mp prove put by
       put_exit_then (s := ⟨w_data, w_data', w, w', w_ok, w_ok', o, v, n, bits', count', _⟩) hinv
         hlt8
 
-set_option mp.autoProve false in
--- Pads the bits `o` holds with zeros to a byte and writes it, when it holds any, and empties `o`.
-public mp def flush (w : &mut StickyWriter UInt8) (o : &mut BitOut) ensures
+/-- Postcondition of `BitOut.flush`: any buffered bits are padded to a byte and written, `o'` is
+emptied, and the writer tracks the emitted byte count and end. -/
+public abbrev FlushPost (w_data : Slice UInt8) (w_data' : Arr UInt8 w_data.len)
+    (w : Window 0 w_data.len) (w' : Window w.lo w.hi) (w_ok w_ok' : Bool) (o o' : BitOut) :
+    Prop :=
   (o.bits.toNat < 2 ^ o.count.toNat →
-      (w'.ok →
-        w.ok ∧
+      (w_ok' →
+        w_ok ∧
           ∃ bytes : List UInt8,
-            w'.written = w.written ++ bytes.map UInt8.toNat ∧
+            written (w_data'.toList.map UInt8.toNat) w'.lo =
+                written (w_data.toList.map UInt8.toNat) w.lo ++ bytes.map UInt8.toNat ∧
               bytes.length = (o.count.toNat + 7) / 8 ∧ leValue bytes = o.bits.toNat)) ∧
     o'.bits.toNat = 0 ∧
     o'.count.toNat = 0 ∧
-    (w.ok →
-      w.pos + (o.count.toNat + 7) / 8 ≤ w.end → w'.ok ∧ w'.pos = w.pos + (o.count.toNat + 7) / 8) ∧
-    w'.end = w.end :
-  Unit := do
+    (w_ok →
+      w.lo + (o.count.toNat + 7) / 8 ≤ w.hi → w_ok' ∧ w'.lo = w.lo + (o.count.toNat + 7) / 8) ∧
+    w'.hi = w.hi
+
+set_option mp.autoProve false in
+-- Pads the bits `o` holds with zeros to a byte and writes it, when it holds any, and empties `o`.
+public mp def flush (w : &mut StickyWriter UInt8) (o : &mut BitOut) ensures
+  FlushPost w_data w_data' w w' w_ok w_ok' o o' : Unit := do
   if o.count > 0 then
     w.put (o.bits % 256).toUInt8
   o := ⟨0, 0⟩
@@ -1286,10 +1293,10 @@ mp prove flush by
   mp_vcgen
   all_goals
     try
-      simp only [Writer.stickyPut.Post, Writer.stickyPut.Pre, flush.Post, flush.Pre, Nat.zero_add,
-        Nat.add_zero, Nat.sub_zero, Slice.toList_ofVector, and_self, ↓reduceIte, Window.start_lo,
-        Window.start_hi, Window.pos, Window.end, decide_eq_true_eq, Nat.not_lt, Scalar.toNat_u64,
-        Slice.toList_toVector, UInt64.reduceToNat] at *
+      simp only [Writer.stickyPut.Post, Writer.stickyPut.Pre, flush.Post, FlushPost, flush.Pre,
+        Nat.zero_add, Nat.add_zero, Nat.sub_zero, Slice.toList_ofVector, and_self, ↓reduceIte,
+        Window.start_lo, Window.start_hi, Window.pos, Window.end, decide_eq_true_eq, Nat.not_lt,
+        Scalar.toNat_u64, Slice.toList_toVector, UInt64.reduceToNat] at *
   all_goals
     try (
         mp_split_hyps
@@ -1303,7 +1310,7 @@ mp prove flush by
         grind [sizeMax])
   -- one byte holds the bits, which are fewer than eight
   case post.then =>
-    obtain ⟨⟨hput, hroomput, _⟩, -⟩ := h_stickyPut
+    obtain ⟨hput, hroomput, _⟩ := h_stickyPut.1
     mp_split_hyps
     have := o.small
     have hpos : 0 < o.count.toNat := UInt64.lt_iff_toNat_lt.mp ‹0 < o.count›

@@ -619,7 +619,7 @@ private structure LadderStepHyps (d : LadderStepCtx) (before swapped after : Lad
     LadderMatch after.x2 after.z2 after.x3 after.z3
       (Rfc7748.step (feVal d.x1 % prime) 0 (ladderOf swapped.x2 swapped.z2 swapped.x3 swapped.z3 0))
 
-/-- Initial ladder invariant at loop entry (`0` steps processed). -/
+/-- Initial ladder invariant at loop entry with `0` steps processed. -/
 private theorem ladder_entry_inv {x1 : Fe} {k : Arr UInt8 32} {bits : Nat} (hx1 : FeWeak x1) :
     LadderInv x1 k bits 0 ⟨1, 0, 0, 0, 0⟩ ⟨0, 0, 0, 0, 0⟩ x1 ⟨1, 0, 0, 0, 0⟩ 0 := by
   have hr1 : FeWeak ⟨1, 0, 0, 0, 0⟩ := by simp [FeWeak, FeBound]
@@ -711,7 +711,7 @@ private theorem ladder_cswap_weak {d : LadderStepCtx} {x2' z2' x3' z3' x2c z2c x
 -- one down, on the point whose u-coordinate is `x1`: `(x2, z2)` ends as the projective
 -- u-coordinate of the product.
 set_option mp.autoProve false in
-mp def ladder (x2 z2 : &mut Labeled Secrecy.secret Fe) (k : &Arr (Secret UInt8) 32)
+mp def ladder (x2 z2 : &mut Labeled Secrecy.secret Fe) (k : &Arr (Secret UInt8) keyLen)
   (x1 : &Labeled Secrecy.secret Fe) (bits : usize) requires bits ≤ scalarBits ∧ FeWeak x1 ensures
   LadderOut x1 k bits x2' z2' : Unit := do
   x2 := ⟨1, 0, 0, 0, 0⟩

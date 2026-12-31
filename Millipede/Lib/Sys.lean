@@ -261,7 +261,7 @@ private abbrev u64Mod : Nat := 2 ^ 64
 private abbrev u64NegEnameTooLong : Nat := u64Mod - 36
 private abbrev u64NegEinval : Nat := u64Mod - 22
 private abbrev maxPathLen : Nat := 255
-private abbrev statBufSize : Nat := 16
+public abbrev statBufSize : Nat := 16
 private abbrev winsizeBufSize : Nat := 40
 private abbrev maxSockAddrLen : Nat := 128
 private abbrev maxShellCmdLen : Nat := 511
@@ -385,8 +385,8 @@ private theorem scalarWords_w32_u64 (x : UInt64) :
     List.drop_append_of_le_length (by omega), List.drop_of_length_le (by omega)]
   simp [Core.Layout.bytesToNat_natBytes, Nat.mod_eq_of_lt hlt]
 
-/-- Data describing one extern or syscall call returning `Int64` (optionally with an output
-slice). This is data. -/
+/-- Data describing one extern or syscall call returning `Int64`, optionally with an output
+slice. This is data. -/
 private structure ExternCallSpec where
   /-- Core callee reference -/
   callee : Core.Callee
@@ -1037,11 +1037,12 @@ mp prove tryPwrite by
 
 /- Stat open file descriptor `fd` into `out16` (`size:8, mode:4, mtime:4`). -/
 set_option mp.autoProve false in
-public mp def tryFstatSize (fd : UInt64) (out16 : &mut Arr UInt8 16)
+public mp def tryFstatSize (fd : UInt64) (out16 : &mut Arr UInt8 statBufSize)
     ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_fstat_size" ∧
-      (e.call.args = [fd, 16] ∨ e.call.args = [fd % 2 ^ 32, fd / 2 ^ 32, 16]) :
+      (e.call.args = [fd, statBufSize] ∨
+        e.call.args = [fd % 2 ^ 32, fd / 2 ^ 32, statBufSize]) :
     Result Int64 Unit := do
-  let r := fdFstatSize fd (&mut out16[0...<16])
+  let r := fdFstatSize fd (&mut out16[0...<statBufSize])
   if r == 0 then
     return ok ()
   return err (if r < 0 then r else errInvalid)
@@ -1089,10 +1090,10 @@ mp prove tryFstatSize by
   all_goals grind
 
 /- Lstat `path` relative to CWD into `out16` (`size:8, mode:4, mtime:4`). -/
-public mp def tryLstatPath (path : &[UInt8]) (out16 : &mut Arr UInt8 16)
+public mp def tryLstatPath (path : &[UInt8]) (out16 : &mut Arr UInt8 statBufSize)
     ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lstat_path" :
     Result Int64 Unit := do
-  let r := lstatPath path (&mut out16[0...<16])
+  let r := lstatPath path (&mut out16[0...<statBufSize])
   if r == 0 then
     return ok ()
   return err (if r < 0 then r else errInvalid)
@@ -1389,7 +1390,7 @@ attribute [local grind =] PtySpawnEvent Trace.always_append Trace.always_cons in
 attribute [local grind .] Trace.always_nil in
 public mp def tryForkExecPty (masterFd : UInt64) (cmd : &[UInt8]) (rows cols : UInt64)
     ensures Trace.Always PtySpawnEvent events : Result Int64 UInt64 := do
-  if cmd.len > 511 then
+  if cmd.len > maxShellCmdLen then
     return err errInvalid
   let pid := sysFork 0
   if pid < 0 then
@@ -1419,7 +1420,7 @@ public mp def tryForkExecPty (masterFd : UInt64) (cmd : &[UInt8]) (rows cols : U
       closeIfAbove2 sfd
       closeIfAbove2 masterFd
       let _ := execSh cmd
-      let _ := exitGroup 127
+      let _ := exitGroup shellCmdErrorExit
       return err errIo
   return ok pid.toUInt64
 
@@ -1481,10 +1482,11 @@ public mp def isTty (fd : UInt64)
 
 /- Lstat `path` strictly beneath `dirfd` (`openat2` `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS`) into
 `out16` (`size:8, mode:4, mtime:4`). -/
-public mp def tryLstatBeneath (dirfd : UInt64) (path : &[UInt8]) (out16 : &mut Arr UInt8 16)
+public mp def tryLstatBeneath (dirfd : UInt64) (path : &[UInt8])
+    (out16 : &mut Arr UInt8 statBufSize)
     ensures ∃ e, events = [e] ∧ e.call.name = .cfn "mp_lstat_beneath" :
     Result Int64 Unit := do
-  let r := lstatBeneath dirfd path (&mut out16[0...<16])
+  let r := lstatBeneath dirfd path (&mut out16[0...<statBufSize])
   if r == 0 then
     return ok ()
   return err (if r < 0 then r else errInvalid)

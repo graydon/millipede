@@ -610,7 +610,7 @@ theorem pass {m : Map V n} {k d i free : Nat} (h : ProbeInv m k d i free) (hs : 
     · rw [← h.atSlot]
       simp [Full, Vector.getElem?_eq_getElem hi, hs.isFull]
 
-/-- Evidence that probe step `d` at slot `i` observes a removed (tombstone) slot. This is
+/-- Evidence that probe step `d` at slot `i` observes a removed tombstone slot. This is
 proof-only evidence. -/
 private structure SkipStep (m : Map V n) (d i : Nat) : Prop where
   /-- fewer than `n` steps have been taken -/
