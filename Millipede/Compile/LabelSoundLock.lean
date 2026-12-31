@@ -28,9 +28,9 @@ open Millipede.TypeSound (Each PassedFits Typed)
 
 /-! ## Signals that agree -/
 
-/-- Two signals agree at `value` in `scope`: both finished normally with values that agree at
-`value`, both broke, both continued, or both returned values that agree at `scope.result`. This is
-a `Prop`. -/
+/-- Two signals agree at `value` in `scope` when both finished normally with values agreeing at
+`value`, both broke, both continued, or both returned values agreeing at `scope.result`. This is a
+`Prop`. -/
 @[expose]
 public def Agree (scope : Scope) (value : LabelTree) : Signal → Signal → Prop
   | .normal v₁, .normal v₂ => ValAgree value v₁ v₂
@@ -147,7 +147,7 @@ private theorem typeOf_assign_rhs {ctx : Check.Ctx} {p : Place} {rhs : Exp} {ty 
   exact ⟨tyR, hRhs⟩
 
 /-- Every visit in `vs` satisfies `TypeSound.Typed`. -/
-public abbrev VisitsTyped (ctx : Ctx) (vs : List Visit) : Prop :=
+private abbrev VisitsTyped (ctx : Ctx) (vs : List Visit) : Prop :=
   ∀ x ∈ vs, Typed ctx x
 
 /-- A `VisitsTyped` witness for `visits ctx e st` yields typing for the root visit. -/
@@ -161,31 +161,57 @@ private theorem visits_agg {ctx : Ctx} {e : Exp} {st : State} {r : Outcome}
     AggLenKept st r.state :=
   (visits_root ok).aggLenKept ev
 
+/-- Two-stage visit restriction site for `visits_seqSnd` and `visits_letBody`. This is data. -/
+private structure StepVisitSite where
+  /-- execution context -/
+  ctx : Ctx
+  /-- first subexpression -/
+  first : Exp
+  /-- second subexpression -/
+  rest : Exp
+  /-- starting store -/
+  st : State
+  /-- outcome of evaluating `first` -/
+  mid : Outcome
+  /-- normal value carried by `mid` -/
+  val : Val
+
+/-- Two pairs are equal when their left and right projections match. -/
+private theorem Pair.ext_eq {α : Type} {p : Pair α} {a b : α} (hl : p.left = a) (hr : p.right = b) :
+    p = ⟨a, b⟩ := by
+  cases p
+  dsimp only at hl hr
+  rw [hl, hr]
+
 /-- A `VisitsTyped` witness for `.seq` restricts to its second subexpression after a normal step. -/
-private theorem visits_seqSnd {ctx : Ctx} {first second : Exp} {st : State} :
-    ∀ {x : Outcome} {v : Val},
-      VisitsTyped ctx (visits ctx (.seq first second) st) →
-        first.eval ctx st.tick = some x →
-        x.signal = .normal v → VisitsTyped ctx (visits ctx second x.state) :=
-  fun {x} _ ok ev sx _ m =>
-  ok _ <| by
-    cases x
-    dsimp only at sx
-    subst sx
-    simpa [visits, ev] using Or.inr (Or.inr m)
+private theorem visits_seqSnd {s : StepVisitSite}
+    (ok : VisitsTyped s.ctx (visits s.ctx (.seq s.first s.rest) s.st))
+    (ev : s.first.eval s.ctx s.st.tick = some s.mid) (sx : s.mid.signal = .normal s.val) :
+    VisitsTyped s.ctx (visits s.ctx s.rest s.mid.state) := by
+  intro _ m
+  have hm : s.mid = ⟨.normal s.val, s.mid.state⟩ := by
+    cases h : s.mid with
+    | mk sig st' =>
+      rw [h] at sx
+      dsimp only at sx
+      rw [sx]
+  rw [hm] at ev
+  exact ok _ (by simpa [visits, ev] using Or.inr (Or.inr m))
 
 /-- A `VisitsTyped` witness for `.letIn` restricts to its body after a normal initializer step. -/
-public theorem visits_letBody {ctx : Ctx} {ty : Ty} {bound body : Exp} {st : State} :
-    ∀ {x : Outcome} {v : Val},
-      VisitsTyped ctx (visits ctx (.letIn ty bound body) st) →
-        bound.eval ctx st.tick = some x →
-        x.signal = .normal v → VisitsTyped ctx (visits ctx body (x.state.push v)) :=
-  fun {x} _ ok ev sx _ m =>
-  ok _ <| by
-    cases x
-    dsimp only at sx
-    subst sx
-    simpa [visits, ev] using Or.inr (Or.inr m)
+private theorem visits_letBody {s : StepVisitSite} {ty : Ty}
+    (ok : VisitsTyped s.ctx (visits s.ctx (.letIn ty s.first s.rest) s.st))
+    (ev : s.first.eval s.ctx s.st.tick = some s.mid) (sx : s.mid.signal = .normal s.val) :
+    VisitsTyped s.ctx (visits s.ctx s.rest (s.mid.state.push s.val)) := by
+  intro _ m
+  have hm : s.mid = ⟨.normal s.val, s.mid.state⟩ := by
+    cases h : s.mid with
+    | mk sig st' =>
+      rw [h] at sx
+      dsimp only at sx
+      rw [sx]
+  rw [hm] at ev
+  exact ok _ (by simpa [visits, ev] using Or.inr (Or.inr m))
 
 /-! ## Parametric relational Hoare induction -/
 
@@ -448,7 +474,8 @@ private theorem LeakAssm.sub {lc : LockCtx} {lopt : Option LeakFn} {a b : List (
   | none => trivial
   | some _ => exact ⟨h.1, fun s g m => h.2 s g (sub _ m)⟩
 
-/-- Effective fixed-length mode: `none` in constant-time mode, otherwise `le.mode`. -/
+/-- Effective fixed-length mode, discarding `le.mode` in constant-time mode and keeping it
+otherwise. -/
 private abbrev LockEnv.forOpt (le : LockEnv) (lopt : Option LeakFn) : LockEnv :=
   { cells := le.cells, mode := if lopt.isSome then none else le.mode, out := le.out }
 
@@ -530,52 +557,91 @@ private theorem map_leak_eq {f : LeakTrace → LeakTrace} {o₁ o₂ : Option Le
   obtain ⟨a₂, ha₂, rfl⟩ := Option.map_eq_some_iff.mp h₂
   exact congrArg f (heq a₁ a₂ ha₁ ha₂)
 
-/-- Extracts a checked arm from `le.checkArms scope lopt arms = .ok out`. -/
-private theorem checkArms_armAt {scope : Scope} {lopt : Option LeakFn} {le : LockEnv} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp} {out : Out},
-      le.checkArms scope lopt arms = .ok out →
-        arms.armAt k = some arm →
-        (lopt.isSome = true → CtRefines scope) →
-        ∃ oarm,
-          ArmCheckedAt ((le.forOpt lopt).checkEnv scope false) arm out oarm ∧
-            (le.withOut oarm).check scope lopt arm = .ok oarm
-  | .nil, _, _, _, _, hat, _ => by cases hat
-  | .cons a as, 0, _, out, h, hat, hct => by
-    cases hat
-    cases lopt with
-    | none =>
-      obtain ⟨o, aok⟩ := checkArmsMode_armAt (k := 0) h rfl
-      exact ⟨o, aok, aok.armOk⟩
-    | some
-      _ =>
-      obtain ⟨o, ho, hrest⟩ := bind_eq_ok (by simpa only [LockEnv.checkArms, ctCheckArms] using h)
-      obtain ⟨os, _, hout⟩ := bind_eq_ok hrest
-      cases hout
-      exact
-        ⟨o,
-          ⟨(hct rfl).impliesCheck ho, fun _ _ hv =>
-            ValAgree.mono (LabelTree.le_join_left o.tree os.tree) hv, fun e => by simp [e]⟩,
-          ho⟩
-  | .cons _ as, k + 1, _, out, h, hat, hct => by
-    cases lopt with
-    | none =>
-      obtain ⟨o, aok⟩ := checkArmsMode_armAt h hat
-      exact ⟨o, aok, aok.armOk⟩
-    | some
-      fnLeak =>
-      obtain ⟨o, ho, hrest⟩ := bind_eq_ok (by simpa only [LockEnv.checkArms, ctCheckArms] using h)
-      obtain ⟨os, hos, hout⟩ := bind_eq_ok hrest
-      obtain ⟨oarm, aok, hctArm⟩ :=
-        checkArms_armAt (arms := as) (k := k) (lopt := some fnLeak) hos hat hct
-      exact
-        ⟨oarm,
-          ⟨aok.armOk, fun v₁ v₂ hv => by
-            cases hout
-            exact ValAgree.mono (LabelTree.le_join_right o.tree os.tree) (aok.agree v₁ v₂ hv),
-            fun e => by
-            cases hout
-            simp [aok.exitImp e]⟩,
-          hctArm⟩
+/-- Shared relational context, optional constant-time leakage model, and lock environment. This is
+data. -/
+private structure LockCfg where
+  /-- two-run execution context -/
+  lc : LockCtx
+  /-- optional constant-time callee leakage model -/
+  lopt : Option LeakFn
+  /-- active lock environment -/
+  le : LockEnv
+
+/-- Two-run evaluation site pairing starting stores and resulting outcomes. This is data. -/
+private structure EvalPair where
+  /-- starting stores -/
+  sp : Pair State
+  /-- resulting outcomes -/
+  op : Pair Outcome
+
+/-- Core relational evaluation hypotheses shared across expression locking helpers. This is
+proof-only evidence. -/
+private structure LockHyp (cfg : LockCfg) (e : Exp) (ep : EvalPair) : Prop where
+  /-- starting stores satisfy the relational mode invariant -/
+  rel : RelMode ((cfg.le.forOpt cfg.lopt).modeEnv cfg.lc.scope) ep.sp.left ep.sp.right
+  /-- both runs visit only well-typed subterms -/
+  vis : VisitsPair cfg.lc e ep.sp
+  /-- every call site inside `e` satisfies `CallsOk` -/
+  calls : CallsOk cfg.lc.scope cfg.lc.env cfg.lc.width (Lower.callSites e)
+  /-- every call site inside `e` satisfies `LeakAssm` -/
+  leak : LeakAssm cfg.lc cfg.lopt (Lower.callSites e)
+  /-- first run evaluates `e` to `ep.op.left` -/
+  ev₁ : e.eval cfg.lc.ctx₁ ep.sp.left = some ep.op.left
+  /-- second run evaluates `e` to `ep.op.right` -/
+  ev₂ : e.eval cfg.lc.ctx₂ ep.sp.right = some ep.op.right
+
+/-- Extracts a checked arm from `cfg.le.checkArms cfg.lc.scope cfg.lopt s.arms = .ok out`. -/
+private theorem checkArms_armAt {cfg : LockCfg} {s : ArmSite} {out : Out}
+    (h : cfg.le.checkArms cfg.lc.scope cfg.lopt s.arms = .ok out)
+    (hat : s.arms.armAt s.idx = some s.arm)
+    (hct : cfg.lopt.isSome = true → CtRefines cfg.lc.scope) :
+    ∃ oarm,
+      ArmCheckedAt ((cfg.le.forOpt cfg.lopt).checkEnv cfg.lc.scope false) s.arm out oarm ∧
+        (cfg.le.withOut oarm).check cfg.lc.scope cfg.lopt s.arm = .ok oarm := by
+  rcases cfg with ⟨lc, lopt, le⟩
+  rcases s with ⟨arms, k, arm⟩
+  induction k generalizing arms out with
+  | zero =>
+    cases arms with
+    | nil => cases hat
+    | cons a as =>
+      obtain rfl : a = arm := Option.some.inj hat
+      cases lopt with
+      | none =>
+        obtain ⟨o, aok⟩ := checkArmsMode_armAt (s := ⟨.cons a as, 0, a⟩) h rfl
+        exact ⟨o, aok, aok.armOk⟩
+      | some
+        _ =>
+        obtain ⟨o, ho, hrest⟩ := bind_eq_ok (by simpa only [LockEnv.checkArms, ctCheckArms] using h)
+        obtain ⟨os, _, hout⟩ := bind_eq_ok hrest
+        cases hout
+        exact
+          ⟨o,
+            ⟨(hct rfl).impliesCheck ho, fun _ _ hv =>
+              ValAgree.mono (LabelTree.le_join_left o.tree os.tree) hv, fun e => by simp [e]⟩,
+            ho⟩
+  | succ k ih =>
+    cases arms with
+    | nil => cases hat
+    | cons a as =>
+      cases lopt with
+      | none =>
+        obtain ⟨o, aok⟩ := checkArmsMode_armAt (s := ⟨.cons a as, k + 1, arm⟩) h hat
+        exact ⟨o, aok, aok.armOk⟩
+      | some
+        fnLeak =>
+        obtain ⟨o, ho, hrest⟩ := bind_eq_ok (by simpa only [LockEnv.checkArms, ctCheckArms] using h)
+        obtain ⟨os, hos, hout⟩ := bind_eq_ok hrest
+        obtain ⟨oarm, aok, hctArm⟩ := ih as hat hos
+        exact
+          ⟨oarm,
+            ⟨aok.armOk, fun v₁ v₂ hv => by
+              cases hout
+              exact ValAgree.mono (LabelTree.le_join_right o.tree os.tree) (aok.agree v₁ v₂ hv),
+              fun e => by
+              cases hout
+              simp [aok.exitImp e]⟩,
+            hctArm⟩
 
 /-- `ExpList.leakArm` on an arm selected by `arms.armAt k = some arm` equals `arm.leak`. -/
 private theorem armAt_leakArm {lctx : LeakCtx} :
@@ -587,31 +653,42 @@ private theorem armAt_leakArm {lctx : LeakCtx} :
     rfl
   | .cons _ as, k + 1, _, _, h => armAt_leakArm (arms := as) (k := k) h
 
-/-- When `placeLabel` accepts `p` with public index bit, `Place.leak` emits identical index
+/-- When `placeLabel` accepts `pc.place` with public index bit, `Place.leak` emits identical index
 observations in two related stores. -/
-private theorem Place.leak_eq {env : RelEnv} {st₁ st₂ : State} {width : Width}
-    (rel : Rel env st₁ st₂) :
-    ∀ (p : Place) (l : PlaceLabel),
-      placeLabel env.cells p = .ok l → l.index = false → p.leak width st₁ = p.leak width st₂
-  | .var _, _, _, _ | .deref (.var _), _, _, _ => by simp [Place.leak, rel.length]
-  | .field base _, l, hl, hidx => by
+private theorem Place.leak_eq {env : RelEnv} {sp : Pair State} {pc : PlaceCheck}
+    (rel : Rel env sp.left sp.right) (hl : placeLabel env.cells pc.place = .ok pc.label)
+    (hidx : pc.label.index = false) :
+    pc.place.leak pc.width sp.left = pc.place.leak pc.width sp.right := by
+  match hp : pc.place with
+  | .var _ | .deref (.var _) => simp [Place.leak, rel.length]
+  | .field base _ =>
+    rw [hp] at hl
     obtain ⟨lb, hlb, hl⟩ := bind_eq_ok (by simpa only [placeLabel] using hl)
-    cases hl
-    exact Place.leak_eq rel base lb hlb hidx
-  | .deref (.field _ _), _, hl, _ | .deref (.index _ _), _, hl, _ | .deref (.deref _), _, hl, _ =>
-    by simp [placeLabel, refuse] at hl
-  | .index base a, l, hl, hidx => by
+    have hle : lb.index = false := by
+      rw [← Except.ok.inj hl] at hidx
+      exact hidx
+    exact Place.leak_eq (pc := ⟨pc.width, base, lb⟩) rel hlb hle
+  | .deref (.field _ _) | .deref (.index _ _) |
+    .deref (.deref _) =>
+    rw [hp] at hl
+    simp [placeLabel, refuse] at hl
+  | .index base a =>
+    rw [hp] at hl
     obtain ⟨info, ok⟩ := placeLabel_index hl
     have hidx' := ok.indexEq
     rw [hidx] at hidx'
     obtain ⟨hvi, hli⟩ := Bool.or_eq_false_iff.mp hidx'.symm
-    have hbase : base.leak width st₁ = base.leak width st₂ := by
+    have hbase : base.leak pc.width sp.left = base.leak pc.width sp.right := by
       cases base with
       | var _ => simp [Place.leak, rel.length]
-      | _ => exact Place.leak_eq rel _ info.view ok.viewOk hvi
+      | _ => exact Place.leak_eq (pc := ⟨pc.width, _, info.view⟩) rel ok.viewOk hvi
     simp only [Place.leak, hbase,
-      rel.atom_scalar (q := ⟨width, a, info.idxLabel⟩) (ty := .usize) ⟨ok.idxOk, hli⟩]
-termination_by p => sizeOf p
+      rel.atom_scalar (q := ⟨pc.width, a, info.idxLabel⟩) (ty := .usize) ⟨ok.idxOk, hli⟩]
+termination_by sizeOf pc.place
+decreasing_by
+  all_goals
+    simp [hp]
+    omega
 
 /-- A run under a secret program counter whose outcome allows no early exit finishes normally. -/
 private theorem Ran.normal {re : RanEnv} {st : State} {r : Outcome} (ran : Ran re st r)
@@ -720,18 +797,29 @@ private theorem eval_len_var {ctx : Ctx} {st : State} {idx : Nat} {r : Outcome}
   | none => simp [hw] at ev
   | some v => exact ⟨v, rfl, by rwa [hw] at ev⟩
 
+/-- Site data shared by length-query locking helpers. This is data. -/
+private structure LenSite where
+  /-- two-run execution context -/
+  lc : LockCtx
+  /-- active lock environment -/
+  le : LockEnv
+  /-- starting stores and resulting outcomes -/
+  ep : EvalPair
+  /-- queried place -/
+  place : Place
+  /-- output secrecy bit -/
+  secret : Bool
+
 /-- Reading the length of a reference or slice variable always gives equal lengths. -/
-private theorem len_ref_var_lock {lc : LockCtx} {le : LockEnv} {sp : Pair State}
-    (rel : RelMode (le.modeEnv lc.scope) sp.left sp.right) {p : Place} {b : Bool} :
-    ∀ {op : Pair Outcome},
-      (Exp.len p).eval lc.ctx₁ sp.left = some op.left →
-        (Exp.len p).eval lc.ctx₂ sp.right = some op.right →
-        isRefVar le.cells p = true →
-        LockMode lc.scope (le.withOut (Out.at false (.leaf b) false)) op := by
-  intro ⟨r₁, r₂⟩ ev₁ ev₂ refVar
-  cases p <;> try simp [isRefVar] at refVar
+private theorem len_ref_var_lock {s : LenSite}
+    (rel : RelMode (s.le.modeEnv s.lc.scope) s.ep.sp.left s.ep.sp.right)
+    (ev₁ : (Exp.len s.place).eval s.lc.ctx₁ s.ep.sp.left = some s.ep.op.left)
+    (ev₂ : (Exp.len s.place).eval s.lc.ctx₂ s.ep.sp.right = some s.ep.op.right)
+    (refVar : isRefVar s.le.cells s.place = true) :
+    LockMode s.lc.scope (s.le.withOut (Out.at false (.leaf s.secret) false)) s.ep.op := by
+  cases hp : s.place <;> rw [hp] at refVar ev₁ ev₂ <;> try simp [isRefVar] at refVar
   rename_i idx
-  rcases hc : le.cells[idx]? with _ | cell <;> rw [hc] at refVar <;> try cases refVar
+  rcases hc : s.le.cells[idx]? with _ | cell <;> rw [hc] at refVar <;> try cases refVar
   have lt := (List.getElem?_eq_some_iff.mp hc).1
   obtain ⟨w₁, hw₁, e₁⟩ := eval_len_var (Nat.lt_of_lt_of_eq lt rel.rel.holds₁.length.symm) ev₁
   obtain ⟨w₂, hw₂, e₂⟩ := eval_len_var (Nat.lt_of_lt_of_eq lt rel.rel.holds₂.length.symm) ev₂
@@ -741,21 +829,28 @@ private theorem len_ref_var_lock {lc : LockCtx} {le : LockEnv} {sp : Pair State}
   rename_i s₁ n₁
   cases w₂ <;> try simp only [lenOfVal, reduceCtorEq] at e₂ <;> try cases rt₂.points
   rename_i s₂ n₂
-  rw [← Option.some.inj e₁, ← Option.some.inj e₂,
+  rw [Pair.ext_eq (Option.some.inj e₁).symm (Option.some.inj e₂).symm,
     rel.rel.sliceLen idx t₁.path t₂.path s₁ s₂ n₁ n₂ hw₁ hw₂]
   exact lock_value (vp := ⟨_, _⟩) rel (fun _ => rfl)
 
+/-- Premises for `len_view_lock`. This is proof-only evidence. -/
+private structure LenViewOk (s : LenSite) (l : PlaceLabel) : Prop where
+  /-- first run evaluates `.len s.place` -/
+  ev₁ : (Exp.len s.place).eval s.lc.ctx₁ s.ep.sp.left = some s.ep.op.left
+  /-- second run evaluates `.len s.place` -/
+  ev₂ : (Exp.len s.place).eval s.lc.ctx₂ s.ep.sp.right = some s.ep.op.right
+  /-- `viewPlace` checks `s.place` to `l` -/
+  viewOk : viewPlace s.le.cells s.place = .ok l
+  /-- a public output bit implies public label and index -/
+  pub : s.secret = false → (l.tree.isSecret || l.index) = false
+
 /-- Reading the length of a place accepted by `viewPlace` locks at any secrecy bit at least as
 secret as the place's label and index. -/
-private theorem len_view_lock {lc : LockCtx} {le : LockEnv} {sp : Pair State}
-    (rel : RelMode (le.modeEnv lc.scope) sp.left sp.right) {p : Place} {l : PlaceLabel} :
-    ∀ {op : Pair Outcome} {secret : Bool},
-      (Exp.len p).eval lc.ctx₁ sp.left = some op.left →
-        (Exp.len p).eval lc.ctx₂ sp.right = some op.right →
-        viewPlace le.cells p = .ok l →
-        (secret = false → (l.tree.isSecret || l.index) = false) →
-        LockMode lc.scope (le.withOut (Out.at false (.leaf secret) false)) op := by
-  intro ⟨r₁, r₂⟩ secret ev₁ ev₂ hl hsec
+private theorem len_view_lock {s : LenSite} {l : PlaceLabel}
+    (rel : RelMode (s.le.modeEnv s.lc.scope) s.ep.sp.left s.ep.sp.right) (ok : LenViewOk s l) :
+    LockMode s.lc.scope (s.le.withOut (Out.at false (.leaf s.secret) false)) s.ep.op := by
+  have ev₁ := ok.ev₁
+  have ev₂ := ok.ev₂
   dsimp only [Exp.eval] at ev₁ ev₂
   split at ev₁ <;> try simp only [reduceCtorEq] at ev₁
   rename_i path₁ hp₁
@@ -764,104 +859,141 @@ private theorem len_view_lock {lc : LockCtx} {le : LockEnv} {sp : Pair State}
   by_cases e : (l.tree.isSecret || l.index) = false
   · obtain ⟨e1, e2⟩ := Bool.or_eq_false_iff.mp e
     have view :=
-      rel.rel.view_eq (width := lc.width) hl (LabelTree.not_allSecret_of_not_isSecret e1) e2
+      rel.rel.view_eq (width := s.lc.width) ok.viewOk (LabelTree.not_allSecret_of_not_isSecret e1)
+        e2
     have same := view.2 e1 _ hp₁
     obtain rfl : path₁ = path₂ := Option.some.inj (hp₁.symm.trans (view.1.trans hp₂))
     rw [same] at ev₁
-    split at ev₂ <;> simp only [*, reduceCtorEq, Option.some.injEq] at ev₁ ev₂ <;>
-      rw [← ev₁, ← ev₂] <;>
-      exact lock_value (le := le.withOut _) (vp := ⟨_, _⟩) rel (fun _ => rfl)
+    split at ev₂ <;> simp only [*, reduceCtorEq, Option.some.injEq] at ev₁ ev₂
+    all_goals
+      rw [Pair.ext_eq ev₁.symm ev₂.symm]
+      exact lock_value (le := s.le.withOut _) (vp := ⟨_, _⟩) rel (fun _ => rfl)
   · repeat' split at ev₁ <;> try simp only [reduceCtorEq] at ev₁
     all_goals repeat' split at ev₂ <;> try simp only [reduceCtorEq] at ev₂
     all_goals
-      rw [← Option.some.inj ev₁, ← Option.some.inj ev₂]
-      exact lock_value (le := le.withOut _) (vp := ⟨_, _⟩) rel (fun e' => absurd (hsec e') e)
+      rw [Pair.ext_eq (Option.some.inj ev₁).symm (Option.some.inj ev₂).symm]
+      exact lock_value (le := s.le.withOut _) (vp := ⟨_, _⟩) rel (fun e' => absurd (ok.pub e') e)
+
+/-- Premises for `len_agg_lock`. This is proof-only evidence. -/
+private structure LenAggOk (s : LenSite) (lens : List Bool) (idx : Nat) (cell : Cell)
+    (vp : Pair Val) : Prop where
+  /-- cell lookup in `s.le.cells` -/
+  cellAt : s.le.cells[idx]? = some cell
+  /-- fixed-length tracking bit is `true` -/
+  fixed : lens[idx]? = some true
+  /-- cell is not a reference cell -/
+  noRef : cell.ref = false
+  /-- first store cell lookup -/
+  val₁ : s.ep.sp.left.cells[idx]? = some vp.left
+  /-- second store cell lookup -/
+  val₂ : s.ep.sp.right.cells[idx]? = some vp.right
+  /-- first run's length outcome from `vp.left` -/
+  ev₁ : lenOfVal s.ep.sp.left (some vp.left) = some s.ep.op.left
+  /-- second run's length outcome from `vp.right` -/
+  ev₂ : lenOfVal s.ep.sp.right (some vp.right) = some s.ep.op.right
 
 /-- Reading the length of a fixed-length non-reference aggregate cell locks publicly. -/
-private theorem len_agg_lock {scope : Scope} {le : LockEnv} {lens : List Bool} {sp : Pair State}
-    (rel : RelMode (le.modeEnv scope) sp.left sp.right) (hm : le.mode = some lens) :
-    ∀ {op : Pair Outcome} {idx : Nat} {cell : Cell} {vp : Pair Val} {b : Bool},
-      le.cells[idx]? = some cell →
-        lens[idx]? = some true →
-        cell.ref = false →
-        sp.left.cells[idx]? = some vp.left →
-        sp.right.cells[idx]? = some vp.right →
-        lenOfVal sp.left (some vp.left) = some op.left →
-        lenOfVal sp.right (some vp.right) = some op.right →
-        LockMode scope (le.withOut (Out.at false (.leaf b) false)) op := by
-  intro ⟨r₁, r₂⟩ idx cell ⟨v₁, v₂⟩ b hc hlen hnr hw₁ hw₂ ev₁ ev₂
+private theorem len_agg_lock {s : LenSite} {lens : List Bool} {idx : Nat} {cell : Cell}
+    (rel : RelMode (s.le.modeEnv s.lc.scope) s.ep.sp.left s.ep.sp.right)
+    (ok : s.le.mode = some lens ∧ ∃ vp, LenAggOk s lens idx cell vp) :
+    LockMode s.lc.scope (s.le.withOut (Out.at false (.leaf s.secret) false)) s.ep.op := by
+  obtain ⟨hm, vp, aok⟩ := ok
   have relL := rel.toLens hm
-  have wf₁ := (relL.1.holds₁.cell idx cell v₁ hc hw₁).1 hnr
-  have wf₂ := (relL.1.holds₂.cell idx cell v₂ hc hw₂).1 hnr
-  cases v₁ <;> try simp only [lenOfVal, reduceCtorEq] at ev₁
-  · cases v₂ <;> try simp only [lenOfVal, reduceCtorEq] at ev₂
+  have wf₁ := (relL.1.holds₁.cell idx cell vp.left aok.cellAt aok.val₁).1 aok.noRef
+  have wf₂ := (relL.1.holds₂.cell idx cell vp.right aok.cellAt aok.val₂).1 aok.noRef
+  have ev₁ := aok.ev₁
+  have ev₂ := aok.ev₂
+  have v₁ := aok.val₁
+  have v₂ := aok.val₂
+  cases h1 : vp.left <;> rw [h1] at ev₁ wf₁ v₁ <;> try simp only [lenOfVal, reduceCtorEq] at ev₁
+  · cases h2 : vp.right <;> rw [h2] at ev₂ wf₂ v₂ <;> try simp only [lenOfVal, reduceCtorEq] at ev₂
     · simp only [Option.some.injEq] at ev₁ ev₂
-      subst ev₁ ev₂
-      rw [relL.2.arrLen idx cell _ _ hc hlen hnr hw₁ hw₂]
+      rw [Pair.ext_eq ev₁.symm ev₂.symm,
+        relL.2.arrLen idx cell _ _ aok.cellAt aok.fixed aok.noRef v₁ v₂]
       exact lock_value (vp := ⟨_, _⟩) rel (fun _ => rfl)
     · cases wf₂
   · cases wf₁
 
+/-- Premises for `len_fixed_lock`. This is proof-only evidence. -/
+private structure LenFixedOk (s : LenSite) (lens : List Bool) (l : PlaceLabel) : Prop where
+  /-- fixed-length mode is active with `lens` -/
+  modeEq : s.le.mode = some lens
+  /-- first run evaluates `.len s.place` -/
+  ev₁ : (Exp.len s.place).eval s.lc.ctx₁ s.ep.sp.left = some s.ep.op.left
+  /-- second run evaluates `.len s.place` -/
+  ev₂ : (Exp.len s.place).eval s.lc.ctx₂ s.ep.sp.right = some s.ep.op.right
+  /-- `viewPlace` accepts `s.place` -/
+  viewOk : viewPlace s.le.cells s.place = .ok l
+  /-- `s.place` has a tracked fixed length -/
+  fixed : placeFixedLen s.le.cells lens s.place = true
+  /-- `s.place` is not a reference variable -/
+  notRef : isRefVar s.le.cells s.place ≠ true
+
 /-- Reading the length of a place tracked by `placeFixedLen` under fixed-length mode locks
 publicly. -/
-private theorem len_fixed_lock {lc : LockCtx} {le : LockEnv} {lens : List Bool} {sp : Pair State}
-    (rel : RelMode (le.modeEnv lc.scope) sp.left sp.right) (hm : le.mode = some lens) :
-    ∀ {op : Pair Outcome} {p : Place} {l : PlaceLabel} {b : Bool},
-      (Exp.len p).eval lc.ctx₁ sp.left = some op.left →
-        (Exp.len p).eval lc.ctx₂ sp.right = some op.right →
-        viewPlace le.cells p = .ok l →
-        placeFixedLen le.cells lens p = true →
-        isRefVar le.cells p ≠ true →
-        LockMode lc.scope (le.withOut (Out.at false (.leaf b) false)) op := by
-  intro op p l b ev₁ ev₂ hl fixed notRef
-  have relL := rel.toLens hm
-  match p with
-  | .var idx =>
-    rcases hc : le.cells[idx]? with _ | cell
+private theorem len_fixed_lock {s : LenSite} {lens : List Bool} {l : PlaceLabel}
+    (rel : RelMode (s.le.modeEnv s.lc.scope) s.ep.sp.left s.ep.sp.right)
+    (ok : LenFixedOk s lens l) :
+    LockMode s.lc.scope (s.le.withOut (Out.at false (.leaf s.secret) false)) s.ep.op := by
+  have relL := rel.toLens ok.modeEq
+  have ev₁ := ok.ev₁
+  have ev₂ := ok.ev₂
+  have fixed := ok.fixed
+  have hl := ok.viewOk
+  have notRef := ok.notRef
+  cases hp : s.place with
+  | var idx =>
+    rw [hp] at ev₁ ev₂ fixed hl notRef
+    rcases hc : s.le.cells[idx]? with _ | cell
     · simp [viewPlace, viewLabel, hc, refuse] at hl
     have lt := (List.getElem?_eq_some_iff.mp hc).1
     obtain ⟨w₁, hw₁, e₁⟩ := eval_len_var (Nat.lt_of_lt_of_eq lt relL.1.holds₁.length.symm) ev₁
     obtain ⟨w₂, hw₂, e₂⟩ := eval_len_var (Nat.lt_of_lt_of_eq lt relL.1.holds₂.length.symm) ev₂
     exact
-      len_agg_lock rel hm (vp := ⟨w₁, w₂⟩) hc
-        (getElem?_eq_some_true_of_getD (by simpa [placeFixedLen] using fixed))
-        (by cases hr : cell.ref <;> simp_all [isRefVar]) hw₁ hw₂ e₁ e₂
-  | .deref (.var idx) =>
-    dsimp only [Exp.eval] at ev₁ ev₂
-    simp only [placeFixedLen] at fixed
-    rcases hc : le.cells[idx]? with _ | cell <;> rw [hc] at fixed <;> try cases fixed
-    obtain ⟨hcr, hfl⟩ := Bool.and_eq_true _ _ |>.mp fixed
-    have hlen := getElem?_eq_some_true_of_getD hfl
-    have lt := (List.getElem?_eq_some_iff.mp hc).1
-    have lt₁ := Nat.lt_of_lt_of_eq lt relL.1.holds₁.length.symm
-    have lt₂ := Nat.lt_of_lt_of_eq lt relL.1.holds₂.length.symm
-    simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂] at ev₁ ev₂
-    rcases hw₁ : sp.left.cells[idx]? with _ | v₁ <;> rw [hw₁] at ev₁ <;> try cases ev₁
-    cases v₁ <;> try cases ev₁
-    rename_i p₁
-    rcases hw₂ : sp.right.cells[idx]? with _ | v₂ <;> rw [hw₂] at ev₂ <;> try cases ev₂
-    cases v₂ <;> try cases ev₂
-    rename_i p₂
-    obtain rfl : p₁ = p₂ := relL.2.refLen idx cell p₁ p₂ hc hlen hcr hw₁ hw₂
-    obtain ⟨plt, psel, ptgt⟩ := relL.2.refTarget idx cell p₁ hc hlen hcr (.inl hw₁)
-    obtain ⟨_, rt⟩ := (relL.1.holds₁.cell idx cell _ hc hw₁).2 hcr
-    have tcell := rt.cell
-    rw [← Option.some.inj rt.points] at tcell
-    dsimp only at plt ev₁ ev₂
-    rw [get_eq (Nat.lt_of_lt_of_eq plt relL.1.holds₁.length.symm), relL.1.holds₁.length,
-      psel] at ev₁
-    rw [get_eq (Nat.lt_of_lt_of_eq plt relL.1.holds₂.length.symm), relL.1.holds₂.length,
-      psel] at ev₂
-    dsimp only [Option.bind, Val.get] at ev₁ ev₂
-    rcases hg₁ : sp.left.cells[le.cells.length - 1 - p₁.root]? with _ | g₁ <;>
-      simp only [hg₁] at ev₁ <;>
-      try cases ev₁
-    rcases hg₂ : sp.right.cells[le.cells.length - 1 - p₁.root]? with _ | g₂ <;>
-      simp only [hg₂] at ev₂ <;>
-      try cases ev₂
-    exact len_agg_lock rel hm (vp := ⟨g₁, g₂⟩) tcell ptgt rt.noRef hg₁ hg₂ ev₁ ev₂
-  | .field .. | .index .. | .deref (.field ..) | .deref (.index ..) | .deref (.deref ..) =>
-    simp [placeFixedLen] at fixed
+      len_agg_lock (s := s) rel
+        ⟨ok.modeEq, ⟨w₁, w₂⟩,
+          ⟨hc, getElem?_eq_some_true_of_getD (by simpa [placeFixedLen] using fixed), by
+            cases hr : cell.ref <;> simp_all [isRefVar], hw₁, hw₂, e₁, e₂⟩⟩
+  | deref inner =>
+    cases inner with
+    | var idx =>
+      rw [hp] at ev₁ ev₂ fixed
+      dsimp only [Exp.eval] at ev₁ ev₂
+      simp only [placeFixedLen] at fixed
+      rcases hc : s.le.cells[idx]? with _ | cell <;> rw [hc] at fixed <;> try cases fixed
+      obtain ⟨hcr, hfl⟩ := Bool.and_eq_true _ _ |>.mp fixed
+      have hlen := getElem?_eq_some_true_of_getD hfl
+      have lt := (List.getElem?_eq_some_iff.mp hc).1
+      have lt₁ := Nat.lt_of_lt_of_eq lt relL.1.holds₁.length.symm
+      have lt₂ := Nat.lt_of_lt_of_eq lt relL.1.holds₂.length.symm
+      simp only [Place.resolve, lt₁, lt₂, ite_true, get_var lt₁, get_var lt₂] at ev₁ ev₂
+      rcases hw₁ : s.ep.sp.left.cells[idx]? with _ | v₁ <;> rw [hw₁] at ev₁ <;> try cases ev₁
+      cases v₁ <;> try cases ev₁
+      rename_i p₁
+      rcases hw₂ : s.ep.sp.right.cells[idx]? with _ | v₂ <;> rw [hw₂] at ev₂ <;> try cases ev₂
+      cases v₂ <;> try cases ev₂
+      rename_i p₂
+      obtain rfl : p₁ = p₂ := relL.2.refLen idx cell p₁ p₂ hc hlen hcr hw₁ hw₂
+      obtain ⟨plt, psel, ptgt⟩ := relL.2.refTarget idx cell p₁ hc hlen hcr (.inl hw₁)
+      obtain ⟨_, rt⟩ := (relL.1.holds₁.cell idx cell _ hc hw₁).2 hcr
+      have tcell := rt.cell
+      rw [← Option.some.inj rt.points] at tcell
+      dsimp only at ev₁ ev₂
+      rw [get_eq (Nat.lt_of_lt_of_eq plt relL.1.holds₁.length.symm), relL.1.holds₁.length,
+        psel] at ev₁
+      rw [get_eq (Nat.lt_of_lt_of_eq plt relL.1.holds₂.length.symm), relL.1.holds₂.length,
+        psel] at ev₂
+      dsimp only [Option.bind, Val.get] at ev₁ ev₂
+      rcases hg₁ : s.ep.sp.left.cells[s.le.cells.length - 1 - p₁.root]? with _ | g₁ <;>
+        simp only [hg₁] at ev₁ <;>
+        try cases ev₁
+      rcases hg₂ : s.ep.sp.right.cells[s.le.cells.length - 1 - p₁.root]? with _ | g₂ <;>
+        simp only [hg₂] at ev₂ <;>
+        try cases ev₂
+      exact
+        len_agg_lock (s := s) rel ⟨ok.modeEq, ⟨g₁, g₂⟩, ⟨tcell, ptgt, rt.noRef, hg₁, hg₂, ev₁, ev₂⟩⟩
+    | _ => simp [hp, placeFixedLen] at fixed
+  | _ => simp [hp, placeFixedLen] at fixed
 
 /-- Length queries `.len p` lock in both plain and fixed-length modes. -/
 private theorem len_lock {lc : LockCtx} {p : Place} :
@@ -870,23 +1002,26 @@ private theorem len_lock {lc : LockCtx} {p : Place} :
   obtain ⟨b, hb, h⟩ := bind_eq_ok (by simpa only [CheckEnv.check, checkMode] using h)
   rw [le.eq_withOut (Except.ok.inj h).symm]
   by_cases refVar : isRefVar le.cells p = true
-  · exact len_ref_var_lock (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) rel ev₁ ev₂ refVar
+  · exact len_ref_var_lock (s := ⟨lc, le, ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩, p, b⟩) rel ev₁ ev₂ refVar
   cases hmode : le.mode with
   | none =>
     obtain ⟨l, hl, hb⟩ := bind_eq_ok (by simpa only [hmode, lenLabelMode, lenLabel] using hb)
     cases hb
     exact
-      len_view_lock (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) rel ev₁ ev₂ hl fun e' => by
-        simpa [refVar] using e'
+      len_view_lock (s := ⟨lc, le, ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩, p, _⟩) rel
+        ⟨ev₁, ev₂, hl, fun e' => by cases h1 : l.tree.isSecret <;> cases h2 : l.index <;> simp_all⟩
   | some
     lens =>
     obtain ⟨l, hl, hb⟩ := bind_eq_ok (by simpa only [hmode, lenLabelMode, lenLabelLens] using hb)
     cases hb
     by_cases fixed : placeFixedLen le.cells lens p = true
-    · exact len_fixed_lock (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) rel hmode ev₁ ev₂ hl fixed refVar
     · exact
-        len_view_lock (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) rel ev₁ ev₂ hl fun e' => by
-          simpa [refVar, fixed] using e'
+        len_fixed_lock (s := ⟨lc, le, ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩, p, _⟩) rel
+          ⟨hmode, ev₁, ev₂, hl, fixed, refVar⟩
+    · exact
+        len_view_lock (s := ⟨lc, le, ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩, p, _⟩) rel
+          ⟨ev₁, ev₂, hl, fun e' => by
+            cases h1 : l.tree.isSecret <;> cases h2 : l.index <;> simp_all⟩
 
 /-- `List.mapM` over `Option` depends only on the values of the mapped function on list
 elements. -/
@@ -959,75 +1094,102 @@ private theorem const_leaf_leak_nil {lctx : LeakCtx} {e : Exp} {st : State} {tr 
   all_goals try exact (Option.map_eq_some_iff.mp lk).choose_spec.2.symm
   all_goals rfl
 
+/-- Operands of a binary expression checked by `bin_leak_eq`. This is data. -/
+private structure BinSite where
+  /-- binary operator -/
+  op : BinOp
+  /-- operand scalar type -/
+  ty : Scalar
+  /-- left operand atom -/
+  lhs : Atom
+  /-- right operand atom -/
+  rhs : Atom
+
 /-- Binary expressions accepted by `ctCheck` emit identical leakage traces. -/
-private theorem bin_leak_eq {lc : LockCtx} {fnLeak : LeakFn} {cells : List Cell} {sp : Pair State}
-    (rel : Rel ⟨lc.scope.labels, cells⟩ sp.left sp.right) :
-    ∀ {op : BinOp} {ty : Scalar} {lhs rhs : Atom} {out : Out},
-      ctCheck lc.scope cells false (.bin op ty lhs rhs) = .ok out →
-        LeakEq lc (some fnLeak) (.bin op ty lhs rhs) sp := by
-  intro op ty lhs rhs out hc tr₁ tr₂ lk₁ lk₂
-  simp only [Exp.leak] at lk₁ lk₂
-  cases hvar : isVarLatencyOp op
-  · split at lk₁ <;> try cases lk₁
-    split at lk₂ <;> try cases lk₂
-    obtain ⟨_, _, htr₁⟩ := Option.map_eq_some_iff.mp lk₁
-    obtain ⟨_, _, htr₂⟩ := Option.map_eq_some_iff.mp lk₂
-    rw [← htr₁, ← htr₂]
-    cases op <;> simp_all [isVarLatencyOp]
-  · obtain ⟨la, lb, opPub⟩ := ctCheck_bin_sound ⟨lc.scope, cells, false, op, ty, lhs, rhs⟩ hc hvar
-    rw [rel.atom_scalar (q := ⟨lc.width, lhs, la⟩) (ty := ty) ⟨opPub.lhsOk, opPub.lhsPublic⟩,
-      rel.atom_scalar (q := ⟨lc.width, rhs, lb⟩) (ty := ty) ⟨opPub.rhsOk, opPub.rhsPublic⟩] at lk₁
-    cases h1 : lhs.evalScalar lc.width sp.right.cells ty <;>
-      cases h2 : rhs.evalScalar lc.width sp.right.cells ty <;>
-      simp only [h1, h2] at lk₁ lk₂ <;>
-      try cases lk₁
-    obtain ⟨_, _, htr₁⟩ := Option.map_eq_some_iff.mp lk₁
-    obtain ⟨_, _, htr₂⟩ := Option.map_eq_some_iff.mp lk₂
-    rw [← htr₁, ← htr₂]
+private theorem bin_leak_eq {cfg : LockCfg} {sp : Pair State} {s : BinSite}
+    (rel : Rel ⟨cfg.lc.scope.labels, cfg.le.cells⟩ sp.left sp.right)
+    (hc : ctCheck cfg.lc.scope cfg.le.cells false (.bin s.op s.ty s.lhs s.rhs) = .ok cfg.le.out) :
+    LeakEq cfg.lc cfg.lopt (.bin s.op s.ty s.lhs s.rhs) sp := by
+  cases hopt : cfg.lopt with
+  | none => simp [LeakEq]
+  | some fnLeak =>
+    intro tr₁ tr₂ lk₁ lk₂
+    simp only [Exp.leak] at lk₁ lk₂
+    cases hvar : isVarLatencyOp s.op
+    · split at lk₁ <;> try cases lk₁
+      split at lk₂ <;> try cases lk₂
+      obtain ⟨_, _, htr₁⟩ := Option.map_eq_some_iff.mp lk₁
+      obtain ⟨_, _, htr₂⟩ := Option.map_eq_some_iff.mp lk₂
+      rw [← htr₁, ← htr₂]
+      cases hop : s.op <;> rw [hop] at hvar htr₁ htr₂ <;> simp_all [isVarLatencyOp]
+    · obtain ⟨la, lb, opPub⟩ :=
+        ctCheck_bin_sound ⟨cfg.lc.scope, cfg.le.cells, false, s.op, s.ty, s.lhs, s.rhs⟩ hc hvar
+      rw [rel.atom_scalar (q := ⟨cfg.lc.width, s.lhs, la⟩) (ty := s.ty)
+          ⟨opPub.lhsOk, opPub.lhsPublic⟩,
+        rel.atom_scalar (q := ⟨cfg.lc.width, s.rhs, lb⟩) (ty := s.ty)
+          ⟨opPub.rhsOk, opPub.rhsPublic⟩] at lk₁
+      cases h1 : s.lhs.evalScalar cfg.lc.width sp.right.cells s.ty <;>
+        cases h2 : s.rhs.evalScalar cfg.lc.width sp.right.cells s.ty <;>
+        simp only [h1, h2] at lk₁ lk₂ <;>
+        try cases lk₁
+      obtain ⟨_, _, htr₁⟩ := Option.map_eq_some_iff.mp lk₁
+      obtain ⟨_, _, htr₂⟩ := Option.map_eq_some_iff.mp lk₂
+      rw [← htr₁, ← htr₂]
 
 /-- Place reads and length queries accepted by `ctCheck` emit identical leakage traces. -/
-private theorem place_query_leak_eq {lc : LockCtx} {fnLeak : LeakFn} {cells : List Cell}
-    {sp : Pair State} (rel : Rel ⟨lc.scope.labels, cells⟩ sp.left sp.right) :
-    ∀ (p : Place) (isLen : Bool) {out : Out},
-      ctCheck lc.scope cells false (if isLen then .len p else .read p) = .ok out →
-        LeakEq lc (some fnLeak) (if isLen then .len p else .read p) sp := by
-  intro p isLen out hc tr₁ tr₂ lk₁ lk₂
-  have hpeq : p.leak lc.width sp.left = p.leak lc.width sp.right := by
-    cases isLen <;> simp only [Bool.false_eq_true, ite_false, ite_true, ctCheck] at hc <;>
-      · obtain ⟨l, hl, hc⟩ := bind_eq_ok hc
-        exact Place.leak_eq (width := lc.width) rel p l hl (guard_ok hc).1
-  cases isLen <;> simp only [Bool.false_eq_true, ite_false, ite_true, Exp.leak] at lk₁ lk₂ <;>
-    · rw [hpeq] at lk₁
-      cases hp₁ : p.resolve lc.width sp.left <;> rw [hp₁] at lk₁ <;> try cases lk₁
-      cases hp₂ : p.resolve lc.width sp.right <;> rw [hp₂] at lk₂ <;> try cases lk₂
-      cases hpl : p.leak lc.width sp.right <;> rw [hpl] at lk₁ lk₂ <;> try cases lk₁
-      dsimp only at lk₁ lk₂
-      try
-        obtain ⟨_, _, htr₁⟩ := Option.map_eq_some_iff.mp lk₁
-        obtain ⟨_, _, htr₂⟩ := Option.map_eq_some_iff.mp lk₂
-        rw [← htr₁, ← htr₂]
-      try
-        split at lk₁ <;> simp only [reduceCtorEq, Option.some.injEq] at lk₁
-        all_goals split at lk₂ <;> simp only [reduceCtorEq, Option.some.injEq] at lk₂
-        all_goals rw [← lk₁, ← lk₂]
+private theorem place_query_leak_eq {cfg : LockCfg} {sp : Pair State} (p : Place) (isLen : Bool)
+    (rel : Rel ⟨cfg.lc.scope.labels, cfg.le.cells⟩ sp.left sp.right)
+    (hc :
+      ctCheck cfg.lc.scope cfg.le.cells false (if isLen then .len p else .read p) =
+        .ok cfg.le.out) :
+    LeakEq cfg.lc cfg.lopt (if isLen then .len p else .read p) sp := by
+  cases hopt : cfg.lopt with
+  | none => simp [LeakEq]
+  | some fnLeak =>
+    intro tr₁ tr₂ lk₁ lk₂
+    have hpeq : p.leak cfg.lc.width sp.left = p.leak cfg.lc.width sp.right := by
+      cases isLen <;> simp only [Bool.false_eq_true, ite_false, ite_true, ctCheck] at hc <;>
+        · obtain ⟨l, hl, hc⟩ := bind_eq_ok hc
+          exact Place.leak_eq (pc := ⟨cfg.lc.width, p, l⟩) rel hl (guard_ok hc).1
+    cases isLen <;> simp only [Bool.false_eq_true, ite_false, ite_true, Exp.leak] at lk₁ lk₂ <;>
+      · rw [hpeq] at lk₁
+        cases hp₁ : p.resolve cfg.lc.width sp.left <;> rw [hp₁] at lk₁ <;> try cases lk₁
+        cases hp₂ : p.resolve cfg.lc.width sp.right <;> rw [hp₂] at lk₂ <;> try cases lk₂
+        cases hpl : p.leak cfg.lc.width sp.right <;> rw [hpl] at lk₁ lk₂ <;> try cases lk₁
+        dsimp only at lk₁ lk₂
+        try
+          obtain ⟨_, _, htr₁⟩ := Option.map_eq_some_iff.mp lk₁
+          obtain ⟨_, _, htr₂⟩ := Option.map_eq_some_iff.mp lk₂
+          rw [← htr₁, ← htr₂]
+        try
+          split at lk₁ <;> simp only [reduceCtorEq, Option.some.injEq] at lk₁
+          all_goals split at lk₂ <;> simp only [reduceCtorEq, Option.some.injEq] at lk₂
+          all_goals rw [← lk₁, ← lk₂]
 
 /-- Leakage component of `leaf_lock` for all leaf expressions. -/
-private theorem leaf_leak_eq {lc : LockCtx} {lopt : Option LeakFn} {le : LockEnv} {sp : Pair State}
-    (rel : Rel ⟨lc.scope.labels, le.cells⟩ sp.left sp.right) :
-    ∀ {e : Exp}, IsLeaf e → le.check lc.scope lopt e = .ok le.out → LeakEq lc lopt e sp := by
-  intro e hl hc
+private theorem leaf_leak_eq {cfg : LockCfg} {sp : Pair State} {e : Exp}
+    (rel : Rel ⟨cfg.lc.scope.labels, cfg.le.cells⟩ sp.left sp.right) (hl : IsLeaf e)
+    (hc : cfg.le.check cfg.lc.scope cfg.lopt e = .ok cfg.le.out) : LeakEq cfg.lc cfg.lopt e sp := by
+  rcases cfg with ⟨lc, lopt, le⟩
   cases lopt with
   | none => trivial
-  | some _ =>
+  | some fnLeak =>
+    dsimp only [LockEnv.check] at hc
     match e with
     | .atom _ | .checked .. | .un .. | .mk .. | .ctor .. | .brk | .cont |
       .ret _ =>
       intro _ _ lk₁ lk₂
       rw [const_leaf_leak_nil trivial lk₁, const_leaf_leak_nil trivial lk₂]
-    | .bin .. => exact fun {_ _} lk₁ lk₂ => bin_leak_eq rel hc lk₁ lk₂
-    | .read p => exact fun {_ _} lk₁ lk₂ => place_query_leak_eq rel p false hc lk₁ lk₂
-    | .len p => exact fun {_ _} lk₁ lk₂ => place_query_leak_eq rel p true hc lk₁ lk₂
-    | .borrow .. | .borrow2 .. | .slice .. => simp [LockEnv.check, ctCheck, refuse] at hc
+    | .bin op ty lhs rhs =>
+      intro _ _ lk₁ lk₂
+      exact bin_leak_eq (cfg := ⟨lc, some fnLeak, le⟩) (s := ⟨op, ty, lhs, rhs⟩) rel hc lk₁ lk₂
+    | .read p =>
+      intro _ _ lk₁ lk₂
+      exact place_query_leak_eq (cfg := ⟨lc, some fnLeak, le⟩) p false rel hc lk₁ lk₂
+    | .len p =>
+      intro _ _ lk₁ lk₂
+      exact place_query_leak_eq (cfg := ⟨lc, some fnLeak, le⟩) p true rel hc lk₁ lk₂
+    | .borrow .. | .borrow2 .. | .slice .. => simp [ctCheck, refuse] at hc
     | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. |
       .loop .. => exact hl.elim
 
@@ -1087,7 +1249,7 @@ private theorem leaf_lock_mode {lc : LockCtx} {e : Exp} (hl : IsLeaf e) :
 private theorem leaf_lock {lc : LockCtx} {lopt : Option LeakFn} {e : Exp} (hl : IsLeaf e) :
     RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) e := fun ev₁ ev₂ le h rel vis calls leakAssm =>
   ⟨leaf_lock_mode hl ev₁ ev₂ (le.forOpt lopt) (le.toCheckMode leakAssm h) rel vis calls,
-    leaf_leak_eq rel.rel hl h⟩
+    leaf_leak_eq (cfg := ⟨lc, lopt, le⟩) rel.rel hl h⟩
 
 /-! ## Sequential and assignment steps -/
 
@@ -1119,112 +1281,202 @@ private theorem ThenStep.normal {k : Val → State → Option Outcome} {x r : Ou
     rwa [hs']
   · simp [hs, Signal.early] at he
 
+/-- Two-stage continuation site for `lock_twoStage`. This is data. -/
+private structure TwoStageSite where
+  /-- label checking scope -/
+  scope : Scope
+  /-- active lock environment -/
+  le : LockEnv
+  /-- checked outcome of the first stage -/
+  firstOut : Out
+  /-- first-stage outcomes -/
+  xp : Pair Outcome
+  /-- overall outcomes -/
+  op : Pair Outcome
+  /-- second-stage continuation evaluators -/
+  kp : Pair (Val → State → Option Outcome)
+
+/-- Premises for `lock_twoStage`. This is proof-only evidence. -/
+private structure TwoStageLockOk (s : TwoStageSite) : Prop where
+  /-- first stage locks at `s.firstOut` -/
+  first : LockMode s.scope (s.le.withOut s.firstOut) s.xp
+  /-- quiet overall outcome forces quiet first stage -/
+  hex : s.le.out.exit = false → s.firstOut.exit = false
+  /-- first run's second-stage transition -/
+  step₁ : ThenStep s.kp.left s.xp.left s.op.left
+  /-- second run's second-stage transition -/
+  step₂ : ThenStep s.kp.right s.xp.right s.op.right
+  /-- first run's second stage is confined when `s.firstOut.exit = true` -/
+  conf₁ :
+    s.firstOut.exit = true →
+      ∀ v,
+        s.xp.left.signal = .normal v →
+          s.kp.left v s.xp.left.state = some s.op.left →
+          ConfStep s.le.cells s.xp.left.state s.op.left.state
+  /-- second run's second stage is confined when `s.firstOut.exit = true` -/
+  conf₂ :
+    s.firstOut.exit = true →
+      ∀ v,
+        s.xp.right.signal = .normal v →
+          s.kp.right v s.xp.right.state = some s.op.right →
+          ConfStep s.le.cells s.xp.right.state s.op.right.state
+  /-- both-normal continuation locks -/
+  onBoth :
+    ∀ vp : Pair Val,
+      s.xp.left.signal = .normal vp.left →
+        s.xp.right.signal = .normal vp.right →
+        s.kp.left vp.left s.xp.left.state = some s.op.left →
+        s.kp.right vp.right s.xp.right.state = some s.op.right → LockMode s.scope s.le s.op
+
 /-- When either run exits early from the first stage of a two-stage expression, `LockMode`
-follows from confinement of any normal counterpart; when both finish normally, `onBoth` runs. -/
-private theorem lock_twoStage {scope : Scope} {le : LockEnv} {firstOut : Out} {xp op : Pair Outcome}
-    (first : LockMode scope (le.withOut firstOut) xp)
-    (hex : le.out.exit = false → firstOut.exit = false) :
-    ∀ {kp : Pair (Val → State → Option Outcome)},
-      ThenStep kp.left xp.left op.left →
-        ThenStep kp.right xp.right op.right →
-        (firstOut.exit = true →
-          ∀ v,
-            xp.left.signal = .normal v →
-              kp.left v xp.left.state = some op.left →
-              ConfStep le.cells xp.left.state op.left.state) →
-        (firstOut.exit = true →
-          ∀ v,
-            xp.right.signal = .normal v →
-              kp.right v xp.right.state = some op.right →
-              ConfStep le.cells xp.right.state op.right.state) →
-        (∀ vp : Pair Val,
-          xp.left.signal = .normal vp.left →
-            xp.right.signal = .normal vp.right →
-            kp.left vp.left xp.left.state = some op.left →
-            kp.right vp.right xp.right.state = some op.right → LockMode scope le op) →
-        LockMode scope le op := by
-  intro kp step₁ step₂ conf₁ conf₂ onBoth
+follows from confinement of any normal counterpart; when both finish normally, `ok.onBoth` runs. -/
+private theorem lock_twoStage {s : TwoStageSite} (ok : TwoStageLockOk s) :
+    LockMode s.scope s.le s.op := by
   have mustExit {s₁ s₂ : Signal} {v : Val} (he : s₁.early = true) (hn : s₂ = .normal v)
-    (hag : firstOut.exit = false → s₁.early = s₂.early) : firstOut.exit = true := by
-    cases h : firstOut.exit
+    (hag : s.firstOut.exit = false → s₁.early = s₂.early) : s.firstOut.exit = true := by
+    cases h : s.firstOut.exit
     · have h' := hag h
       rw [he, hn] at h'
       cases h'
     · rfl
-  rcases op with ⟨ro₁, ro₂⟩
-  rcases step₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, hr₁⟩ <;> rcases step₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, hr₂⟩
-  · exact onBoth ⟨v₁, v₂⟩ s₁ s₂ k₁ k₂
-  · have ae := mustExit e₂ s₁ fun h => (first.agree h).early.symm
-    dsimp only at k₁ hr₂ conf₁
-    subst hr₂
-    exact ⟨first.rel.keep₁ (conf₁ ae v₁ s₁ k₁), fun e => by simp [hex e] at ae⟩
-  · have ae := mustExit e₁ s₂ fun h => (first.agree h).early
-    dsimp only at k₂ hr₁ conf₂
-    subst hr₁
-    exact ⟨first.rel.keep₂ (conf₂ ae v₂ s₂ k₂), fun e => by simp [hex e] at ae⟩
-  · dsimp only at hr₁ hr₂
-    subst hr₁ hr₂
-    exact ⟨first.rel, fun e => (first.agree (hex e)).of_early e₁⟩
+  rcases ok.step₁ with ⟨v₁, s₁, k₁⟩ | ⟨e₁, hr₁⟩ <;> rcases ok.step₂ with ⟨v₂, s₂, k₂⟩ | ⟨e₂, hr₂⟩
+  · exact ok.onBoth ⟨v₁, v₂⟩ s₁ s₂ k₁ k₂
+  · have ae := mustExit e₂ s₁ fun h => (ok.first.agree h).early.symm
+    exact
+      ⟨by
+        rw [hr₂]
+        exact ok.first.rel.keep₁ (ok.conf₁ ae v₁ s₁ k₁), fun e => by simp [ok.hex e] at ae⟩
+  · have ae := mustExit e₁ s₂ fun h => (ok.first.agree h).early
+    exact
+      ⟨by
+        rw [hr₁]
+        exact ok.first.rel.keep₂ (ok.conf₂ ae v₂ s₂ k₂), fun e => by simp [ok.hex e] at ae⟩
+  · exact
+      ⟨by
+        rw [hr₁, hr₂]
+        exact ok.first.rel, fun e => by
+        rw [hr₁, hr₂]
+        exact (ok.first.agree (ok.hex e)).of_early e₁⟩
+
+/-- Single-run confinement site for `conf_sub`. This is data. -/
+private structure ConfSubSite where
+  /-- two-run context supplying scope, width, and environment -/
+  lc : LockCtx
+  /-- active lock environment -/
+  le : LockEnv
+  /-- expression being evaluated -/
+  exp : Exp
+  /-- oracle for the run -/
+  oracle : Oracle
+  /-- starting store -/
+  st : State
+  /-- resulting outcome -/
+  res : Outcome
 
 /-- Confined run helper for a single subexpression under `pc = true`. -/
-private theorem conf_sub {lc : LockCtx} {le : LockEnv} {e : Exp} {o : Oracle}
-    (envOk : EnvLabelled lc.scope.labels lc.env) :
-    ∀ {st : State} {r : Outcome},
-      (le.checkEnv lc.scope true).check e = .ok le.out →
-        Holds le.cells st →
-        VisitsTyped ⟨lc.width, lc.env o, o⟩ (visits ⟨lc.width, lc.env o, o⟩ e st) →
-        e.eval ⟨lc.width, lc.env o, o⟩ st = some r → ConfStep le.cells st r.state := by
-  intro st r h hh vis ev
+private theorem conf_sub {s : ConfSubSite} (envOk : EnvLabelled s.lc.scope.labels s.lc.env)
+    (h : (s.le.checkEnv s.lc.scope true).check s.exp = .ok s.le.out) (hh : Holds s.le.cells s.st)
+    (ok :
+      VisitsTyped ⟨s.lc.width, s.lc.env s.oracle, s.oracle⟩
+          (visits ⟨s.lc.width, s.lc.env s.oracle, s.oracle⟩ s.exp s.st) ∧
+        s.exp.eval ⟨s.lc.width, s.lc.env s.oracle, s.oracle⟩ s.st = some s.res) :
+    ConfStep s.le.cells s.st s.res.state := by
   have ran :=
-    runMode (env := lc.env) (s := ⟨lc.width, o, le.checkEnv lc.scope true, e, le.out, st, r⟩) envOk
-      h hh ev
-  exact ⟨ran.keeps rfl, ran.holds, visits_agg vis ev⟩
+    runMode (env := s.lc.env) (s :=
+      ⟨s.lc.width, s.oracle, s.le.checkEnv s.lc.scope true, s.exp, s.le.out, s.st, s.res⟩) envOk h
+      hh ok.2
+  exact ⟨ran.keeps rfl, ran.holds, visits_agg ok.1 ok.2⟩
+
+/-- Two-stage leakage site for `twoStage_leak`. This is data. -/
+private structure TwoStageLeakSite where
+  /-- two-run context -/
+  lc : LockCtx
+  /-- constant-time callee leakage model -/
+  fnLeak : LeakFn
+  /-- active lock environment -/
+  le : LockEnv
+  /-- first-stage expression -/
+  first : Exp
+  /-- checked outcome of `first` -/
+  firstOut : Out
+  /-- starting stores -/
+  sp : Pair State
+  /-- first-stage outcomes -/
+  xp : Pair Outcome
+  /-- overall leakage traces -/
+  tr₁ : LeakTrace
+  /-- second run's overall leakage trace -/
+  tr₂ : LeakTrace
+  /-- second-stage leakage continuations -/
+  kp : Pair (Val → State → LeakTrace → Option LeakTrace)
+
+/-- Premises for `twoStage_leak`. This is proof-only evidence. -/
+private structure TwoStageLeakOk (s : TwoStageLeakSite) : Prop where
+  /-- first stage locks at `s.firstOut` -/
+  firstLk : LockMode s.lc.scope (s.le.withOut s.firstOut) s.xp
+  /-- first stage emits identical leakage traces -/
+  firstLeak : LeakEq s.lc (some s.fnLeak) s.first s.sp.tick
+  /-- first stage cannot exit early -/
+  hex : s.firstOut.exit = false
+  /-- first run evaluates `s.first` -/
+  ev₁ : s.first.eval s.lc.ctx₁ s.sp.left.tick = some s.xp.left
+  /-- second run evaluates `s.first` -/
+  ev₂ : s.first.eval s.lc.ctx₂ s.sp.right.tick = some s.xp.right
+  /-- first run's combined leakage trace equals `s.tr₁` -/
+  lk₁ :
+    (match s.first.eval s.lc.ctx₁ s.sp.left.tick,
+        s.first.leak ⟨s.lc.ctx₁, s.lc.scope.labels, s.fnLeak s.lc.oracle₁⟩ s.sp.left.tick with
+      | some ⟨.normal v, st'⟩, some l => s.kp.left v st' l
+      | some _, some l => some l
+      | _, _ => none) =
+      some s.tr₁
+  /-- second run's combined leakage trace equals `s.tr₂` -/
+  lk₂ :
+    (match s.first.eval s.lc.ctx₂ s.sp.right.tick,
+        s.first.leak ⟨s.lc.ctx₂, s.lc.scope.labels, s.fnLeak s.lc.oracle₂⟩ s.sp.right.tick with
+      | some ⟨.normal v, st'⟩, some l => s.kp.right v st' l
+      | some _, some l => some l
+      | _, _ => none) =
+      some s.tr₂
+  /-- normal continuation preserves leakage equality -/
+  onNormal :
+    ∀ (vp : Pair Val) (l : LeakTrace),
+      s.xp.left.signal = .normal vp.left →
+        s.xp.right.signal = .normal vp.right →
+        s.kp.left vp.left s.xp.left.state l = some s.tr₁ →
+        s.kp.right vp.right s.xp.right.state l = some s.tr₂ → s.tr₁ = s.tr₂
 
 /-- Shared two-stage leakage-equality helper for `seq`, `assign`, and value-binding `letIn`,
 reusing the already-computed first-stage `LockMode` and `LeakEq`. -/
-private theorem twoStage_leak {lc : LockCtx} {fnLeak : LeakFn} {le : LockEnv} {first : Exp}
-    {firstOut : Out} {xp : Pair Outcome} :
-    ∀ {sp : Pair State} {tr₁ tr₂ : LeakTrace}
-      {kp : Pair (Val → State → LeakTrace → Option LeakTrace)},
-      LockMode lc.scope (le.withOut firstOut) xp →
-        LeakEq lc (some fnLeak) first sp.tick →
-        firstOut.exit = false →
-        first.eval lc.ctx₁ sp.left.tick = some xp.left →
-        first.eval lc.ctx₂ sp.right.tick = some xp.right →
-        (match first.eval lc.ctx₁ sp.left.tick,
-            first.leak ⟨lc.ctx₁, lc.scope.labels, fnLeak lc.oracle₁⟩ sp.left.tick with
-          | some ⟨.normal v, st'⟩, some l => kp.left v st' l
-          | some _, some l => some l
-          | _, _ => none) =
-          some tr₁ →
-        (match first.eval lc.ctx₂ sp.right.tick,
-            first.leak ⟨lc.ctx₂, lc.scope.labels, fnLeak lc.oracle₂⟩ sp.right.tick with
-          | some ⟨.normal v, st'⟩, some l => kp.right v st' l
-          | some _, some l => some l
-          | _, _ => none) =
-          some tr₂ →
-        (∀ (vp : Pair Val) (l : LeakTrace),
-          xp.left.signal = .normal vp.left →
-            xp.right.signal = .normal vp.right →
-            kp.left vp.left xp.left.state l = some tr₁ →
-            kp.right vp.right xp.right.state l = some tr₂ → tr₁ = tr₂) →
-        tr₁ = tr₂ := by
-  intro sp tr₁ tr₂ kp firstLk firstLeak hex ev₁ ev₂ lk₁ lk₂ onNormal
-  rcases xp with ⟨⟨sig₁, st₁'⟩, ⟨sig₂, st₂'⟩⟩
-  simp only [ev₁, ev₂] at lk₁ lk₂
-  rcases hl₁ : first.leak ⟨lc.ctx₁, lc.scope.labels, fnLeak lc.oracle₁⟩ sp.left.tick with _ | l₁ <;>
-    rcases hl₂ : first.leak ⟨lc.ctx₂, lc.scope.labels, fnLeak lc.oracle₂⟩ sp.right.tick with _ |
-      l₂ <;>
-    simp only [hl₁, hl₂] at lk₁ lk₂ <;>
-    try cases lk₁
-  all_goals try cases lk₂
-  obtain rfl : l₁ = l₂ := firstLeak hl₁ hl₂
-  have hag := firstLk.agree hex
-  cases sig₁ <;> cases sig₂ <;> simp only [Agree] at hag
-  · exact onNormal ⟨_, _⟩ l₁ rfl rfl lk₁ lk₂
-  all_goals
-    simp only [Option.some.injEq] at lk₁ lk₂
-    rw [← lk₁, ← lk₂]
+private theorem twoStage_leak {s : TwoStageLeakSite} (ok : TwoStageLeakOk s) : s.tr₁ = s.tr₂ := by
+  have lk₁ := ok.lk₁
+  have lk₂ := ok.lk₂
+  simp only [ok.ev₁, ok.ev₂] at lk₁ lk₂
+  have hag := ok.firstLk.agree ok.hex
+  cases h₁ : s.xp.left with
+  | mk sig₁ st₁' =>
+    cases h₂ : s.xp.right with
+    | mk sig₂ st₂' =>
+      rw [h₁] at hag lk₁
+      rw [h₂] at hag lk₂
+      rcases hl₁ :
+          s.first.leak ⟨s.lc.ctx₁, s.lc.scope.labels, s.fnLeak s.lc.oracle₁⟩ s.sp.left.tick with _ |
+          l₁ <;>
+        rcases hl₂ :
+          s.first.leak ⟨s.lc.ctx₂, s.lc.scope.labels, s.fnLeak s.lc.oracle₂⟩ s.sp.right.tick with
+          _ | l₂ <;>
+        simp only [hl₁, hl₂] at lk₁ lk₂ <;>
+        try cases lk₁
+      all_goals try cases lk₂
+      obtain rfl : l₁ = l₂ := ok.firstLeak hl₁ hl₂
+      cases sig₁ <;> cases sig₂ <;> simp only [Agree] at hag
+      · rename_i v₁ v₂
+        exact
+          ok.onNormal ⟨v₁, v₂⟩ l₁ (by simp [h₁]) (by simp [h₂]) (by simpa [h₁] using lk₁)
+            (by simpa [h₂] using lk₂)
+      all_goals
+        simp only [Option.some.injEq] at lk₁ lk₂
+        rw [← lk₁, ← lk₂]
 
 /-- Unpacked `checkMode` inversion paired with subexpression check and constant-time witnesses,
 reused across all six `checkOpt_*` inversions. This is proof-only evidence. -/
@@ -1279,27 +1531,30 @@ private theorem seq_lock {lc : LockCtx} {lopt : Option LeakFn}
       (fun s g m => calls s g (List.mem_append_left _ m))
       (leakAssm.sub fun _ m => List.mem_append_left _ m)
   have hfirst := hfirstRes.1
-  have confS {o st' r} (ae : a.exit = true) (hh : Holds (le.forOpt lopt).cells st')
-    (vs : VisitsTyped ⟨lc.width, lc.env o, o⟩ (visits ⟨lc.width, lc.env o, o⟩ second st'))
-    (ev : second.eval ⟨lc.width, lc.env o, o⟩ st' = some r) :=
-    conf_sub (le := (le.forOpt lopt).withOut b) envOk
-      (by simpa [CheckEnv.raise, ae] using ok.base.secondOk) hh vs ev
+  have conf₁ (ae : a.exit = true) v s₁ k₁ :=
+    conf_sub (s := ⟨lc, (le.forOpt lopt).withOut b, second, lc.oracle₁, x₁.state, r₁⟩) envOk
+      (by simpa [CheckEnv.raise, ae] using ok.base.secondOk) hfirst.rel.rel.holds₁
+      ⟨visits_seqSnd (s := ⟨lc.ctx₁, first, second, st₁, x₁, v⟩) vis.1 hx₁ s₁, k₁⟩
+  have conf₂ (ae : a.exit = true) v s₂ k₂ :=
+    conf_sub (s := ⟨lc, (le.forOpt lopt).withOut b, second, lc.oracle₂, x₂.state, r₂⟩) envOk
+      (by simpa [CheckEnv.raise, ae] using ok.base.secondOk) hfirst.rel.rel.holds₂
+      ⟨visits_seqSnd (s := ⟨lc.ctx₂, first, second, st₂, x₂, v⟩) vis.2 hx₂ s₂, k₂⟩
   have runSec {s₁ s₂ v₁ v₂} (ae : a.exit = false) (hs₁ : x₁.signal = .normal v₁)
     (hs₂ : x₂.signal = .normal v₂) (k₁ : second.eval lc.ctx₁ x₁.state = some s₁)
     (k₂ : second.eval lc.ctx₂ x₂.state = some s₂) :=
     ihSecond k₁ k₂ (le.withOut b) (ok.sub.2 ae) hfirst.rel
-      ⟨visits_seqSnd vis.1 hx₁ hs₁, visits_seqSnd vis.2 hx₂ hs₂⟩
+      ⟨visits_seqSnd (s := ⟨lc.ctx₁, first, second, st₁, x₁, v₁⟩) vis.1 hx₁ hs₁,
+        visits_seqSnd (s := ⟨lc.ctx₂, first, second, st₂, x₂, v₂⟩) vis.2 hx₂ hs₂⟩
       (fun s g m => calls s g (List.mem_append_right _ m))
       (leakAssm.sub fun _ m => List.mem_append_right _ m)
   refine ⟨?_, ?_⟩
   · refine
-      lock_twoStage (le := le.forOpt lopt) (xp := ⟨x₁, x₂⟩) (op := ⟨r₁, r₂⟩) hfirst
-        (fun e =>
-          (Bool.or_eq_false_iff.mp (by simpa [LockEnv.forOpt, ok.base.outEq, Out.at] using e)).1)
-        (kp := ⟨fun _ s => second.eval lc.ctx₁ s, fun _ s => second.eval lc.ctx₂ s⟩) step₁ step₂
-        (fun ae _ s₁ k₁ => confS ae hfirst.rel.rel.holds₁ (visits_seqSnd vis.1 hx₁ s₁) k₁)
-        (fun ae _ s₂ k₂ => confS ae hfirst.rel.rel.holds₂ (visits_seqSnd vis.2 hx₂ s₂) k₂)
-        fun _ s₁ s₂ k₁ k₂ => ?_
+      lock_twoStage (s :=
+        ⟨lc.scope, le.forOpt lopt, a, ⟨x₁, x₂⟩, ⟨r₁, r₂⟩,
+          ⟨fun _ s => second.eval lc.ctx₁ s, fun _ s => second.eval lc.ctx₂ s⟩⟩)
+        ⟨hfirst, fun e =>
+          (Bool.or_eq_false_iff.mp (by simpa [LockEnv.forOpt, ok.base.outEq, Out.at] using e)).1,
+          step₁, step₂, conf₁, conf₂, fun vp s₁ s₂ k₁ k₂ => ?_⟩
     rw [(le.forOpt lopt).eq_withOut ok.base.outEq]
     cases ae : a.exit
     · exact
@@ -1307,22 +1562,22 @@ private theorem seq_lock {lc : LockCtx} {lopt : Option LeakFn}
           hv
     · exact
         lock_keeps (le := (le.forOpt lopt).withOut (.at false b.tree (true || b.exit))) (sp :=
-          ⟨x₁.state, x₂.state⟩) hfirst.rel
-          (confS ae hfirst.rel.rel.holds₁ (visits_seqSnd vis.1 hx₁ s₁) k₁)
-          (confS ae hfirst.rel.rel.holds₂ (visits_seqSnd vis.2 hx₂ s₂) k₂) (by simp [Out.at])
+          ⟨x₁.state, x₂.state⟩) hfirst.rel (conf₁ ae vp.left s₁ k₁) (conf₂ ae vp.right s₂ k₂)
+          (by simp [Out.at])
   · cases lopt with
     | none => trivial
     | some fnLeak =>
       intro tr₁ tr₂ lk₁ lk₂
-      refine
-        twoStage_leak (lc := lc) (fnLeak := fnLeak) (le := le.forOpt (some fnLeak)) (sp :=
-          ⟨st₁, st₂⟩) (xp := ⟨x₁, x₂⟩) (kp :=
-          ⟨fun _ s l => (second.leak ⟨lc.ctx₁, lc.scope.labels, fnLeak lc.oracle₁⟩ s).map (l ++ ·),
-            fun _ s l =>
-            (second.leak ⟨lc.ctx₂, lc.scope.labels, fnLeak lc.oracle₂⟩ s).map (l ++ ·)⟩)
-          hfirst hfirstRes.2 (ok.ct rfl) hx₁ hx₂ lk₁ lk₂ fun _ _ s₁ s₂ lk₁' lk₂' =>
-          map_leak_eq lk₁' lk₂' fun _ _ =>
-            (runSec (ok.ct rfl) s₁ s₂ (step₁.normal s₁) (step₂.normal s₂)).2
+      exact
+        twoStage_leak (s :=
+          ⟨lc, fnLeak, le.forOpt (some fnLeak), first, a, ⟨st₁, st₂⟩, ⟨x₁, x₂⟩, tr₁, tr₂,
+            ⟨fun _ s l =>
+              (second.leak ⟨lc.ctx₁, lc.scope.labels, fnLeak lc.oracle₁⟩ s).map (l ++ ·),
+              fun _ s l =>
+              (second.leak ⟨lc.ctx₂, lc.scope.labels, fnLeak lc.oracle₂⟩ s).map (l ++ ·)⟩⟩)
+          ⟨hfirst, hfirstRes.2, ok.ct rfl, hx₁, hx₂, lk₁, lk₂, fun _ _ s₁ s₂ lk₁' lk₂' =>
+            map_leak_eq lk₁' lk₂' fun _ _ =>
+              (runSec (ok.ct rfl) s₁ s₂ (step₁.normal s₁) (step₂.normal s₂)).2⟩
 
 /-- The store update an assignment performs once its right-hand side finishes with value `v`. -/
 private abbrev assignRest (width : Width) (p : Place) (v : Val) (st : State) : Option Outcome :=
@@ -1353,46 +1608,118 @@ private theorem assign_agg_len {ctx : Ctx} {p : Place} {rhs : Exp} {st : State}
     storeOk_aggLenKept (TypeSound.exp_ok ctx rhs scopeR st.tick tyRhs x runRhs htyRhs hx).1
       (TypeSound.exp_ok ctx (.assign p rhs) scopeR st tyR r at_.run at_.typeOf ev_full).1
 
+/-- Single-run confinement site for `assign_conf_step`. This is data. -/
+private structure AssignConfSite where
+  /-- checking environment at the assignment -/
+  ce : CheckEnv
+  /-- target place -/
+  place : Place
+  /-- right-hand side expression -/
+  rhs : Exp
+  /-- checked outcome of `rhs` -/
+  rhsOut : Out
+  /-- checked label of `place` -/
+  label : PlaceLabel
+  /-- execution context -/
+  ctx : Ctx
+  /-- starting store -/
+  st : State
+  /-- right-hand side outcome -/
+  mid : Outcome
+  /-- overall assignment outcome -/
+  res : Outcome
+  /-- normal value returned by `rhs` -/
+  val : Val
+
+/-- Premises for `assign_conf_step`. This is proof-only evidence. -/
+private structure AssignConfOk (s : AssignConfSite) : Prop where
+  /-- assignment checks with `s.rhsOut` and `s.label` -/
+  asgOk : AssignOk s.ce s.place s.rhs (.at s.ce.pc (.leaf false) s.rhsOut.exit) s.rhsOut s.label
+  /-- right-hand side may exit early -/
+  exitTrue : s.rhsOut.exit = true
+  /-- store after `rhs` holds `s.ce.cells` -/
+  holds : Holds s.ce.cells s.mid.state
+  /-- signal returned by `rhs` holds no reference -/
+  free : s.mid.signal.free = true
+  /-- assignment visit is typed -/
+  typed : Typed s.ctx ⟨.assign s.place s.rhs, s.st⟩
+  /-- `rhs` evaluates to `s.mid` -/
+  evRhs : s.rhs.eval s.ctx s.st.tick = some s.mid
+  /-- `s.mid` carries normal value `s.val` -/
+  sigEq : s.mid.signal = .normal s.val
+  /-- write step produces `s.res` -/
+  restEq : assignRest s.ctx.width s.place s.val s.mid.state = some s.res
+
 /-- Confines one assignment write step when the right-hand side may exit early. -/
-private theorem assign_conf_step {ce : CheckEnv} {p : Place} {rhs : Exp} {r' : Out} {l : PlaceLabel}
-    (ok : AssignOk ce p rhs (.at ce.pc (.leaf false) r'.exit) r' l) :
-    ∀ {ctx : Ctx} {st : State} {x r : Outcome} {v : Val},
-      r'.exit = true →
-        Holds ce.cells x.state →
-        x.signal.free = true →
-        Typed ctx ⟨.assign p rhs, st⟩ →
-        rhs.eval ctx st.tick = some x →
-        x.signal = .normal v →
-        assignRest ctx.width p v x.state = some r → ConfStep ce.cells x.state r.state := by
-  intro ctx st x r v ae hh hf typ hx sx kr
-  have hagg := assign_agg_len typ hx sx kr
+private theorem assign_conf_step {s : AssignConfSite} (ok : AssignConfOk s) :
+    ConfStep s.ce.cells s.mid.state s.res.state := by
+  have hagg := assign_agg_len ok.typed ok.evRhs ok.sigEq ok.restEq
+  have kr := ok.restEq
   dsimp only [assignRest] at kr
   split at kr <;> try cases kr
   obtain ⟨_, hs, hres⟩ := Option.map_eq_some_iff.mp kr
   have w :=
-    hh.set (hh.resolve (q := ⟨ctx.width, p, l, _⟩) ⟨ok.placeOk, ‹_›⟩) (Signal.free_normal hf sx) hs
+    ok.holds.set
+      (ok.holds.resolve (q := ⟨s.ctx.width, s.place, s.label, _⟩) ⟨ok.asgOk.placeOk, ‹_›⟩)
+      (Signal.free_normal ok.free ok.sigEq) hs
   have hsec :=
     LabelTree.allSecret_of_le
-      (LabelTree.allSecret_raise_tree _ _ ((checkMode_bounded rhs ce r' ok.rhsOk).exitValue ae))
-      ok.flows
+      (LabelTree.allSecret_raise_tree _ _
+        ((checkMode_bounded s.rhs s.ce s.rhsOut ok.asgOk.rhsOk).exitValue ok.exitTrue))
+      ok.asgOk.flows
   rw [← hres]
   exact ⟨w.2 hsec, w.1, by simpa [hres] using hagg⟩
 
+/-- Two-run write site for `assign_write_lock`. This is data. -/
+private structure AssignWriteSite where
+  /-- two-run context -/
+  lc : LockCtx
+  /-- active lock environment -/
+  le : LockEnv
+  /-- target place -/
+  place : Place
+  /-- right-hand side expression -/
+  rhs : Exp
+  /-- checked outcome of `rhs` -/
+  rhsOut : Out
+  /-- checked label of `place` -/
+  label : PlaceLabel
+  /-- right-hand side outcomes -/
+  xp : Pair Outcome
+  /-- overall outcomes -/
+  op : Pair Outcome
+  /-- normal values returned by `rhs` -/
+  vp : Pair Val
+
+/-- Premises for `assign_write_lock`. This is proof-only evidence. -/
+private structure AssignWriteOk (s : AssignWriteSite) : Prop where
+  /-- assignment checks with `s.rhsOut` and `s.label` -/
+  asgOk : AssignOk (s.le.checkEnv s.lc.scope false) s.place s.rhs s.le.out s.rhsOut s.label
+  /-- right-hand side locks at `s.rhsOut` -/
+  first : LockMode s.lc.scope (s.le.withOut s.rhsOut) s.xp
+  /-- first run's `rhs` signal is normal with `s.vp.left` -/
+  sig₁ : s.xp.left.signal = .normal s.vp.left
+  /-- second run's `rhs` signal is normal with `s.vp.right` -/
+  sig₂ : s.xp.right.signal = .normal s.vp.right
+  /-- first normal value holds no reference -/
+  free₁ : refFree s.vp.left = true
+  /-- second normal value holds no reference -/
+  free₂ : refFree s.vp.right = true
+  /-- first write step produces `s.op.left` -/
+  rest₁ : assignRest s.lc.width s.place s.vp.left s.xp.left.state = some s.op.left
+  /-- second write step produces `s.op.right` -/
+  rest₂ : assignRest s.lc.width s.place s.vp.right s.xp.right.state = some s.op.right
+  /-- first write step preserves aggregate lengths -/
+  agg₁ : AggLenKept s.xp.left.state s.op.left.state
+  /-- second write step preserves aggregate lengths -/
+  agg₂ : AggLenKept s.xp.right.state s.op.right.state
+
 /-- Both-normal write step of `.assign p rhs`. -/
-private theorem assign_write_lock {lc : LockCtx} {le : LockEnv} {p : Place} {rhs : Exp} {r' : Out}
-    {l : PlaceLabel} :
-    ∀ {xp op : Pair Outcome} {vp : Pair Val},
-      AssignOk (le.checkEnv lc.scope false) p rhs le.out r' l →
-        LockMode lc.scope (le.withOut r') xp →
-        (xp.left.signal = .normal vp.left ∧ xp.right.signal = .normal vp.right) →
-        (refFree vp.left = true ∧ refFree vp.right = true) →
-        (assignRest lc.width p vp.left xp.left.state = some op.left ∧
-          assignRest lc.width p vp.right xp.right.state = some op.right) →
-        (AggLenKept xp.left.state op.left.state ∧ AggLenKept xp.right.state op.right.state) →
-        LockMode lc.scope le op := by
-  intro ⟨x₁, x₂⟩ ⟨ro₁, ro₂⟩ ⟨v₁, v₂⟩ asgOk first sigs frees ks aggs
-  rw [le.eq_withOut asgOk.outEq]
-  have ⟨k₁, k₂⟩ := ks
+private theorem assign_write_lock {s : AssignWriteSite} (ok : AssignWriteOk s) :
+    LockMode s.lc.scope s.le s.op := by
+  rw [s.le.eq_withOut ok.asgOk.outEq]
+  have k₁ := ok.rest₁
+  have k₂ := ok.rest₂
   dsimp only [assignRest] at k₁ k₂
   split at k₁ <;> try cases k₁
   rename_i path₁ hp₁
@@ -1400,43 +1727,53 @@ private theorem assign_write_lock {lc : LockCtx} {le : LockEnv} {p : Place} {rhs
   rename_i path₂ hp₂
   obtain ⟨st2₁, hs₁, hr₁⟩ := Option.map_eq_some_iff.mp k₁
   obtain ⟨st2₂, hs₂, hr₂⟩ := Option.map_eq_some_iff.mp k₂
-  have lies₁ := first.rel.rel.holds₁.resolve (q := ⟨lc.width, p, l, path₁⟩) ⟨asgOk.placeOk, hp₁⟩
-  have lies₂ := first.rel.rel.holds₂.resolve (q := ⟨lc.width, p, l, path₂⟩) ⟨asgOk.placeOk, hp₂⟩
-  have w₁ := first.rel.rel.holds₁.set lies₁ frees.1 hs₁
-  have w₂ := first.rel.rel.holds₂.set lies₂ frees.2 hs₂
-  subst hr₁ hr₂
+  have lies₁ :=
+    ok.first.rel.rel.holds₁.resolve (q := ⟨s.lc.width, s.place, s.label, path₁⟩)
+      ⟨ok.asgOk.placeOk, hp₁⟩
+  have lies₂ :=
+    ok.first.rel.rel.holds₂.resolve (q := ⟨s.lc.width, s.place, s.label, path₂⟩)
+      ⟨ok.asgOk.placeOk, hp₂⟩
+  have w₁ := ok.first.rel.rel.holds₁.set lies₁ ok.free₁ hs₁
+  have w₂ := ok.first.rel.rel.holds₂.set lies₂ ok.free₂ hs₂
+  rw [Pair.ext_eq hr₁.symm hr₂.symm]
+  have agg₁ : AggLenKept s.xp.left.state st2₁ := by simpa [← hr₁, Outcome.value] using ok.agg₁
+  have agg₂ : AggLenKept s.xp.right.state st2₂ := by simpa [← hr₂, Outcome.value] using ok.agg₂
   refine ⟨?_, fun _ _ => rfl⟩
-  cases nas : l.tree.allSecret
-  · have hidx : l.index = false := by
-      cases hi : l.index
+  cases nas : s.label.tree.allSecret
+  · have hidx : s.label.index = false := by
+      cases hi : s.label.index
       · rfl
       · exact
-          absurd (LabelTree.allSecret_of_le (LabelTree.allSecret_raise _ hi) asgOk.flows)
+          absurd (LabelTree.allSecret_of_le (LabelTree.allSecret_raise _ hi) ok.asgOk.flows)
             (by simp [nas])
-    have hle : r'.tree.le l.tree = true := by simpa [hidx, LabelTree.raise_false] using asgOk.flows
-    have ox : r'.exit = false := by
-      cases hx : r'.exit
+    have hle : s.rhsOut.tree.le s.label.tree = true := by
+      simpa [hidx, LabelTree.raise_false] using ok.asgOk.flows
+    have ox : s.rhsOut.exit = false := by
+      cases hx : s.rhsOut.exit
       · rfl
       · exact
           absurd
-            (LabelTree.allSecret_of_le ((checkMode_bounded rhs _ r' asgOk.rhsOk).exitValue hx) hle)
+            (LabelTree.allSecret_of_le
+              ((checkMode_bounded s.rhs _ s.rhsOut ok.asgOk.rhsOk).exitValue hx) hle)
             (by simp [nas])
-    have hag := first.agree ox
-    rw [sigs.1, sigs.2] at hag
+    have hag := ok.first.agree ox
+    rw [ok.sig₁, ok.sig₂] at hag
     obtain rfl : path₁ = path₂ :=
       Option.some.inj
         (hp₁.symm.trans
-          ((first.rel.rel.resolve_eq (pc := ⟨lc.width, p, l⟩) ⟨asgOk.placeOk, nas, hidx⟩).trans
+          ((ok.first.rel.rel.resolve_eq (pc := ⟨s.lc.width, s.place, s.label⟩)
+                ⟨ok.asgOk.placeOk, nas, hidx⟩).trans
             hp₂))
     exact
-      first.rel.lift (sp := ⟨x₁.state, x₂.state⟩) (sp' := ⟨st2₁, st2₂⟩)
-        (first.rel.rel.set_agree (sp := ⟨x₁.state, x₂.state⟩) (sp' := ⟨st2₁, st2₂⟩) (pt :=
-          ⟨path₁, l.tree⟩) (vp := ⟨v₁, v₂⟩) ⟨lies₂, ValAgree.mono hle hag, w₁.1, w₂.1, hs₁, hs₂⟩)
-        ⟨RefsKept.of_set first.rel.rel.holds₁ lies₁ hs₁, aggs.1⟩
-        ⟨RefsKept.of_set first.rel.rel.holds₂ lies₂ hs₂, aggs.2⟩
+      ok.first.rel.lift (sp := ⟨s.xp.left.state, s.xp.right.state⟩) (sp' := ⟨st2₁, st2₂⟩)
+        (ok.first.rel.rel.set_agree (sp := ⟨s.xp.left.state, s.xp.right.state⟩) (sp' :=
+          ⟨st2₁, st2₂⟩) (pt := ⟨path₁, s.label.tree⟩) (vp := s.vp)
+          ⟨lies₂, ValAgree.mono hle hag, w₁.1, w₂.1, hs₁, hs₂⟩)
+        ⟨RefsKept.of_set ok.first.rel.rel.holds₁ lies₁ hs₁, agg₁⟩
+        ⟨RefsKept.of_set ok.first.rel.rel.holds₂ lies₂ hs₂, agg₂⟩
   · exact
-      first.rel.confined (sp := ⟨x₁.state, x₂.state⟩) (sp' := ⟨st2₁, st2₂⟩) ⟨w₁.2 nas, w₁.1, aggs.1⟩
-        ⟨w₂.2 nas, w₂.1, aggs.2⟩
+      ok.first.rel.confined (sp := ⟨s.xp.left.state, s.xp.right.state⟩) (sp' := ⟨st2₁, st2₂⟩)
+        ⟨w₁.2 nas, w₁.1, agg₁⟩ ⟨w₂.2 nas, w₂.1, agg₂⟩
 
 /-- Unified inversion for `le.check lc.scope lopt (.assign p rhs) = .ok le.out`. -/
 private theorem checkOpt_assign {lc : LockCtx} {lopt : Option LeakFn} {le : LockEnv} {p : Place}
@@ -1478,31 +1815,31 @@ private theorem assign_lock {lc : LockCtx} {lopt : Option LeakFn}
     ihRhs hx₁ hx₂ (le.withOut r') ok.sub rel.tick
       ⟨fun _ m => vis.1 _ (.tail _ m), fun _ m => vis.2 _ (.tail _ m)⟩ calls leakAssm
   have first := firstRes.1
-  have freeOf {o st x} (hh : Holds (le.forOpt lopt).cells st)
-    (hx : rhs.eval ⟨lc.width, lc.env o, o⟩ st = some x) :=
-    (runMode (env := lc.env) (s :=
-        ⟨lc.width, o, (le.forOpt lopt).checkEnv lc.scope false, rhs, r', st, x⟩) envOk ok.base.rhsOk
-        hh hx).free
-  have free₁ := freeOf rel.rel.holds₁.tick hx₁
-  have free₂ := freeOf rel.rel.holds₂.tick hx₂
-  have confStep :
-    AssignOk ((le.forOpt lopt).checkEnv lc.scope false) p rhs (.at false (.leaf false) r'.exit) r'
-      l :=
+  let ce := (le.forOpt lopt).checkEnv lc.scope false
+  have free₁ :=
+    (runMode (env := lc.env) (s := ⟨lc.width, lc.oracle₁, ce, rhs, r', st₁.tick, x₁⟩) envOk
+        ok.base.rhsOk rel.rel.holds₁.tick hx₁).free
+  have free₂ :=
+    (runMode (env := lc.env) (s := ⟨lc.width, lc.oracle₂, ce, rhs, r', st₂.tick, x₂⟩) envOk
+        ok.base.rhsOk rel.rel.holds₂.tick hx₂).free
+  have confStep : AssignOk ce p rhs (.at false (.leaf false) r'.exit) r' l :=
     ⟨ok.base.rhsOk, ok.base.placeOk, ok.base.flows, rfl⟩
   refine ⟨?_, ?_⟩
   · exact
-      lock_twoStage (le := le.forOpt lopt) (xp := ⟨x₁, x₂⟩) (op := ⟨r₁, r₂⟩) first
-        (fun e => by simpa [ok.base.outEq, Out.at] using e) (kp :=
-        ⟨assignRest lc.width p, assignRest lc.width p⟩) step₁ step₂
-        (fun ae _ s₁ k₁ =>
-          assign_conf_step confStep ae first.rel.rel.holds₁ free₁ (visits_root vis.1) hx₁ s₁ k₁)
-        (fun ae _ s₂ k₂ =>
-          assign_conf_step confStep ae first.rel.rel.holds₂ free₂ (visits_root vis.2) hx₂ s₂ k₂)
-        fun vp s₁ s₂ k₁ k₂ =>
-        assign_write_lock (le := le.forOpt lopt) (xp := ⟨x₁, x₂⟩) (op := ⟨r₁, r₂⟩) (vp := vp)
-          ok.base first ⟨s₁, s₂⟩ ⟨Signal.free_normal free₁ s₁, Signal.free_normal free₂ s₂⟩ ⟨k₁, k₂⟩
-          ⟨assign_agg_len (visits_root vis.1) hx₁ s₁ k₁,
-            assign_agg_len (visits_root vis.2) hx₂ s₂ k₂⟩
+      lock_twoStage (s :=
+        ⟨lc.scope, le.forOpt lopt, r', ⟨x₁, x₂⟩, ⟨r₁, r₂⟩,
+          ⟨assignRest lc.width p, assignRest lc.width p⟩⟩)
+        ⟨first, fun e => by simpa [ok.base.outEq, Out.at] using e, step₁, step₂, fun ae v s₁ k₁ =>
+          assign_conf_step (s := ⟨ce, p, rhs, r', l, lc.ctx₁, st₁, x₁, r₁, v⟩)
+            ⟨confStep, ae, first.rel.rel.holds₁, free₁, visits_root vis.1, hx₁, s₁, k₁⟩,
+          fun ae v s₂ k₂ =>
+          assign_conf_step (s := ⟨ce, p, rhs, r', l, lc.ctx₂, st₂, x₂, r₂, v⟩)
+            ⟨confStep, ae, first.rel.rel.holds₂, free₂, visits_root vis.2, hx₂, s₂, k₂⟩,
+          fun vp s₁ s₂ k₁ k₂ =>
+          assign_write_lock (s := ⟨lc, le.forOpt lopt, p, rhs, r', l, ⟨x₁, x₂⟩, ⟨r₁, r₂⟩, vp⟩)
+            ⟨ok.base, first, s₁, s₂, Signal.free_normal free₁ s₁, Signal.free_normal free₂ s₂, k₁,
+              k₂, assign_agg_len (visits_root vis.1) hx₁ s₁ k₁,
+              assign_agg_len (visits_root vis.2) hx₂ s₂ k₂⟩⟩
   · cases lopt with
     | none => trivial
     | some fnLeak =>
@@ -1512,11 +1849,13 @@ private theorem assign_lock {lc : LockCtx} {lopt : Option LeakFn}
         | some path, some pl => (st.set path v).map fun _ => tr ++ pl
         | _, _ => none
       refine
-        twoStage_leak (lc := lc) (fnLeak := fnLeak) (le := le.forOpt (some fnLeak)) (sp :=
-          ⟨st₁, st₂⟩) (xp := ⟨x₁, x₂⟩) (kp := ⟨cont, cont⟩) first firstRes.2 (ok.ct rfl).2 hx₁ hx₂
-          lk₁ lk₂ fun _ _ s₁ _ lk₁' lk₂' => ?_
+        twoStage_leak (s :=
+          ⟨lc, fnLeak, le.forOpt (some fnLeak), rhs, r', ⟨st₁, st₂⟩, ⟨x₁, x₂⟩, tr₁, tr₂,
+            ⟨cont, cont⟩⟩)
+          ⟨first, firstRes.2, (ok.ct rfl).2, hx₁, hx₂, lk₁, lk₂, fun _ _ s₁ _ lk₁' lk₂' => ?_⟩
       dsimp only [cont] at lk₁' lk₂'
-      rw [Place.leak_eq (width := lc.width) first.rel.rel p l ok.base.placeOk (ok.ct rfl).1] at lk₁'
+      rw [Place.leak_eq (sp := ⟨x₁.state, x₂.state⟩) (pc := ⟨lc.width, p, l⟩) first.rel.rel
+          ok.base.placeOk (ok.ct rfl).1] at lk₁'
       cases hp₁ : p.resolve lc.width x₁.state <;> rw [hp₁] at lk₁' <;> try cases lk₁'
       cases hp₂ : p.resolve lc.width x₂.state <;> rw [hp₂] at lk₂' <;> try cases lk₂'
       cases hpl : p.leak lc.width x₂.state <;> rw [hpl] at lk₁' lk₂' <;> try cases lk₁'
@@ -1864,7 +2203,7 @@ private theorem letIn_agg_body {ctx : Ctx} {ty : Ty} {bound body : Exp} {st : St
         (body.eval ctx (x.state.push v)).map Outcome.pop = some r → AggLenKept x.state r.state := by
   intro x r v vis hx sx kr
   obtain ⟨r', ev, rfl⟩ := Option.map_eq_some_iff.mp kr
-  exact (visits_agg (visits_letBody vis hx sx) ev).of_pop
+  exact (visits_agg (visits_letBody (s := ⟨ctx, bound, body, st, x, v⟩) vis hx sx) ev).of_pop
 
 /-- An array-typed `let` initializer evaluated from a typed visit produces an aggregate of the
 declared array length. -/
@@ -1891,64 +2230,132 @@ private theorem letIn_arr_len {ctx : Ctx} {elem : Ty} {len : Nat} {bound body : 
   cases arr.valEq
   exact arr.lengthEq
 
+/-- Two-run evaluation site for `Rel.refBound_pushOk`. This is data. -/
+private structure RefBoundPushSite where
+  /-- relational environment -/
+  env : RelEnv
+  /-- starting stores -/
+  sp : Pair State
+  /-- two-run contexts -/
+  ctxs : Pair Ctx
+  /-- evaluated reference or slice values -/
+  vp : Pair Val
+  /-- target word width -/
+  width : Width
+  /-- bound initializer expression -/
+  bound : Exp
+  /-- bound cell label -/
+  cell : Cell
+  /-- optional direct borrow target -/
+  direct : Option (Nat × List Nat)
+
 /-- Two related evaluations of a `refBound`-accepted expression satisfy `RelPushOk`. -/
-public theorem Rel.refBound_pushOk {env : RelEnv} {sp : Pair State} {ctxs : Pair Ctx}
-    {vp : Pair Val} (rel : Rel env sp.left sp.right) :
-    ∀ {width : Width} {bound : Exp} {cell : Cell} {direct : Option (Nat × List Nat)},
-      RefBoundEval env sp sp.tick ctxs vp width bound cell direct →
-        RelPushOk env.cells ⟨cell, vp.left, vp.right⟩ := by
-  intro width bound cell direct ev
+private theorem Rel.refBound_pushOk {s : RefBoundPushSite} (rel : Rel s.env s.sp.left s.sp.right)
+    (ev : RefBoundEval s.env s.sp s.sp.tick s.ctxs s.vp s.width s.bound s.cell s.direct) :
+    RelPushOk s.env.cells ⟨s.cell, s.vp.left, s.vp.right⟩ := by
   obtain ⟨_, hw₁', top₁⟩ :=
-    refBound_run (s := ⟨env.cells, bound, cell, direct, ctxs.left, sp.left, _⟩) ev.refOk rel.holds₁
-      ev.ev₁
+    refBound_run (s := ⟨s.env.cells, s.bound, s.cell, s.direct, s.ctxs.left, s.sp.left, _⟩) ev.refOk
+      rel.holds₁ ev.ev₁
   obtain ⟨_, hw₂', top₂⟩ :=
-    refBound_run (s := ⟨env.cells, bound, cell, direct, ctxs.right, sp.right, _⟩) ev.refOk
-      rel.holds₂ ev.ev₂
+    refBound_run (s := ⟨s.env.cells, s.bound, s.cell, s.direct, s.ctxs.right, s.sp.right, _⟩)
+      ev.refOk rel.holds₂ ev.ev₂
   simp only [Outcome.value, Outcome.mk.injEq, Signal.normal.injEq] at hw₁' hw₂'
   rw [← hw₁'.1] at top₁
   rw [← hw₂'.1] at top₂
   exact
     ⟨top₁, top₂, fun _ nas => by
-      have h' := rel.refBound_eq_view (sp := sp) (ctxs := ctxs) ev.width₁ ev.width₂ ev.refOk nas
+      have h' := rel.refBound_eq_view (sp := s.sp) (ctxs := s.ctxs) ev.width₁ ev.width₂ ev.refOk nas
       rw [ev.ev₁, ev.ev₂] at h'
       simpa [Outcome.value] using h', fun nr => absurd (refBound_ref ev.refOk) (by simpa using nr),
       rel.refBound_sliceLen ev⟩
 
+/-- Single-run confinement site for `letIn_val_conf`. This is data. -/
+private structure LetValConfSite where
+  /-- two-run context -/
+  lc : LockCtx
+  /-- active lock environment -/
+  le : LockEnv
+  /-- declared binding type -/
+  ty : Ty
+  /-- bound initializer expression -/
+  bound : Exp
+  /-- body expression -/
+  body : Exp
+  /-- checked outcome of `bound` -/
+  boundOut : Out
+  /-- checked outcome of `body` -/
+  bodyOut : Out
+  /-- label tree assigned to the bound cell -/
+  tree : LabelTree
+  /-- oracle for the run -/
+  oracle : Oracle
+  /-- starting store -/
+  st : State
+  /-- initializer outcome -/
+  mid : Outcome
+  /-- overall outcome -/
+  res : Outcome
+  /-- normal value returned by `bound` -/
+  val : Val
+
+/-- Premises for `letIn_val_conf`. This is proof-only evidence. -/
+private structure LetValConfOk (s : LetValConfSite) : Prop where
+  /-- value-binding `let` check witness -/
+  valOk :
+    LetInValOk (s.le.checkEnv s.lc.scope false) s.ty s.bound s.body s.le.out s.boundOut s.bodyOut
+      s.tree
+  /-- initializer may exit early -/
+  exitTrue : s.boundOut.exit = true
+  /-- store after `bound` holds `s.le.cells` -/
+  holds : Holds s.le.cells s.mid.state
+  /-- signal returned by `bound` holds no reference -/
+  free : s.mid.signal.free = true
+  /-- enclosing `letIn` visits are typed -/
+  vis :
+    VisitsTyped ⟨s.lc.width, s.lc.env s.oracle, s.oracle⟩
+      (visits ⟨s.lc.width, s.lc.env s.oracle, s.oracle⟩ (.letIn s.ty s.bound s.body) s.st)
+  /-- initializer evaluates to `s.mid` -/
+  evB : s.bound.eval ⟨s.lc.width, s.lc.env s.oracle, s.oracle⟩ s.st.tick = some s.mid
+  /-- `s.mid` carries normal value `s.val` -/
+  sigEq : s.mid.signal = .normal s.val
+  /-- body evaluates and pops to `s.res` -/
+  evBody :
+    (s.body.eval ⟨s.lc.width, s.lc.env s.oracle, s.oracle⟩ (s.mid.state.push s.val)).map
+        Outcome.pop =
+      some s.res
+
 /-- Confined continuation step of a value-binding `let` when the initializer may exit early. -/
-private theorem letIn_val_conf {lc : LockCtx} {le : LockEnv} {ty : Ty} {bound body : Exp}
-    (envOk : EnvLabelled lc.scope.labels lc.env) :
-    ∀ {b o : Out} {t : LabelTree} {oracle : Oracle} {st : State} {x r : Outcome} {v : Val},
-      LetInValOk (le.checkEnv lc.scope false) ty bound body le.out b o t →
-        b.exit = true →
-        Holds le.cells x.state →
-        x.signal.free = true →
-        VisitsTyped ⟨lc.width, lc.env oracle, oracle⟩
-          (visits ⟨lc.width, lc.env oracle, oracle⟩ (.letIn ty bound body) st) →
-        bound.eval ⟨lc.width, lc.env oracle, oracle⟩ st.tick = some x →
-        x.signal = .normal v →
-        (body.eval ⟨lc.width, lc.env oracle, oracle⟩ (x.state.push v)).map Outcome.pop = some r →
-        ConfStep le.cells x.state r.state := by
-  intro b o t oracle st x r v valOk bExit holds free vis evB sigEq evBody
-  obtain ⟨r', ev, hr⟩ := Option.map_eq_some_iff.mp evBody
-  have hb := valOk.bodyOk
-  simp only [CheckEnv.raise, bExit, Bool.false_or] at hb
+private theorem letIn_val_conf {s : LetValConfSite} (envOk : EnvLabelled s.lc.scope.labels s.lc.env)
+    (ok : LetValConfOk s) : ConfStep s.le.cells s.mid.state s.res.state := by
+  obtain ⟨r', ev, hr⟩ := Option.map_eq_some_iff.mp ok.evBody
+  have hb := ok.valOk.bodyOk
+  simp only [CheckEnv.raise, ok.exitTrue, Bool.false_or] at hb
   have ran :=
-    runMode (env := lc.env) (s :=
-      ⟨lc.width, oracle, (le.checkEnv lc.scope true).push ⟨t, false⟩ ty.isArr, body, o,
-        x.state.push v, r'⟩)
-      envOk hb (holds.push (c := ⟨t, false⟩) ⟨fun _ => Signal.free_normal free sigEq, nofun⟩) ev
-  have popped := ran.pop (re := ⟨le.cells, true, o⟩)
-  have agg := letIn_agg_body vis evB sigEq evBody
+    runMode (env := s.lc.env) (s :=
+      ⟨s.lc.width, s.oracle, (s.le.checkEnv s.lc.scope true).push ⟨s.tree, false⟩ s.ty.isArr,
+        s.body, s.bodyOut, s.mid.state.push s.val, r'⟩)
+      envOk hb
+      (ok.holds.push (c := ⟨s.tree, false⟩) ⟨fun _ => Signal.free_normal ok.free ok.sigEq, nofun⟩)
+      ev
+  have popped := ran.pop (re := ⟨s.le.cells, true, s.bodyOut⟩)
+  have agg := letIn_agg_body ok.vis ok.evB ok.sigEq ok.evBody
   rw [← hr]
   exact ⟨popped.keeps rfl, popped.holds, by simpa [hr] using agg⟩
 
+/-- Leakage evaluation site for `refBound_leak_nil`. This is data. -/
+private structure LeakTraceSite where
+  /-- leakage evaluation context -/
+  lctx : LeakCtx
+  /-- starting store -/
+  st : State
+  /-- emitted leakage trace -/
+  trace : LeakTrace
+
 /-- Evaluation of `bound` when `refBound` succeeds emits an empty leakage trace. -/
-private theorem refBound_leak_nil {lctx : LeakCtx} {cells : List Cell} {bound : Exp} {cell : Cell}
-    {direct : Option (Nat × List Nat)} :
-    ∀ {st : State} {tr : LeakTrace},
-      refBound cells bound = some (.ok (cell, direct)) →
-        bound.leak lctx st = some tr → tr = [] := by
-  intro st tr hl lk
+private theorem refBound_leak_nil {s : LeakTraceSite} {cells : List Cell} {bound : Exp}
+    (h : ∃ cd, refBound cells bound = some (.ok cd)) (lk : bound.leak s.lctx s.st = some s.trace) :
+    s.trace = [] := by
+  obtain ⟨⟨cell, direct⟩, hl⟩ := h
   match refBound_cases hl with
   | .borrow (eq := eq) .. | .atomVar (eq := eq)
       .. =>
@@ -1984,204 +2391,354 @@ private theorem letIn_ref_body_ok {r : Result Out} {direct : Option (Nat × List
   · cases h
   · exact unbind_ok h
 
+/-- Components of a `.letIn` expression shared across reference- and value-binding helpers. This
+is data. -/
+private structure LetHead where
+  /-- declared binding type -/
+  ty : Ty
+  /-- bound initializer expression -/
+  bound : Exp
+  /-- body expression -/
+  body : Exp
+
+/-- Premises for `letIn_ref_lock`. This is data. -/
+private structure LetRefOk (cfg : LockCfg) (ep : EvalPair) (hd : LetHead) where
+  /-- bound cell label -/
+  cell : Cell
+  /-- optional direct borrow target -/
+  direct : Option (Nat × List Nat)
+  /-- `refBound` accepts `hd.bound` with `(cell, direct)` -/
+  refOk : refBound cfg.le.cells hd.bound = some (.ok (cell, direct))
+  /-- body checks with `cell` pushed -/
+  bodyOk :
+    (cfg.le.push cell (refBoundMode cfg.le.cells cfg.le.mode hd.bound)).check cfg.lc.scope cfg.lopt
+        hd.body =
+      .ok cfg.le.out
+  /-- shared relational evaluation hypotheses -/
+  hyp : LockHyp cfg (.letIn hd.ty hd.bound hd.body) ep
+
+/-- Pushing the reference cell produced by `refBound` preserves `RelMode`. -/
+private theorem letIn_ref_pushRel {cfg : LockCfg} {ep : EvalPair} {hd : LetHead} {vp : Pair Val}
+    (ok : LetRefOk cfg ep hd)
+    (hx :
+      hd.bound.eval cfg.lc.ctx₁ ep.sp.left.tick =
+          some (Outcome.value vp.left ep.sp.left.tick.tick) ∧
+        hd.bound.eval cfg.lc.ctx₂ ep.sp.right.tick =
+          some (Outcome.value vp.right ep.sp.right.tick.tick)) :
+    RelMode
+      (((cfg.le.push ok.cell (refBoundMode cfg.le.cells cfg.le.mode hd.bound)).forOpt
+            cfg.lopt).modeEnv
+        cfg.lc.scope)
+      (ep.sp.left.tick.tick.push vp.left) (ep.sp.right.tick.tick.push vp.right) := by
+  rw [LockEnv.forOpt_push]
+  exact
+    ok.hyp.rel.tick.tick.push (sp := ep.sp.tick.tick)
+      (ok.hyp.rel.rel.tick.refBound_pushOk (s :=
+        ⟨_, ep.sp.tick, ⟨cfg.lc.ctx₁, cfg.lc.ctx₂⟩, vp, cfg.lc.width, hd.bound, ok.cell, ok.direct⟩)
+        ⟨rfl, rfl, ok.refOk, hx.1, hx.2⟩)
+      (b := refBoundMode cfg.le.cells cfg.le.mode hd.bound) fun lens hm => by
+      cases hopt : cfg.lopt with
+      | some _ => simp [hopt] at hm
+      | none =>
+        have hmode : cfg.le.mode = some lens := by simpa [hopt, LockEnv.forOpt] using hm
+        dsimp only [refBoundMode]
+        rw [hmode]
+        exact
+          refBound_lensPushOk (ctxs := ⟨cfg.lc.ctx₁, cfg.lc.ctx₂⟩) (sp := ep.sp) (sp' :=
+            ep.sp.tick.tick) (vp := vp) (ok.hyp.rel.toLens hm) ok.refOk hx.1 hx.2
+
 /-- Reference-binding case of `.letIn ty bound body`. -/
-private theorem letIn_ref_lock {lc : LockCtx} {lopt : Option LeakFn} {ty : Ty} {bound body : Exp}
-    (ihBody : RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) body) :
-    ∀ {le : LockEnv} {sp : Pair State} {op : Pair Outcome} {cell : Cell}
-      {direct : Option (Nat × List Nat)},
-      refBound le.cells bound = some (.ok (cell, direct)) →
-        (le.push cell (refBoundMode le.cells le.mode bound)).check lc.scope lopt body = .ok le.out →
-        RelMode ((le.forOpt lopt).modeEnv lc.scope) sp.left sp.right →
-        VisitsPair lc (.letIn ty bound body) sp →
-        CallsOk lc.scope lc.env lc.width (Lower.callSites (.letIn ty bound body)) →
-        LeakAssm lc lopt (Lower.callSites (.letIn ty bound body)) →
-        (Exp.letIn ty bound body).eval lc.ctx₁ sp.left = some op.left →
-        (Exp.letIn ty bound body).eval lc.ctx₂ sp.right = some op.right →
-        LockMode lc.scope (le.forOpt lopt) op ∧ LeakEq lc lopt (.letIn ty bound body) sp := by
-  intro le sp ⟨r₁, r₂⟩ cell direct refOk bodyOk rel vis calls leakAssm ev₁ ev₂
-  obtain ⟨x₁, hx₁, step₁⟩ := eval_then ev₁
-  obtain ⟨x₂, hx₂, step₂⟩ := eval_then ev₂
+private theorem letIn_ref_lock {cfg : LockCfg} {ep : EvalPair} {hd : LetHead}
+    (ihBody : RelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) hd.body)
+    (ok : LetRefOk cfg ep hd) :
+    LockMode cfg.lc.scope (cfg.le.forOpt cfg.lopt) ep.op ∧
+      LeakEq cfg.lc cfg.lopt (.letIn hd.ty hd.bound hd.body) ep.sp := by
+  obtain ⟨x₁, hx₁, step₁⟩ := eval_then ok.hyp.ev₁
+  obtain ⟨x₂, hx₂, step₂⟩ := eval_then ok.hyp.ev₂
   obtain ⟨w₁, hw₁, -⟩ :=
-    refBound_run (s := ⟨le.cells, bound, cell, direct, lc.ctx₁, sp.left.tick, x₁⟩) refOk
-      rel.rel.holds₁.tick hx₁
+    refBound_run (s :=
+      ⟨cfg.le.cells, hd.bound, ok.cell, ok.direct, cfg.lc.ctx₁, ep.sp.left.tick, x₁⟩) ok.refOk
+      ok.hyp.rel.rel.holds₁.tick hx₁
   obtain ⟨w₂, hw₂, -⟩ :=
-    refBound_run (s := ⟨le.cells, bound, cell, direct, lc.ctx₂, sp.right.tick, x₂⟩) refOk
-      rel.rel.holds₂.tick hx₂
+    refBound_run (s :=
+      ⟨cfg.le.cells, hd.bound, ok.cell, ok.direct, cfg.lc.ctx₂, ep.sp.right.tick, x₂⟩) ok.refOk
+      ok.hyp.rel.rel.holds₂.tick hx₂
   dsimp only at hw₁ hw₂
   subst hw₁ hw₂
   obtain ⟨r₁', ey₁, hr₁⟩ := Option.map_eq_some_iff.mp (step₁.normal rfl)
   obtain ⟨r₂', ey₂, hr₂⟩ := Option.map_eq_some_iff.mp (step₂.normal rfl)
-  have pushRel :
-    RelMode (((le.push cell (refBoundMode le.cells le.mode bound)).forOpt lopt).modeEnv lc.scope)
-      (sp.left.tick.tick.push w₁) (sp.right.tick.tick.push w₂) := by
-    rw [LockEnv.forOpt_push]
-    exact
-      rel.tick.tick.push (sp := sp.tick.tick)
-        (rel.rel.tick.refBound_pushOk (sp := sp.tick) (ctxs := ⟨lc.ctx₁, lc.ctx₂⟩) (vp := ⟨w₁, w₂⟩)
-          ⟨rfl, rfl, refOk, hx₁, hx₂⟩)
-        (b := refBoundMode le.cells le.mode bound) fun lens hm => by
-        cases lopt with
-        | some _ => cases hm
-        | none =>
-          dsimp only [refBoundMode]
-          rw [show le.mode = some lens from hm]
-          exact
-            refBound_lensPushOk (ctxs := ⟨lc.ctx₁, lc.ctx₂⟩) (sp := sp) (sp' := sp.tick.tick) (vp :=
-              ⟨w₁, w₂⟩) (rel.toLens hm) refOk hx₁ hx₂
   have bodyRes :=
-    ihBody ey₁ ey₂ (le.push cell (refBoundMode le.cells le.mode bound)) bodyOk pushRel
-      ⟨visits_letBody vis.1 hx₁ rfl, visits_letBody vis.2 hx₂ rfl⟩
-      (fun s g m => calls s g (List.mem_append_right _ m))
-      (leakAssm.sub fun _ m => List.mem_append_right _ m)
+    ihBody ey₁ ey₂ (cfg.le.push ok.cell (refBoundMode cfg.le.cells cfg.le.mode hd.bound)) ok.bodyOk
+      (letIn_ref_pushRel (vp := ⟨w₁, w₂⟩) ok ⟨hx₁, hx₂⟩)
+      ⟨visits_letBody (s := ⟨cfg.lc.ctx₁, hd.bound, hd.body, ep.sp.left, _, w₁⟩) ok.hyp.vis.1 hx₁
+          rfl,
+        visits_letBody (s := ⟨cfg.lc.ctx₂, hd.bound, hd.body, ep.sp.right, _, w₂⟩) ok.hyp.vis.2 hx₂
+          rfl⟩
+      (fun s g m => ok.hyp.calls s g (List.mem_append_right _ m))
+      (ok.hyp.leak.sub fun _ m => List.mem_append_right _ m)
   refine ⟨?_, ?_⟩
-  · dsimp only at hr₁ hr₂
-    rw [← hr₁, ← hr₂]
+  · rw [Pair.ext_eq hr₁.symm hr₂.symm]
     exact bodyRes.1.popOpt
-  · cases lopt with
-    | none => trivial
+  · cases hopt : cfg.lopt with
+    | none => simp [LeakEq]
     | some fnLeak =>
       intro tr₁ tr₂ lk₁ lk₂
       simp only [Exp.leak, hx₁, hx₂] at lk₁ lk₂
-      rcases hlb₁ : bound.leak ⟨lc.ctx₁, lc.scope.labels, fnLeak lc.oracle₁⟩ sp.left.tick with _ |
-          lb₁ <;>
+      rcases hlb₁ :
+          hd.bound.leak ⟨cfg.lc.ctx₁, cfg.lc.scope.labels, fnLeak cfg.lc.oracle₁⟩
+            ep.sp.left.tick with
+          _ | lb₁ <;>
         simp only [hlb₁] at lk₁ <;>
         try cases lk₁
-      rcases hlb₂ : bound.leak ⟨lc.ctx₂, lc.scope.labels, fnLeak lc.oracle₂⟩ sp.right.tick with _ |
-          lb₂ <;>
+      rcases hlb₂ :
+          hd.bound.leak ⟨cfg.lc.ctx₂, cfg.lc.scope.labels, fnLeak cfg.lc.oracle₂⟩
+            ep.sp.right.tick with
+          _ | lb₂ <;>
         simp only [hlb₂] at lk₂ <;>
         try cases lk₂
-      rw [refBound_leak_nil refOk hlb₁] at lk₁
-      rw [refBound_leak_nil refOk hlb₂] at lk₂
-      exact map_leak_eq lk₁ lk₂ fun _ _ => bodyRes.2
+      have hnil₁ : lb₁ = [] := refBound_leak_nil (s := ⟨_, _, lb₁⟩) ⟨_, ok.refOk⟩ hlb₁
+      have hnil₂ : lb₂ = [] := refBound_leak_nil (s := ⟨_, _, lb₂⟩) ⟨_, ok.refOk⟩ hlb₂
+      rw [hnil₁] at lk₁
+      rw [hnil₂] at lk₂
+      exact map_leak_eq lk₁ lk₂ fun _ _ => by simpa [hopt, Outcome.value] using bodyRes.2
+
+/-- Two-run evaluation premises for `letIn_arr_len_eq`. This is data. -/
+private structure LetArrOk (lc : LockCtx) (hd : LetHead) (sp : Pair State)
+    (es₁ es₂ : List Val) where
+  /-- binding type is an array type -/
+  isArr : hd.ty.isArr = true
+  /-- both runs visit well-typed terms -/
+  vis : VisitsPair lc (.letIn hd.ty hd.bound hd.body) sp
+  /-- first run's initializer outcome -/
+  x₁ : Outcome
+  /-- second run's initializer outcome -/
+  x₂ : Outcome
+  /-- first run evaluates `hd.bound` to `x₁` -/
+  hx₁ : hd.bound.eval lc.ctx₁ sp.left.tick = some x₁
+  /-- second run evaluates `hd.bound` to `x₂` -/
+  hx₂ : hd.bound.eval lc.ctx₂ sp.right.tick = some x₂
+  /-- `x₁` finishes normally with `.agg es₁` -/
+  s₁ : x₁.signal = .normal (.agg es₁)
+  /-- `x₂` finishes normally with `.agg es₂` -/
+  s₂ : x₂.signal = .normal (.agg es₂)
 
 /-- Array-typed `let` initializers produce aggregates of matching length across two typed runs. -/
-private theorem letIn_arr_len_eq {lc : LockCtx} {ty : Ty} {bound body : Exp} {sp : Pair State}
-    (vis : VisitsPair lc (.letIn ty bound body) sp) :
-    ∀ {xp : Pair Outcome} {vp : Pair Val},
-      bound.eval lc.ctx₁ sp.left.tick = some xp.left →
-        bound.eval lc.ctx₂ sp.right.tick = some xp.right →
+private theorem letIn_arr_len_eq {lc : LockCtx} {hd : LetHead} {sp : Pair State}
+    {es₁ es₂ : List Val} (ok : LetArrOk lc hd sp es₁ es₂) : es₁.length = es₂.length := by
+  have his := ok.isArr
+  have hv₁ := ok.vis.1
+  have hv₂ := ok.vis.2
+  cases ht : hd.ty <;> rw [ht] at his hv₁ hv₂ <;> simp [Ty.isArr] at his
+  exact
+    (letIn_arr_len (visits_root hv₁) ok.hx₁ ok.s₁).trans
+      (letIn_arr_len (visits_root hv₂) ok.hx₂ ok.s₂).symm
+
+/-- Premises for `letIn_val_leak`. This is data. -/
+private structure LetValLeakOk (cfg : LockCfg) (ep : EvalPair) (hd : LetHead) where
+  /-- checked outcome of `hd.bound` -/
+  b : Out
+  /-- first-stage outcomes of `hd.bound` -/
+  xp : Pair Outcome
+  /-- first stage locks at `b` -/
+  first : LockMode cfg.lc.scope ((cfg.le.forOpt cfg.lopt).withOut b) xp
+  /-- first stage emits identical leakage traces -/
+  firstLeak : LeakEq cfg.lc cfg.lopt hd.bound ep.sp.tick
+  /-- constant-time mode ensures `b.exit = false` -/
+  hctEx : cfg.lopt.isSome = true → b.exit = false
+  /-- first run evaluates `hd.bound` -/
+  hx₁ : hd.bound.eval cfg.lc.ctx₁ ep.sp.left.tick = some xp.left
+  /-- second run evaluates `hd.bound` -/
+  hx₂ : hd.bound.eval cfg.lc.ctx₂ ep.sp.right.tick = some xp.right
+  /-- first run's body transition -/
+  step₁ :
+    ThenStep (fun v s => (hd.body.eval cfg.lc.ctx₁ (s.push v)).map Outcome.pop) xp.left ep.op.left
+  /-- second run's body transition -/
+  step₂ :
+    ThenStep (fun v s => (hd.body.eval cfg.lc.ctx₂ (s.push v)).map Outcome.pop) xp.right ep.op.right
+  /-- normal body evaluation emits identical leakage traces -/
+  onBody :
+    ∀ (vp : Pair Val) (r₁' r₂' : Outcome),
+      b.exit = false →
         xp.left.signal = .normal vp.left →
         xp.right.signal = .normal vp.right →
-        ty.isArr = true →
-        ∀ es₁ es₂, vp.left = .agg es₁ → vp.right = .agg es₂ → es₁.length = es₂.length := by
-  intro xp vp hx₁ hx₂ s₁ s₂
-  cases ty <;> simp [Ty.isArr]
-  exact fun es₁ es₂ hv₁ hv₂ =>
-    (letIn_arr_len (visits_root vis.1) hx₁ (by simpa [hv₁] using s₁)).trans
-      (letIn_arr_len (visits_root vis.2) hx₂ (by simpa [hv₂] using s₂)).symm
+        hd.body.eval cfg.lc.ctx₁ (xp.left.state.push vp.left) = some r₁' →
+        hd.body.eval cfg.lc.ctx₂ (xp.right.state.push vp.right) = some r₂' →
+        LeakEq cfg.lc cfg.lopt hd.body ⟨xp.left.state.push vp.left, xp.right.state.push vp.right⟩
 
 /-- Leakage tail for value-binding `.letIn ty bound body`. -/
-private theorem letIn_val_leak {lc : LockCtx} {lopt : Option LeakFn} {le : LockEnv} {ty : Ty}
-    {bound body : Exp} {b : Out} :
-    ∀ {sp : Pair State} {xp op : Pair Outcome},
-      LockMode lc.scope ((le.forOpt lopt).withOut b) xp →
-        LeakEq lc lopt bound sp.tick →
-        (lopt.isSome = true → b.exit = false) →
-        bound.eval lc.ctx₁ sp.left.tick = some xp.left →
-        bound.eval lc.ctx₂ sp.right.tick = some xp.right →
-        ThenStep (fun v s => (body.eval lc.ctx₁ (s.push v)).map Outcome.pop) xp.left op.left →
-        ThenStep (fun v s => (body.eval lc.ctx₂ (s.push v)).map Outcome.pop) xp.right op.right →
-        (∀ (vp : Pair Val) (r₁' r₂' : Outcome),
-          b.exit = false →
-            xp.left.signal = .normal vp.left →
-            xp.right.signal = .normal vp.right →
-            body.eval lc.ctx₁ (xp.left.state.push vp.left) = some r₁' →
-            body.eval lc.ctx₂ (xp.right.state.push vp.right) = some r₂' →
-            LeakEq lc lopt body ⟨xp.left.state.push vp.left, xp.right.state.push vp.right⟩) →
-        LeakEq lc lopt (.letIn ty bound body) sp := by
-  intro sp ⟨x₁, x₂⟩ ⟨r₁, r₂⟩ first firstLeak hctEx hx₁ hx₂ step₁ step₂ onBody
-  cases lopt with
-  | none => trivial
+private theorem letIn_val_leak {cfg : LockCfg} {ep : EvalPair} {hd : LetHead}
+    (ok : LetValLeakOk cfg ep hd) :
+    LeakEq cfg.lc cfg.lopt (.letIn hd.ty hd.bound hd.body) ep.sp := by
+  cases hopt : cfg.lopt with
+  | none => simp [LeakEq]
   | some fnLeak =>
     intro tr₁ tr₂ lk₁ lk₂
+    have hct := ok.hctEx (by simp [hopt])
     refine
-      twoStage_leak (lc := lc) (fnLeak := fnLeak) (le := le.forOpt (some fnLeak)) (sp := sp) (xp :=
-        ⟨x₁, x₂⟩) (kp :=
-        ⟨fun v s l =>
-          (body.leak ⟨lc.ctx₁, lc.scope.labels, fnLeak lc.oracle₁⟩ (s.push v)).map (l ++ ·),
-          fun v s l =>
-          (body.leak ⟨lc.ctx₂, lc.scope.labels, fnLeak lc.oracle₂⟩ (s.push v)).map (l ++ ·)⟩)
-        first firstLeak (hctEx rfl) hx₁ hx₂ lk₁ lk₂ fun vp _ s₁ s₂ lk₁' lk₂' => ?_
-    obtain ⟨r₁', ey₁, _⟩ := Option.map_eq_some_iff.mp (step₁.normal s₁)
-    obtain ⟨r₂', ey₂, _⟩ := Option.map_eq_some_iff.mp (step₂.normal s₂)
-    exact map_leak_eq lk₁' lk₂' fun _ _ => onBody vp r₁' r₂' (hctEx rfl) s₁ s₂ ey₁ ey₂
+      twoStage_leak (s :=
+        ⟨cfg.lc, fnLeak, cfg.le.forOpt (some fnLeak), hd.bound, ok.b, ep.sp, ok.xp, tr₁, tr₂,
+          ⟨fun v s l =>
+            (hd.body.leak ⟨cfg.lc.ctx₁, cfg.lc.scope.labels, fnLeak cfg.lc.oracle₁⟩ (s.push v)).map
+              (l ++ ·),
+            fun v s l =>
+            (hd.body.leak ⟨cfg.lc.ctx₂, cfg.lc.scope.labels, fnLeak cfg.lc.oracle₂⟩ (s.push v)).map
+              (l ++ ·)⟩⟩)
+        ⟨by simpa [hopt] using ok.first, by simpa [hopt] using ok.firstLeak, hct, ok.hx₁, ok.hx₂,
+          lk₁, lk₂, fun vp _ s₁ s₂ lk₁' lk₂' => ?_⟩
+    obtain ⟨r₁', ey₁, _⟩ := Option.map_eq_some_iff.mp (ok.step₁.normal s₁)
+    obtain ⟨r₂', ey₂, _⟩ := Option.map_eq_some_iff.mp (ok.step₂.normal s₂)
+    exact
+      map_leak_eq lk₁' lk₂' fun _ _ => by simpa [hopt] using ok.onBody vp r₁' r₂' hct s₁ s₂ ey₁ ey₂
+
+/-- Premises for `letIn_val_lock`. This is data. -/
+private structure LetValLockOk (cfg : LockCfg) (ep : EvalPair) (hd : LetHead) where
+  /-- checked outcome of `hd.bound` -/
+  b : Out
+  /-- checked outcome of `hd.body` -/
+  o : Out
+  /-- label tree assigned to the bound cell -/
+  t : LabelTree
+  /-- underlying `checkMode` inversion witness -/
+  valOk :
+    LetInValOk ((cfg.le.forOpt cfg.lopt).checkEnv cfg.lc.scope false) hd.ty hd.bound hd.body
+      cfg.le.out b o t
+  /-- initializer checks under `cfg.lopt` -/
+  hbChk : (cfg.le.withOut b).check cfg.lc.scope cfg.lopt hd.bound = .ok b
+  /-- body checks under `cfg.lopt` when `b` does not exit -/
+  hbodyChk :
+    b.exit = false →
+      ((cfg.le.withOut o).push ⟨t, false⟩ hd.ty.isArr).check cfg.lc.scope cfg.lopt hd.body = .ok o
+  /-- constant-time mode ensures `b.exit = false` -/
+  hctEx : cfg.lopt.isSome = true → b.exit = false
+  /-- shared relational evaluation hypotheses -/
+  hyp : LockHyp cfg (.letIn hd.ty hd.bound hd.body) ep
+
+/-- Intermediate state after evaluating the bound initializer in `letIn_val_lock`. This is data. -/
+private structure LetValBodyOk (cfg : LockCfg) (ep : EvalPair) (hd : LetHead) where
+  /-- enclosing value-binding premises -/
+  val : LetValLockOk cfg ep hd
+  /-- initializer outcomes -/
+  xp : Pair Outcome
+  /-- normal initializer values -/
+  vp : Pair Val
+  /-- body outcomes before popping the bound cell -/
+  rp : Pair Outcome
+  /-- initializer does not exit early -/
+  be : val.b.exit = false
+  /-- initializer locks at `val.b` -/
+  first : LockMode cfg.lc.scope ((cfg.le.forOpt cfg.lopt).withOut val.b) xp
+  /-- first run's initializer signal is reference-free -/
+  f₁ : xp.left.signal.free = true
+  /-- second run's initializer signal is reference-free -/
+  f₂ : xp.right.signal.free = true
+  /-- first run evaluates `hd.bound` to `xp.left` -/
+  hx₁ : hd.bound.eval cfg.lc.ctx₁ ep.sp.left.tick = some xp.left
+  /-- second run evaluates `hd.bound` to `xp.right` -/
+  hx₂ : hd.bound.eval cfg.lc.ctx₂ ep.sp.right.tick = some xp.right
+  /-- first run's initializer finishes normally with `vp.left` -/
+  s₁ : xp.left.signal = .normal vp.left
+  /-- second run's initializer finishes normally with `vp.right` -/
+  s₂ : xp.right.signal = .normal vp.right
+  /-- first run evaluates `hd.body` to `rp.left` -/
+  ey₁ : hd.body.eval cfg.lc.ctx₁ (xp.left.state.push vp.left) = some rp.left
+  /-- second run evaluates `hd.body` to `rp.right` -/
+  ey₂ : hd.body.eval cfg.lc.ctx₂ (xp.right.state.push vp.right) = some rp.right
+
+/-- Body step of `letIn_val_lock` once the bound initializer finishes normally without early exit. -/
+private theorem letIn_val_body {cfg : LockCfg} {ep : EvalPair} {hd : LetHead}
+    (ihBody : RelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) hd.body)
+    (ok : LetValBodyOk cfg ep hd) :
+    LockMode cfg.lc.scope
+        (((cfg.le.withOut ok.val.o).push ⟨ok.val.t, false⟩ hd.ty.isArr).forOpt cfg.lopt) ok.rp ∧
+      LeakEq cfg.lc cfg.lopt hd.body
+        ⟨ok.xp.left.state.push ok.vp.left, ok.xp.right.state.push ok.vp.right⟩ :=
+  ihBody ok.ey₁ ok.ey₂ ((cfg.le.withOut ok.val.o).push ⟨ok.val.t, false⟩ hd.ty.isArr)
+    (ok.val.hbodyChk ok.be)
+    (by
+      rw [LockEnv.forOpt_push]
+      exact
+        ok.first.rel.push_free (tree := ok.val.t) (fixedLen := hd.ty.isArr) (vp := ok.vp)
+          (Signal.free_normal ok.f₁ ok.s₁) (Signal.free_normal ok.f₂ ok.s₂)
+          (ok.val.valOk.raised ok.vp.left ok.vp.right
+            (by simpa [ok.s₁, ok.s₂, Agree] using ok.first.agree ok.be))
+          fun _ ha es₁ es₂ h1 h2 =>
+          letIn_arr_len_eq
+            ⟨ha, ok.val.hyp.vis, ok.xp.left, ok.xp.right, ok.hx₁, ok.hx₂, by simpa [h1] using ok.s₁,
+              by simpa [h2] using ok.s₂⟩)
+    ⟨visits_letBody (s := ⟨cfg.lc.ctx₁, hd.bound, hd.body, ep.sp.left, ok.xp.left, ok.vp.left⟩)
+        ok.val.hyp.vis.1 ok.hx₁ ok.s₁,
+      visits_letBody (s := ⟨cfg.lc.ctx₂, hd.bound, hd.body, ep.sp.right, ok.xp.right, ok.vp.right⟩)
+        ok.val.hyp.vis.2 ok.hx₂ ok.s₂⟩
+    (fun s g m => ok.val.hyp.calls s g (List.mem_append_right _ m))
+    (ok.val.hyp.leak.sub fun _ m => List.mem_append_right _ m)
 
 /-- Value-binding case of `.letIn ty bound body`. -/
-private theorem letIn_val_lock {lc : LockCtx} {lopt : Option LeakFn}
-    (envOk : EnvLabelled lc.scope.labels lc.env) {ty : Ty} {bound body : Exp} :
-    RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) bound →
-      RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) body →
-      ∀ {le : LockEnv} {sp : Pair State} {op : Pair Outcome} {b o : Out} {t : LabelTree},
-        LetInValOk ((le.forOpt lopt).checkEnv lc.scope false) ty bound body le.out b o t →
-          (le.withOut b).check lc.scope lopt bound = .ok b →
-          (b.exit = false →
-            ((le.withOut o).push ⟨t, false⟩ ty.isArr).check lc.scope lopt body = .ok o) →
-          (lopt.isSome = true → b.exit = false) →
-          RelMode ((le.forOpt lopt).modeEnv lc.scope) sp.left sp.right →
-          VisitsPair lc (.letIn ty bound body) sp →
-          CallsOk lc.scope lc.env lc.width (Lower.callSites (.letIn ty bound body)) →
-          LeakAssm lc lopt (Lower.callSites (.letIn ty bound body)) →
-          (Exp.letIn ty bound body).eval lc.ctx₁ sp.left = some op.left →
-          (Exp.letIn ty bound body).eval lc.ctx₂ sp.right = some op.right →
-          LockMode lc.scope (le.forOpt lopt) op ∧ LeakEq lc lopt (.letIn ty bound body) sp := by
-  intro ihBound ihBody le sp ⟨r₁, r₂⟩ b o t valOk hbChk hbodyChk hctEx rel vis calls leakAssm ev₁
-    ev₂
-  obtain ⟨x₁, hx₁, step₁⟩ := eval_then ev₁
-  obtain ⟨x₂, hx₂, step₂⟩ := eval_then ev₂
+private theorem letIn_val_lock {cfg : LockCfg} {ep : EvalPair} {hd : LetHead}
+    (envOk : EnvLabelled cfg.lc.scope.labels cfg.lc.env)
+    (ih :
+      RelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) hd.bound ∧
+        RelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) hd.body)
+    (ok : LetValLockOk cfg ep hd) :
+    LockMode cfg.lc.scope (cfg.le.forOpt cfg.lopt) ep.op ∧
+      LeakEq cfg.lc cfg.lopt (.letIn hd.ty hd.bound hd.body) ep.sp := by
+  obtain ⟨x₁, hx₁, step₁⟩ := eval_then ok.hyp.ev₁
+  obtain ⟨x₂, hx₂, step₂⟩ := eval_then ok.hyp.ev₂
   have firstRes :=
-    ihBound hx₁ hx₂ (le.withOut b) hbChk rel.tick
-      ⟨fun _ m => vis.1 _ (.tail _ (List.mem_append_left _ m)), fun _ m =>
-        vis.2 _ (.tail _ (List.mem_append_left _ m))⟩
-      (fun s g m => calls s g (List.mem_append_left _ m))
-      (leakAssm.sub fun _ m => List.mem_append_left _ m)
-  have freeOf {o' st x} (hh : Holds (le.forOpt lopt).cells st)
-    (hx : bound.eval ⟨lc.width, lc.env o', o'⟩ st = some x) :=
-    (runMode (env := lc.env) (s :=
-        ⟨lc.width, o', (le.forOpt lopt).checkEnv lc.scope false, bound, b, st, x⟩) envOk
-        valOk.boundOk hh hx).free
-  have runBody {vp : Pair Val} {r₁' r₂' : Outcome} (be : b.exit = false)
-    (s₁ : x₁.signal = .normal vp.left) (s₂ : x₂.signal = .normal vp.right) ey₁ ey₂ :=
-    ihBody (r₁ := r₁') (r₂ := r₂') ey₁ ey₂ ((le.withOut o).push ⟨t, false⟩ ty.isArr) (hbodyChk be)
-      (by
-        rw [LockEnv.forOpt_push]
-        exact
-          firstRes.1.rel.push_free (tree := t) (fixedLen := ty.isArr) (vp := vp)
-            (Signal.free_normal (freeOf rel.rel.holds₁.tick hx₁) s₁)
-            (Signal.free_normal (freeOf rel.rel.holds₂.tick hx₂) s₂)
-            (valOk.raised vp.left vp.right (by simpa [s₁, s₂, Agree] using firstRes.1.agree be))
-            fun _ => letIn_arr_len_eq vis (xp := ⟨x₁, x₂⟩) hx₁ hx₂ s₁ s₂)
-      ⟨visits_letBody vis.1 hx₁ s₁, visits_letBody vis.2 hx₂ s₂⟩
-      (fun s g m => calls s g (List.mem_append_right _ m))
-      (leakAssm.sub fun _ m => List.mem_append_right _ m)
-  have conf₁ {v} be :=
-    letIn_val_conf (le := le.forOpt lopt) (r := r₁) (v := v) envOk valOk be
-      firstRes.1.rel.rel.holds₁ (freeOf rel.rel.holds₁.tick hx₁) vis.1 hx₁
-  have conf₂ {v} be :=
-    letIn_val_conf (le := le.forOpt lopt) (r := r₂) (v := v) envOk valOk be
-      firstRes.1.rel.rel.holds₂ (freeOf rel.rel.holds₂.tick hx₂) vis.2 hx₂
+    ih.1 hx₁ hx₂ (cfg.le.withOut ok.b) ok.hbChk ok.hyp.rel.tick
+      ⟨fun _ m => ok.hyp.vis.1 _ (.tail _ (List.mem_append_left _ m)), fun _ m =>
+        ok.hyp.vis.2 _ (.tail _ (List.mem_append_left _ m))⟩
+      (fun s g m => ok.hyp.calls s g (List.mem_append_left _ m))
+      (ok.hyp.leak.sub fun _ m => List.mem_append_left _ m)
+  let ce := (cfg.le.forOpt cfg.lopt).checkEnv cfg.lc.scope false
+  have f₁ :=
+    (runMode (env := cfg.lc.env) (s :=
+        ⟨cfg.lc.width, cfg.lc.oracle₁, ce, hd.bound, ok.b, ep.sp.left.tick, x₁⟩) envOk
+        ok.valOk.boundOk ok.hyp.rel.rel.holds₁.tick hx₁).free
+  have f₂ :=
+    (runMode (env := cfg.lc.env) (s :=
+        ⟨cfg.lc.width, cfg.lc.oracle₂, ce, hd.bound, ok.b, ep.sp.right.tick, x₂⟩) envOk
+        ok.valOk.boundOk ok.hyp.rel.rel.holds₂.tick hx₂).free
+  have conf₁ {v} be s₁ k₁ :=
+    letIn_val_conf (s :=
+      ⟨cfg.lc, cfg.le.forOpt cfg.lopt, hd.ty, hd.bound, hd.body, ok.b, ok.o, ok.t, cfg.lc.oracle₁,
+        ep.sp.left, x₁, ep.op.left, v⟩)
+      envOk ⟨ok.valOk, be, firstRes.1.rel.rel.holds₁, f₁, ok.hyp.vis.1, hx₁, s₁, k₁⟩
+  have conf₂ {v} be s₂ k₂ :=
+    letIn_val_conf (s :=
+      ⟨cfg.lc, cfg.le.forOpt cfg.lopt, hd.ty, hd.bound, hd.body, ok.b, ok.o, ok.t, cfg.lc.oracle₂,
+        ep.sp.right, x₂, ep.op.right, v⟩)
+      envOk ⟨ok.valOk, be, firstRes.1.rel.rel.holds₂, f₂, ok.hyp.vis.2, hx₂, s₂, k₂⟩
   refine
     ⟨?_,
-      letIn_val_leak (le := le) (ty := ty) (sp := sp) (xp := ⟨x₁, x₂⟩) (op := ⟨r₁, r₂⟩) firstRes.1
-        firstRes.2 hctEx hx₁ hx₂ step₁ step₂ fun vp _ _ be s₁ s₂ ey₁ ey₂ =>
-        (runBody (vp := vp) be s₁ s₂ ey₁ ey₂).2⟩
+      letIn_val_leak
+        ⟨ok.b, ⟨x₁, x₂⟩, firstRes.1, firstRes.2, ok.hctEx, hx₁, hx₂, step₁, step₂,
+          fun vp r₁' r₂' be s₁ s₂ ey₁ ey₂ =>
+          (letIn_val_body ih.2
+              ⟨ok, ⟨x₁, x₂⟩, vp, ⟨r₁', r₂'⟩, be, firstRes.1, f₁, f₂, hx₁, hx₂, s₁, s₂, ey₁,
+                ey₂⟩).2⟩⟩
   refine
-    lock_twoStage (le := le.forOpt lopt) (xp := ⟨x₁, x₂⟩) (op := ⟨r₁, r₂⟩) firstRes.1
-      (fun e =>
-        (Bool.or_eq_false_iff.mp (by simpa [LockEnv.forOpt, valOk.outEq, Out.at] using e)).1)
-      (kp :=
-      ⟨fun v s => (body.eval lc.ctx₁ (s.push v)).map Outcome.pop, fun v s =>
-        (body.eval lc.ctx₂ (s.push v)).map Outcome.pop⟩)
-      step₁ step₂ (fun be _ => conf₁ be) (fun be _ => conf₂ be) fun vp s₁ s₂ k₁ k₂ => ?_
-  rw [(le.forOpt lopt).eq_withOut valOk.outEq]
-  cases be : b.exit
-  · obtain ⟨r₁', ey₁, rfl⟩ := Option.map_eq_some_iff.mp k₁
-    obtain ⟨r₂', ey₂, rfl⟩ := Option.map_eq_some_iff.mp k₂
+    lock_twoStage (s :=
+      ⟨cfg.lc.scope, cfg.le.forOpt cfg.lopt, ok.b, ⟨x₁, x₂⟩, ep.op,
+        ⟨fun v s => (hd.body.eval cfg.lc.ctx₁ (s.push v)).map Outcome.pop, fun v s =>
+          (hd.body.eval cfg.lc.ctx₂ (s.push v)).map Outcome.pop⟩⟩)
+      ⟨firstRes.1, fun e =>
+        (Bool.or_eq_false_iff.mp (by simpa [LockEnv.forOpt, ok.valOk.outEq, Out.at] using e)).1,
+        step₁, step₂, fun be _ => conf₁ be, fun be _ => conf₂ be, fun vp s₁ s₂ k₁ k₂ => ?_⟩
+  rw [(cfg.le.forOpt cfg.lopt).eq_withOut ok.valOk.outEq]
+  cases be : ok.b.exit
+  · obtain ⟨r₁', ey₁, hr₁⟩ := Option.map_eq_some_iff.mp k₁
+    obtain ⟨r₂', ey₂, hr₂⟩ := Option.map_eq_some_iff.mp k₂
+    rw [Pair.ext_eq hr₁.symm hr₂.symm]
     exact
-      (runBody (vp := vp) be s₁ s₂ ey₁ ey₂).1.popOpt.mono_at (val := o.tree) (exit :=
-        false || o.exit) (fun e => (Bool.or_eq_false_iff.mp e).2) fun _ _ _ hv => hv
+      (letIn_val_body ih.2
+            ⟨ok, ⟨x₁, x₂⟩, vp, ⟨r₁', r₂'⟩, be, firstRes.1, f₁, f₂, hx₁, hx₂, s₁, s₂, ey₁,
+              ey₂⟩).1.popOpt.mono_at
+        (val := ok.o.tree) (exit := false || ok.o.exit) (fun e => (Bool.or_eq_false_iff.mp e).2)
+        fun _ _ _ hv => hv
   · exact
-      lock_keeps (le := (le.forOpt lopt).withOut (.at false o.tree (true || o.exit))) (sp :=
-        ⟨x₁.state, x₂.state⟩) firstRes.1.rel (conf₁ be s₁ k₁) (conf₂ be s₂ k₂) (by simp [Out.at])
+      lock_keeps (le := (cfg.le.forOpt cfg.lopt).withOut (.at false ok.o.tree (true || ok.o.exit)))
+        (sp := ⟨x₁.state, x₂.state⟩) firstRes.1.rel (conf₁ be s₁ k₁) (conf₂ be s₂ k₂)
+        (by simp [Out.at])
 
 /-- Let-binding expressions `.letIn ty bound body` lock and preserve leakage traces. -/
 private theorem letIn_lock {lc : LockCtx} {lopt : Option LeakFn}
@@ -2190,24 +2747,28 @@ private theorem letIn_lock {lc : LockCtx} {lopt : Option LeakFn}
       RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) body →
       RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) (.letIn ty bound body) := by
   intro ihBound ihBody st₁ st₂ r₁ r₂ ev₁ ev₂ le h rel vis calls leakAssm
+  have hyp : LockHyp ⟨lc, lopt, le⟩ (.letIn ty bound body) ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩ :=
+    ⟨rel, vis, calls, leakAssm, ev₁, ev₂⟩
   cases lopt with
   | none =>
     cases checkMode_letIn h with
-    | byRef _ _ refOk bodyOk =>
-      exact letIn_ref_lock ihBody refOk bodyOk rel vis calls leakAssm ev₁ ev₂
-    | byVal _ _ _ valOk =>
+    | byRef cell direct refOk bodyOk =>
       exact
-        letIn_val_lock envOk ihBound ihBody valOk valOk.boundOk
-          (fun be => by simpa [CheckEnv.raise, be] using valOk.bodyOk) nofun rel vis calls leakAssm
-          ev₁ ev₂
+        letIn_ref_lock (cfg := ⟨lc, none, le⟩) (hd := ⟨ty, bound, body⟩) ihBody
+          ⟨cell, direct, refOk, bodyOk, hyp⟩
+    | byVal b o t valOk =>
+      exact
+        letIn_val_lock (cfg := ⟨lc, none, le⟩) (hd := ⟨ty, bound, body⟩) envOk ⟨ihBound, ihBody⟩
+          ⟨b, o, t, valOk, valOk.boundOk, fun be => by
+            simpa [CheckEnv.raise, be] using valOk.bodyOk, nofun, hyp⟩
   | some fnLeak =>
     simp only [LockEnv.check, ctCheck] at h
     split at h
     · rename_i hrb
       obtain ⟨cd, hlab, hbody⟩ := bind_eq_ok h
       exact
-        letIn_ref_lock ihBody (by rw [hrb, hlab]) (letIn_ref_body_ok hbody) rel vis calls leakAssm
-          ev₁ ev₂
+        letIn_ref_lock (cfg := ⟨lc, some fnLeak, le⟩) (hd := ⟨ty, bound, body⟩) ihBody
+          ⟨cd.1, cd.2, by rw [hrb, hlab], letIn_ref_body_ok hbody, hyp⟩
     · rename_i hnoRef
       obtain ⟨b, hb, hbody⟩ := bind_eq_ok h
       have hbEx := leakAssm.1.exitFalse hb
@@ -2215,56 +2776,72 @@ private theorem letIn_lock {lc : LockCtx} {lopt : Option LeakFn}
       obtain ⟨o, ho, hout⟩ := bind_eq_ok hbody
       obtain ⟨t, mono, ho'⟩ := retryBody_mono ho
       exact
-        letIn_val_lock envOk ihBound ihBody
-          ⟨hnoRef, leakAssm.1.impliesCheck hb, mono, by
-            simpa [CheckEnv.check, CheckEnv.raise, CheckEnv.push, hbEx, pushMode, check] using
-              leakAssm.1.impliesCheck ho',
-            by simpa [hbEx] using (Except.ok.inj hout).symm⟩
-          hb (fun _ => ho') (fun _ => hbEx) rel vis calls leakAssm ev₁ ev₂
+        letIn_val_lock (cfg := ⟨lc, some fnLeak, le⟩) (hd := ⟨ty, bound, body⟩) envOk
+          ⟨ihBound, ihBody⟩
+          ⟨b, o, t,
+            ⟨hnoRef, leakAssm.1.impliesCheck hb, mono, by
+              simpa [CheckEnv.check, CheckEnv.raise, CheckEnv.push, hbEx, pushMode, check] using
+                leakAssm.1.impliesCheck ho',
+              by simpa [hbEx] using (Except.ok.inj hout).symm⟩,
+            hb, fun _ => ho', fun _ => hbEx, hyp⟩
 
 /-! ## Branching terms -/
 
+/-- Premises for `lock_branch`. This is data. -/
+private structure BranchOk (lc : LockCtx) (le : LockEnv) (e : Exp) (ep : EvalPair) (Q : Prop) where
+  /-- environment satisfies `EnvLabelled` -/
+  envOk : EnvLabelled lc.scope.labels lc.env
+  /-- secrecy bit of the branch discriminant -/
+  secret : Bool
+  /-- starting stores satisfy the relational mode invariant -/
+  rel : RelMode (le.modeEnv lc.scope) ep.sp.left ep.sp.right
+  /-- both runs visit only well-typed subterms -/
+  vis : VisitsPair lc e ep.sp
+  /-- first run evaluates `e` to `ep.op.left` -/
+  ev₁ : e.eval lc.ctx₁ ep.sp.left = some ep.op.left
+  /-- second run evaluates `e` to `ep.op.right` -/
+  ev₂ : e.eval lc.ctx₂ ep.sp.right = some ep.op.right
+  /-- public discriminant proves both `LockMode` and `Q` directly -/
+  onPub : secret = false → LockMode lc.scope le ep.op ∧ Q
+  /-- secret discriminant allows re-checking `e` under `pc = true` with the same exit flag -/
+  onSecChk :
+    secret = true → ∃ out', (le.checkEnv lc.scope true).check e = .ok out' ∧ out'.exit = le.out.exit
+  /-- secret discriminant with no early exit yields agreeing normal values -/
+  onSecVal :
+    secret = true →
+      le.out.exit = false →
+      ∀ vp : Pair Val,
+        ep.op.left.signal = .normal vp.left →
+          ep.op.right.signal = .normal vp.right → ValAgree le.out.tree vp.left vp.right
+  /-- secret discriminant discharges `Q` -/
+  onSecQ : secret = true → Q
+
 /-- A branching expression satisfies `LockMode ∧ Q` when its public case proves both directly and
 its secret case re-checks under `pc = true` so both runs are confined while `Q` holds vacuously. -/
-private theorem lock_branch {lc : LockCtx} {le : LockEnv} {e : Exp}
-    (envOk : EnvLabelled lc.scope.labels lc.env) {sp : Pair State} {op : Pair Outcome} :
-    ∀ {Q : Prop} {secret : Bool},
-      RelMode (le.modeEnv lc.scope) sp.left sp.right →
-        VisitsPair lc e sp →
-        e.eval lc.ctx₁ sp.left = some op.left →
-        e.eval lc.ctx₂ sp.right = some op.right →
-        (secret = false → LockMode lc.scope le op ∧ Q) →
-        (secret = true →
-          ∃ out', (le.checkEnv lc.scope true).check e = .ok out' ∧ out'.exit = le.out.exit) →
-        (secret = true →
-          le.out.exit = false →
-          ∀ vp : Pair Val,
-            op.left.signal = .normal vp.left →
-              op.right.signal = .normal vp.right → ValAgree le.out.tree vp.left vp.right) →
-        (secret = true → Q) → LockMode lc.scope le op ∧ Q := by
-  intro Q secret rel vis ev₁ ev₂ onPub onSecChk onSecVal onSecQ
-  cases hsec : secret with
-  | false => exact onPub hsec
+private theorem lock_branch {lc : LockCtx} {le : LockEnv} {e : Exp} {ep : EvalPair} {Q : Prop}
+    (br : BranchOk lc le e ep Q) : LockMode lc.scope le ep.op ∧ Q := by
+  cases hsec : br.secret with
+  | false => exact br.onPub hsec
   | true =>
-    obtain ⟨out', hchk, hexit⟩ := onSecChk hsec
+    obtain ⟨out', hchk, hexit⟩ := br.onSecChk hsec
     have mkRan {o st r} (hh : Holds le.cells st)
       (he : e.eval ⟨lc.width, lc.env o, o⟩ st = some r) :=
-      (runMode (env := lc.env) (s := ⟨lc.width, o, le.checkEnv lc.scope true, e, out', st, r⟩) envOk
-            hchk hh he).sub
+      (runMode (env := lc.env) (s := ⟨lc.width, o, le.checkEnv lc.scope true, e, out', st, r⟩)
+            br.envOk hchk hh he).sub
         (outer := ⟨le.cells, true, le.out⟩) rfl (fun _ => Keeps.refl _ _) id fun _ x =>
         hexit.symm.trans x
-    have ran₁ := mkRan rel.rel.holds₁ ev₁
-    have ran₂ := mkRan rel.rel.holds₂ ev₂
+    have ran₁ := mkRan br.rel.rel.holds₁ br.ev₁
+    have ran₂ := mkRan br.rel.rel.holds₂ br.ev₂
     refine
-      ⟨⟨rel.confined (sp := sp) (sp' := op.states)
-            ⟨ran₁.keeps rfl, ran₁.holds, visits_agg vis.1 ev₁⟩
-            ⟨ran₂.keeps rfl, ran₂.holds, visits_agg vis.2 ev₂⟩,
+      ⟨⟨br.rel.confined (sp := ep.sp) (sp' := ep.op.states)
+            ⟨ran₁.keeps rfl, ran₁.holds, visits_agg br.vis.1 br.ev₁⟩
+            ⟨ran₂.keeps rfl, ran₂.holds, visits_agg br.vis.2 br.ev₂⟩,
           fun he => ?_⟩,
-        onSecQ hsec⟩
+        br.onSecQ hsec⟩
     obtain ⟨v₁, h₁⟩ := ran₁.normal rfl he
     obtain ⟨v₂, h₂⟩ := ran₂.normal rfl he
     rw [h₁, h₂]
-    exact onSecVal hsec he ⟨v₁, v₂⟩ h₁ h₂
+    exact br.onSecVal hsec he ⟨v₁, v₂⟩ h₁ h₂
 
 /-- Any two values agree at an outcome whose tree is raised by `secret = true`. -/
 private theorem valAgree_of_raised_secret {tree : LabelTree} {secret exit : Bool}
@@ -2335,12 +2912,12 @@ private theorem ite_lock {lc : LockCtx} {lopt : Option LeakFn}
   obtain ⟨lc', outs, ok⟩ := checkOpt_ite leakAssm h
   rw [(le.forOpt lopt).eq_withOut ok.base.outEq]
   refine
-    lock_branch (le := (le.forOpt lopt).withOut _) (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) envOk rel vis
-      ev₁ ev₂ (secret := lc'.isSecret) (fun hsec => ?_) (fun hsec => ?_)
-      (fun hsec _ vp _ _ => valAgree_of_raised_secret hsec vp.left vp.right) fun hsec => by
-      cases lopt with
-      | none => trivial
-      | some _ => exact absurd (ok.ct rfl) (by simp [hsec])
+    lock_branch (le := (le.forOpt lopt).withOut _) (ep := ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩)
+      ⟨envOk, lc'.isSecret, rel, vis, ev₁, ev₂, fun hsec => ?_, fun hsec => ?_, fun hsec _ vp _ _ =>
+        valAgree_of_raised_secret hsec vp.left vp.right, fun hsec => by
+        cases lopt with
+        | none => trivial
+        | some _ => exact absurd (ok.ct rfl) (by simp [hsec])⟩
   · have sc := rel.rel.atom_scalar (q := ⟨lc.width, c, lc'⟩) (ty := .bool) ⟨ok.base.condOk, hsec⟩
     have ev₁' := ev₁
     have ev₂' := ev₂
@@ -2389,16 +2966,17 @@ private theorem ite_lock {lc : LockCtx} {lopt : Option LeakFn}
           by simpa [CheckEnv.check, CheckEnv.raise, hsec] using ok.base.elseOk,
       bind, Except.bind, pure, Except.pure]
 
-/-- `CtRefines.impliesCheck` lifts structurally to `ctCheckArms`. -/
+/-- `CtRefines.impliesCheck` lifts structurally to `ctCheckArms` under a public program counter. -/
 private theorem ctCheckArms_implies {scope : Scope} (ct : CtRefines scope) {cells : List Cell}
-    {pc : Bool} :
-    ∀ {arms : ExpList} {out : Out},
-      ctCheckArms scope cells pc arms = .ok out → checkArms scope cells pc arms = .ok out
-  | .nil, _, h => h
-  | .cons _ _, _, h => by
+    {arms : ExpList} {out : Out} (h : ctCheckArms scope cells false arms = .ok out) :
+    checkArms scope cells false arms = .ok out := by
+  match arms with
+  | .nil => exact h
+  | .cons _ tl =>
     obtain ⟨o, ho, h'⟩ := bind_eq_ok (by simpa only [ctCheckArms] using h)
     obtain ⟨os, hos, hout⟩ := bind_eq_ok h'
-    simp [checkArms, checkArmsMode, checkArmsCons, ct.impliesCheck ho, ctCheckArms_implies ct hos]
+    simp [checkArms, checkArmsMode, checkArmsCons, ct.impliesCheck ho,
+      ctCheckArms_implies ct (arms := tl) hos]
     exact hout
 
 /-- Unified inversion for `le.check lc.scope lopt (.matchEnum p arms) = .ok le.out`. -/
@@ -2442,77 +3020,128 @@ private theorem exitFalse_of_imp {a b : Bool} (h : a = true → b = true) (hb : 
   · rfl
   · exact absurd (h rfl) (by simp [hb])
 
+/-- Scrutinee place and arm list of a `.matchEnum` expression. This is data. -/
+private structure MatchHead where
+  /-- scrutinee place -/
+  place : Place
+  /-- match arms -/
+  arms : ExpList
+
+/-- Premises for `matchEnum_pub_lock`. This is data. -/
+private structure MatchPubOk (cfg : LockCfg) (ep : EvalPair) (hd : MatchHead) (oa : Out) where
+  /-- checked label of the scrutinee place -/
+  l : PlaceLabel
+  /-- `placeLabel` accepts `hd.place` with `l` -/
+  scrutOk : placeLabel cfg.le.cells hd.place = .ok l
+  /-- scrutinee label and index are public -/
+  inner : (l.tree.isSecret || l.index) = false
+  /-- arms check with the payload cell pushed -/
+  armsChk :
+    (cfg.le.push ⟨.leaf false, false⟩ false).checkArms cfg.lc.scope cfg.lopt hd.arms = .ok oa
+  /-- shared relational evaluation hypotheses -/
+  hyp : LockHyp cfg (.matchEnum hd.place hd.arms) ep
+
+/-- Premises for `matchEnum_pub_leak`. This is data. -/
+private structure MatchPubLeakOk (cfg : LockCfg) (ep : EvalPair) (hd : MatchHead) (oa : Out) where
+  /-- enclosing public-match premises -/
+  pub : MatchPubOk cfg ep hd oa
+  /-- resolved scrutinee path -/
+  path : Path
+  /-- matched enum tag -/
+  tag : Nat
+  /-- matched enum payload -/
+  payload : Val
+  /-- selected arm expression -/
+  arm : Exp
+  /-- first store resolves `hd.place` to `path` -/
+  hp₁ : hd.place.resolve cfg.lc.width ep.sp.left = some path
+  /-- second store resolves `hd.place` to `path` -/
+  hp₂ : hd.place.resolve cfg.lc.width ep.sp.right = some path
+  /-- first store reads `.enum tag payload` at `path` -/
+  hg₁ : ep.sp.left.get path = some (.enum tag payload)
+  /-- second store reads `.enum tag payload` at `path` -/
+  hg₂ : ep.sp.right.get path = some (.enum tag payload)
+  /-- `tag` selects `arm` -/
+  hat : ExpList.armAt hd.arms tag = some arm
+  /-- selected arm emits identical leakage traces -/
+  armLeak : LeakEq cfg.lc cfg.lopt arm ⟨ep.sp.left.tick.push payload, ep.sp.right.tick.push payload⟩
+
+/-- Leakage tail for public-scrutinee `.matchEnum p arms`. -/
+private theorem matchEnum_pub_leak {cfg : LockCfg} {ep : EvalPair} {hd : MatchHead} {oa : Out}
+    (ok : MatchPubLeakOk cfg ep hd oa) :
+    LeakEq cfg.lc cfg.lopt (.matchEnum hd.place hd.arms) ep.sp := by
+  have e2 := (Bool.or_eq_false_iff.mp ok.pub.inner).2
+  cases hopt : cfg.lopt with
+  | none => simp [LeakEq]
+  | some _ =>
+    intro _ _ lk₁ lk₂
+    simp only [Exp.leak, ok.hp₁, ok.hp₂] at lk₁ lk₂
+    rw [Place.leak_eq (pc := ⟨cfg.lc.width, hd.place, ok.pub.l⟩) ok.pub.hyp.rel.rel ok.pub.scrutOk
+        e2] at lk₁
+    rcases hlp : hd.place.leak cfg.lc.width ep.sp.right with _ | lp <;>
+      simp only [hlp] at lk₁ lk₂ <;>
+      try cases lk₁
+    simp only [ok.hg₁, ok.hg₂, armAt_leakArm ok.hat] at lk₁ lk₂
+    exact map_leak_eq lk₁ lk₂ fun _ _ => by simpa [hopt] using ok.armLeak
+
 /-- Public-scrutinee case of `.matchEnum p arms`. -/
-private theorem matchEnum_pub_lock {lc : LockCtx} {lopt : Option LeakFn} {le : LockEnv} {p : Place}
-    {arms : ExpList} (ihArms : ArmsRelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) arms) :
-    ∀ {sp : Pair State} {op : Pair Outcome} {l : PlaceLabel} {oa : Out},
-      placeLabel le.cells p = .ok l →
-        (l.tree.isSecret || l.index) = false →
-        (le.push ⟨.leaf false, false⟩ false).checkArms lc.scope lopt arms = .ok oa →
-        RelMode ((le.forOpt lopt).modeEnv lc.scope) sp.left sp.right →
-        VisitsPair lc (.matchEnum p arms) sp →
-        CallsOk lc.scope lc.env lc.width (Lower.callSites (.matchEnum p arms)) →
-        LeakAssm lc lopt (Lower.callSites (.matchEnum p arms)) →
-        (Exp.matchEnum p arms).eval lc.ctx₁ sp.left = some op.left →
-        (Exp.matchEnum p arms).eval lc.ctx₂ sp.right = some op.right →
-        LockMode lc.scope ((le.forOpt lopt).withOut (.at false oa.tree oa.exit)) op ∧
-          LeakEq lc lopt (.matchEnum p arms) sp := by
-  intro sp ⟨r₁, r₂⟩ l oa hl inner harmsChk rel vis calls leakAssm ev₁ ev₂
-  obtain ⟨e1, e2⟩ := Bool.or_eq_false_iff.mp inner
+private theorem matchEnum_pub_lock {cfg : LockCfg} {ep : EvalPair} {hd : MatchHead} {oa : Out}
+    (ihArms : ArmsRelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) hd.arms)
+    (ok : MatchPubOk cfg ep hd oa) :
+    LockMode cfg.lc.scope ((cfg.le.forOpt cfg.lopt).withOut (.at false oa.tree oa.exit)) ep.op ∧
+      LeakEq cfg.lc cfg.lopt (.matchEnum hd.place hd.arms) ep.sp := by
+  obtain ⟨e1, e2⟩ := Bool.or_eq_false_iff.mp ok.inner
+  have ev₁ := ok.hyp.ev₁
+  have ev₂ := ok.hyp.ev₂
   dsimp only [Exp.eval] at ev₁ ev₂
-  rcases hp₁ : p.resolve lc.width sp.left with _ | path <;> simp only [hp₁] at ev₁ <;> try cases ev₁
-  have hp₂ : p.resolve lc.width sp.right = some path :=
-    (rel.rel.resolve_eq (pc := ⟨lc.width, p, l⟩)
-          ⟨hl, LabelTree.not_allSecret_of_not_isSecret e1, e2⟩).symm.trans
+  rcases hp₁ : hd.place.resolve cfg.lc.width ep.sp.left with _ | path <;> simp only [hp₁] at ev₁ <;>
+    try cases ev₁
+  have hp₂ : hd.place.resolve cfg.lc.width ep.sp.right = some path :=
+    (ok.hyp.rel.rel.resolve_eq (pc := ⟨cfg.lc.width, hd.place, ok.l⟩)
+          ⟨ok.scrutOk, LabelTree.not_allSecret_of_not_isSecret e1, e2⟩).symm.trans
       hp₁
-  have hget := rel.rel.lies (q := ⟨lc.width, p, l, path⟩) ⟨hl, hp₁⟩ e1
-  rcases hg₁ : sp.left.get path with _ | v <;> simp only [hg₁] at ev₁ hget <;> try cases ev₁
+  have hget := ok.hyp.rel.rel.lies (q := ⟨cfg.lc.width, hd.place, ok.l, path⟩) ⟨ok.scrutOk, hp₁⟩ e1
+  rcases hg₁ : ep.sp.left.get path with _ | v <;> simp only [hg₁] at ev₁ hget <;> try cases ev₁
   cases v <;> try cases ev₁
   rename_i tag payload
-  have hg₂ : sp.right.get path = some (.enum tag payload) := hget.symm
+  have hg₂ : ep.sp.right.get path = some (.enum tag payload) := hget.symm
   simp only [hp₂, hg₂] at ev₂
   obtain ⟨o₁, ho₁, hr₁⟩ := Option.map_eq_some_iff.mp ev₁
   obtain ⟨arm, hat, evA₁⟩ := evalArm_some ho₁
   rw [armAt_evalArm hat] at ev₂
   obtain ⟨o₂, evA₂, hr₂⟩ := Option.map_eq_some_iff.mp ev₂
   obtain ⟨oarm, aok, harmChk⟩ :=
-    checkArms_armAt (le := le.push ⟨.leaf false, false⟩ false) harmsChk hat fun hs => by
-      cases lopt with
-      | none => cases hs
-      | some _ => exact leakAssm.1
+    checkArms_armAt (cfg := ⟨cfg.lc, cfg.lopt, cfg.le.push ⟨.leaf false, false⟩ false⟩) (s :=
+      ⟨hd.arms, tag, arm⟩) ok.armsChk hat fun hs => by
+      cases hopt : cfg.lopt with
+      | none => simp [hopt] at hs
+      | some _ => exact (by simpa [hopt] using ok.hyp.leak : LeakAssm cfg.lc (some _) _).1
   have free : refFree payload = true := by
     simpa [pointsBelow] using
-      rel.rel.holds₂.get_free (pr := ⟨path, l.tree, .enum tag payload⟩)
-        (rel.rel.holds₂.resolve (q := ⟨lc.width, p, l, path⟩) ⟨hl, hp₂⟩) hg₂
+      ok.hyp.rel.rel.holds₂.get_free (pr := ⟨path, ok.l.tree, .enum tag payload⟩)
+        (ok.hyp.rel.rel.holds₂.resolve (q := ⟨cfg.lc.width, hd.place, ok.l, path⟩)
+          ⟨ok.scrutOk, hp₂⟩)
+        hg₂
   have res :=
-    ihArms hat evA₁ evA₂ ((le.withOut oarm).push ⟨.leaf false, false⟩ false) harmChk
+    ihArms hat evA₁ evA₂ ((cfg.le.withOut oarm).push ⟨.leaf false, false⟩ false) harmChk
       (by
         rw [LockEnv.forOpt_push]
         exact
-          rel.tick.push_free (tree := .leaf false) (fixedLen := false) (vp := ⟨payload, payload⟩)
-            free free (ValAgree.refl _ _) fun _ _ f _ h1 h2 => by
+          ok.hyp.rel.tick.push_free (tree := .leaf false) (fixedLen := false) (vp :=
+            ⟨payload, payload⟩) free free (ValAgree.refl _ _) fun _ _ f _ h1 h2 => by
             cases h1
             cases h2
             rfl)
-      ⟨fun _ m => vis.1 _ (by simpa [visits, hp₁, hg₁, armAt_visitArm hat] using Or.inr m),
-        fun _ m => vis.2 _ (by simpa [visits, hp₂, hg₂, armAt_visitArm hat] using Or.inr m)⟩
-      (fun s g m => calls s g (armAt_callSites hat _ m))
-      (leakAssm.sub fun _ m => armAt_callSites hat _ m)
+      ⟨fun _ m => ok.hyp.vis.1 _ (by simpa [visits, hp₁, hg₁, armAt_visitArm hat] using Or.inr m),
+        fun _ m => ok.hyp.vis.2 _ (by simpa [visits, hp₂, hg₂, armAt_visitArm hat] using Or.inr m)⟩
+      (fun s g m => ok.hyp.calls s g (armAt_callSites hat _ m))
+      (ok.hyp.leak.sub fun _ m => armAt_callSites hat _ m)
   refine ⟨?_, ?_⟩
-  · rw [← hr₁, ← hr₂]
+  · rw [Pair.ext_eq hr₁.symm hr₂.symm]
     exact
       res.1.popOpt.mono_at (exit := oa.exit) (exitFalse_of_imp aok.exitImp) fun _ _ _ hv =>
         aok.agree _ _ hv
-  · cases lopt with
-    | none => trivial
-    | some _ =>
-      intro _ _ lk₁ lk₂
-      simp only [Exp.leak, hp₁, hp₂] at lk₁ lk₂
-      rw [Place.leak_eq (width := lc.width) rel.rel p l hl e2] at lk₁
-      rcases hlp : p.leak lc.width sp.right with _ | lp <;> simp only [hlp] at lk₁ lk₂ <;>
-        try cases lk₁
-      simp only [hg₁, hg₂, armAt_leakArm hat] at lk₁ lk₂
-      exact map_leak_eq lk₁ lk₂ fun _ _ => res.2
+  · exact matchEnum_pub_leak ⟨ok, path, tag, payload, arm, hp₁, hp₂, hg₁, hg₂, hat, res.2⟩
 
 /-- Enum pattern matches `.matchEnum p arms` lock and preserve leakage traces. -/
 private theorem matchEnum_lock {lc : LockCtx} {lopt : Option LeakFn}
@@ -2523,18 +3152,18 @@ private theorem matchEnum_lock {lc : LockCtx} {lopt : Option LeakFn}
   obtain ⟨l, oa, ok⟩ := checkOpt_matchEnum leakAssm h
   rw [(le.forOpt lopt).eq_withOut ok.base.outEq]
   refine
-    lock_branch (le := (le.forOpt lopt).withOut _) (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) envOk rel vis
-      ev₁ ev₂ (secret := l.tree.isSecret || l.index) (fun inner => ?_) (fun inner => ?_)
-      (fun inner _ vp _ _ =>
-        valAgree_of_raised_secret (by simpa [Bool.false_or] using inner) vp.left vp.right)
-      fun inner => by
-      cases lopt with
-      | none => trivial
-      | some _ => exact absurd (ok.ct rfl) (by simp [inner])
+    lock_branch (le := (le.forOpt lopt).withOut _) (ep := ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩)
+      ⟨envOk, l.tree.isSecret || l.index, rel, vis, ev₁, ev₂, fun inner => ?_, fun inner => ?_,
+        fun inner _ vp _ _ =>
+        valAgree_of_raised_secret (by simpa [Bool.false_or] using inner) vp.left vp.right,
+        fun inner => by
+        cases lopt with
+        | none => trivial
+        | some _ => exact absurd (ok.ct rfl) (by simp [inner])⟩
   · obtain ⟨e1, e2⟩ := Bool.or_eq_false_iff.mp inner
     simpa [LockEnv.withOut, LockEnv.checkEnv, e1, e2, LabelTree.raise_false] using
-      matchEnum_pub_lock (le := le) ihArms (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) ok.base.scrutOk inner
-        (ok.sub inner) rel vis calls leakAssm ev₁ ev₂
+      matchEnum_pub_lock (cfg := ⟨lc, lopt, le⟩) (ep := ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩) (hd := ⟨p, arms⟩)
+        ihArms ⟨l, ok.base.scrutOk, inner, ok.sub inner, ⟨rel, vis, calls, leakAssm, ev₁, ev₂⟩⟩
   · refine ⟨.at true (oa.tree.raise true) oa.exit, ?_, rfl⟩
     simp [CheckEnv.check, checkMode, checkMatchEnumWith, ok.base.scrutOk, Bool.true_or, unbind,
       bind, Except.bind, pure, Except.pure,
@@ -2544,24 +3173,35 @@ private theorem matchEnum_lock {lc : LockCtx} {lopt : Option LeakFn}
             .ok oa
           by simpa [CheckEnv.checkArms, CheckEnv.enter, Bool.false_or, inner] using ok.base.armsOk]
 
+/-- Site data for `switch_recheck_ok`. This is data. -/
+private structure SwitchSite where
+  /-- two-run context -/
+  lc : LockCtx
+  /-- active lock environment -/
+  le : LockEnv
+  /-- switch scrutinee and case table -/
+  hd : TypeSound.SwitchHead
+  /-- switch arms -/
+  arms : ExpList
+  /-- default branch -/
+  dflt : Exp
+
 /-- Secret-discriminant recheck helper for `switch_lock`. -/
-private theorem switch_recheck_ok {lc : LockCtx} {le : LockEnv} {hd : TypeSound.SwitchHead}
-    {arms : ExpList} {dflt : Exp} :
-    ∀ {outs : Pair Out} {la : LabelTree},
-      SwitchOk (le.checkEnv lc.scope false) hd arms dflt le.out outs la →
-        la.isSecret = true →
-        ∃ out',
-          (le.checkEnv lc.scope true).check (.switch hd.scrut hd.cases arms dflt) = .ok out' ∧
-            out'.exit = le.out.exit := by
-  intro outs la scOk hsec
+private theorem switch_recheck_ok {s : SwitchSite} {outs : Pair Out} {la : LabelTree}
+    (scOk : SwitchOk (s.le.checkEnv s.lc.scope false) s.hd s.arms s.dflt s.le.out outs la)
+    (hsec : la.isSecret = true) :
+    ∃ out',
+      (s.le.checkEnv s.lc.scope true).check (.switch s.hd.scrut s.hd.cases s.arms s.dflt) =
+          .ok out' ∧
+        out'.exit = s.le.out.exit := by
   refine
     ⟨.at true ((outs.left.tree.join outs.right.tree).raise true)
         (outs.left.exit || outs.right.exit),
       ?_, by simp [scOk.outEq, Out.at]⟩
   simp [CheckEnv.check, checkMode, checkSwitchWith, scOk.scrutOk, hsec,
-    show checkArmsMode lc.scope le.cells le.mode true arms = .ok outs.left by
+    show checkArmsMode s.lc.scope s.le.cells s.le.mode true s.arms = .ok outs.left by
         simpa [CheckEnv.checkArms, CheckEnv.raise, hsec] using scOk.armsOk,
-    show checkMode lc.scope le.cells le.mode true dflt = .ok outs.right by
+    show checkMode s.lc.scope s.le.cells s.le.mode true s.dflt = .ok outs.right by
         simpa [CheckEnv.check, CheckEnv.raise, hsec] using scOk.dfltOk,
     bind, Except.bind, pure, Except.pure]
 
@@ -2611,15 +3251,15 @@ private theorem switch_lock {lc : LockCtx} {lopt : Option LeakFn}
   intro ihArms ihDflt st₁ st₂ r₁ r₂ ev₁ ev₂ le h rel vis calls leakAssm
   obtain ⟨la, outs, ok⟩ := checkOpt_switch (hd := hd) leakAssm h
   refine
-    lock_branch (le := le.forOpt lopt) (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) envOk rel vis ev₁ ev₂
-      (secret := la.isSecret) (fun hsec => ?_) (switch_recheck_ok (le := le.forOpt lopt) ok.base)
-      (fun hsec _ vp _ _ => by
+    lock_branch (le := le.forOpt lopt) (ep := ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩)
+      ⟨envOk, la.isSecret, rel, vis, ev₁, ev₂, fun hsec => ?_,
+        switch_recheck_ok (s := ⟨lc, le.forOpt lopt, hd, arms, dflt⟩) ok.base, fun hsec _ vp _ _ =>
+        by
         rw [show (le.forOpt lopt).out = le.out from rfl, ok.base.outEq]
-        exact valAgree_of_raised_secret hsec vp.left vp.right)
-      fun hsec => by
-      cases lopt with
-      | none => trivial
-      | some _ => exact absurd (ok.ct rfl) (by simp [hsec])
+        exact valAgree_of_raised_secret hsec vp.left vp.right, fun hsec => by
+        cases lopt with
+        | none => trivial
+        | some _ => exact absurd (ok.ct rfl) (by simp [hsec])⟩
   rw [(le.forOpt lopt).eq_withOut ok.base.outEq, hsec, LabelTree.raise_false]
   have sn := rel.rel.atom_nat (q := ⟨lc.width, hd.scrut, la⟩) ⟨ok.base.scrutOk, hsec⟩
   have ev₁' := ev₁
@@ -2644,7 +3284,7 @@ private theorem switch_lock {lc : LockCtx} {lopt : Option LeakFn}
   · obtain ⟨arm, hat, evA₁⟩ := evalArm_some ev₁'
     rw [armAt_evalArm hat] at ev₂'
     obtain ⟨oarm, aok, harmChk⟩ :=
-      checkArms_armAt (ok.sub hsec).1 hat fun hs => by
+      checkArms_armAt (cfg := ⟨lc, lopt, le⟩) (s := ⟨arms, k, arm⟩) (ok.sub hsec).1 hat fun hs => by
         cases lopt with
         | none => cases hs
         | some _ => exact leakAssm.1
@@ -2717,20 +3357,34 @@ private theorem Agree.leave {scope : Scope} {s₁ s₂ : Signal} (h : Agree scop
   cases s₁ <;> cases s₂ <;> simp_all [Agree, Signal.goesOn, Signal.leave]
   exact ValAgree.refl _ _
 
+/-- Iteration step site for `visitIterate_tail`. This is data. -/
+private structure IterVisitSite where
+  /-- execution context -/
+  ctx : Ctx
+  /-- per-iteration visit generator -/
+  vis : Nat → State → List Visit
+  /-- per-iteration step evaluator -/
+  step : Nat → State → Option Outcome
+  /-- remaining iteration count after the first step -/
+  count : Nat
+  /-- current loop counter -/
+  counter : Nat
+  /-- starting store -/
+  st : State
+  /-- outcome of the first iteration -/
+  out : Outcome
+
 /-- A typed visit list for `visitIterate` restricts to the remaining iterations after one
 continuing iteration. -/
-private theorem visitIterate_tail {ctx : Ctx} {vis : Nat → State → List Visit}
-    {step : Nat → State → Option Outcome} {count counter : Nat} {st : State}
-    (h : VisitsTyped ctx (visitIterate vis step (count + 1) counter st)) :
-    ∀ {out : Outcome},
-      step counter st = some out →
-        out.signal.goesOn = true →
-        VisitsTyped ctx (visitIterate vis step count (counter + 1) out.state) := by
-  intro out hs go _ mv
-  exact
-    h _ <| by
-      cases out with
-      | mk sig st' => cases sig <;> simp_all [Signal.goesOn, visitIterate]
+private theorem visitIterate_tail {s : IterVisitSite}
+    (h : VisitsTyped s.ctx (visitIterate s.vis s.step (s.count + 1) s.counter s.st))
+    (hs : s.step s.counter s.st = some s.out) (go : s.out.signal.goesOn = true) :
+    VisitsTyped s.ctx (visitIterate s.vis s.step s.count (s.counter + 1) s.out.state) := by
+  intro _ mv
+  cases ho : s.out with
+  | mk sig st' =>
+    rw [ho] at hs go mv
+    exact h _ (by cases sig <;> simp_all [Signal.goesOn, visitIterate])
 
 /-- Iterating a loop body whose visits are typed preserves aggregate cell lengths. -/
 private theorem iterate_agg_len_eq {ctx : Ctx} {body : Exp} {ty : Scalar} :
@@ -2754,33 +3408,50 @@ private theorem iterate_agg_len_eq {ctx : Ctx} {body : Exp} {ty : Scalar} :
             cases body <;> exact .head _)
       exact (typB.aggLenKept ev').of_pop
     rcases rest with ⟨g, it⟩ | ⟨_, rfl⟩
-    · exact one.trans (iterate_agg_len_eq (visitIterate_tail vis hy g) it)
+    · exact
+        one.trans
+          (iterate_agg_len_eq (visitIterate_tail (s := ⟨ctx, _, _, count, counter, st, y⟩) vis hy g)
+            it)
     · exact one
 
-/-- One non-zero step of `Exp.iterateLeak` yields the head trace and splits by `y.signal.goesOn`. -/
-private theorem iterateLeak_succ {step : Nat → State → Option Outcome}
-    {leak : Nat → State → Option LeakTrace} {count counter : Nat} {st : State} {y : Outcome} :
-    ∀ {tr : LeakTrace},
-      step counter st = some y →
-        Exp.iterateLeak step leak (count + 1) counter st = some tr →
-        ∃ hd,
-          leak counter st = some hd ∧
-            ((y.signal.goesOn = true →
-                ∃ rest,
-                  Exp.iterateLeak step leak count (counter + 1) y.state = some rest ∧
-                    tr = hd ++ rest) ∧
-              (y.signal.goesOn = false → tr = hd)) := by
-  intro tr hs hl
-  cases y with
+/-- Iteration leakage site for `iterateLeak_succ`. This is data. -/
+private structure IterLeakSite where
+  /-- per-iteration step evaluator -/
+  step : Nat → State → Option Outcome
+  /-- per-iteration leakage evaluator -/
+  leak : Nat → State → Option LeakTrace
+  /-- remaining iteration count after the first step -/
+  count : Nat
+  /-- current loop counter -/
+  counter : Nat
+  /-- starting store -/
+  st : State
+  /-- outcome of the first iteration -/
+  out : Outcome
+
+/-- One non-zero step of `Exp.iterateLeak` yields the head trace and splits by
+`s.out.signal.goesOn`. -/
+private theorem iterateLeak_succ {s : IterLeakSite} {tr : LeakTrace}
+    (hs : s.step s.counter s.st = some s.out)
+    (hl : Exp.iterateLeak s.step s.leak (s.count + 1) s.counter s.st = some tr) :
+    ∃ hd,
+      s.leak s.counter s.st = some hd ∧
+        ((s.out.signal.goesOn = true →
+            ∃ rest,
+              Exp.iterateLeak s.step s.leak s.count (s.counter + 1) s.out.state = some rest ∧
+                tr = hd ++ rest) ∧
+          (s.out.signal.goesOn = false → tr = hd)) := by
+  cases ho : s.out with
   | mk sig st' =>
+    rw [ho] at hs
     simp only [Exp.iterateLeak, hs] at hl
-    rcases hlk : leak counter st with _ | hd <;> simp only [hlk] at hl
+    rcases hlk : s.leak s.counter s.st with _ | hd <;> simp only [hlk] at hl
     · cases hl
     cases sig with
     | normal _
     | cont =>
       obtain ⟨rest, hrest, rfl⟩ := Option.map_eq_some_iff.mp hl
-      exact ⟨hd, rfl, ⟨fun _ => ⟨rest, hrest, rfl⟩, nofun⟩⟩
+      exact ⟨hd, rfl, ⟨fun _ => ⟨rest, by simpa [ho] using hrest, rfl⟩, nofun⟩⟩
     | brk
     | ret _ => exact ⟨hd, rfl, ⟨nofun, fun _ => (Option.some.inj hl).symm⟩⟩
 
@@ -2803,166 +3474,279 @@ private abbrev IterLeakEq (lc : LockCtx) (lopt : Option LeakFn) (ty : Scalar) (b
           some tr₂ →
         tr₁ = tr₂
 
+/-- Loop iteration parameters shared by `iterLeakEq_succ` and `iterate_lock`. This is data. -/
+private structure LoopIterSite where
+  /-- two-run context -/
+  lc : LockCtx
+  /-- optional constant-time callee leakage model -/
+  lopt : Option LeakFn
+  /-- loop counter scalar type -/
+  ty : Scalar
+  /-- loop body expression -/
+  body : Exp
+  /-- remaining iteration count -/
+  count : Nat
+  /-- current loop counter -/
+  counter : Nat
+  /-- starting stores -/
+  sp : Pair State
+
+/-- Premises for `iterLeakEq_succ`. This is proof-only evidence. -/
+private structure IterLeakEqOk (s : LoopIterSite) (yp : Pair Outcome) : Prop where
+  /-- first run's body iteration yields `yp.left` -/
+  hy₁ : loopBody s.lc.ctx₁ s.ty s.body s.counter s.sp.left = some yp.left
+  /-- second run's body iteration yields `yp.right` -/
+  hy₂ : loopBody s.lc.ctx₂ s.ty s.body s.counter s.sp.right = some yp.right
+  /-- both iterations agree on whether the loop continues -/
+  hgo : yp.left.signal.goesOn = yp.right.signal.goesOn
+  /-- the head iteration emits identical leakage traces -/
+  hhead :
+    LeakEq s.lc s.lopt s.body
+      ⟨s.sp.left.push (.scalar s.ty s.counter), s.sp.right.push (.scalar s.ty s.counter)⟩
+  /-- remaining iterations emit identical leakage traces when continuing -/
+  htail :
+    yp.left.signal.goesOn = true →
+      IterLeakEq s.lc s.lopt s.ty s.body s.count (s.counter + 1) ⟨yp.left.state, yp.right.state⟩
+
 /-- One step of `IterLeakEq` when both iterations agree on `goesOn`. -/
-private theorem iterLeakEq_succ {lc : LockCtx} {lopt : Option LeakFn} {ty : Scalar} {body : Exp}
-    {count counter : Nat} {sp : Pair State} :
-    ∀ {yp : Pair Outcome},
-      loopBody lc.ctx₁ ty body counter sp.left = some yp.left →
-        loopBody lc.ctx₂ ty body counter sp.right = some yp.right →
-        yp.left.signal.goesOn = yp.right.signal.goesOn →
-        LeakEq lc lopt body
-          ⟨sp.left.push (.scalar ty counter), sp.right.push (.scalar ty counter)⟩ →
-        (yp.left.signal.goesOn = true →
-          IterLeakEq lc lopt ty body count (counter + 1) ⟨yp.left.state, yp.right.state⟩) →
-        IterLeakEq lc lopt ty body (count + 1) counter sp := by
-  intro ⟨y₁, y₂⟩ hy₁ hy₂ hgo hhead htail
-  cases lopt with
+private theorem iterLeakEq_succ {s : LoopIterSite} {yp : Pair Outcome} (ok : IterLeakEqOk s yp) :
+    IterLeakEq s.lc s.lopt s.ty s.body (s.count + 1) s.counter s.sp := by
+  cases hopt : s.lopt with
   | none => trivial
   | some fnLeak =>
     intro tr₁ tr₂ hl₁ hl₂
-    obtain ⟨hd₁, shd₁, step₁⟩ := iterateLeak_succ hy₁ hl₁
-    obtain ⟨hd₂, shd₂, step₂⟩ := iterateLeak_succ hy₂ hl₂
-    have hdEq : hd₁ = hd₂ := hhead shd₁ shd₂
-    cases g₁ : y₁.signal.goesOn
-    · rw [step₁.2 g₁, step₂.2 (hgo.symm.trans g₁), hdEq]
+    obtain ⟨hd₁, shd₁, step₁⟩ :=
+      iterateLeak_succ (s :=
+        ⟨loopBody s.lc.ctx₁ s.ty s.body, _, s.count, s.counter, s.sp.left, yp.left⟩) ok.hy₁ hl₁
+    obtain ⟨hd₂, shd₂, step₂⟩ :=
+      iterateLeak_succ (s :=
+        ⟨loopBody s.lc.ctx₂ s.ty s.body, _, s.count, s.counter, s.sp.right, yp.right⟩) ok.hy₂ hl₂
+    have hdEq : hd₁ = hd₂ :=
+      (by simpa [hopt] using ok.hhead : LeakEq s.lc (some fnLeak) _ _) shd₁ shd₂
+    cases g₁ : yp.left.signal.goesOn
+    · rw [step₁.2 g₁, step₂.2 (ok.hgo.symm.trans g₁), hdEq]
     · obtain ⟨rest₁, hrest₁, rfl⟩ := step₁.1 g₁
-      obtain ⟨rest₂, hrest₂, rfl⟩ := step₂.1 (hgo.symm.trans g₁)
-      rw [hdEq, htail g₁ hrest₁ hrest₂]
+      obtain ⟨rest₂, hrest₂, rfl⟩ := step₂.1 (ok.hgo.symm.trans g₁)
+      have htail := ok.htail g₁
+      simp only [hopt] at htail
+      rw [hdEq, htail hrest₁ hrest₂]
+
+/-- Configuration for `iterate_lock`. This is data. -/
+private structure IterLockCfg where
+  /-- shared relational context, leakage model, and lock environment -/
+  cfg : LockCfg
+  /-- loop counter scalar type -/
+  ty : Scalar
+  /-- loop body expression -/
+  body : Exp
+  /-- loop exit flag -/
+  exit : Bool
+  /-- re-checked body outcome for confined tails -/
+  confOut : Out
+
+/-- Inductive step and confinement premises for `iterate_lock`. This is proof-only evidence. -/
+private structure IterLockRules (s : IterLockCfg) : Prop where
+  /-- each paired body iteration preserves `RelMode`, signal agreement, and `LeakEq` -/
+  step :
+    ∀ (i : Nat) (sp : Pair State) (op : Pair Outcome),
+      RelMode (s.cfg.le.modeEnv s.cfg.lc.scope) sp.left sp.right →
+        VisitsTyped s.cfg.lc.ctx₁ (visits s.cfg.lc.ctx₁ s.body (sp.left.push (.scalar s.ty i))) →
+        VisitsTyped s.cfg.lc.ctx₂ (visits s.cfg.lc.ctx₂ s.body (sp.right.push (.scalar s.ty i))) →
+        loopBody s.cfg.lc.ctx₁ s.ty s.body i sp.left = some op.left →
+        loopBody s.cfg.lc.ctx₂ s.ty s.body i sp.right = some op.right →
+        (RelMode (s.cfg.le.modeEnv s.cfg.lc.scope) op.left.state op.right.state ∧
+            (s.exit = false → Agree s.cfg.lc.scope (.leaf true) op.left.signal op.right.signal)) ∧
+          LeakEq s.cfg.lc s.cfg.lopt s.body
+            ⟨sp.left.push (.scalar s.ty i), sp.right.push (.scalar s.ty i)⟩
+  /-- when `s.exit = true`, every single-run iteration is confined under `pc = true` -/
+  conf :
+    s.exit = true →
+      ∀ (o : Oracle) (i : Nat) (st : State) (r : Outcome),
+        Holds s.cfg.le.cells st →
+          loopBody ⟨s.cfg.lc.width, s.cfg.lc.env o, o⟩ s.ty s.body i st = some r →
+          Ran ⟨s.cfg.le.cells, true, s.confOut⟩ st r
+  /-- constant-time leakage mode is absent when `s.exit = true` -/
+  noLeakOnExit : s.exit = true → s.cfg.lopt = none
+
+/-- Paired runtime premises for `iterate_lock`. This is proof-only evidence. -/
+private structure IterLockRun (s : IterLockCfg) (count counter : Nat) (ep : EvalPair) : Prop where
+  /-- starting stores satisfy `RelMode` -/
+  rel : RelMode (s.cfg.le.modeEnv s.cfg.lc.scope) ep.sp.left ep.sp.right
+  /-- first run's iteration visits are typed -/
+  vis₁ :
+    VisitsTyped s.cfg.lc.ctx₁
+      (visitIterate (fun i st => visits s.cfg.lc.ctx₁ s.body (st.push (.scalar s.ty i)))
+        (loopBody s.cfg.lc.ctx₁ s.ty s.body) count counter ep.sp.left)
+  /-- second run's iteration visits are typed -/
+  vis₂ :
+    VisitsTyped s.cfg.lc.ctx₂
+      (visitIterate (fun i st => visits s.cfg.lc.ctx₂ s.body (st.push (.scalar s.ty i)))
+        (loopBody s.cfg.lc.ctx₂ s.ty s.body) count counter ep.sp.right)
+  /-- first run iterates to `ep.op.left` -/
+  ev₁ : Exp.iterate (loopBody s.cfg.lc.ctx₁ s.ty s.body) count counter ep.sp.left = some ep.op.left
+  /-- second run iterates to `ep.op.right` -/
+  ev₂ :
+    Exp.iterate (loopBody s.cfg.lc.ctx₂ s.ty s.body) count counter ep.sp.right = some ep.op.right
 
 /-- Paired loop-iteration induction for `LockMode × IterLeakEq`, handling synchronized
-continuations, synchronized stops, and one-sided confined tails when `exit = true`. -/
-private theorem iterate_lock {lc : LockCtx} {lopt : Option LeakFn} {le : LockEnv} {ty : Scalar}
-    {body : Exp} :
-    ∀ {exit : Bool} {confOut : Out},
-      (∀ (i : Nat) (sp : Pair State) (op : Pair Outcome),
-          RelMode (le.modeEnv lc.scope) sp.left sp.right →
-            VisitsTyped lc.ctx₁ (visits lc.ctx₁ body (sp.left.push (.scalar ty i))) →
-            VisitsTyped lc.ctx₂ (visits lc.ctx₂ body (sp.right.push (.scalar ty i))) →
-            loopBody lc.ctx₁ ty body i sp.left = some op.left →
-            loopBody lc.ctx₂ ty body i sp.right = some op.right →
-            (RelMode (le.modeEnv lc.scope) op.left.state op.right.state ∧
-                (exit = false → Agree lc.scope (.leaf true) op.left.signal op.right.signal)) ∧
-              LeakEq lc lopt body ⟨sp.left.push (.scalar ty i), sp.right.push (.scalar ty i)⟩) →
-        (exit = true →
-          ∀ (o : Oracle) (i : Nat) (s : State) (r : Outcome),
-            Holds le.cells s →
-              loopBody ⟨lc.width, lc.env o, o⟩ ty body i s = some r →
-              Ran ⟨le.cells, true, confOut⟩ s r) →
-        (exit = true → lopt = none) →
-        ∀ (count counter : Nat) (sp : Pair State) (op : Pair Outcome),
-          RelMode (le.modeEnv lc.scope) sp.left sp.right →
-            VisitsTyped lc.ctx₁
-              (visitIterate (fun i s => visits lc.ctx₁ body (s.push (.scalar ty i)))
-                (loopBody lc.ctx₁ ty body) count counter sp.left) →
-            VisitsTyped lc.ctx₂
-              (visitIterate (fun i s => visits lc.ctx₂ body (s.push (.scalar ty i)))
-                (loopBody lc.ctx₂ ty body) count counter sp.right) →
-            Exp.iterate (loopBody lc.ctx₁ ty body) count counter sp.left = some op.left →
-            Exp.iterate (loopBody lc.ctx₂ ty body) count counter sp.right = some op.right →
-            LockMode lc.scope (le.withOut (.at false (.leaf false) exit)) op ∧
-              IterLeakEq lc lopt ty body count counter sp := by
-  intro exit confOut step conf noLeakOnExit count
-  induction count with
+continuations, synchronized stops, and one-sided confined tails when `s.exit = true`. -/
+private theorem iterate_lock {s : IterLockCfg} {count counter : Nat} {ep : EvalPair}
+    (rules : IterLockRules s) (run : IterLockRun s count counter ep) :
+    LockMode s.cfg.lc.scope (s.cfg.le.withOut (.at false (.leaf false) s.exit)) ep.op ∧
+      IterLeakEq s.cfg.lc s.cfg.lopt s.ty s.body count counter ep.sp := by
+  induction count generalizing counter ep with
   | zero =>
-    intro counter ⟨_, _⟩ ⟨_, _⟩ rel _ _ ev₁ ev₂
-    cases ev₁
-    cases ev₂
-    refine ⟨⟨rel, fun _ => ValAgree.refl _ _⟩, ?_⟩
-    cases lopt with
-    | none => trivial
+    rw [Pair.ext_eq (Option.some.inj run.ev₁).symm (Option.some.inj run.ev₂).symm]
+    refine ⟨⟨run.rel, fun _ => ?_⟩, ?_⟩
+    · simpa [Agree, Out.at, LabelTree.raise_false] using ValAgree.refl _ _
+    cases hopt : s.cfg.lopt with
+    | none => simp [IterLeakEq]
     | some _ =>
       intro _ _ hl₁ hl₂
       simp only [Exp.iterateLeak, Option.some.injEq] at hl₁ hl₂
       rw [← hl₁, ← hl₂]
   | succ count ih =>
-    intro counter sp ⟨ro₁, ro₂⟩ rel vis₁ vis₂ ev₁ ev₂
-    obtain ⟨y₁, hy₁, e₁⟩ := iterate_succ ev₁
-    obtain ⟨y₂, hy₂, e₂⟩ := iterate_succ ev₂
+    obtain ⟨y₁, hy₁, e₁⟩ := iterate_succ run.ev₁
+    obtain ⟨y₂, hy₂, e₂⟩ := iterate_succ run.ev₂
     obtain ⟨mid, headLeak⟩ :=
-      step counter sp ⟨y₁, y₂⟩ rel (fun _ mv => vis₁ _ (by simp [visitIterate, mv]))
-        (fun _ mv => vis₂ _ (by simp [visitIterate, mv])) hy₁ hy₂
-    rcases e₁ with ⟨g₁, it₁⟩ | ⟨g₁, rfl⟩ <;> rcases e₂ with ⟨g₂, it₂⟩ | ⟨g₂, rfl⟩
+      rules.step counter ep.sp ⟨y₁, y₂⟩ run.rel
+        (fun _ mv => run.vis₁ _ (by simp [visitIterate, mv]))
+        (fun _ mv => run.vis₂ _ (by simp [visitIterate, mv])) hy₁ hy₂
+    have tv₁ g₁ :=
+      visitIterate_tail (s := ⟨s.cfg.lc.ctx₁, _, _, count, counter, ep.sp.left, y₁⟩) run.vis₁ hy₁ g₁
+    have tv₂ g₂ :=
+      visitIterate_tail (s := ⟨s.cfg.lc.ctx₂, _, _, count, counter, ep.sp.right, y₂⟩) run.vis₂ hy₂
+        g₂
+    rcases e₁ with ⟨g₁, it₁⟩ | ⟨g₁, hr₁⟩ <;> rcases e₂ with ⟨g₂, it₂⟩ | ⟨g₂, hr₂⟩
     · have tail :=
-        ih (counter + 1) ⟨y₁.state, y₂.state⟩ ⟨ro₁, ro₂⟩ mid.1 (visitIterate_tail vis₁ hy₁ g₁)
-          (visitIterate_tail vis₂ hy₂ g₂) it₁ it₂
+        ih (counter := counter + 1) (ep := ⟨⟨y₁.state, y₂.state⟩, ep.op⟩)
+          ⟨mid.1, tv₁ g₁, tv₂ g₂, it₁, it₂⟩
       exact
         ⟨tail.1,
-          iterLeakEq_succ (yp := ⟨y₁, y₂⟩) hy₁ hy₂ (by simp [g₁, g₂]) headLeak fun _ => tail.2⟩
-    · cases xe : exit
+          iterLeakEq_succ (s := ⟨s.cfg.lc, s.cfg.lopt, s.ty, s.body, count, counter, ep.sp⟩) (yp :=
+            ⟨y₁, y₂⟩) ⟨hy₁, hy₂, by simp [g₁, g₂], headLeak, fun _ => tail.2⟩⟩
+    · cases xe : s.exit
       · exact absurd (mid.2 xe).goesOn (by simp [g₁, g₂])
       · have ran :=
-          iterate_ran (re := ⟨le.cells, true, confOut⟩) (conf xe lc.oracle₁) count (counter + 1)
-            y₁.state ro₁ mid.1.rel.holds₁ it₁
-        exact
-          ⟨⟨mid.1.keep₁
-                ⟨ran.keeps rfl, ran.holds, iterate_agg_len_eq (visitIterate_tail vis₁ hy₁ g₁) it₁⟩,
-              fun e => by simp [Out.at] at e⟩,
-            by simp [noLeakOnExit xe, IterLeakEq]⟩
-    · cases xe : exit
+          iterate_ran (re := ⟨s.cfg.le.cells, true, s.confOut⟩) (rules.conf xe s.cfg.lc.oracle₁)
+            count (counter + 1) y₁.state ep.op.left mid.1.rel.holds₁ it₁
+        refine ⟨⟨?_, fun e => by simp [Out.at] at e⟩, by simp [rules.noLeakOnExit xe, IterLeakEq]⟩
+        rw [hr₂]
+        exact mid.1.keep₁ ⟨ran.keeps rfl, ran.holds, iterate_agg_len_eq (tv₁ g₁) it₁⟩
+    · cases xe : s.exit
       · exact absurd (mid.2 xe).goesOn (by simp [g₁, g₂])
       · have ran :=
-          iterate_ran (re := ⟨le.cells, true, confOut⟩) (conf xe lc.oracle₂) count (counter + 1)
-            y₂.state ro₂ mid.1.rel.holds₂ it₂
-        exact
-          ⟨⟨mid.1.keep₂
-                ⟨ran.keeps rfl, ran.holds, iterate_agg_len_eq (visitIterate_tail vis₂ hy₂ g₂) it₂⟩,
-              fun e => by simp [Out.at] at e⟩,
-            by simp [noLeakOnExit xe, IterLeakEq]⟩
-    · cases xe : exit
+          iterate_ran (re := ⟨s.cfg.le.cells, true, s.confOut⟩) (rules.conf xe s.cfg.lc.oracle₂)
+            count (counter + 1) y₂.state ep.op.right mid.1.rel.holds₂ it₂
+        refine ⟨⟨?_, fun e => by simp [Out.at] at e⟩, by simp [rules.noLeakOnExit xe, IterLeakEq]⟩
+        rw [hr₁]
+        exact mid.1.keep₂ ⟨ran.keeps rfl, ran.holds, iterate_agg_len_eq (tv₂ g₂) it₂⟩
+    · cases xe : s.exit
       · exact
-          ⟨⟨mid.1, fun _ => by
+          ⟨⟨by simpa [hr₁, hr₂] using mid.1, fun _ => by
+              rw [hr₁, hr₂]
               simpa [Out.at, xe, LabelTree.raise_false, Agree] using (mid.2 xe).leave g₁⟩,
-            iterLeakEq_succ (yp := ⟨y₁, y₂⟩) hy₁ hy₂ (by simp [g₁, g₂]) headLeak fun h => by
-              simp [g₁] at h⟩
-      · exact ⟨⟨mid.1, fun e => by simp [Out.at] at e⟩, by simp [noLeakOnExit xe, IterLeakEq]⟩
+            iterLeakEq_succ (s := ⟨s.cfg.lc, s.cfg.lopt, s.ty, s.body, count, counter, ep.sp⟩)
+              (yp := ⟨y₁, y₂⟩) ⟨hy₁, hy₂, by simp [g₁, g₂], headLeak, fun h => by simp [g₁] at h⟩⟩
+      · exact
+          ⟨⟨by simpa [hr₁, hr₂] using mid.1, fun e => by simp [Out.at] at e⟩, by
+            simp [rules.noLeakOnExit xe, IterLeakEq]⟩
+
+/-- Re-checked loop body site for `loop_recheck_conf`. This is data. -/
+private structure LoopRecheckSite where
+  /-- two-run context -/
+  lc : LockCtx
+  /-- active lock environment -/
+  le : LockEnv
+  /-- loop counter scalar type -/
+  ty : Scalar
+  /-- loop body expression -/
+  body : Exp
+  /-- re-checked body outcome -/
+  out : Out
+
+/-- Single-iteration step data for `loop_recheck_conf`. This is data. -/
+private structure LoopConfStep where
+  /-- oracle for the run -/
+  oracle : Oracle
+  /-- iteration counter -/
+  iter : Nat
+  /-- starting store -/
+  st : State
+  /-- resulting outcome -/
+  res : Outcome
 
 /-- One re-checked loop body step is confined under `pc = true`. -/
-private theorem loop_recheck_conf {lc : LockCtx} {le : LockEnv} {ty : Scalar} {body : Exp}
-    (envOk : EnvLabelled lc.scope.labels lc.env) :
-    ∀ {o' : Out},
-      ((le.checkEnv lc.scope false).enter true).check body = .ok o' →
-        ∀ (o'' : Oracle) (i : Nat) (s : State) (res : Outcome),
-          Holds le.cells s →
-            loopBody ⟨lc.width, lc.env o'', o''⟩ ty body i s = some res →
-            Ran ⟨le.cells, true, o'⟩ s res := by
-  intro o' ho' o'' i s res h k
-  obtain ⟨r', ey, rfl⟩ := Option.map_eq_some_iff.mp k
+private theorem loop_recheck_conf {s : LoopRecheckSite} {step : LoopConfStep}
+    (envOk : EnvLabelled s.lc.scope.labels s.lc.env)
+    (ho' : ((s.le.checkEnv s.lc.scope false).enter true).check s.body = .ok s.out)
+    (h : Holds s.le.cells step.st)
+    (k :
+      loopBody ⟨s.lc.width, s.lc.env step.oracle, step.oracle⟩ s.ty s.body step.iter step.st =
+        some step.res) :
+    Ran ⟨s.le.cells, true, s.out⟩ step.st step.res := by
+  obtain ⟨r', ey, hr⟩ := Option.map_eq_some_iff.mp k
+  rw [← hr]
   exact
-    (runMode (env := lc.env) (s :=
-        ⟨lc.width, o'', (le.checkEnv lc.scope false).enter true, body, o', s.push (.scalar ty i),
-          r'⟩)
-        envOk ho' (h.push (c := ⟨.leaf true, false⟩) (v := .scalar ty i) ⟨fun _ => rfl, nofun⟩)
+    (runMode (env := s.lc.env) (s :=
+        ⟨s.lc.width, step.oracle, (s.le.checkEnv s.lc.scope false).enter true, s.body, s.out,
+          step.st.push (.scalar s.ty step.iter), r'⟩)
+        envOk ho'
+        (h.push (c := ⟨.leaf true, false⟩) (v := .scalar s.ty step.iter) ⟨fun _ => rfl, nofun⟩)
         ey).pop
 
+/-- Loop body parameters for `loop_public_step`. This is data. -/
+private structure LoopStepHead where
+  /-- loop counter scalar type -/
+  ty : Scalar
+  /-- loop body expression -/
+  body : Exp
+  /-- checked body outcome -/
+  bo : Out
+
+/-- Premises for `loop_public_step`. This is data. -/
+private structure LoopPubStepOk (cfg : LockCfg) (hd : LoopStepHead) (ep : EvalPair) where
+  /-- iteration counter -/
+  iter : Nat
+  /-- body checks with counter cell pushed -/
+  bodyOk :
+    ((cfg.le.withOut hd.bo).push ⟨.leaf false, false⟩ false).check cfg.lc.scope cfg.lopt hd.body =
+      .ok hd.bo
+  /-- call sites inside `hd.body` noninterfere -/
+  calls : CallsOk cfg.lc.scope cfg.lc.env cfg.lc.width (Lower.callSites hd.body)
+  /-- call sites inside `hd.body` satisfy `LeakAssm` -/
+  leak : LeakAssm cfg.lc cfg.lopt (Lower.callSites hd.body)
+  /-- starting stores satisfy `RelMode` -/
+  rel : RelMode ((cfg.le.forOpt cfg.lopt).modeEnv cfg.lc.scope) ep.sp.left ep.sp.right
+  /-- first run's body visits are typed -/
+  vis₁ : VisitsTyped cfg.lc.ctx₁ (visits cfg.lc.ctx₁ hd.body (ep.sp.left.push (.scalar hd.ty iter)))
+  /-- second run's body visits are typed -/
+  vis₂ :
+    VisitsTyped cfg.lc.ctx₂ (visits cfg.lc.ctx₂ hd.body (ep.sp.right.push (.scalar hd.ty iter)))
+  /-- first run evaluates one loop iteration -/
+  ev₁ : loopBody cfg.lc.ctx₁ hd.ty hd.body iter ep.sp.left = some ep.op.left
+  /-- second run evaluates one loop iteration -/
+  ev₂ : loopBody cfg.lc.ctx₂ hd.ty hd.body iter ep.sp.right = some ep.op.right
+
 /-- One iteration of a public-bounds loop satisfies `LockMode` and `LeakEq`. -/
-private theorem loop_public_step {lc : LockCtx} {lopt : Option LeakFn} {le : LockEnv} {ty : Scalar}
-    {body : Exp} (ihBody : RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) body) :
-    ∀ {bo : Out},
-      ((le.withOut bo).push ⟨.leaf false, false⟩ false).check lc.scope lopt body = .ok bo →
-        CallsOk lc.scope lc.env lc.width (Lower.callSites body) →
-        LeakAssm lc lopt (Lower.callSites body) →
-        ∀ {i : Nat} {sp : Pair State} {op : Pair Outcome},
-          RelMode ((le.forOpt lopt).modeEnv lc.scope) sp.left sp.right →
-            VisitsTyped lc.ctx₁ (visits lc.ctx₁ body (sp.left.push (.scalar ty i))) →
-            VisitsTyped lc.ctx₂ (visits lc.ctx₂ body (sp.right.push (.scalar ty i))) →
-            loopBody lc.ctx₁ ty body i sp.left = some op.left →
-            loopBody lc.ctx₂ ty body i sp.right = some op.right →
-            LockMode lc.scope ((le.forOpt lopt).withOut bo) op ∧
-              LeakEq lc lopt body ⟨sp.left.push (.scalar ty i), sp.right.push (.scalar ty i)⟩ := by
-  intro bo bodyOk calls leakAssm i sp ⟨ro₁, ro₂⟩ rel v₁ v₂ ev₁ ev₂
-  obtain ⟨r₁', ey₁, hr₁⟩ := Option.map_eq_some_iff.mp ev₁
-  obtain ⟨r₂', ey₂, hr₂⟩ := Option.map_eq_some_iff.mp ev₂
+private theorem loop_public_step {cfg : LockCfg} {hd : LoopStepHead} {ep : EvalPair}
+    (ihBody : RelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) hd.body)
+    (ok : LoopPubStepOk cfg hd ep) :
+    LockMode cfg.lc.scope ((cfg.le.forOpt cfg.lopt).withOut hd.bo) ep.op ∧
+      LeakEq cfg.lc cfg.lopt hd.body
+        ⟨ep.sp.left.push (.scalar hd.ty ok.iter), ep.sp.right.push (.scalar hd.ty ok.iter)⟩ := by
+  obtain ⟨r₁', ey₁, hr₁⟩ := Option.map_eq_some_iff.mp ok.ev₁
+  obtain ⟨r₂', ey₂, hr₂⟩ := Option.map_eq_some_iff.mp ok.ev₂
   have res :=
-    ihBody ey₁ ey₂ ((le.withOut bo).push ⟨.leaf false, false⟩ false) bodyOk
+    ihBody ey₁ ey₂ ((cfg.le.withOut hd.bo).push ⟨.leaf false, false⟩ false) ok.bodyOk
       (by
         rw [LockEnv.forOpt_push]
         exact
-          rel.push_free (tree := .leaf false) (fixedLen := false) (vp :=
-            ⟨.scalar ty i, .scalar ty i⟩) rfl rfl (ValAgree.refl _ _) fun _ h _ _ h1 _ => by
-            cases h1)
-      ⟨v₁, v₂⟩ calls leakAssm
-  dsimp only at hr₁ hr₂
-  rw [← hr₁, ← hr₂]
+          ok.rel.push_free (tree := .leaf false) (fixedLen := false) (vp :=
+            ⟨.scalar hd.ty ok.iter, .scalar hd.ty ok.iter⟩) rfl rfl (ValAgree.refl _ _)
+            fun _ _ f _ h1 _ => by cases h1)
+      ⟨ok.vis₁, ok.vis₂⟩ ok.calls ok.leak
+  rw [Pair.ext_eq hr₁.symm hr₂.symm]
   exact ⟨res.1.popOpt, res.2⟩
 
 /-- Unified inversion for `le.check lc.scope lopt (.loop hd.ty hd.lo hd.hi hd.limit body) = .ok le.out`. -/
@@ -3003,81 +3787,141 @@ private theorem checkOpt_loop {lc : LockCtx} {lopt : Option LeakFn} {le : LockEn
             .quiet (by simpa [hboEx] using (Except.ok.inj hout).symm) fun _ => hboEx⟩,
           fun _ => hboCt, fun _ => ⟨hpub, hboEx⟩⟩⟩
 
+/-- Premises for `loop_public_lock`. This is data. -/
+private structure LoopPubLockOk (cfg : LockCfg) (hd : LoopHead) (body : Exp) (ep : EvalPair) where
+  /-- environment satisfies `EnvLabelled` -/
+  envOk : EnvLabelled cfg.lc.scope.labels cfg.lc.env
+  /-- bound label trees -/
+  bounds : Pair LabelTree
+  /-- body checked outcome -/
+  bo : Out
+  /-- underlying `checkMode` inversion witness -/
+  chk : LoopOk ((cfg.le.forOpt cfg.lopt).checkEnv cfg.lc.scope false) hd body cfg.le.out bo bounds
+  /-- body checks with counter cell pushed -/
+  hbody :
+    ((cfg.le.withOut bo).push ⟨.leaf false, false⟩ false).check cfg.lc.scope cfg.lopt body = .ok bo
+  /-- both bounds are public -/
+  inner : (bounds.left.isSecret || bounds.right.isSecret) = false
+  /-- constant-time mode ensures `bo.exit = false` -/
+  hctQuiet : cfg.lopt.isSome = true → bo.exit = false
+  /-- shared relational evaluation hypotheses -/
+  hyp : LockHyp cfg (.loop hd.ty hd.lo hd.hi hd.limit body) ep
+
+/-- Premises for `loop_public_recheck`. This is data. -/
+private structure LoopRecheckOk (cfg : LockCfg) (hd : LoopHead) (body : Exp) (ep : EvalPair) where
+  /-- enclosing public-loop premises -/
+  pub : LoopPubLockOk cfg hd body ep
+  /-- re-checked body outcome under `pc = true` -/
+  out' : Out
+  /-- evaluated lower loop bound -/
+  loVal : Nat
+  /-- evaluated upper loop bound -/
+  hiVal : Nat
+  /-- original body outcome allows early exit -/
+  hexBo : pub.bo.exit = true
+  /-- re-checking the body under `pc = true` succeeds with `out'` -/
+  ho' : (((cfg.le.forOpt cfg.lopt).checkEnv cfg.lc.scope false).enter true).check body = .ok out'
+  /-- overall loop outcome matches `out'.exit` -/
+  hout : cfg.le.out = .at false (.leaf false) out'.exit
+  /-- paired iteration runtime premises -/
+  run :
+    IterLockRun ⟨⟨cfg.lc, cfg.lopt, cfg.le.forOpt cfg.lopt⟩, hd.ty, body, out'.exit, out'⟩
+      (hiVal - loVal) loVal ⟨ep.sp.tick, ep.op⟩
+
+/-- Re-checked public-bounds branch of `loop_public_lock` when `bo.exit = true`. -/
+private theorem loop_public_recheck {cfg : LockCfg} {hd : LoopHead} {body : Exp} {ep : EvalPair}
+    (ihBody : RelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) body)
+    (ok : LoopRecheckOk cfg hd body ep) :
+    LockMode cfg.lc.scope (cfg.le.forOpt cfg.lopt) ep.op ∧
+      LeakEq cfg.lc cfg.lopt (.loop hd.ty hd.lo hd.hi hd.limit body) ep.sp := by
+  have hnone : cfg.lopt = none := by
+    cases hopt : cfg.lopt with
+    | none => rfl
+    | some _ => exact absurd (ok.pub.hctQuiet (by simp [hopt])) (by simp [ok.hexBo])
+  have hle : cfg.le.forOpt cfg.lopt = cfg.le := by simp [hnone, LockEnv.forOpt]
+  rw [hle, cfg.le.eq_withOut ok.hout]
+  have conf o'' i st r h k :=
+    loop_recheck_conf (s := ⟨cfg.lc, cfg.le, hd.ty, body, ok.out'⟩) (step := ⟨o'', i, st, r⟩)
+      ok.pub.envOk (by simpa [hle] using ok.ho') h k
+  have iterRes :=
+    iterate_lock (s := ⟨⟨cfg.lc, none, cfg.le⟩, hd.ty, body, ok.out'.exit, ok.out'⟩) (count :=
+      ok.hiVal - ok.loVal) (counter := ok.loVal) (ep := ⟨ep.sp.tick, ep.op⟩)
+      ⟨fun i p q rel' v₁ v₂ k₁ k₂ =>
+        ⟨⟨by
+            have step :=
+              loop_public_step (cfg := cfg) (hd := ⟨hd.ty, body, ok.pub.bo⟩) (ep := ⟨p, q⟩) ihBody
+                ⟨i, ok.pub.hbody, ok.pub.hyp.calls, ok.pub.hyp.leak, by simpa [hle] using rel', v₁,
+                  v₂, k₁, k₂⟩
+            simpa [hle] using step.1.rel, fun e => by
+            obtain ⟨_, hs₁⟩ := (conf cfg.lc.oracle₁ i p.left q.left rel'.rel.holds₁ k₁).normal rfl e
+            obtain ⟨_, hs₂⟩ :=
+              (conf cfg.lc.oracle₂ i p.right q.right rel'.rel.holds₂ k₂).normal rfl e
+            dsimp only at hs₁ hs₂
+            simp [hs₁, hs₂, Agree, ValAgree]⟩,
+          trivial⟩,
+        fun _ => conf, fun _ => rfl⟩
+      ⟨by simpa [hle] using ok.run.rel, ok.run.vis₁, ok.run.vis₂, ok.run.ev₁, ok.run.ev₂⟩
+  exact ⟨iterRes.1, by simp [hnone, LeakEq]⟩
+
 /-- Public-bounds case of `.loop ty lo hi limit body`. -/
-private theorem loop_public_lock {lc : LockCtx} {lopt : Option LeakFn}
-    (envOk : EnvLabelled lc.scope.labels lc.env) {hd : LoopHead} {body : Exp}
-    (ihBody : RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) body) :
-    ∀ {le : LockEnv} {sp : Pair State} {op : Pair Outcome} {bounds : Pair LabelTree} {bo : Out},
-      LoopOk ((le.forOpt lopt).checkEnv lc.scope false) hd body le.out bo bounds →
-        ((le.withOut bo).push ⟨.leaf false, false⟩ false).check lc.scope lopt body = .ok bo →
-        (bounds.left.isSecret || bounds.right.isSecret) = false →
-        (lopt.isSome = true → bo.exit = false) →
-        RelMode ((le.forOpt lopt).modeEnv lc.scope) sp.left sp.right →
-        VisitsPair lc (.loop hd.ty hd.lo hd.hi hd.limit body) sp →
-        CallsOk lc.scope lc.env lc.width (Lower.callSites body) →
-        LeakAssm lc lopt (Lower.callSites body) →
-        (Exp.loop hd.ty hd.lo hd.hi hd.limit body).eval lc.ctx₁ sp.left = some op.left →
-        (Exp.loop hd.ty hd.lo hd.hi hd.limit body).eval lc.ctx₂ sp.right = some op.right →
-        LockMode lc.scope (le.forOpt lopt) op ∧
-          LeakEq lc lopt (.loop hd.ty hd.lo hd.hi hd.limit body) sp := by
-  intro le sp op bounds bo chk hbody inner hctQuiet rel vis calls leakAssm ev₁ ev₂
-  obtain ⟨hlo, hhi⟩ := Bool.or_eq_false_iff.mp inner
+private theorem loop_public_lock {cfg : LockCfg} {hd : LoopHead} {body : Exp} {ep : EvalPair}
+    (ihBody : RelIH cfg.lc.ctx₁ cfg.lc.ctx₂ (LockPost cfg.lc cfg.lopt) body)
+    (ok : LoopPubLockOk cfg hd body ep) :
+    LockMode cfg.lc.scope (cfg.le.forOpt cfg.lopt) ep.op ∧
+      LeakEq cfg.lc cfg.lopt (.loop hd.ty hd.lo hd.hi hd.limit body) ep.sp := by
+  obtain ⟨hlo, hhi⟩ := Bool.or_eq_false_iff.mp ok.inner
   have scl :=
-    rel.rel.atom_scalar (q := ⟨lc.width, hd.lo, bounds.left⟩) (ty := hd.ty) ⟨chk.loOk, hlo⟩
+    ok.hyp.rel.rel.atom_scalar (q := ⟨cfg.lc.width, hd.lo, ok.bounds.left⟩) (ty := hd.ty)
+      ⟨ok.chk.loOk, hlo⟩
   have sch :=
-    rel.rel.atom_scalar (q := ⟨lc.width, hd.hi, bounds.right⟩) (ty := hd.ty) ⟨chk.hiOk, hhi⟩
+    ok.hyp.rel.rel.atom_scalar (q := ⟨cfg.lc.width, hd.hi, ok.bounds.right⟩) (ty := hd.ty)
+      ⟨ok.chk.hiOk, hhi⟩
+  have ev₁ := ok.hyp.ev₁
+  have ev₂ := ok.hyp.ev₂
   dsimp only [Exp.eval] at ev₁ ev₂
-  rcases hlo₁ : hd.lo.evalScalar lc.width sp.left.cells hd.ty with _ | loVal <;>
+  rcases hlo₁ : hd.lo.evalScalar cfg.lc.width ep.sp.left.cells hd.ty with _ | loVal <;>
     rw [hlo₁] at ev₁ scl <;>
     try cases ev₁
-  rcases hhi₁ : hd.hi.evalScalar lc.width sp.left.cells hd.ty with _ | hiVal <;>
+  rcases hhi₁ : hd.hi.evalScalar cfg.lc.width ep.sp.left.cells hd.ty with _ | hiVal <;>
     rw [hhi₁] at ev₁ sch <;>
     try cases ev₁
-  have hlo₂ : hd.lo.evalScalar lc.width sp.right.cells hd.ty = some loVal := scl.symm
-  have hhi₂ : hd.hi.evalScalar lc.width sp.right.cells hd.ty = some hiVal := sch.symm
+  have hlo₂ : hd.lo.evalScalar cfg.lc.width ep.sp.right.cells hd.ty = some loVal := scl.symm
+  have hhi₂ : hd.hi.evalScalar cfg.lc.width ep.sp.right.cells hd.ty = some hiVal := sch.symm
   rw [hlo₂, hhi₂] at ev₂
   by_cases hlim : hiVal - loVal ≤ hd.limit <;> simp only [hlim, ite_true, ite_false] at ev₁ ev₂ <;>
     try cases ev₁
-  have ivis₁ : VisitsTyped lc.ctx₁ _ := fun _ mv =>
-    vis.1 _ (by simpa [visits, hlo₁, hhi₁, hlim] using Or.inr mv)
-  have ivis₂ : VisitsTyped lc.ctx₂ _ := fun _ mv =>
-    vis.2 _ (by simpa [visits, hlo₂, hhi₂, hlim] using Or.inr mv)
-  have stepBase {i p q} (rel' : RelMode ((le.forOpt lopt).modeEnv lc.scope) p.left p.right) :=
-    loop_public_step (ty := hd.ty) ihBody hbody calls leakAssm (i := i) (sp := p) (op := q) rel'
-  cases chk.exitBranch with
+  have ivis₁ : VisitsTyped cfg.lc.ctx₁ _ := fun _ mv =>
+    ok.hyp.vis.1 _ (by simpa [visits, hlo₁, hhi₁, hlim] using Or.inr mv)
+  have ivis₂ : VisitsTyped cfg.lc.ctx₂ _ := fun _ mv =>
+    ok.hyp.vis.2 _ (by simpa [visits, hlo₂, hhi₂, hlim] using Or.inr mv)
+  cases hbr : ok.chk.exitBranch with
   | quiet hout quiet =>
-    rw [(le.forOpt lopt).eq_withOut hout]
-    have hq : bo.exit = false := quiet (by simp [hlo, hhi])
+    rw [(cfg.le.forOpt cfg.lopt).eq_withOut hout]
+    have hq : ok.bo.exit = false := quiet (by simp [hlo, hhi])
     have iterRes :=
-      iterate_lock (lopt := lopt) (le := le.forOpt lopt) (ty := hd.ty) (exit := bo.exit) (confOut :=
-        bo)
-        (fun _ _ _ rel' v₁ v₂ k₁ k₂ =>
-          let res := stepBase rel' v₁ v₂ k₁ k₂
-          ⟨⟨res.1.rel, fun e => (res.1.agree e).mono fun _ _ _ => ValAgree.of_allSecret rfl⟩,
-            res.2⟩)
-        (fun e => by simp [hq] at e) (fun e => by simp [hq] at e) (hiVal - loVal) loVal sp.tick op
-        rel.tick ivis₁ ivis₂ ev₁ ev₂
+      iterate_lock (s :=
+        ⟨⟨cfg.lc, cfg.lopt, cfg.le.forOpt cfg.lopt⟩, hd.ty, body, ok.bo.exit, ok.bo⟩) (count :=
+        hiVal - loVal) (counter := loVal) (ep := ⟨ep.sp.tick, ep.op⟩)
+        ⟨fun i p q rel' v₁ v₂ k₁ k₂ =>
+            let res :=
+            loop_public_step (cfg := cfg) (hd := ⟨hd.ty, body, ok.bo⟩) (ep := ⟨p, q⟩) ihBody
+              ⟨i, ok.hbody, ok.hyp.calls, ok.hyp.leak, rel', v₁, v₂, k₁, k₂⟩
+            ⟨⟨res.1.rel, fun e => (res.1.agree e).mono fun _ _ _ => ValAgree.of_allSecret rfl⟩,
+            res.2⟩,
+          fun e => by simp [hq] at e, fun e => by simp [hq] at e⟩
+        ⟨ok.hyp.rel.tick, ivis₁, ivis₂, ev₁, ev₂⟩
     refine ⟨iterRes.1, ?_⟩
-    cases lopt with
-    | none => trivial
+    cases hopt : cfg.lopt with
+    | none => simp [LeakEq]
     | some _ =>
       exact fun lk₁ lk₂ =>
         map_leak_eq (by simpa only [Exp.leak, hlo₁, hhi₁, hlim, ite_true] using lk₁)
-          (by simpa only [Exp.leak, hlo₂, hhi₂, hlim, ite_true] using lk₂) fun _ _ => iterRes.2
-  | recheck o' _ hexBo ho'
-    hout =>
-    obtain rfl : lopt = none := by cases lopt <;> simp_all
-    rw [le.eq_withOut hout]
-    have conf := loop_recheck_conf (lc := lc) (le := le) (ty := hd.ty) (body := body) envOk ho'
+          (by simpa only [Exp.leak, hlo₂, hhi₂, hlim, ite_true] using lk₂) fun _ _ => by
+          simpa [hopt] using iterRes.2
+  | recheck o' _ hexBo ho' hout =>
     exact
-      iterate_lock (lopt := none) (le := le) (ty := hd.ty) (exit := o'.exit) (confOut := o')
-        (fun i p q rel' v₁ v₂ k₁ k₂ =>
-          ⟨⟨(stepBase rel' v₁ v₂ k₁ k₂).1.rel, fun e => by
-              obtain ⟨_, hs₁⟩ := (conf lc.oracle₁ i p.left q.left rel'.rel.holds₁ k₁).normal rfl e
-              obtain ⟨_, hs₂⟩ := (conf lc.oracle₂ i p.right q.right rel'.rel.holds₂ k₂).normal rfl e
-              simp [hs₁, hs₂, Agree, ValAgree]⟩,
-            trivial⟩)
-        (fun _ => conf) (fun _ => rfl) (hiVal - loVal) loVal sp.tick op rel.tick ivis₁ ivis₂ ev₁ ev₂
+      loop_public_recheck ihBody
+        ⟨ok, o', loVal, hiVal, hexBo, ho', hout, ⟨ok.hyp.rel.tick, ivis₁, ivis₂, ev₁, ev₂⟩⟩
 
 /-- Loop expressions `.loop ty lo hi limit body` lock and preserve leakage traces. -/
 private theorem loop_lock {lc : LockCtx} {lopt : Option LeakFn}
@@ -3094,19 +3938,18 @@ private theorem loop_lock {lc : LockCtx} {lopt : Option LeakFn}
     split at ev <;> try cases ev
     exact iterate_unit ev hs
   refine
-    lock_branch (le := le.forOpt lopt) (sp := ⟨st₁, st₂⟩) (op := ⟨r₁, r₂⟩) envOk rel vis ev₁ ev₂
-      (secret := bounds.left.isSecret || bounds.right.isSecret)
-      (fun inner =>
-        loop_public_lock envOk ihBody ok.base (ok.sub inner) inner (fun hs => (ok.ct hs).2) rel vis
-          calls leakAssm ev₁ ev₂)
-      (fun inner => ?_)
-      (fun _ _ vp h₁ h₂ => by
+    lock_branch (le := le.forOpt lopt) (ep := ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩)
+      ⟨envOk, bounds.left.isSecret || bounds.right.isSecret, rel, vis, ev₁, ev₂, fun inner =>
+        loop_public_lock (cfg := ⟨lc, lopt, le⟩) (hd := hd) (body := body) (ep :=
+          ⟨⟨st₁, st₂⟩, ⟨r₁, r₂⟩⟩) ihBody
+          ⟨envOk, bounds, bo, ok.base, ok.sub inner, inner, fun hs => (ok.ct hs).2,
+            ⟨rel, vis, calls, leakAssm, ev₁, ev₂⟩⟩,
+        fun inner => ?_, fun _ _ vp h₁ h₂ => by
         rw [loopUnit ev₁ h₁, loopUnit ev₂ h₂]
-        exact ValAgree.refl _ _)
-      fun inner => by
-      cases lopt with
-      | none => trivial
-      | some _ => exact absurd (ok.ct rfl).1 (by simp [inner])
+        exact ValAgree.refl _ _, fun inner => by
+        cases lopt with
+        | none => trivial
+        | some _ => exact absurd (ok.ct rfl).1 (by simp [inner])⟩
   cases ok.base.exitBranch with
   | quiet hout
     _ =>
@@ -3247,49 +4090,105 @@ public theorem flowsAll_length :
     simp [flowsAll_length h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [flowsAll] at h
 
+/-- Premises for `argLabel_slice_leaf`. This is data. -/
+private structure ArgSliceOk (ctx : Ctx) (call : TypeSound.CallSite) (cells : List Cell)
+    (l : LabelTree) where
+  /-- evaluated argument values -/
+  vals : List Val
+  /-- argument position -/
+  idx : Nat
+  /-- parameter type at `idx` -/
+  ty : Ty
+  /-- argument atom -/
+  atom : Atom
+  /-- target array path of the slice value -/
+  ar : Path
+  /-- slice start offset -/
+  start : Nat
+  /-- slice length -/
+  len : Nat
+  /-- call visit is well-typed -/
+  typed : Typed ctx call.visit
+  /-- `call.args` evaluate to `vals` -/
+  hv : call.args.mapM (Atom.eval ctx.width call.st.cells) = some vals
+  /-- `call.sig.params[idx]? = some ty` -/
+  paramAt : call.sig.params[idx]? = some ty
+  /-- `vals[idx]?` is the slice value -/
+  valAt : vals[idx]? = some (.slice ar start len)
+  /-- `ty` is passed by reference -/
+  byRef : ty.isByRef = true
+  /-- `argLabel` checks `atom` at `ty` to `l` -/
+  hal : argLabel cells ty atom = .ok l
+
 /-- An argument whose evaluated value is a slice must have a `.leaf` label tree when checked by
 `argLabel` and typed at the call site. -/
 private theorem argLabel_slice_leaf {ctx : Ctx} {call : TypeSound.CallSite} {cells : List Cell}
-    {vals : List Val} (typed : Typed ctx call.visit)
-    (hv : call.args.mapM (Atom.eval ctx.width call.st.cells) = some vals) :
-    ∀ {i : Nat} {ty : Ty} {a : Atom} {l : LabelTree} {ar : Path} {st len : Nat},
-      call.sig.params[i]? = some ty →
-        vals[i]? = some (.slice ar st len) →
-        ty.isByRef = true → argLabel cells ty a = .ok l → ∃ b, l = .leaf b := by
-  intro i ty a l ar st len paramAt valAt byRef hal
-  cases a with
+    {l : LabelTree} (ok : ArgSliceOk ctx call cells l) : ∃ b, l = .leaf b := by
+  have hal := ok.hal
+  cases ha : ok.atom with
   | var idx =>
-    simp only [argLabel, byRef, ite_true] at hal
+    rw [ha] at hal
+    simp only [argLabel, ok.byRef, ite_true] at hal
     obtain ⟨l₀, _, hal'⟩ := bind_eq_ok hal
-    cases ty with
+    cases ht : ok.ty with
     | slice _ _ =>
+      rw [ht] at hal'
       cases l₀ with
       | leaf b => exact ⟨b, (Except.ok.inj hal').symm⟩
       | node _ _ =>
         simp only [refuse] at hal'
         cases hal'
     | ref ex target =>
-      exact False.elim (typed.call_not_ref_of_slice hv ⟨i, ex, target, ar, st, len, paramAt, valAt⟩)
-    | _ => simp [Ty.isByRef] at byRef
+      exact
+        False.elim
+          (ok.typed.call_not_ref_of_slice ok.hv
+            ⟨ok.idx, ex, target, ok.ar, ok.start, ok.len, by simpa [ht] using ok.paramAt, ok.valAt⟩)
+    | _ =>
+      have hbr := ok.byRef
+      rw [ht] at hbr
+      simp [Ty.isByRef] at hbr
   | _ =>
-    simp only [argLabel, byRef, ite_true, refuse] at hal
+    rw [ha] at hal
+    simp only [argLabel, ok.byRef, ite_true, refuse] at hal
     cases hal
 
+/-- Premises for `rel_arg_sameRef`. This is data. -/
+private structure ArgSameRefOk (env : RelEnv) (sp : Pair State) (vp : Pair Val) where
+  /-- target word width -/
+  width : Width
+  /-- parameter type -/
+  ty : Ty
+  /-- argument atom -/
+  atom : Atom
+  /-- checked argument label tree -/
+  label : LabelTree
+  /-- `argLabel` accepts `atom` at `ty` with `label` -/
+  hal : argLabel env.cells ty atom = .ok label
+  /-- `ty` is passed by reference -/
+  byRef : ty.isByRef = true
+  /-- first store evaluates `atom` to `vp.left` -/
+  he₁ : atom.eval width sp.left.cells = some vp.left
+  /-- second store evaluates `atom` to `vp.right` -/
+  he₂ : atom.eval width sp.right.cells = some vp.right
+  /-- `label` is not all-secret -/
+  nas : label.allSecret = false
+
 /-- Two related evaluations of a checked by-reference argument agree when not all-secret. -/
-private theorem rel_arg_sameRef {env : RelEnv} {width : Width} {sp : Pair State}
-    (rel : Rel env sp.left sp.right) {ty : Ty} {a : Atom} :
-    ∀ {l : LabelTree} {vp : Pair Val},
-      argLabel env.cells ty a = .ok l →
-        ty.isByRef = true →
-        a.eval width sp.left.cells = some vp.left →
-        a.eval width sp.right.cells = some vp.right → l.allSecret = false → vp.left = vp.right := by
-  intro l vp hal byRef he₁ he₂ nas
-  cases a with
+private theorem rel_arg_sameRef {env : RelEnv} {sp : Pair State} {vp : Pair Val}
+    (rel : Rel env sp.left sp.right) (ok : ArgSameRefOk env sp vp) : vp.left = vp.right := by
+  have hal := ok.hal
+  have he₁ := ok.he₁
+  have he₂ := ok.he₂
+  cases ha : ok.atom with
   | var idx =>
+    rw [ha] at hal he₁ he₂
     simp only [Atom.eval] at he₁ he₂
-    rw [(rel.same idx ⟨l, true⟩ (argLabel_var byRef hal)).1 rfl nas, he₂, Option.some.injEq] at he₁
+    rw [(rel.same idx ⟨ok.label, true⟩ (argLabel_var ok.byRef hal)).1 rfl ok.nas, he₂,
+      Option.some.injEq] at he₁
     exact he₁.symm
-  | _ => simp [argLabel, byRef, refuse] at hal
+  | _ =>
+    rw [ha] at hal
+    simp [argLabel, ok.byRef, refuse] at hal
 
 /-- Call-site data for `Rel.passed_agree`. This is data. -/
 public structure PassedAgreeSite where
@@ -3334,37 +4233,57 @@ public structure PassedAgreeOk (cells : List Cell) (st₁ st₂ : State) (ctx₂
   /-- passing `s.vals₂` in `st₂` yields `s.passed₂` -/
   pass₂Eq : st₂.passArgs s.sig.params s.vals₂ = some s.passed₂
 
+/-- Premises for `Rel.passArg_agree`. This is data. -/
+private structure PassArgAgreeOk (env : RelEnv) (sp : Pair State) (pt : PathTree)
+    (ap : Pair Val) where
+  /-- parameter type -/
+  ty : Ty
+  /-- shared reference or slice argument value -/
+  val : Val
+  /-- `ty` is passed by reference -/
+  byRef : ty.isByRef = true
+  /-- `val` targets `pt.path` -/
+  points : val.target = some pt.path
+  /-- `pt.path` lies in a cell of label `pt.tree` -/
+  lies : LiesIn env.cells pt.path pt.tree
+  /-- slices carry leaf label trees -/
+  sliceLeaf : ∀ a s n, val = .slice a s n → ∃ b, pt.tree = .leaf b
+  /-- first store passes `val` as `ap.left` -/
+  pass₁ : sp.left.passArg ty val = some ap.left
+  /-- second store passes `val` as `ap.right` -/
+  pass₂ : sp.right.passArg ty val = some ap.right
+
 /-- Two related runs pass values that agree at `pt.tree` for a reference or slice into a cell of
 label `pt.tree` with a leaf label on slices. -/
-private theorem Rel.passArg_agree {env : RelEnv} {sp : Pair State} {pt : PathTree}
-    (rel : Rel env sp.left sp.right) {ty : Ty} {v : Val} :
-    ∀ {ap : Pair Val},
-      ty.isByRef = true →
-        v.target = some pt.path →
-        LiesIn env.cells pt.path pt.tree →
-        (∀ a s n, v = .slice a s n → ∃ b, pt.tree = .leaf b) →
-        sp.left.passArg ty v = some ap.left →
-        sp.right.passArg ty v = some ap.right → ValAgree pt.tree ap.left ap.right := by
-  intro ap byRef points lies sliceLeaf p₁ p₂
-  cases v with
+private theorem Rel.passArg_agree {env : RelEnv} {sp : Pair State} {pt : PathTree} {ap : Pair Val}
+    (rel : Rel env sp.left sp.right) (ok : PassArgAgreeOk env sp pt ap) :
+    ValAgree pt.tree ap.left ap.right := by
+  have points := ok.points
+  have p₁ := ok.pass₁
+  have p₂ := ok.pass₂
+  cases hv : ok.val with
   | ref p =>
+    rw [hv] at points p₁ p₂
     simp only [Val.target, Option.some.injEq] at points
+    have lies := ok.lies
     rw [← points] at lies
-    simp only [State.passArg, byRef] at p₁ p₂
+    simp only [State.passArg, ok.byRef] at p₁ p₂
     exact rel.get_agree (sp := sp) (pt := ⟨p, pt.tree⟩) (vp := ap) lies ⟨p₁, p₂⟩
-  | slice a s n =>
+  | slice a st len =>
+    rw [hv] at points p₁ p₂
     simp only [Val.target, Option.some.injEq] at points
-    obtain ⟨b, hb⟩ := sliceLeaf a s n rfl
+    obtain ⟨b, hb⟩ := ok.sliceLeaf a st len hv
     rw [hb]
     cases b with
     | true => exact ValAgree.of_allSecret rfl
     | false =>
-      simp only [State.passArg, byRef] at p₁ p₂
+      simp only [State.passArg, ok.byRef] at p₁ p₂
       rcases hg₁ : sp.left.get a with _ | v₁ <;> rw [hg₁] at p₁ <;> try cases p₁
       cases v₁ <;> simp at p₁
       rcases hg₂ : sp.right.get a with _ | v₂ <;> rw [hg₂] at p₂ <;> try cases p₂
       cases v₂ <;> simp at p₂
       have hlies : LiesIn env.cells a (.leaf false) := by
+        have lies := ok.lies
         rw [← points, hb] at lies
         exact lies
       have heq := rel.get_same (pt := ⟨a, .leaf false⟩) hlies rfl
@@ -3372,7 +4291,9 @@ private theorem Rel.passArg_agree {env : RelEnv} {sp : Pair State} {pt : PathTre
       subst heq
       rw [← p₁, ← p₂]
       exact ValAgree.refl _ _
-  | _ => simp [Val.target] at points
+  | _ =>
+    rw [hv] at points
+    simp [Val.target] at points
 
 /-- Two related runs pass values that agree at each parameter's label tree. -/
 public theorem Rel.passed_agree {env : RelEnv} {st₁ st₂ : State} {ctx₂ : Ctx} {s : PassedAgreeSite}
@@ -3396,11 +4317,10 @@ public theorem Rel.passed_agree {env : RelEnv} {st₁ st₂ : State} {ctx₂ : C
   obtain ⟨res₂, aok₂⟩ :=
     rel.holds₂.args (d := ⟨env.cells, st₂, s.width, s.sig.params, s.args, s.vals₂, s.argTrees⟩)
       ok.vals₂Eq ok.argsOk k _ _ hty h₂
-  have haEq : res₁.atom = res₂.atom := Option.some.inj (aok₁.argEq.symm.trans aok₂.argEq)
-  have hlEq : res₁.label = l := Option.some.inj (aok₁.labelEq.symm.trans hl)
   have ev₂' : res₁.atom.eval s.width st₂.cells = some s.vals₂[k] := by
-    rw [haEq]
+    rw [Option.some.inj (aok₁.argEq.symm.trans aok₂.argEq)]
     exact aok₂.evalEq
+  rw [← Option.some.inj (aok₁.labelEq.symm.trans hl)] at fl
   rw [at₁ k _ _ hty h₁] at hw₁
   rw [at₂ k _ _ hty h₂] at hw₂
   cases nas : t.allSecret
@@ -3410,32 +4330,28 @@ public theorem Rel.passed_agree {env : RelEnv} {st₁ st₂ : State} {ctx₂ : C
       cases hw₂
       have hal := aok₁.argLabelOk
       simp only [argLabel, hb, Bool.false_eq_true, ite_false] at hal
-      rw [← hlEq] at fl
       exact
         ValAgree.mono fl
           (rel.atom_agree (q := ⟨s.width, res₁.atom, res₁.label⟩) hal aok₁.evalEq ev₂')
-    · rw [← hlEq] at fl
-      have nasL : res₁.label.allSecret = false := by
+    · have nasL : res₁.label.allSecret = false := by
         cases h : res₁.label.allSecret
         · rfl
         · exact absurd (LabelTree.allSecret_of_le h fl) (by simp [nas])
       obtain ⟨pt₁, hpts₁, hlies₁⟩ := aok₁.byRef hb
       have hsame :=
-        rel_arg_sameRef (sp := ⟨st₁, st₂⟩) (vp := ⟨s.vals₁[k], s.vals₂[k]⟩) rel aok₁.argLabelOk hb
-          aok₁.evalEq ev₂' nasL
+        rel_arg_sameRef (sp := ⟨st₁, st₂⟩) (vp := ⟨s.vals₁[k], s.vals₂[k]⟩) rel
+          ⟨s.width, s.sig.params[k], res₁.atom, res₁.label, aok₁.argLabelOk, hb, aok₁.evalEq, ev₂',
+            nasL⟩
       dsimp only at hsame
       rw [hsame] at hpts₁ hw₁
       exact
         ValAgree.mono fl
-          (rel.passArg_agree (sp := ⟨st₁, st₂⟩) (pt := ⟨pt₁, res₁.label⟩) (ap := ⟨w₁, w₂⟩) hb hpts₁
-            hlies₁
-            (fun _ _ _ hs =>
-              argLabel_slice_leaf (call := ⟨s.callee, s.sig, s.args, st₂⟩) ok.typed₂
-                (by
-                  rw [ok.widthEq]
-                  exact ok.vals₂Eq)
-                hty (by rwa [← hs]) hb aok₁.argLabelOk)
-            hw₁ hw₂)
+          (rel.passArg_agree (sp := ⟨st₁, st₂⟩) (pt := ⟨pt₁, res₁.label⟩) (ap := ⟨w₁, w₂⟩)
+            ⟨s.sig.params[k], s.vals₂[k], hb, hpts₁, hlies₁, fun ar st len hs =>
+              argLabel_slice_leaf (call := ⟨s.callee, s.sig, s.args, st₂⟩)
+                ⟨s.vals₂, k, s.sig.params[k], res₁.atom, ar, st, len, ok.typed₂, by
+                  simpa [ok.widthEq] using ok.vals₂Eq, hty, by rwa [← hs], hb, aok₁.argLabelOk⟩,
+              hw₁, hw₂⟩)
   · exact ValAgree.of_allSecret nas
 
 /-- Call-site data for `Rel.passed_shape`. This is data. -/
@@ -3553,30 +4469,60 @@ private structure CallBoundaryAgree (lc : LockCtx) (hd : CallHead) (info : CallL
   /-- passed values agree in slice shapes -/
   passedShape : ShapeAgree info.own.slices d₁.passed d₂.passed
 
+/-- Shared two-run call site data reused by `call_boundary`, `call_writeBack`,
+`call_extern_leak_eq`, `call_leak_eq`, and `call_lock`. This is data. -/
+private structure CallPairSite where
+  /-- two-run context -/
+  lc : LockCtx
+  /-- active cell labels -/
+  cells : List Cell
+  /-- call head -/
+  hd : CallHead
+  /-- starting stores and outcomes -/
+  ep : EvalPair
+  /-- first run's decomposed call evaluation -/
+  d₁ : EvalCallResult
+  /-- second run's decomposed call evaluation -/
+  d₂ : EvalCallResult
+
+/-- Premises for `call_boundary`. This is data. -/
+private structure CallBoundaryOk (s : CallPairSite) (info : CallLabelInfo) where
+  /-- checked call value label -/
+  value : LabelTree
+  /-- first call visit is typed -/
+  typed₁ : Typed s.lc.ctx₁ ⟨.call s.hd.callee s.hd.sig s.hd.args, s.ep.sp.left⟩
+  /-- second call visit is typed -/
+  typed₂ : Typed s.lc.ctx₂ ⟨.call s.hd.callee s.hd.sig s.hd.args, s.ep.sp.right⟩
+  /-- `callLabel` checks the call to `info` -/
+  cok :
+    CallLabelOk ⟨s.lc.scope.labels, s.cells, false, s.hd.callee, s.hd.sig, s.hd.args, value⟩ info
+  /-- first run decomposes as `s.d₁` -/
+  ok₁ : EvalCallOk s.lc.ctx₁ s.hd s.ep.sp.left s.ep.op.left s.d₁
+  /-- second run decomposes as `s.d₂` -/
+  ok₂ : EvalCallOk s.lc.ctx₂ s.hd s.ep.sp.right s.ep.op.right s.d₂
+
 /-- Shared call-boundary lemma extracting fittedness, parameter agreement, and slice-shape
 agreement for both `LockMode` and `LeakEq`. -/
-private theorem call_boundary {lc : LockCtx} {cells : List Cell} {hd : CallHead} {sp : Pair State}
-    (rel : Rel ⟨lc.scope.labels, cells⟩ sp.left sp.right)
-    (vis :
-      Typed lc.ctx₁ ⟨.call hd.callee hd.sig hd.args, sp.left⟩ ∧
-        Typed lc.ctx₂ ⟨.call hd.callee hd.sig hd.args, sp.right⟩) :
-    ∀ {op : Pair Outcome} {value : LabelTree} {info : CallLabelInfo} {d₁ d₂ : EvalCallResult},
-      CallLabelOk ⟨lc.scope.labels, cells, false, hd.callee, hd.sig, hd.args, value⟩ info →
-        EvalCallOk lc.ctx₁ hd sp.left op.left d₁ →
-        EvalCallOk lc.ctx₂ hd sp.right op.right d₂ → CallBoundaryAgree lc hd info d₁ d₂ :=
-  fun {_ _ info d₁ d₂} cok ok₁ ok₂ =>
-  ⟨vis.1.passed (call := ⟨hd.callee, hd.sig, hd.args, sp.left⟩) ok₁.valsEq ok₁.passedEq,
-    vis.2.passed (call := ⟨hd.callee, hd.sig, hd.args, sp.right⟩) ok₂.valsEq ok₂.passedEq,
-    rel.passed_agree (ctx₂ := lc.ctx₂) (s :=
-      ⟨lc.width, hd.callee, hd.sig, hd.args, d₁.vals, d₂.vals, d₁.passed, d₂.passed, info.argTrees,
+private theorem call_boundary {s : CallPairSite} {info : CallLabelInfo}
+    (rel : Rel ⟨s.lc.scope.labels, s.cells⟩ s.ep.sp.left s.ep.sp.right)
+    (ok : CallBoundaryOk s info) : CallBoundaryAgree s.lc s.hd info s.d₁ s.d₂ :=
+  ⟨ok.typed₁.passed (call := ⟨s.hd.callee, s.hd.sig, s.hd.args, s.ep.sp.left⟩) ok.ok₁.valsEq
+      ok.ok₁.passedEq,
+    ok.typed₂.passed (call := ⟨s.hd.callee, s.hd.sig, s.hd.args, s.ep.sp.right⟩) ok.ok₂.valsEq
+      ok.ok₂.passedEq,
+    rel.passed_agree (ctx₂ := s.lc.ctx₂) (s :=
+      ⟨s.lc.width, s.hd.callee, s.hd.sig, s.hd.args, s.d₁.vals, s.d₂.vals, s.d₁.passed, s.d₂.passed,
+        info.argTrees,
         info.own.paramTreesList.map
           (SigLabelTree.at (instOf info.own.paramTreesList info.argTrees))⟩)
-      ⟨vis.2, rfl, cok.argsOk, cok.flows, ok₁.valsEq, ok₂.valsEq, ok₁.passedEq, ok₂.passedEq⟩,
-    ShapeAgree.congr (fun k => (slicesFit_iff cok.slicesOk k).symm)
-      (rel.passed_shape (ctx₁ := lc.ctx₁) (ctx₂ := lc.ctx₂) (s :=
-        ⟨lc.width, hd.callee, hd.sig, hd.args, d₁.vals, d₂.vals, d₁.passed, d₂.passed,
-          info.argTrees⟩)
-        ⟨vis.1, vis.2, cok.argsOk, ok₁.valsEq, ok₂.valsEq, ok₁.passedEq, ok₂.passedEq⟩)⟩
+      ⟨ok.typed₂, rfl, ok.cok.argsOk, ok.cok.flows, ok.ok₁.valsEq, ok.ok₂.valsEq, ok.ok₁.passedEq,
+        ok.ok₂.passedEq⟩,
+    ShapeAgree.congr (fun k => (slicesFit_iff ok.cok.slicesOk k).symm)
+      (rel.passed_shape (ctx₁ := s.lc.ctx₁) (ctx₂ := s.lc.ctx₂) (s :=
+        ⟨s.lc.width, s.hd.callee, s.hd.sig, s.hd.args, s.d₁.vals, s.d₂.vals, s.d₁.passed,
+          s.d₂.passed, info.argTrees⟩)
+        ⟨ok.typed₁, ok.typed₂, ok.cok.argsOk, ok.ok₁.valsEq, ok.ok₂.valsEq, ok.ok₁.passedEq,
+          ok.ok₂.passedEq⟩)⟩
 
 /-- Writing back a single exclusive argument into a non-reference cell leaves all reference cells
 unchanged. -/
@@ -3594,83 +4540,128 @@ private theorem writeArg_ref_same {cells : List Cell} {st st' : State} (h : Hold
     split at written <;> try cases written
     exact RefsKept.of_set h lies written
 
+/-- Premises for `Holds.writeBack_refs`. This is proof-only evidence. -/
+private structure WriteBackRefsOk (cells : List Cell) (tys : List Ty) (vals finals : List Val)
+    (st : State) : Prop where
+  /-- store holds `cells` before write-back -/
+  holds : Holds cells st
+  /-- each exclusive argument targets a valid non-reference cell -/
+  args :
+    ∀ (i : Nat) (ty : Ty) (v : Val),
+      tys[i]? = some ty →
+        ty.isExclusive = true →
+        vals[i]? = some v → ∃ pt : PathTree, v.target = some pt.path ∧ LiesIn cells pt.path pt.tree
+  /-- every final value holds no reference -/
+  free : ∀ f ∈ finals, refFree f = true
+
 /-- Single-run write-back through exclusive arguments keeps `Holds` and all reference cells. -/
-private theorem Holds.writeBack_refs {cells : List Cell} :
-    ∀ {tys : List Ty} {vals finals : List Val} {st st' : State},
-      Holds cells st →
-        (∀ (i : Nat) (ty : Ty) (v : Val),
-          tys[i]? = some ty →
-            ty.isExclusive = true →
-            vals[i]? = some v →
-            ∃ pt : PathTree, v.target = some pt.path ∧ LiesIn cells pt.path pt.tree) →
-        (∀ f ∈ finals, refFree f = true) →
-        st.writeBack tys vals finals = some st' → RefsKept cells st st'
-  | [], [], [], _, _, _, _, _, w => by
+private theorem Holds.writeBack_refs {cells : List Cell} {tys : List Ty} {vals finals : List Val}
+    {st st' : State} (ok : WriteBackRefsOk cells tys vals finals st)
+    (w : st.writeBack tys vals finals = some st') : RefsKept cells st st' := by
+  match tys, vals, finals with
+  | [], [], [] =>
     cases w
     exact .refl _ _
-  | ty :: tys, v :: vs, finals, st, st', h, args, free, w => by
+  | ty :: tys, v :: vs, finals =>
     simp only [State.writeBack] at w
-    have later := fun i t u ht ex hu => args (i + 1) t u ht ex hu
+    have later := fun i t u ht ex hu => ok.args (i + 1) t u ht ex hu
     split at w
     · split at w <;> try cases w
       split at w <;> try cases w
       rename_i final _ _ _ hw
-      obtain ⟨pt, hpts, hlies⟩ := args 0 ty v rfl ‹_› rfl
+      obtain ⟨pt, hpts, hlies⟩ := ok.args 0 ty v rfl ‹_› rfl
       have h1 :=
-        (h.writeArg (w := ⟨v, final, pt.path, pt.tree⟩) ⟨hpts, hlies, free final (.head _)⟩ hw).1
+        (ok.holds.writeArg (w := ⟨v, final, pt.path, pt.tree⟩)
+            ⟨hpts, hlies, ok.free final (.head _)⟩ hw).1
       exact
-        (writeArg_ref_same h hpts hlies hw).trans
-          (Holds.writeBack_refs h1 later (fun f hf => free f (.tail _ hf)) w)
-    · exact Holds.writeBack_refs h later free w
-  | [], [], _ :: _, _, _, _, _, _, w | [], _ :: _, _, _, _, _, _, _, w | _ :: _, [], _, _, _, _, _,
-    _, w => by cases w
+        (writeArg_ref_same ok.holds hpts hlies hw).trans
+          (Holds.writeBack_refs ⟨h1, later, fun f hf => ok.free f (.tail _ hf)⟩ w)
+    · exact Holds.writeBack_refs ⟨ok.holds, later, ok.free⟩ w
+  | [], [], _ :: _ | [], _ :: _, _ | _ :: _, [], _ => cases w
+
+/-- Single-step write-back site for `Rel.writeBack_step`. This is data. -/
+private structure WriteBackStepSite where
+  /-- relational environment -/
+  env : RelEnv
+  /-- starting stores -/
+  sp : Pair State
+  /-- ending stores -/
+  sp' : Pair State
+  /-- exclusive argument values -/
+  vp : Pair Val
+  /-- returned final values -/
+  fp : Pair Val
+  /-- target cell label tree -/
+  label : LabelTree
+  /-- returned final value label tree -/
+  finalTree : LabelTree
+  /-- target paths -/
+  pp : Pair Path
+
+/-- Premises for `Rel.writeBack_step`. This is proof-only evidence. -/
+private structure WriteBackStepOk (s : WriteBackStepSite) : Prop where
+  /-- final label tree flows into target label tree -/
+  flows : LabelTree.le (s.finalTree.raise false) s.label = true
+  /-- final values agree at `s.finalTree` -/
+  agree : ValAgree s.finalTree s.fp.left s.fp.right
+  /-- first argument targets `s.pp.left` -/
+  target₁ : s.vp.left.target = some s.pp.left
+  /-- second argument targets `s.pp.right` -/
+  target₂ : s.vp.right.target = some s.pp.right
+  /-- first target lies in a cell of label `s.label` -/
+  lies₁ : LiesIn s.env.cells s.pp.left s.label
+  /-- second target lies in a cell of label `s.label` -/
+  lies₂ : LiesIn s.env.cells s.pp.right s.label
+  /-- non-secret target forces equal arguments -/
+  sameRef : s.label.allSecret = false → s.vp.left = s.vp.right
+  /-- slice arguments carry leaf label trees -/
+  sliceLeaf : ∀ a st len, s.vp.left = .slice a st len → ∃ b, s.label = .leaf b
+  /-- first final value holds no reference -/
+  free₁ : refFree s.fp.left = true
+  /-- second final value holds no reference -/
+  free₂ : refFree s.fp.right = true
+  /-- first store writes `s.fp.left` through `s.vp.left` -/
+  write₁ : s.sp.left.writeArg s.vp.left s.fp.left = some s.sp'.left
+  /-- second store writes `s.fp.right` through `s.vp.right` -/
+  write₂ : s.sp.right.writeArg s.vp.right s.fp.right = some s.sp'.right
 
 /-- One exclusive write-back step preserves `Rel`. -/
-private theorem Rel.writeBack_step {env : RelEnv} {sp sp' : Pair State} {vp fp : Pair Val}
-    (rel : Rel env sp.left sp.right) {l ft : LabelTree} {pp : Pair Path} :
-    LabelTree.le (ft.raise false) l = true →
-      ValAgree ft fp.left fp.right →
-      (vp.left.target = some pp.left ∧ vp.right.target = some pp.right) →
-      (LiesIn env.cells pp.left l ∧ LiesIn env.cells pp.right l) →
-      ((l.allSecret = false → vp.left = vp.right) ∧
-        (∀ a s n, vp.left = .slice a s n → ∃ b, l = .leaf b)) →
-      (refFree fp.left = true ∧ refFree fp.right = true) →
-      (sp.left.writeArg vp.left fp.left = some sp'.left ∧
-        sp.right.writeArg vp.right fp.right = some sp'.right) →
-      Rel env sp'.left sp'.right := by
-  intro flows agree targets lies sameAndSlice frees writes
+private theorem Rel.writeBack_step {s : WriteBackStepSite} (rel : Rel s.env s.sp.left s.sp.right)
+    (ok : WriteBackStepOk s) : Rel s.env s.sp'.left s.sp'.right := by
   have hw₁ :=
-    rel.holds₁.writeArg (w := ⟨vp.left, fp.left, pp.left, l⟩) ⟨targets.1, lies.1, frees.1⟩ writes.1
+    rel.holds₁.writeArg (w := ⟨s.vp.left, s.fp.left, s.pp.left, s.label⟩)
+      ⟨ok.target₁, ok.lies₁, ok.free₁⟩ ok.write₁
   have hw₂ :=
-    rel.holds₂.writeArg (w := ⟨vp.right, fp.right, pp.right, l⟩) ⟨targets.2, lies.2, frees.2⟩
-      writes.2
-  cases nas : l.allSecret
-  · have agreeG := ValAgree.mono (by simpa [LabelTree.raise_false] using flows) agree
-    have w₁ := writes.1
-    have w₂ : sp.right.writeArg vp.left fp.right = some sp'.right := by
-      rw [sameAndSlice.1 nas]
-      exact writes.2
-    have points := targets.1
-    have hlies := lies.1
-    cases harg : vp.left with
+    rel.holds₂.writeArg (w := ⟨s.vp.right, s.fp.right, s.pp.right, s.label⟩)
+      ⟨ok.target₂, ok.lies₂, ok.free₂⟩ ok.write₂
+  cases nas : s.label.allSecret
+  · have agreeG := ValAgree.mono (by simpa [LabelTree.raise_false] using ok.flows) ok.agree
+    have w₁ := ok.write₁
+    have w₂ : s.sp.right.writeArg s.vp.left s.fp.right = some s.sp'.right := by
+      rw [ok.sameRef nas]
+      exact ok.write₂
+    have points := ok.target₁
+    have hlies := ok.lies₁
+    cases harg : s.vp.left with
     | ref p =>
       simp only [harg, Val.target, Option.some.injEq] at points
       rw [← points] at hlies
       rw [harg] at w₁ w₂
       exact
-        rel.set_agree (sp := sp) (sp' := sp') (pt := ⟨p, l⟩) (vp := fp)
+        rel.set_agree (sp := s.sp) (sp' := s.sp') (pt := ⟨p, s.label⟩) (vp := s.fp)
           ⟨hlies, agreeG, hw₁.1, hw₂.1, w₁, w₂⟩
-    | slice a s n =>
+    | slice a st len =>
       simp only [harg, Val.target, Option.some.injEq] at points
       rw [← points] at hlies
-      obtain ⟨b, hb⟩ := sameAndSlice.2 a s n harg
+      obtain ⟨b, hb⟩ := ok.sliceLeaf a st len harg
       cases b
-      · have heq : fp.left = fp.right := (by rwa [hb] at agreeG : ValAgree (.leaf false) _ _) rfl
+      · have heq : s.fp.left = s.fp.right :=
+          (by rwa [hb] at agreeG : ValAgree (.leaf false) _ _) rfl
         rw [harg] at w₁ w₂
         rw [← heq] at w₂
-        cases hg : fp.left <;> rw [hg] at w₁ w₂ <;>
+        cases hg : s.fp.left <;> rw [hg] at w₁ w₂ <;>
           simp only [State.writeArg, reduceCtorEq] at w₁ w₂
-        rw [rel.get_same (pt := ⟨a, l⟩) hlies (by simp [hb, LabelTree.isSecret])] at w₁
+        rw [rel.get_same (pt := ⟨a, s.label⟩) hlies (by simp [hb, LabelTree.isSecret])] at w₁
         split at w₂ <;> try cases w₂
         rename_i _ hget
         simp only [hget] at w₁
@@ -3678,70 +4669,105 @@ private theorem Rel.writeBack_step {env : RelEnv} {sp sp' : Pair State} {vp fp :
         rename_i hlen
         simp only [hlen, ite_true] at w₁
         exact
-          rel.set_agree (sp := sp) (sp' := sp') (pt := ⟨a, l⟩) (vp := ⟨_, _⟩)
+          rel.set_agree (sp := s.sp) (sp' := s.sp') (pt := ⟨a, s.label⟩) (vp := ⟨_, _⟩)
             ⟨hlies, ValAgree.refl _ _, hw₁.1, hw₂.1, w₁, w₂⟩
       · simp [hb, LabelTree.allSecret] at nas
     | _ => simp [harg, Val.target] at points
   · exact rel.keeps (hw₁.2 nas) (hw₂.2 nas) hw₁.1 hw₂.1
 
+/-- Premises for `Rel.writeBack`. This is data. -/
+private structure WriteBackRelOk (env : RelEnv) (tys : List Ty) (vsp gsp : Pair (List Val))
+    (sp sp' : Pair State) where
+  /-- argument atoms -/
+  args : List Atom
+  /-- checked argument label trees -/
+  ls : List LabelTree
+  /-- final label trees -/
+  fs : List LabelTree
+  /-- starting stores satisfy `Rel` -/
+  rel : Rel env sp.left sp.right
+  /-- `writesOk` accepts the write-back labels -/
+  writes : writesOk false tys args ls fs = .ok ()
+  /-- each exclusive write step preserves `Rel` -/
+  step :
+    ∀ (i : Nat) (ty : Ty) (vp fp : Pair Val) (s s' : Pair State) (l ft : LabelTree),
+      tys[i]? = some ty →
+        ty.isExclusive = true →
+        vsp.left[i]? = some vp.left →
+        vsp.right[i]? = some vp.right →
+        ls[i]? = some l →
+        LabelTree.le (ft.raise false) l = true →
+        ValAgree ft fp.left fp.right →
+        refFree fp.left = true →
+        refFree fp.right = true →
+        Rel env s.left s.right →
+        s.left.writeArg vp.left fp.left = some s'.left →
+        s.right.writeArg vp.right fp.right = some s'.right → Rel env s'.left s'.right
+  /-- returned finals agree at `fs` -/
+  agree : PublicAgree fs gsp.left gsp.right
+  /-- first run's finals hold no reference -/
+  free₁ : ∀ f ∈ gsp.left, refFree f = true
+  /-- second run's finals hold no reference -/
+  free₂ : ∀ f ∈ gsp.right, refFree f = true
+  /-- first store write-back succeeds -/
+  w₁ : sp.left.writeBack tys vsp.left gsp.left = some sp'.left
+  /-- second store write-back succeeds -/
+  w₂ : sp.right.writeBack tys vsp.right gsp.right = some sp'.right
+
 /-- Writing back agreeing reference-free final values across two related stores preserves `Rel`. -/
-private theorem Rel.writeBack {env : RelEnv} :
-    ∀ {tys : List Ty} {args : List Atom} {ls fs : List LabelTree} {vsp gsp : Pair (List Val)}
-      {sp sp' : Pair State},
-      Rel env sp.left sp.right →
-        writesOk false tys args ls fs = .ok () →
-        (∀ (i : Nat) (ty : Ty) (vp fp : Pair Val) (s s' : Pair State) (l ft : LabelTree),
-          tys[i]? = some ty →
-            ty.isExclusive = true →
-            vsp.left[i]? = some vp.left →
-            vsp.right[i]? = some vp.right →
-            ls[i]? = some l →
-            LabelTree.le (ft.raise false) l = true →
-            ValAgree ft fp.left fp.right →
-            refFree fp.left = true →
-            refFree fp.right = true →
-            Rel env s.left s.right →
-            s.left.writeArg vp.left fp.left = some s'.left →
-            s.right.writeArg vp.right fp.right = some s'.right → Rel env s'.left s'.right) →
-        PublicAgree fs gsp.left gsp.right →
-        (∀ f ∈ gsp.left, refFree f = true) →
-        (∀ f ∈ gsp.right, refFree f = true) →
-        sp.left.writeBack tys vsp.left gsp.left = some sp'.left →
-        sp.right.writeBack tys vsp.right gsp.right = some sp'.right → Rel env sp'.left sp'.right
-  | [], _, _, _, ⟨vs₁, vs₂⟩, ⟨gs₁, gs₂⟩, ⟨_, _⟩, ⟨_, _⟩, rel, _, _, _, _, _, w₁, w₂ => by
+private theorem Rel.writeBack {env : RelEnv} {tys : List Ty} {vsp gsp : Pair (List Val)}
+    {sp sp' : Pair State} (ok : WriteBackRelOk env tys vsp gsp sp sp') :
+    Rel env sp'.left sp'.right := by
+  match tys, vsp, gsp with
+  | [], ⟨vs₁, vs₂⟩, ⟨gs₁, gs₂⟩ =>
+    have w₁ := ok.w₁
+    have w₂ := ok.w₂
+    dsimp only at w₁ w₂
     cases vs₁ <;> cases gs₁ <;> simp [State.writeBack] at w₁
     cases vs₂ <;> cases gs₂ <;> simp [State.writeBack] at w₂
-    subst w₁ w₂
-    exact rel
-  | ty :: tys, _ :: _, l :: ls, fs, ⟨v₁ :: vs₁, v₂ :: vs₂⟩, ⟨gs₁, gs₂⟩, sp, sp', rel, hw, step,
-    agree, free₁, free₂, w₁, w₂ => by
+    rw [← w₁, ← w₂]
+    exact ok.rel
+  | ty :: tys, ⟨v₁ :: vs₁, v₂ :: vs₂⟩,
+    ⟨gs₁, gs₂⟩ =>
+    have w₁ := ok.w₁
+    have w₂ := ok.w₂
+    have hw := ok.writes
+    rcases hargs : ok.args with _ | ⟨_, args'⟩ <;> rcases hls : ok.ls with _ | ⟨l, ls'⟩ <;>
+      rw [hargs, hls] at hw
+    · simp [writesOk, refuse] at hw
+    · simp [writesOk, refuse] at hw
+    · simp [writesOk, refuse] at hw
     have later := fun i t vp fp s s' l' ft ht ex h₁ h₂ hl =>
-      step (i + 1) t vp fp s s' l' ft ht ex h₁ h₂ hl
+      ok.step (i + 1) t vp fp s s' l' ft ht ex h₁ h₂ (by simpa [hls] using hl)
     dsimp only [State.writeBack, writesOk] at w₁ w₂ hw
     cases ex : ty.isExclusive <;>
       simp only [ex, Bool.false_eq_true, ite_false, ite_true] at w₁ w₂ hw
     · exact
-        Rel.writeBack (vsp := ⟨vs₁, vs₂⟩) (gsp := ⟨gs₁, gs₂⟩) (sp := sp) rel hw later agree free₁
-          free₂ w₁ w₂
-    · rcases fs with _ | ⟨f, fs⟩ <;> rcases gs₁ with _ | ⟨g₁, gs₁⟩ <;>
+        Rel.writeBack (vsp := ⟨vs₁, vs₂⟩) (gsp := ⟨gs₁, gs₂⟩) (sp := sp)
+          ⟨args', ls', ok.fs, ok.rel, hw, later, ok.agree, ok.free₁, ok.free₂, w₁, w₂⟩
+    · rcases hfs : ok.fs with _ | ⟨f, fs⟩ <;> rcases gs₁ with _ | ⟨g₁, gs₁⟩ <;>
         rcases gs₂ with _ | ⟨g₂, gs₂⟩ <;>
-        try (simp [refuse] at hw w₁ w₂)
+        try (simp [hfs, refuse] at hw w₁ w₂)
       split at hw
       · split at hw <;> cases hw
       rename_i fits
       rcases wa₁ : sp.left.writeArg v₁ g₁ with _ | s₁ <;> simp only [wa₁] at w₁ <;> try cases w₁
       rcases wa₂ : sp.right.writeArg v₂ g₂ with _ | s₂ <;> simp only [wa₂] at w₂ <;> try cases w₂
+      have hag : PublicAgree (f :: fs) (g₁ :: gs₁) (g₂ :: gs₂) := by simpa [hfs] using ok.agree
       have rel' :=
-        step 0 ty ⟨v₁, v₂⟩ ⟨g₁, g₂⟩ sp ⟨s₁, s₂⟩ l f rfl ex rfl rfl rfl (by simpa using fits)
-          (PublicAgree.head agree) (free₁ g₁ (.head _)) (free₂ g₂ (.head _)) rel wa₁ wa₂
+        ok.step 0 ty ⟨v₁, v₂⟩ ⟨g₁, g₂⟩ sp ⟨s₁, s₂⟩ l f rfl ex rfl rfl (by simp [hls])
+          (by simpa using fits) (PublicAgree.head hag) (ok.free₁ g₁ (.head _))
+          (ok.free₂ g₂ (.head _)) ok.rel wa₁ wa₂
       exact
-        Rel.writeBack (vsp := ⟨vs₁, vs₂⟩) (gsp := ⟨gs₁, gs₂⟩) (sp := ⟨s₁, s₂⟩) rel' hw later
-          (PublicAgree.tail agree) (fun g hg => free₁ g (.tail _ hg))
-          (fun g hg => free₂ g (.tail _ hg)) w₁ w₂
-  | _ :: _, [], _, _, ⟨_ :: _, _ :: _⟩, _, _, _, _, hw, _, _, _, _, _, _ | _ :: _, _ :: _, [], _,
-    ⟨_ :: _, _ :: _⟩, _, _, _, _, hw, _, _, _, _, _, _ => by simp [writesOk, refuse] at hw
-  | _ :: _, _, _, _, ⟨[], _⟩, _, _, _, _, _, _, _, _, _, w₁, _ => by cases w₁
-  | _ :: _, _, _, _, ⟨_ :: _, []⟩, _, _, _, _, _, _, _, _, _, _, w₂ => by cases w₂
+        Rel.writeBack (vsp := ⟨vs₁, vs₂⟩) (gsp := ⟨gs₁, gs₂⟩) (sp := ⟨s₁, s₂⟩)
+          ⟨args', ls', fs, rel', hw, later, PublicAgree.tail hag, fun g m => ok.free₁ g (.tail _ m),
+            fun g m => ok.free₂ g (.tail _ m), w₁, w₂⟩
+  | _ :: _, ⟨[], _⟩, _ =>
+    have w₁ := ok.w₁
+    cases w₁
+  | _ :: _, ⟨_ :: _, []⟩, _ =>
+    have w₂ := ok.w₂
+    cases w₂
 
 /-- Environment and oracle assumptions shared by `call_lock` and `locks`. This is proof-only
 evidence. -/
@@ -3776,34 +4802,49 @@ private theorem call_nonint {lc : LockCtx} (assm : LockEnvAssumptions lc) {cells
   | externC sym => exact ofExt (.cfn sym) (by simpa [calleeOf] using hcal)
   | syscall n => exact ofExt (.syscall n) (by simpa [calleeOf] using hcal)
 
+/-- Premises for `call_writeBack`. This is data. -/
+private structure CallWriteBackOk (s : CallPairSite) where
+  /-- checked call value label -/
+  value : LabelTree
+  /-- call summary information -/
+  info : CallLabelInfo
+  /-- first call visit is typed -/
+  typed₁ : Typed s.lc.ctx₁ ⟨.call s.hd.callee s.hd.sig s.hd.args, s.ep.sp.left⟩
+  /-- `callLabel` checks the call to `info` -/
+  cok :
+    CallLabelOk ⟨s.lc.scope.labels, s.cells, false, s.hd.callee, s.hd.sig, s.hd.args, value⟩ info
+  /-- first run decomposes as `s.d₁` -/
+  ok₁ : EvalCallOk s.lc.ctx₁ s.hd s.ep.sp.left s.ep.op.left s.d₁
+  /-- second run decomposes as `s.d₂` -/
+  ok₂ : EvalCallOk s.lc.ctx₂ s.hd s.ep.sp.right s.ep.op.right s.d₂
+  /-- callee's final values agree at the instantiated final labels -/
+  finals :
+    PublicAgree
+      (finalLabels s.hd.callee info.own s.hd.sig.params
+        (instOf info.own.paramTreesList info.argTrees))
+      s.d₁.res.finals s.d₂.res.finals
+  /-- first run's finals hold no reference -/
+  free₁ : ∀ f ∈ s.d₁.res.finals, refFree f = true
+  /-- second run's finals hold no reference -/
+  free₂ : ∀ f ∈ s.d₂.res.finals, refFree f = true
+
 /-- Write-back step of `call_lock`, preserving `Rel` across exclusive arguments. -/
-private theorem call_writeBack {lc : LockCtx} {cells : List Cell} {hd : CallHead} {sp : Pair State}
-    (rel : Rel ⟨lc.scope.labels, cells⟩ sp.left sp.right)
-    (t₁ : Typed lc.ctx₁ ⟨.call hd.callee hd.sig hd.args, sp.left⟩) :
-    ∀ {op : Pair Outcome} {value : LabelTree} {info : CallLabelInfo} {e₁ e₂ : EvalCallResult},
-      CallLabelOk ⟨lc.scope.labels, cells, false, hd.callee, hd.sig, hd.args, value⟩ info →
-        EvalCallOk lc.ctx₁ hd sp.left op.left e₁ →
-        EvalCallOk lc.ctx₂ hd sp.right op.right e₂ →
-        PublicAgree
-          (finalLabels hd.callee info.own hd.sig.params
-            (instOf info.own.paramTreesList info.argTrees))
-          e₁.res.finals e₂.res.finals →
-        (∀ f ∈ e₁.res.finals, refFree f = true) →
-        (∀ f ∈ e₂.res.finals, refFree f = true) →
-        Rel ⟨lc.scope.labels, cells⟩ e₁.stAfter e₂.stAfter := by
-  intro op value info e₁ e₂ cok ok₁ ok₂ finals free₁ free₂
+private theorem call_writeBack {s : CallPairSite}
+    (rel : Rel ⟨s.lc.scope.labels, s.cells⟩ s.ep.sp.left s.ep.sp.right) (ok : CallWriteBackOk s) :
+    Rel ⟨s.lc.scope.labels, s.cells⟩ s.d₁.stAfter s.d₂.stAfter := by
   have each₁ :=
     rel.holds₁.args (d :=
-      ⟨cells, sp.left, lc.width, hd.sig.params, hd.args, e₁.vals, info.argTrees⟩) ok₁.valsEq
-      cok.argsOk
+      ⟨s.cells, s.ep.sp.left, s.lc.width, s.hd.sig.params, s.hd.args, s.d₁.vals, ok.info.argTrees⟩)
+      ok.ok₁.valsEq ok.cok.argsOk
   have each₂ :=
     rel.holds₂.args (d :=
-      ⟨cells, sp.right, lc.width, hd.sig.params, hd.args, e₂.vals, info.argTrees⟩) ok₂.valsEq
-      cok.argsOk
+      ⟨s.cells, s.ep.sp.right, s.lc.width, s.hd.sig.params, s.hd.args, s.d₂.vals, ok.info.argTrees⟩)
+      ok.ok₂.valsEq ok.cok.argsOk
   exact
-    rel.writeBack (vsp := ⟨e₁.vals, e₂.vals⟩) (gsp := ⟨e₁.res.finals, e₂.res.finals⟩) (sp := sp)
-      (sp' := ⟨e₁.stAfter, e₂.stAfter⟩) cok.writes
-      (fun i ty vp fp s s' l ft hty ex hv₁ hv₂ hl hfl hag hf₁ hf₂ srel wa₁ wa₂ => by
+    Rel.writeBack (vsp := ⟨s.d₁.vals, s.d₂.vals⟩) (gsp := ⟨s.d₁.res.finals, s.d₂.res.finals⟩) (sp :=
+      s.ep.sp) (sp' := ⟨s.d₁.stAfter, s.d₂.stAfter⟩)
+      ⟨s.hd.args, ok.info.argTrees, _, rel, ok.cok.writes,
+        fun i ty vp fp st st' l ft hty ex hv₁ hv₂ hl hfl hag hf₁ hf₂ srel wa₁ wa₂ => by
         obtain ⟨res₁, aok₁⟩ := each₁ i ty vp.left hty hv₁
         obtain ⟨res₂, aok₂⟩ := each₂ i ty vp.right hty hv₂
         have haEq : res₁.atom = res₂.atom := Option.some.inj (aok₁.argEq.symm.trans aok₂.argEq)
@@ -3811,150 +4852,234 @@ private theorem call_writeBack {lc : LockCtx} {cells : List Cell} {hd : CallHead
         have hl₂ : res₂.label = l := Option.some.inj (aok₂.labelEq.symm.trans hl)
         obtain ⟨pt₁, pts₁, lies₁⟩ := aok₁.byRef (isByRef_of_isExclusive ex)
         obtain ⟨pt₂, pts₂, lies₂⟩ := aok₂.byRef (isByRef_of_isExclusive ex)
-        have ev₂' : res₁.atom.eval lc.width sp.right.cells = some vp.right := by
+        have ev₂' : res₁.atom.eval s.lc.width s.ep.sp.right.cells = some vp.right := by
           rw [haEq]
           exact aok₂.evalEq
         rw [hl₁] at lies₁
         rw [hl₂] at lies₂
         exact
-          srel.writeBack_step (pp := ⟨pt₁, pt₂⟩) hfl hag ⟨pts₁, pts₂⟩ ⟨lies₁, lies₂⟩
-            ⟨fun nas =>
-              rel_arg_sameRef rel aok₁.argLabelOk (isByRef_of_isExclusive ex) aok₁.evalEq ev₂'
-                (by rwa [hl₁]),
-              fun _ _ _ hs => by
+          srel.writeBack_step (s :=
+            ⟨⟨s.lc.scope.labels, s.cells⟩, st, st', vp, fp, l, ft, ⟨pt₁, pt₂⟩⟩)
+            ⟨hfl, hag, pts₁, pts₂, lies₁, lies₂, fun nas =>
+              rel_arg_sameRef rel
+                ⟨s.lc.width, ty, res₁.atom, res₁.label, aok₁.argLabelOk, isByRef_of_isExclusive ex,
+                  aok₁.evalEq, ev₂', by rwa [hl₁]⟩,
+              fun ar st₀ len hs => by
               rw [← hl₁]
               exact
-                argLabel_slice_leaf (call := ⟨hd.callee, hd.sig, hd.args, sp.left⟩) t₁ ok₁.valsEq
-                  hty (by rwa [← hs]) (isByRef_of_isExclusive ex) aok₁.argLabelOk⟩
-            ⟨hf₁, hf₂⟩ ⟨wa₁, wa₂⟩)
-      finals free₁ free₂ ok₁.writeEq ok₂.writeEq
+                argLabel_slice_leaf (call := ⟨s.hd.callee, s.hd.sig, s.hd.args, s.ep.sp.left⟩)
+                  ⟨s.d₁.vals, i, ty, res₁.atom, ar, st₀, len, ok.typed₁, ok.ok₁.valsEq, hty, by
+                    rwa [← hs], isByRef_of_isExclusive ex, aok₁.argLabelOk⟩,
+              hf₁, hf₂, wa₁, wa₂⟩,
+        ok.finals, ok.free₁, ok.free₂, ok.ok₁.writeEq, ok.ok₂.writeEq⟩
+
+/-- Single-run call write-back site for `call_writeBack_refs`. This is data. -/
+private structure CallWriteBackRefsSite where
+  /-- execution context -/
+  ctx : Ctx
+  /-- active cell labels -/
+  cells : List Cell
+  /-- call head -/
+  hd : CallHead
+  /-- starting store -/
+  st : State
+  /-- resulting outcome -/
+  res : Outcome
+  /-- decomposed call evaluation -/
+  ev : EvalCallResult
 
 /-- Single-run write-back of checked call arguments keeps all reference cells unchanged. -/
-private theorem call_writeBack_refs {ctx : Ctx} {cells : List Cell} {hd : CallHead} {st : State}
-    {r : Outcome} {e : EvalCallResult} :
-    ∀ {argTrees : List LabelTree},
-      Holds cells st →
-        argLabels cells hd.sig.params hd.args = .ok argTrees →
-        EvalCallOk ctx hd st r e →
-        (∀ f ∈ e.res.finals, refFree f = true) → RefsKept cells st e.stAfter := by
-  intro argTrees hh argsOk ok free
+private theorem call_writeBack_refs {s : CallWriteBackRefsSite} {argTrees : List LabelTree}
+    (hh : Holds s.cells s.st) (argsOk : argLabels s.cells s.hd.sig.params s.hd.args = .ok argTrees)
+    (ok : EvalCallOk s.ctx s.hd s.st s.res s.ev) (free : ∀ f ∈ s.ev.res.finals, refFree f = true) :
+    RefsKept s.cells s.st s.ev.stAfter := by
   have each :=
-    hh.args (d := ⟨cells, st, ctx.width, hd.sig.params, hd.args, e.vals, argTrees⟩) ok.valsEq argsOk
+    hh.args (d := ⟨s.cells, s.st, s.ctx.width, s.hd.sig.params, s.hd.args, s.ev.vals, argTrees⟩)
+      ok.valsEq argsOk
   exact
-    hh.writeBack_refs
-      (fun i ty v hty ex hv => by
+    Holds.writeBack_refs
+      ⟨hh, fun i ty v hty ex hv => by
         obtain ⟨res, aok⟩ := each i ty v hty hv
         obtain ⟨pt, pts, lies⟩ := aok.byRef (isByRef_of_isExclusive ex)
-        exact ⟨⟨pt, res.label⟩, pts, lies⟩)
-      free ok.writeEq
+        exact ⟨⟨pt, res.label⟩, pts, lies⟩, free⟩
+      ok.writeEq
 
-/-- Leakage equality for extern calls (`externC` and `syscall`) using public-trace agreement. -/
-private theorem call_extern_leak_eq {lc : LockCtx} {fnLeak : LeakFn} {hd : CallHead}
-    {sp : Pair State} {op : Pair Outcome} {name : ExternName} :
-    ∀ {e₁ e₂ : EvalCallResult} {tr₁ tr₂ : LeakTrace},
-      hd.callee = calleeOf name →
-        EvalCallOk lc.ctx₁ hd sp.left op.left e₁ →
-        EvalCallOk lc.ctx₂ hd sp.right op.right e₂ →
-        publicTrace lc.scope.labels sp.left.world = publicTrace lc.scope.labels sp.right.world →
-        publicTrace lc.scope.labels e₁.res.world = publicTrace lc.scope.labels e₂.res.world →
-        (Exp.call hd.callee hd.sig hd.args).leak ⟨lc.ctx₁, lc.scope.labels, fnLeak lc.oracle₁⟩
-            sp.left =
-          some tr₁ →
-        (Exp.call hd.callee hd.sig hd.args).leak ⟨lc.ctx₂, lc.scope.labels, fnLeak lc.oracle₂⟩
-            sp.right =
-          some tr₂ →
-        tr₁ = tr₂ := by
-  intro e₁ e₂ tr₁ tr₂ hExt ok₁ ok₂ hw hworld' lk₁ lk₂
+/-- Premises for `call_extern_leak_eq`. This is data. -/
+private structure CallExternLeakOk (s : CallPairSite) (fnLeak : LeakFn) (tr₁ tr₂ : LeakTrace) where
+  /-- external callee name -/
+  name : ExternName
+  /-- `s.hd.callee` matches `calleeOf name` -/
+  hExt : s.hd.callee = calleeOf name
+  /-- first run decomposes as `s.d₁` -/
+  ok₁ : EvalCallOk s.lc.ctx₁ s.hd s.ep.sp.left s.ep.op.left s.d₁
+  /-- second run decomposes as `s.d₂` -/
+  ok₂ : EvalCallOk s.lc.ctx₂ s.hd s.ep.sp.right s.ep.op.right s.d₂
+  /-- starting worlds agree on public extern events -/
+  hw :
+    publicTrace s.lc.scope.labels s.ep.sp.left.world =
+      publicTrace s.lc.scope.labels s.ep.sp.right.world
+  /-- ending worlds agree on public extern events -/
+  hworld' :
+    publicTrace s.lc.scope.labels s.d₁.res.world = publicTrace s.lc.scope.labels s.d₂.res.world
+  /-- first run emits leakage trace `tr₁` -/
+  lk₁ :
+    (Exp.call s.hd.callee s.hd.sig s.hd.args).leak
+        ⟨s.lc.ctx₁, s.lc.scope.labels, fnLeak s.lc.oracle₁⟩ s.ep.sp.left =
+      some tr₁
+  /-- second run emits leakage trace `tr₂` -/
+  lk₂ :
+    (Exp.call s.hd.callee s.hd.sig s.hd.args).leak
+        ⟨s.lc.ctx₂, s.lc.scope.labels, fnLeak s.lc.oracle₂⟩ s.ep.sp.right =
+      some tr₂
+
+/-- Leakage equality for extern C and syscall calls using public-trace agreement. -/
+private theorem call_extern_leak_eq {s : CallPairSite} {fnLeak : LeakFn} {tr₁ tr₂ : LeakTrace}
+    (ok : CallExternLeakOk s fnLeak tr₁ tr₂) : tr₁ = tr₂ := by
+  have hExt := ok.hExt
   obtain ⟨ev1, -, hev1⟩ :=
-    Ctx.callExtern_event ⟨lc.ctx₁, name, hd.sig, e₁.passed, sp.left.world⟩
-      (by cases name <;> simpa [calleeOf, Ctx.call, hExt] using ok₁.callEq)
+    Ctx.callExtern_event ⟨s.lc.ctx₁, ok.name, s.hd.sig, s.d₁.passed, s.ep.sp.left.world⟩
+      (by
+        cases hn : ok.name <;> rw [hn] at hExt <;>
+          simpa [calleeOf, Ctx.call, hExt] using ok.ok₁.callEq)
   obtain ⟨ev2, -, hev2⟩ :=
-    Ctx.callExtern_event ⟨lc.ctx₂, name, hd.sig, e₂.passed, sp.right.world⟩
-      (by cases name <;> simpa [calleeOf, Ctx.call, hExt] using ok₂.callEq)
-  have heq : publicEvent lc.scope.labels ev1 = publicEvent lc.scope.labels ev2 := by
+    Ctx.callExtern_event ⟨s.lc.ctx₂, ok.name, s.hd.sig, s.d₂.passed, s.ep.sp.right.world⟩
+      (by
+        cases hn : ok.name <;> rw [hn] at hExt <;>
+          simpa [calleeOf, Ctx.call, hExt] using ok.ok₂.callEq)
+  have heq : publicEvent s.lc.scope.labels ev1 = publicEvent s.lc.scope.labels ev2 := by
+    have hworld' := ok.hworld'
+    have hw := ok.hw
     rw [hev1, hev2] at hworld'
-    simp only [publicTrace, List.map_append, List.map_cons, List.map_nil] at hw hworld'
+    simp only [publicTrace, List.map_append, List.map_cons, List.map_nil] at hworld' hw
     rw [hw] at hworld'
     simpa using List.append_cancel_left hworld'
-  have hc₁ := ok₁.callEq
-  have hc₂ := ok₂.callEq
-  cases name <;> simp only [calleeOf] at hExt <;> rw [hExt] at hc₁ hc₂ lk₁ lk₂ <;>
-    simp only [Exp.leak, ok₁.valsEq, ok₂.valsEq, ok₁.passedEq, ok₂.passedEq, hc₁, hc₂, ok₁.writeEq,
-      ok₂.writeEq, hev1, hev2, List.reverse_append, List.reverse_cons, List.reverse_nil,
-      List.nil_append, List.cons_append, List.head?_cons, Option.some.injEq] at lk₁ lk₂ <;>
+  have hc₁ := ok.ok₁.callEq
+  have hc₂ := ok.ok₂.callEq
+  have lk₁ := ok.lk₁
+  have lk₂ := ok.lk₂
+  cases hn : ok.name <;> rw [hn] at hExt <;> simp only [calleeOf] at hExt <;>
+    rw [hExt] at hc₁ hc₂ lk₁ lk₂ <;>
+    simp only [Exp.leak, ok.ok₁.valsEq, ok.ok₂.valsEq, ok.ok₁.passedEq, ok.ok₂.passedEq, hc₁, hc₂,
+      ok.ok₁.writeEq, ok.ok₂.writeEq, hev1, hev2, List.reverse_append, List.reverse_cons,
+      List.reverse_nil, List.nil_append, List.cons_append, List.head?_cons,
+      Option.some.injEq] at lk₁ lk₂ <;>
     rw [← lk₁, ← lk₂, heq]
 
+/-- Premises for `call_leak_eq`. This is data. -/
+private structure CallLeakOk (s : CallPairSite) (lopt : Option LeakFn) where
+  /-- checked call value label -/
+  value : LabelTree
+  /-- call summary information -/
+  info : CallLabelInfo
+  /-- `callLabel` checks the call to `info` -/
+  cok :
+    CallLabelOk ⟨s.lc.scope.labels, s.cells, false, s.hd.callee, s.hd.sig, s.hd.args, value⟩ info
+  /-- first run decomposes as `s.d₁` -/
+  ok₁ : EvalCallOk s.lc.ctx₁ s.hd s.ep.sp.left s.ep.op.left s.d₁
+  /-- second run decomposes as `s.d₂` -/
+  ok₂ : EvalCallOk s.lc.ctx₂ s.hd s.ep.sp.right s.ep.op.right s.d₂
+  /-- shared call-boundary agreement -/
+  cb : CallBoundaryAgree s.lc s.hd info s.d₁ s.d₂
+  /-- starting worlds agree on public extern events -/
+  hw :
+    publicTrace s.lc.scope.labels s.ep.sp.left.world =
+      publicTrace s.lc.scope.labels s.ep.sp.right.world
+  /-- ending worlds agree on public extern events -/
+  hworld' :
+    publicTrace s.lc.scope.labels s.d₁.res.world = publicTrace s.lc.scope.labels s.d₂.res.world
+  /-- callee leakage assumptions -/
+  leakAssm : LeakAssm s.lc lopt (Lower.callSites (.call s.hd.callee s.hd.sig s.hd.args))
+
 /-- Leakage component of `call_lock`, reusing `call_boundary` and `call_nonint`. -/
-private theorem call_leak_eq {lc : LockCtx} {lopt : Option LeakFn} (assm : LockEnvAssumptions lc)
-    {cells : List Cell} {hd : CallHead} {sp : Pair State} :
-    ∀ {op : Pair Outcome} {value : LabelTree} {info : CallLabelInfo} {e₁ e₂ : EvalCallResult},
-      CallLabelOk ⟨lc.scope.labels, cells, false, hd.callee, hd.sig, hd.args, value⟩ info →
-        EvalCallOk lc.ctx₁ hd sp.left op.left e₁ →
-        EvalCallOk lc.ctx₂ hd sp.right op.right e₂ →
-        CallBoundaryAgree lc hd info e₁ e₂ →
-        publicTrace lc.scope.labels sp.left.world = publicTrace lc.scope.labels sp.right.world →
-        publicTrace lc.scope.labels e₁.res.world = publicTrace lc.scope.labels e₂.res.world →
-        LeakAssm lc lopt (Lower.callSites (.call hd.callee hd.sig hd.args)) →
-        LeakEq lc lopt (.call hd.callee hd.sig hd.args) sp := by
-  intro op value info e₁ e₂ cok ok₁ ok₂ cb hw hworld' leakAssm
+private theorem call_leak_eq {s : CallPairSite} {lopt : Option LeakFn}
+    (assm : LockEnvAssumptions s.lc) (ok : CallLeakOk s lopt) :
+    LeakEq s.lc lopt (.call s.hd.callee s.hd.sig s.hd.args) s.ep.sp := by
   cases lopt with
   | none => trivial
   | some fnLeak =>
     intro tr₁ tr₂ lk₁ lk₂
-    cases hcal : hd.callee with
-    | externC sym => exact call_extern_leak_eq (name := .cfn sym) hcal ok₁ ok₂ hw hworld' lk₁ lk₂
-    | syscall n => exact call_extern_leak_eq (name := .syscall n) hcal ok₁ ok₂ hw hworld' lk₁ lk₂
+    cases hcal : s.hd.callee with
+    | externC sym =>
+      exact
+        call_extern_leak_eq (s := s) ⟨.cfn sym, hcal, ok.ok₁, ok.ok₂, ok.hw, ok.hworld', lk₁, lk₂⟩
+    | syscall n =>
+      exact
+        call_extern_leak_eq (s := s) ⟨.syscall n, hcal, ok.ok₁, ok.ok₂, ok.hw, ok.hworld', lk₁, lk₂⟩
     | fn sym =>
-      rcases hd with ⟨callee, sig, args⟩
-      dsimp only at hcal
-      subst hcal
-      simp only [Exp.leak, ok₁.valsEq, ok₂.valsEq, ok₁.passedEq, ok₂.passedEq, ok₁.callEq,
-        ok₂.callEq, ok₁.writeEq, ok₂.writeEq] at lk₁ lk₂
+      have hc₁ := ok.ok₁.callEq
+      have hc₂ := ok.ok₂.callEq
+      have hfound := ok.cok.found
+      rw [hcal] at lk₁ lk₂ hc₁ hc₂ hfound
+      simp only [Exp.leak, ok.ok₁.valsEq, ok.ok₂.valsEq, ok.ok₁.passedEq, ok.ok₂.passedEq, hc₁, hc₂,
+        ok.ok₁.writeEq, ok.ok₂.writeEq] at lk₁ lk₂
       obtain ⟨l₁, hl₁, htr₁⟩ := Option.map_eq_some_iff.mp lk₁
       obtain ⟨l₂, hl₂, htr₂⟩ := Option.map_eq_some_iff.mp lk₂
-      let inst := instOf info.own.paramTreesList info.argTrees
+      let inst := instOf ok.info.own.paramTreesList ok.info.argTrees
+      have hmem : (sym, s.hd.sig) ∈ Lower.callSites (.call s.hd.callee s.hd.sig s.hd.args) := by
+        rw [hcal]
+        exact .head _
       have hct :=
-        leakAssm.2 sym sig (.head _) info.own inst cok.found lc.oracle₁ lc.oracle₂ e₁.passed
-          e₂.passed sp.left.world sp.right.world e₁.res e₂.res l₁ l₂ assm.agree hw cb.passedAgree
-          cb.passedShape cb.fit₁ cb.fit₂ ok₁.callEq ok₂.callEq hl₁ hl₂
+        ok.leakAssm.2 sym s.hd.sig hmem ok.info.own inst hfound s.lc.oracle₁ s.lc.oracle₂
+          s.d₁.passed s.d₂.passed s.ep.sp.left.world s.ep.sp.right.world s.d₁.res s.d₂.res l₁ l₂
+          assm.agree ok.hw ok.cb.passedAgree ok.cb.passedShape ok.cb.fit₁ ok.cb.fit₂ hc₁ hc₂ hl₁ hl₂
       rw [← htr₁, ← htr₂, hct]
+
+/-- Site data for `call_lock`. This is data. -/
+private structure CallLockSite where
+  /-- call head -/
+  hd : CallHead
+  /-- starting stores and resulting outcomes -/
+  ep : EvalPair
+  /-- first run's decomposed call evaluation -/
+  d₁ : EvalCallResult
+  /-- second run's decomposed call evaluation -/
+  d₂ : EvalCallResult
 
 /-- Call expressions `.call callee sig args` lock and preserve leakage traces. -/
 private theorem call_lock {lc : LockCtx} {lopt : Option LeakFn} (assm : LockEnvAssumptions lc)
-    {hd : CallHead} {sp : Pair State} {op : Pair Outcome} :
-    ∀ {e₁ e₂ : EvalCallResult},
-      EvalCallOk lc.ctx₁ hd sp.left op.left e₁ →
-        EvalCallOk lc.ctx₂ hd sp.right op.right e₂ →
-        LockPost lc lopt (.call hd.callee hd.sig hd.args) sp op := by
-  intro e₁ e₂ ok₁ ok₂ le h rel vis calls leakAssm
-  obtain ⟨value, hl, hout⟩ := checkMode_call (hd := hd) (le.toCheckMode leakAssm h)
+    {s : CallLockSite} (ok₁ : EvalCallOk lc.ctx₁ s.hd s.ep.sp.left s.ep.op.left s.d₁)
+    (ok₂ : EvalCallOk lc.ctx₂ s.hd s.ep.sp.right s.ep.op.right s.d₂) :
+    LockPost lc lopt (.call s.hd.callee s.hd.sig s.hd.args) s.ep.sp s.ep.op := by
+  intro le h rel vis calls leakAssm
+  obtain ⟨value, hl, hout⟩ := checkMode_call (hd := s.hd) (le.toCheckMode leakAssm h)
   obtain ⟨info, cok⟩ :=
     callLabel_ok (s :=
-      ⟨lc.scope.labels, (le.forOpt lopt).cells, false, hd.callee, hd.sig, hd.args, value⟩) hl
+      ⟨lc.scope.labels, (le.forOpt lopt).cells, false, s.hd.callee, s.hd.sig, s.hd.args, value⟩) hl
   have t₁ := visits_root vis.1
   have t₂ := visits_root vis.2
-  have cb := call_boundary rel.rel ⟨t₁, t₂⟩ cok ok₁ ok₂
+  let cs : CallPairSite := ⟨lc, (le.forOpt lopt).cells, s.hd, s.ep, s.d₁, s.d₂⟩
+  have cb := call_boundary (s := cs) rel.rel ⟨value, t₁, t₂, cok, ok₁, ok₂⟩
   let inst := instOf info.own.paramTreesList info.argTrees
   obtain ⟨world, result, finals⟩ :=
-    call_nonint assm calls cok lc.oracle₁ lc.oracle₂ e₁.passed e₂.passed sp.left.world
-      sp.right.world e₁.res e₂.res assm.agree rel.rel.world cb.passedAgree cb.passedShape cb.fit₁
-      cb.fit₂ ok₁.callEq ok₂.callEq
+    call_nonint assm calls cok lc.oracle₁ lc.oracle₂ s.d₁.passed s.d₂.passed s.ep.sp.left.world
+      s.ep.sp.right.world s.d₁.res s.d₂.res assm.agree rel.rel.world cb.passedAgree cb.passedShape
+      cb.fit₁ cb.fit₂ ok₁.callEq ok₂.callEq
   have free₁ := call_free assm.envOk (cb.fit₁.mem fun _ _ f => f.refFree) ok₁.callEq
   have free₂ := call_free assm.envOk (cb.fit₂.mem fun _ _ f => f.refFree) ok₂.callEq
-  have wbRel := call_writeBack rel.rel t₁ cok ok₁ ok₂ finals free₁ free₂
-  have refs₁ := call_writeBack_refs rel.rel.holds₁ cok.argsOk ok₁ free₁
-  have refs₂ := call_writeBack_refs rel.rel.holds₂ cok.argsOk ok₂ free₂
-  have ev₁ : (Exp.call hd.callee hd.sig hd.args).eval lc.ctx₁ sp.left = some op.left := by
+  have wbRel :=
+    call_writeBack (s := cs) rel.rel ⟨value, info, t₁, cok, ok₁, ok₂, finals, free₁, free₂⟩
+  have refs₁ :=
+    call_writeBack_refs (s :=
+      ⟨lc.ctx₁, (le.forOpt lopt).cells, s.hd, s.ep.sp.left, s.ep.op.left, s.d₁⟩) rel.rel.holds₁
+      cok.argsOk ok₁ free₁
+  have refs₂ :=
+    call_writeBack_refs (s :=
+      ⟨lc.ctx₂, (le.forOpt lopt).cells, s.hd, s.ep.sp.right, s.ep.op.right, s.d₂⟩) rel.rel.holds₂
+      cok.argsOk ok₂ free₂
+  have ev₁ :
+    (Exp.call s.hd.callee s.hd.sig s.hd.args).eval lc.ctx₁ s.ep.sp.left = some s.ep.op.left := by
     simp [Exp.eval, ok₁.valsEq, ok₁.passedEq, ok₁.callEq, ok₁.writeEq, ok₁.outEq]
-  have ev₂ : (Exp.call hd.callee hd.sig hd.args).eval lc.ctx₂ sp.right = some op.right := by
+  have ev₂ :
+    (Exp.call s.hd.callee s.hd.sig s.hd.args).eval lc.ctx₂ s.ep.sp.right = some s.ep.op.right := by
     simp [Exp.eval, ok₂.valsEq, ok₂.passedEq, ok₂.callEq, ok₂.writeEq, ok₂.outEq]
-  have hrelEnd : Rel ((le.forOpt lopt).modeEnv lc.scope).toRel op.left.state op.right.state := by
+  have hrelEnd :
+    Rel ((le.forOpt lopt).modeEnv lc.scope).toRel s.ep.op.left.state s.ep.op.right.state := by
     rw [ok₁.outEq, ok₂.outEq]
     exact
       ⟨⟨wbRel.holds₁.length, wbRel.holds₁.cell⟩, ⟨wbRel.holds₂.length, wbRel.holds₂.cell⟩,
         wbRel.same, wbRel.sliceLen, world⟩
   refine
-    ⟨⟨rel.lift (sp := sp) (sp' := op.states) hrelEnd
+    ⟨⟨rel.lift (sp := s.ep.sp) (sp' := s.ep.op.states) hrelEnd
           ⟨by
             dsimp only [Pair.states]
             rw [ok₁.outEq]
@@ -3964,7 +5089,7 @@ private theorem call_lock {lc : LockCtx} {lopt : Option LeakFn} (assm : LockEnvA
             rw [ok₂.outEq]
             exact refs₂, visits_agg vis.2 ev₂⟩,
         fun _ => ?_⟩,
-      call_leak_eq assm cok ok₁ ok₂ cb rel.rel.world world leakAssm⟩
+      call_leak_eq (s := cs) assm ⟨value, info, cok, ok₁, ok₂, cb, rel.rel.world, world, leakAssm⟩⟩
   have hval : value = info.own.resTree.at inst := cok.resultEq
   rw [ok₁.outEq, ok₂.outEq, show (le.forOpt lopt).out = le.out by cases lopt <;> rfl, hout, hval]
   simpa [Outcome.value, Out.at, LabelTree.raise_false, Agree, callLabels] using result
@@ -3977,7 +5102,7 @@ private theorem locks {lc : LockCtx} {lopt : Option LeakFn} (assm : LockEnvAssum
     (e : Exp) : RelIH lc.ctx₁ lc.ctx₂ (LockPost lc lopt) e :=
   Exp.eval_relHoare
     { leaf := leaf_lock
-      call := call_lock assm
+      call := fun {hd sp op d₁ d₂} ok₁ ok₂ => call_lock assm (s := ⟨hd, ⟨sp, op⟩, d₁, d₂⟩) ok₁ ok₂
       letIn := letIn_lock assm.envOk
       assign := assign_lock assm.envOk
       seq := seq_lock assm.envOk
@@ -4092,7 +5217,8 @@ public structure CtLeakPremises (s : LockSite)
   leak₂ : s.exp.leak ⟨s.lc.ctx₂, s.lc.scope.labels, fnLeak s.lc.oracle₂⟩ s.st₂ = some tr₂
 
 /-- Two runs of a term accepted by `ctCheck` under a public program counter both lock and emit
-identical leakage traces in one relational Hoare pass. -/
+identical leakage traces, proved by instantiating `locks` with `lopt = some fnLeak` and extracting
+both components of the product postcondition. -/
 public theorem lockCt {s : LockSite}
     {fnLeak : Oracle → String → List Val → World → Option LeakTrace} {tr₁ tr₂ : LeakTrace}
     (rel : Rel ⟨s.lc.scope.labels, s.cells⟩ s.st₁ s.st₂) (pre : LockPremises s)
