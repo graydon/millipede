@@ -222,11 +222,10 @@ private theorem entryCells_targets :
     · simp [refArgs, Ty.isByRef, ih.1, ih.2]
     · rename_i notRef notSlice _
       have byVal : ty.isByRef = false := by
-        cases ty <;>
-          first
-          | rfl
-          | exact False.elim (notRef _ _ rfl)
-          | exact False.elim (notSlice _ _ rfl)
+        cases ty with
+        | ref ex t => exact False.elim (notRef ex t rfl)
+        | slice ex t => exact False.elim (notSlice ex t rfl)
+        | _ => rfl
       simp [refArgs, byVal, ih.1, ih.2]
   | [], _ :: _, _, _, h | _ :: _, [], _, _, h => by cases h
 
@@ -264,10 +263,7 @@ private theorem refusal_shape {α : Type} :
             nomatch no
     · simp only [Bool.not_eq_true] at isRef
       have h' : paramsRefusal refSeen tys = none := by
-        cases ty <;>
-          first
-          | exact False.elim (Bool.noConfusion isRef)
-          | exact h
+        cases ty <;> simp_all [Ty.isByRef, paramsRefusal]
       simpa only [refArgs, isRef, Bool.false_eq_true, ↓reduceIte] using
         refusal_shape refSeen tys xs h'
 
@@ -285,22 +281,23 @@ private theorem writeBack_refArgs :
         st.writeBack tys vals finals =
           st.writeBack ((refArgs tys vals).map (·.1)) ((refArgs tys vals).map (·.2)) finals
   | _, [], [], _, _ => rfl
-  | st, ty :: tys, _ :: vs, finals, lengths => by
+  | st, ty :: tys, v :: vs, finals, lengths => by
     simp only [List.length_cons, Nat.add_right_cancel_iff] at lengths
-    simp only [refArgs]
-    split
-    · simp only [List.map_cons, State.writeBack]
-      (repeat' split) <;>
-        first
-        | rfl
-        | exact writeBack_refArgs _ tys vs _ lengths
-    · rename_i byValue
-      have shared : ty.isExclusive = false := by
-        cases ty <;>
-          first
-          | rfl
-          | exact absurd rfl byValue
-      simp only [State.writeBack, shared, Bool.false_eq_true, ↓reduceIte]
+    by_cases byRef : ty.isByRef
+    · simp only [refArgs, byRef, ↓reduceIte, List.map_cons, State.writeBack]
+      by_cases ex : ty.isExclusive
+      · simp only [ex, ↓reduceIte]
+        cases finals with
+        | nil => rfl
+        | cons f fs =>
+          cases hwa : st.writeArg v f with
+          | none => simp [hwa]
+          | some st1 => simp [hwa, writeBack_refArgs st1 tys vs fs lengths]
+      · simp only [ex, Bool.false_eq_true, ↓reduceIte]
+        exact writeBack_refArgs st tys vs finals lengths
+    · simp only [Bool.not_eq_true] at byRef
+      have shared : ty.isExclusive = false := by cases ty <;> simp_all [Ty.isByRef, Ty.isExclusive]
+      simp only [refArgs, byRef, Bool.false_eq_true, ↓reduceIte, State.writeBack, shared]
       exact writeBack_refArgs st tys vs finals lengths
   | _, [], _ :: _, _, h | _, _ :: _, [], _, h => by cases h
 
@@ -462,11 +459,10 @@ private theorem params_fine {embed : Embed} :
           ⟨hHead _ rfl, params_fine tys vs (j + 1) entry' free.2 hShift found'⟩
     · rename_i notRef notSlice _
       have byVal : ty.isByRef = false := by
-        cases ty <;>
-          first
-          | rfl
-          | exact False.elim (notRef _ _ rfl)
-          | exact False.elim (notSlice _ _ rfl)
+        cases ty with
+        | ref ex t => exact False.elim (notRef ex t rfl)
+        | slice ex t => exact False.elim (notSlice ex t rfl)
+        | _ => rfl
       exact
         List.forall_mem_cons.mpr
           ⟨Embed.okVal_free embed v free.1,
@@ -679,10 +675,10 @@ private theorem bindParams_step_val {env : BindParamsEnv} {i j : Nat} {st : Stat
   rw [← hOne] at hFound
   have hEnt :
     (entryCells tys u.later j).map (fun l => ⟨u.val :: l.params, l.targets⟩) = some s.entry := by
-    cases ty <;>
-      first
-      | exact False.elim (Bool.noConfusion isRef)
-      | simpa only [entryCells] using hFound
+    cases ty with
+    | ref _ _ => cases isRef
+    | slice _ _ => cases isRef
+    | _ => simpa only [entryCells] using hFound
   obtain ⟨ent', f', hEq⟩ := Option.map_eq_some_iff.mp hEnt
   have below : st.cells.drop (2 * env.count + i) = env.base := by
     rw [show 2 * env.count + i = (env.count + i) + env.count by omega, ← List.drop_drop, s.low,
@@ -742,7 +738,7 @@ private theorem bindParams_runs {env : BindParamsEnv} :
 argument passed by reference on, of types `tys`: above the caller's cells lie `top`, the body's
 value, the `count` copies and the `count` arguments, and the arguments `refs` are references
 kept in `top`. This is proof-only evidence. -/
-public structure WriteBackAt (count : Nat) (top : List Val) (tys : List Ty) (refs : List Val)
+private structure WriteBackAt (count : Nat) (top : List Val) (tys : List Ty) (refs : List Val)
     (j : Nat) : Prop where
   /-- `top` holds the value, the copies and the arguments -/
   length : top.length = 2 * count + 1
@@ -754,7 +750,7 @@ public structure WriteBackAt (count : Nat) (top : List Val) (tys : List Ty) (ref
   refs : ∀ k r, refs[k]? = some r → (∃ path, r = .ref path) ∧ top[2 * count - (j + k)]? = some r
 
 /-- Advancing past one by-reference parameter preserves `WriteBackAt` for the remaining tail. -/
-public theorem WriteBackAt.next {count j : Nat} {top refs : List Val} {ty : Ty} {tys : List Ty}
+private theorem WriteBackAt.next {count j : Nat} {top refs : List Val} {ty : Ty} {tys : List Ty}
     {r : Val} (at' : WriteBackAt count top (ty :: tys) (r :: refs) j) :
     WriteBackAt count top tys refs (j + 1) :=
   ⟨at'.length, by
@@ -1077,9 +1073,8 @@ private theorem passesK (s : CallSetup) :
 
 private theorem outLen (s : CallSetup) :
     s.outB.state.cells.length = s.g.sig.params.length + s.count := by
-  simpa only [List.length_append, List.length_reverse,
-    (entryCells_targets s.g.sig.params s.passed 0 s.entry s.entryFound).2, s.targetsLen] using
-    Exp.eval_length s.ctx s.g.body _ _ s.ranB
+  simpa only [List.length_append, List.length_reverse, (entryCells_spec s.entryFound).paramsLen,
+    s.targetsLen] using Exp.eval_length s.ctx s.g.body _ _ s.ranB
 
 private theorem finalsAre (s : CallSetup) : finalValues s.outB.state s.tys 0 = some s.finals := by
   simpa only [tys,
@@ -1240,10 +1235,9 @@ private theorem SliceSetup.getBelow {setup : CallSetup} (slice : SliceSetup setu
 private theorem SliceSetup.free {setup : CallSetup} (slice : SliceSetup setup) :
     ∀ level, 1 ≤ level → slice.embed.at? level = none := fun _ le => by
   simp only [Embed.at?, Option.filter_some, beq_iff_eq]
-  split <;>
-    first
-    | rfl
-    | omega
+  split
+  · omega
+  · rfl
 
 private theorem SliceSetup.onRefArgs {setup : CallSetup} (slice : SliceSetup setup)
     {P : Nat → Ty → Val → Prop}

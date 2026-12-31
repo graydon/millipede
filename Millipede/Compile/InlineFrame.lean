@@ -417,10 +417,9 @@ public theorem Fine.pop {embed : Embed} {st : State} (fine : embed.Fine st) : em
 private theorem Fine.cellAt {embed : Embed} {st : State} (fine : embed.Fine st) {level : Nat}
     {v : Val} (h : st.cellAt level = some v) : embed.okVal v = true := by
   simp only [State.cellAt] at h
-  split at h <;>
-    first
-    | exact fine v (List.mem_of_getElem? h)
-    | cases h
+  split at h
+  · exact fine v (List.mem_of_getElem? h)
+  · cases h
 
 private theorem Fine.get {embed : Embed} {st : State} (fine : embed.Fine st) {p : Path} {v : Val}
     (h : st.get p = some v) : embed.okVal v = true := by
@@ -1032,9 +1031,9 @@ private theorem Fits.resolve {embed : Embed} {k : Nat} {small big : State}
       simp only [val, vals_eq, List.length_map]
       split at h <;> cases h
       rw [ite_eq_left ‹_›, path_index]
-      first
-      | rw [offset_of_whole nw, Nat.zero_add]
-      | rw [Nat.add_assoc]
+    · rw [offset_of_whole nw, Nat.zero_add]
+      exact ⟨rfl, by simp [whole]⟩
+    · rw [Nat.add_assoc]
       exact ⟨rfl, by simp [whole]⟩
 
 /-- Producing a single well-formed value after one tick satisfies `Embed.Ran`. -/
@@ -1132,16 +1131,16 @@ private theorem embed_leaf_val {ctx : Ctx} {embed : Embed} {k : Nat} {small big 
     have ran := ran_value fits (v := .agg vs) (by simpa [okVal] using fits.fine.mapM found)
     simp only [val, vals_eq] at ran
     exact ⟨_, by simp [Exp.eval, fits.mapM scope found], ran⟩
-  | bin op ty _ _
+  | bin op ty _ _ =>
+    simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
+    split at h <;> try cases h
+    rw [fits.evalScalar scope.1 ‹_›, fits.evalScalar scope.2 ‹_›]
+    exact embed_ran_scalar fits h fun _ => refFree_of_apply.1 ctx.width op ty _ _
   | checked op ty _ _ =>
     simp only [inScope, Bool.and_eq_true, Exp.eval] at scope h ⊢
     split at h <;> try cases h
     rw [fits.evalScalar scope.1 ‹_›, fits.evalScalar scope.2 ‹_›]
-    exact
-      embed_ran_scalar fits h fun _ => by
-        first
-        | exact refFree_of_apply.1 ctx.width op ty _ _
-        | exact refFree_of_apply.2.1 ctx.width op ty _ _
+    exact embed_ran_scalar fits h fun _ => refFree_of_apply.2.1 ctx.width op ty _ _
   | un op ty _ =>
     simp only [inScope, Exp.eval] at scope h ⊢
     split at h <;> try cases h
@@ -1319,12 +1318,16 @@ public theorem eval_embed (ctx : Ctx) (embed : Embed) :
             (fun emp => by simp [emp, State.push] at len),
           r.fine.pop, r.ok⟩,
       unitOut := fun f => ⟨rfl, f.holds, f.fine, rfl⟩,
-      leaf := fun {e' k s b o} isLeaf sc f h => by
-        cases e' <;>
-          first
-          | exact False.elim isLeaf
-          | exact embed_simLeaf (embed_leaf_val f rfl (sc rfl) h) rfl trivial
-          | exact embed_simLeaf (embed_leaf_place f rfl (sc rfl) h) rfl trivial,
+      leaf := fun {e' k s b o} isLeaf sc f h =>
+        match e', isLeaf, sc, h with
+        | .atom _, _, sc, h | .bin .., _, sc, h | .checked .., _, sc, h | .un .., _, sc, h | .mk ..,
+          _, sc, h | .ctor .., _, sc, h | .brk, _, sc, h | .cont, _, sc, h | .ret _, _, sc, h =>
+          embed_simLeaf (embed_leaf_val f rfl (sc rfl) h) rfl trivial
+        | .read _, _, sc, h | .borrow .., _, sc, h | .borrow2 .., _, sc, h | .slice .., _, sc, h |
+          .len _, _, sc, h => embed_simLeaf (embed_leaf_place f rfl (sc rfl) h) rfl trivial
+        | .call .., h, _, _ | .letIn .., h, _, _ | .assign .., h, _, _ | .seq .., h, _, _ | .ite ..,
+          h, _, _ | .matchEnum .., h, _, _ | .switch .., h, _, _ | .loop .., h, _, _ =>
+          False.elim h,
       call := fun prem sc f h => embed_call f prem (sc rfl) h }
   obtain ⟨out', sim⟩ := FrameMorph.eval laws ⟨mov.refFree, mov.args⟩ (fun _ => scope) fits ran
   exact ⟨out', sim.eval, ⟨sim.rel, sim.visits rfl⟩⟩

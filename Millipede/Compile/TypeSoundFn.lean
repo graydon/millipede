@@ -177,15 +177,14 @@ public theorem Each.get {rel : Ty → Val → Prop} :
   | [], _, _, _, _, found => by simp at found
   | _ :: _, [], _, _, each, _ => each.elim
 
-/-- What a call passes that fits its parameters holds no reference. -/
+/-- What a call passes that fits its parameters holds no reference, by cases on the parameter type. -/
 public theorem PassedFits.refFree {width : Width} {ty : Ty} {v : Val}
     (fits : PassedFits ty v width) : Borrow.NoAlias.refFree v = true := by
-  cases ty <;> simp only [PassedFits] at fits
-  all_goals
-    first
-    | exact fits.refFree
-    | ( obtain ⟨_, -, rest⟩ := fits
-        exact rest.2.refFree)
+  cases ty with
+  | slice _ _ =>
+    obtain ⟨_, -, rest⟩ := fits
+    exact Fits.refFree rest.2
+  | _ => exact Fits.refFree fits
 
 /-- A predicate implied by `rel` holds for every value in `Each rel`. -/
 public theorem Each.mem {rel : Ty → Val → Prop} {p : Val → Prop} (each_ : ∀ ty v, rel ty v → p v) :

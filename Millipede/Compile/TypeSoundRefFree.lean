@@ -74,11 +74,17 @@ private theorem leaf_retFrom {ctx : Ctx} {e : Exp} {st : State} {out : Outcome}
     simp only [Outcome.mk.injEq, Signal.ret.injEq] at same
     obtain ⟨rfl, -⟩ := same
     exact ⟨⟨⟨.ret a, st⟩, g⟩, by simp [cvisits], a, ⟨rfl, value, rfl⟩⟩
+  | call c s a => exact False.elim isLeaf
+  | letIn t b body => exact False.elim isLeaf
+  | assign p rhs => exact False.elim isLeaf
+  | seq f s => exact False.elim isLeaf
+  | ite c a b => exact False.elim isLeaf
+  | matchEnum p arms => exact False.elim isLeaf
+  | switch a cs arms dflt => exact False.elim isLeaf
+  | loop ty lo hi lim body => exact False.elim isLeaf
   | _ =>
-    first
-    | exact False.elim isLeaf
-    | ( simp only [Exp.eval] at ran
-        (repeat' split at ran) <;> simp_all [Outcome.value])
+    simp only [Exp.eval] at ran
+    (repeat' split at ran) <;> simp_all [Outcome.value]
 
 /-- Inputs for the loop case of `ret_from`. This is data. -/
 private structure LoopRetSite where
