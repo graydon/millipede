@@ -144,17 +144,13 @@ private theorem passArg_fits {env : TyEnv} {st : State} {ty : Ty} {v w : Val}
     (arg : PassArgOk env st ty v) (passed : st.passArg ty v = some w) :
     PassedFits ty w env.width := by
   rcases arg.valOk.cases with ⟨noRef, fits⟩ | ref | ⟨pair, pairOk⟩
-  · have byRef : ty.isByRef = false := by
-      cases ty <;>
-        first
-        | rfl
-        | simp [Lower.Ty.holdsRef] at noRef
+  · have byRef : ty.isByRef = false := by cases ty <;> simp_all [Ty.isByRef, Lower.Ty.holdsRef]
     simp only [State.passArg, byRef, Option.some.injEq] at passed
     subst passed
-    cases ty <;>
-      first
-      | exact fits
-      | simp [Lower.Ty.holdsRef] at noRef
+    cases ty with
+    | ref _ _ => simp [Lower.Ty.holdsRef] at noRef
+    | slice _ _ => simp [Lower.Ty.holdsRef] at noRef
+    | _ => exact fits
   · cases ty <;> cases v <;> simp only [RefOk] at ref
     · obtain ⟨noRef, to⟩ := ref
       obtain ⟨w', got, okW⟩ := arg.store.get to
@@ -354,22 +350,19 @@ public structure ExternCallSite where
   /-- the returned call result -/
   res : CallResult
 
-/-- A C function or a system call gives back what fits its signature. -/
+/-- A C function or a system call gives back what fits its signature, by decoding the extern
+result and final values with `ofBytes_fits` and `externFinals_fit`. -/
 public theorem callExtern_fits (call : ExternCallSite)
     (called : call.ctx.callExtern call.name call.sig call.passed call.world = some call.res) :
     Fits call.sig.result call.res.result call.ctx.width ∧
       FinalsFit call.sig.params call.passed call.res.finals call.ctx.width := by
   unfold Ctx.callExtern at called
-  repeat'
-    (first
-      | split at called
-      | simp only at called)
-  all_goals try simp only [reduceCtorEq] at called
+  simp only at called
+  (repeat' split at called) <;> try cases called
   all_goals
     have hres := Option.some.inj called
     rw [← hres]
     refine ⟨?_, externFinals_fit ‹_› ‹_›⟩
-  all_goals
     rename_i result
     simp only [externResult] at result
     split at result <;> exact ofBytes_fits result
@@ -378,12 +371,17 @@ public theorem callExtern_fits (call : ExternCallSite)
 
 /-- Every scalar type's size is a power of two. -/
 private theorem size_pow (width : Width) (s : Scalar) : ∃ k, s.size width = 2 ^ k := by
-  rcases width.valid with h | h <;> cases s <;> simp only [Scalar.size, h] <;>
-    first
-    | exact ⟨64, rfl⟩
-    | exact ⟨8, rfl⟩
-    | exact ⟨1, rfl⟩
-    | exact ⟨32, rfl⟩
+  cases s with
+  | u64
+  | i64 => exact ⟨64, rfl⟩
+  | u32
+  | i32 => exact ⟨32, rfl⟩
+  | u8 => exact ⟨8, rfl⟩
+  | bool => exact ⟨1, rfl⟩
+  | usize =>
+    rcases width.valid with h | h
+    · exact ⟨32, by simp [Scalar.size, h]⟩
+    · exact ⟨64, by simp [Scalar.size, h]⟩
 
 /-- Every scalar type has positive size. -/
 private theorem size_pos (width : Width) (s : Scalar) : 0 < s.size width :=
@@ -399,13 +397,7 @@ private theorem binTy_arith {op : BinOp} {s : Scalar} {ty : Ty} (h : Check.binTy
     match op with
     | .eq | .ne | .lt | .le => ty = .bool
     | _ => ty = .scalar s := by
-  cases op <;> simp only [Check.binTy] at h
-  all_goals
-    first
-    | ( cases h
-        rfl)
-    | ( split at h <;> cases h
-        rfl)
+  cases op <;> simp only [Check.binTy] at h <;> (try split at h) <;> cases h <;> rfl
 
 /-- Inputs of a binary scalar operation together with its checked result type and value. This is
 data. -/
@@ -508,14 +500,21 @@ public theorem binOp_ok {frame : TyFrame} (call : BinOpCall) (ok : BinOpOk frame
     exact valOk_scalar_result (Nat.mod_lt _ (size_pos frame.width call.scalar)) applied
   case mulHi =>
     exact valOk_scalar_result (Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' fitsA fitsB)) applied
-  case band | bor | bxor =>
+  case band =>
+    obtain ⟨k, pow⟩ := size_pow frame.width call.scalar
+    refine valOk_scalar_result ?_ applied
+    rw [pow] at fitsA ⊢
+    exact Nat.lt_of_le_of_lt Nat.and_le_left fitsA
+  case bor =>
     obtain ⟨k, pow⟩ := size_pow frame.width call.scalar
     refine valOk_scalar_result ?_ applied
     rw [pow] at fitsA fitsB ⊢
-    first
-    | exact Nat.lt_of_le_of_lt Nat.and_le_left fitsA
-    | exact Nat.or_lt_two_pow fitsA fitsB
-    | exact Nat.xor_lt_two_pow fitsA fitsB
+    exact Nat.or_lt_two_pow fitsA fitsB
+  case bxor =>
+    obtain ⟨k, pow⟩ := size_pow frame.width call.scalar
+    refine valOk_scalar_result ?_ applied
+    rw [pow] at fitsA fitsB ⊢
+    exact Nat.xor_lt_two_pow fitsA fitsB
 
 /-- Inputs of a checked scalar operation together with its evaluated value. This is data. -/
 public structure CheckedOpCall where
@@ -551,10 +550,8 @@ public theorem checkedOp_ok {frame : TyFrame} (call : CheckedOpCall)
       have hval := Option.some.inj applied
       rw [← hval]
       split
-    all_goals
-      first
-      | exact fit 0 _ _ rfl (fits_scalar.mpr ⟨_, rfl, by omega⟩) (by omega)
-      | exact fit 1 _ _ rfl (fits_unit.mpr rfl) (by omega)
+      · exact fit 0 _ _ rfl (fits_scalar.mpr ⟨_, rfl, by omega⟩) (by omega)
+      · exact fit 1 _ _ rfl (fits_unit.mpr rfl) (by omega)
   · exact nomatch applied
 
 /-- Inputs of a unary scalar operation together with its checked result type and value. This is

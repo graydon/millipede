@@ -398,13 +398,13 @@ public theorem ValOk.fits {frame : TyFrame} {ty : Ty} {v : Val}
     (noRef : Lower.Ty.holdsRef ty = false) (ok : ValOk frame ty v) : Fits ty v frame.width :=
   (valOk_fits noRef).mp ok
 
-/-- Any type accepted by `RefOk` holds references. -/
+/-- Any type accepted by `RefOk` holds references, by cases on `ty`. -/
 public theorem RefOk.holdsRef {frame : TyFrame} {ty : Ty} {v : Val} (ok : RefOk frame ty v) :
     Lower.Ty.holdsRef ty = true := by
-  cases ty <;>
-    first
-    | rfl
-    | cases v <;> cases ok
+  cases ty with
+  | ref _ _
+  | slice _ _ => rfl
+  | _ => cases v <;> cases ok
 
 /-- Selecting a non-empty path into a reference or slice type fails. -/
 public theorem RefOk.select {frame : TyFrame} {ty : Ty} {v : Val} (ok : RefOk frame ty v) (k : Nat)

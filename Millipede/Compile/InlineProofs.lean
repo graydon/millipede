@@ -41,10 +41,9 @@ public def unretOutcome (out : Core.Outcome) : Core.Outcome :=
 private theorem unret_pop {o : Core.Outcome} (h : unretOutcome o = o) :
     unretOutcome o.pop = o.pop := by
   obtain ⟨sig, _⟩ := o
-  cases sig <;>
-    first
-    | rfl
-    | simp [unretOutcome, unretSignal] at h
+  cases sig with
+  | ret _ => simp [unretOutcome, unretSignal] at h
+  | _ => rfl
 
 /-- A term without `return` never produces a `.ret` outcome, proved by `Exp.eval_hoare` and
 `Exp.iterate_inv`. -/
@@ -52,21 +51,25 @@ private theorem noRet_eval_some {ctx : Ctx} {e : Exp} {st : State} {out : Core.O
     (ran : e.eval ctx st = some out) (plain : noRet e = true) : unretOutcome out = out := by
   refine
     Exp.eval_hoare (ctx := ctx) (P := fun e _ out => noRet e = true → unretOutcome out = out)
-      ⟨fun {e' st' out'} isLeaf ran plain => by
-        cases e' <;>
-          first
-          | exact False.elim isLeaf
-          | ( simp only [noRet] at plain
-              cases plain
-              done)
-          | ( simp only [Exp.eval] at ran
-              (repeat' split at ran) <;> try contradiction
-              all_goals
-                first
-                | ( cases ran
-                    rfl)
-                | ( obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ran
-                    rfl)),
+      ⟨fun {e' st' out'} isLeaf ran plain =>
+        match e', isLeaf, plain, ran with
+        | .ret _, _, plain, _ => by cases plain
+        | .brk, _, _, ran | .cont, _, _, ran => by
+          cases ran
+          rfl
+        | .borrow2 .., _, _, ran | .slice .., _, _, ran | .len _, _, _, ran => by
+          simp only [Exp.eval] at ran
+          (repeat' split at ran) <;> cases ran <;> rfl
+        | .atom _, _, _, ran | .bin .., _, _, ran | .checked .., _, _, ran | .un .., _, _, ran |
+          .read _, _, _, ran | .borrow .., _, _, ran | .mk .., _, _, ran | .ctor .., _, _, ran => by
+          simp only [Exp.eval] at ran
+          (repeat' split at ran) <;> try contradiction
+          all_goals
+            obtain ⟨_, _, rfl⟩ := Option.map_eq_some_iff.mp ran
+            rfl
+        | .call .., h, _, _ | .letIn .., h, _, _ | .assign .., h, _, _ | .seq .., h, _, _ | .ite ..,
+          h, _, _ | .matchEnum .., h, _, _ | .switch .., h, _, _ | .loop .., h, _, _ =>
+          False.elim h,
         fun _ h1 _ h2 _ => rfl, fun _ ih _ ev p => unret_pop (ih ev (Bool.and_eq_true_iff.mp p).2),
         fun ih ev _ p => ih ev (Bool.and_eq_true_iff.mp p).1, fun _ h1 _ h2 _ => rfl,
         fun ih ev _ p => ih ev p, fun _ ih _ ev p => ih ev (Bool.and_eq_true_iff.mp p).2,
@@ -100,10 +103,9 @@ public theorem noRet_eval (ctx : Ctx) :
 public theorem guard_some {p : Prop} [Decidable p] {u : Unit}
     (h : (guard p : Option Unit) = some u) : p := by
   unfold guard at h
-  split at h <;>
-    first
-    | assumption
-    | cases h
+  split at h
+  · assumption
+  · cases h
 
 private theorem tail_guard_bind {p : Prop} [Decidable p] {α : Type} {f : Unit → Option α} {y : α}
     (h : ((guard p : Option Unit) >>= f) = some y) : p ∧ f () = some y :=
@@ -125,11 +127,11 @@ private theorem tail_step {x : Option Core.Outcome} {k k' : Val → State → Op
   | none => rfl
   | some o =>
     rcases o with ⟨sig, _⟩
-    cases sig <;>
-      first
-      | rfl
-      | exact hx.symm
-      | exact hk _ _
+    cases sig with
+    | normal _ => exact hk _ _
+    | ret _ => exact hx.symm
+    | brk
+    | cont => rfl
 
 private theorem tail_bind {α β : Type} {x : Option α} {f : α → Option β} {y : β}
     (h : (x >>= f) = some y) : ∃ a, x = some a ∧ f a = some y :=
@@ -164,30 +166,30 @@ public theorem tailValue_eval (ctx : Ctx) :
     obtain ⟨b', hb, eq⟩ := tail_bind h2
     obtain rfl := Option.some.inj eq
     simp only [Exp.eval]
-    split <;>
-      first
-      | exact tailValue_eval ctx a a' _ ha
-      | exact tailValue_eval ctx b b' _ hb
-      | rfl
+    split
+    · exact tailValue_eval ctx a a' _ ha
+    · exact tailValue_eval ctx b b' _ hb
+    · rfl
   | .matchEnum p arms, e', st, h => by
     obtain ⟨arms', tail, eq⟩ := tail_bind (by simpa only [tailValue] using h)
     obtain rfl := Option.some.inj eq
     simp only [Exp.eval]
-    (repeat' split) <;>
-      first
-      | ( simp only [tailArms_eval ctx arms arms' _ _ tail, Option.map_map]
-          rfl)
-      | rfl
+    split
+    · split
+      · simp only [tailArms_eval ctx arms arms' _ _ tail, Option.map_map]
+        rfl
+      · rfl
+    · rfl
   | .switch a cases arms dflt, e', st, h => by
     obtain ⟨arms', ha, h2⟩ := tail_bind (by simpa only [tailValue] using h)
     obtain ⟨dflt', hd, eq⟩ := tail_bind h2
     obtain rfl := Option.some.inj eq
     simp only [Exp.eval]
-    (repeat' split) <;>
-      first
-      | exact tailArms_eval ctx arms arms' _ _ ha
-      | exact tailValue_eval ctx dflt dflt' _ hd
-      | rfl
+    split
+    · split
+      · exact tailArms_eval ctx arms arms' _ _ ha
+      · exact tailValue_eval ctx dflt dflt' _ hd
+    · rfl
   | .assign p rhs, e', st, h | .loop p _ _ _ rhs, e', st, h => by
     obtain ⟨plain, eq⟩ := tail_guard_bind (by simpa only [tailValue] using h)
     obtain rfl := Option.some.inj eq
@@ -925,11 +927,13 @@ private theorem inlineExpStep_eval (ctx : Ctx) (step : Exp → Exp) (inlinable :
       unitOut := fun s => ⟨rfl, s⟩,
       leaf := fun {e' k s b out} isLeaf _ same ran => by
         obtain ⟨out', ran', same'⟩ := Exp.eval_same same ran
-        have hEq : inlineExpStep step inlinable e' = e' := by
-          cases e' <;>
-            first
-            | exact False.elim isLeaf
-            | rfl
+        have hEq : inlineExpStep step inlinable e' = e' :=
+          match e', isLeaf with
+          | .call .., h | .letIn .., h | .assign .., h | .seq .., h | .ite .., h | .matchEnum ..,
+            h | .switch .., h | .loop .., h => False.elim h
+          | .atom _, _ | .bin .., _ | .checked .., _ | .un .., _ | .read _, _ | .borrow .., _ |
+            .borrow2 .., _ | .slice .., _ | .len _, _ | .mk .., _ | .ctor .., _ | .brk, _ | .cont,
+            _ | .ret _, _ => rfl
         exact ⟨out', by simpa only [stepMorph, hEq] using ran', same', fun h => nomatch h⟩,
       call := fun {callee sig args _ s b out} prem _ same ran => by
         cases callee with
