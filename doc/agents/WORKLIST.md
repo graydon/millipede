@@ -8,7 +8,7 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `db743d55` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
+At `3e214407` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
 `test-readability` with Rule 13 `requires`/`ensures` <= 4 conjuncts, `mp prove` length/semicolons/
 destructure/wildcards/transport, `stale-escape`/`orphan-escape`, `:= fun ... => by`, `where`
 blocks, and 10 diff-only anti-gaming ratchets; `test-meta-audit` across 612 modules; and
@@ -21,8 +21,8 @@ are green. `scripts/loc.sh --breakdown` reports **173,676** compiler breakdown L
 total: 21,506 `Struct/Ifc`, 43,947 `Defs/Code`, 28,928 `ThmStmts`, **79,295** `Proofs`, 45.7%
 proof lines — down **`-36,463` net LOC (`-17.4%`)** from the 8/8 enforcement peak `210,139`, with
 `Compile` down `-21.6%` to `68,558`, `Target` down `-36.9%` to `23,934`, `Struct/Ifc` down
-`-34.0%`, and `Proofs` down `-23,318` lines) against the temporary 220,000 rollout ceiling, 46,533
-stdlib LOC, 67,130 examples LOC, and 18,777 test LOC. All six verified targets (`x86_64-linux`,
+`-34.0%`, and `Proofs` down `-23,318` lines) against the temporary 220,000 rollout ceiling, 46,026 stdlib LOC,
+67,130 examples LOC, and 18,777 test LOC. All six verified targets (`x86_64-linux`,
 `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`, `x86_64-windows`) share the
 unified `LinkFormat` / `ImportLoadedLink` / `ServiceCallsSpec` parametric link stack and have all
 12/12 three-axiom headline and `CHeadline` theorems pinned in `Millipede/Tests/Axioms.lean` with
@@ -33,7 +33,8 @@ are ratcheted into `ENFORCED_DIRS` at 0 readability findings under the hardened 
 total `-- readability-allow` escapes (`0` `length`, `0` stale/orphan), and 100% `lean-fmt`
 compliance. All 4 original abstraction waves, all 10/10 Round 2 tracks, **all 10/10 Round 3
 tracks** (`R3-1`..`R3-10`, completed by `R3-5-LowerCtPairedFunctor`), Wave L tracks `L1`, `L2`,
-`L4`, and `L5`, **SSH Stages 1–5**, and `Linter-Hardening` have landed.
+`L3` (`Codec`/`Fmt`/`Utf8`/`Path`, `-507` net stdlib code LOC, 0 >60L `mp prove` blocks), `L4`,
+and `L5`, **SSH Stages 1–5**, and `Linter-Hardening` have landed.
 
 ## Active tracks
 
@@ -45,14 +46,12 @@ The following tracks are in flight across disjoint CPU slices:
   `--mem 24G --cpus 12-23`.
 - `Track R4-2-LowerSimFlatBytesAndCopy` (Wave 4A) runs on `--mem 24G --cpus 24-35`, unifying
   `LowerSim{Bytes,Hoare,Copy,Store,Layout}.lean` onto `FlatSpec.TiledByteTransfer`.
-- `merge-b43` (`Track L3-CodecStickyAndTextCodecs`, `CLEAN`) gating + `Track L8-CryptoBlockLoopAndHygiene`
-  run on `--cpus 36-47`.
+- `Track R4-6-X64StubFrameExecAndSelOk` (Wave 4A) + `Track L8-CryptoBlockLoopAndHygiene` run on
+  `--mem 24G --cpus 36-47`.
 - `Track L7-MlKemLoopSplitAndNttCrt` runs on `--mem 24G --cpus 48-59`, eliminating 1.2M-heartbeat
   spikes and refactoring `Lib/Crypto/{MlKemNtt,MlKemSpec,MlKem}.lean` (`162` findings -> 0).
-- `Track Ssh-Stage6` runs on `--mem 24G --cpus 60-71`: SSH contract & proof readability pass
-  (`requires`/`ensures` <= 4 conjuncts via named domain invariants across
-  `Millipede/Examples/Ssh/*.lean`, 0 readability findings) + non-vacuous client-side whole-trace
-  `Headline.Holds` security theorems in `Millipede/Examples/Ssh/Theorems.lean`.
+- `Track R4-5-InlineCCallTypeSoundUnify` (Wave 4A) + `Track Ssh-Stage6` (audit polish) run on
+  `--mem 24G --cpus 60-71`.
 
 ## Live queue
 
