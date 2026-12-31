@@ -334,12 +334,11 @@ end
 mutual
 public theorem ValAgree.symm : ∀ {t : LabelTree} {v₁ v₂ : Val}, ValAgree t v₁ v₂ → ValAgree t v₂ v₁
   | .leaf _, _, _, h => fun s => (h s).symm
-  | .node _ fs, v₁, v₂, h => fun hall => by
+  | .node _ _, v₁, v₂, h => fun hall => by
     have h' := h hall
-    cases v₁ <;> cases v₂ <;>
-      first
-      | exact ValAgreeList.symm h'
-      | exact h'.symm
+    cases v₁ <;> cases v₂
+    all_goals try exact ValAgreeList.symm h'
+    all_goals exact h'.symm
 public theorem ValAgreeList.symm :
     ∀ {fs : List LabelTree} {es₁ es₂ : List Val}, ValAgreeList fs es₁ es₂ → ValAgreeList fs es₂ es₁
   | [], _, _, h | _ :: _, [], _ :: _, h | _ :: _, _ :: _, [], h => h.symm
@@ -351,15 +350,14 @@ mutual
 public theorem ValAgree.trans :
     ∀ {t : LabelTree} {v₁ v₂ v₃ : Val}, ValAgree t v₁ v₂ → ValAgree t v₂ v₃ → ValAgree t v₁ v₃
   | .leaf _, _, _, _, h₁, h₂ => fun s => (h₁ s).trans (h₂ s)
-  | .node _ fs, v₁, v₂, v₃, h₁, h₂ => fun hall => by
-    have h₁' := h₁ hall
-    have h₂' := h₂ hall
-    cases v₁ <;> cases v₂ <;> cases v₃ <;>
-      first
-      | exact ValAgreeList.trans h₁' h₂'
-      | exact h₁'.trans h₂'
-      | cases h₁'
-      | cases h₂'
+  | .node _ _, v₁, v₂, v₃, h₁, h₂ => fun hall => by
+    have ha := h₁ hall
+    have hb := h₂ hall
+    cases v₁ <;> cases v₂ <;> cases v₃
+    all_goals try exact ValAgreeList.trans ha hb
+    all_goals try exact ha.trans hb
+    all_goals try cases ha
+    all_goals cases hb
 public theorem ValAgreeList.trans :
     ∀ {fs : List LabelTree} {es₁ es₂ es₃ : List Val},
       ValAgreeList fs es₁ es₂ → ValAgreeList fs es₂ es₃ → ValAgreeList fs es₁ es₃
@@ -398,16 +396,17 @@ mutual
 public theorem ValAgree.eq_of_not_isSecret :
     ∀ {t : LabelTree} {v₁ v₂ : Val}, t.isSecret = false → ValAgree t v₁ v₂ → v₁ = v₂
   | .leaf false, _, _, _, h => h rfl
-  | .node false fs, v₁, v₂, ht, h => by
+  | .node false _, v₁, v₂, ht, h => by
     have h' := h (LabelTree.not_allSecret_of_not_isSecret ht)
-    cases v₁ <;> cases v₂ <;>
-      first
-      | exact h'
-      | cases h'
-      |
+    cases v₁ with
+    | agg _ =>
+      cases v₂ with
+      | agg _ =>
         exact
           congrArg Val.agg
             (ValAgreeList.eq_of_not_isSecret (by simpa [LabelTree.isSecret] using ht) h')
+      | _ => exact h'
+    | _ => cases v₂ <;> exact h'
 public theorem ValAgreeList.eq_of_not_isSecret :
     ∀ {fs : List LabelTree} {es₁ es₂ : List Val},
       LabelTree.anySecretList fs = false → ValAgreeList fs es₁ es₂ → es₁ = es₂
@@ -451,10 +450,12 @@ public theorem ValAgree.mono :
   | .node _ _, .node _ _, v₁, v₂, le, h => fun hall => by
     simp only [LabelTree.le, hall, Bool.false_or, Bool.and_eq_true, Bool.not_eq_true'] at le
     have h' := h le.1.1
-    cases v₁ <;> cases v₂ <;>
-      first
-      | exact ValAgreeList.mono le.2 h'
-      | exact h'
+    cases v₁ with
+    | agg _ =>
+      cases v₂ with
+      | agg _ => exact ValAgreeList.mono le.2 h'
+      | _ => exact h'
+    | _ => exact h'
 public theorem ValAgreeList.mono :
     ∀ {xs ys : List LabelTree} {es₁ es₂ : List Val},
       LabelTree.leList xs ys = true → ValAgreeList xs es₁ es₂ → ValAgreeList ys es₁ es₂
@@ -487,25 +488,19 @@ public theorem LabelTree.allSecret_raise_tree (t : LabelTree) (pc : Bool)
 /-- Joining an all-secret tree on the left yields an all-secret tree. -/
 public theorem LabelTree.allSecret_join_left :
     ∀ {a b : LabelTree}, a.allSecret = true → (a.join b).allSecret = true
-  | .leaf true, b, _ => by
-    cases b with
-    | leaf s => cases s <;> rfl
-    | node _ _ => rfl
+  | .leaf true, .leaf s, _ => by cases s <;> rfl
+  | .leaf true, .node _ _, _ | .node _ _, .leaf true, _ => rfl
   | .node _ _, .leaf false, ha => by simpa [LabelTree.join] using ha
-  | .node _ _, .leaf true, _ => rfl
-  | .node x xs, .node y ys, ha => by
+  | .node _ _, .node _ _, ha => by
     simp only [LabelTree.join, ha, Bool.true_or, ite_true]
     rfl
 
 public theorem LabelTree.allSecret_join_right :
     ∀ {a b : LabelTree}, b.allSecret = true → (a.join b).allSecret = true
   | .leaf false, b, hb => by cases b <;> exact hb
-  | .leaf true, b, _ => by
-    cases b with
-    | leaf s => cases s <;> rfl
-    | node _ _ => rfl
-  | .node _ _, .leaf true, _ => rfl
-  | .node x xs, .node y ys, hb => by
+  | .leaf true, .leaf s, _ => by cases s <;> rfl
+  | .leaf true, .node _ _, _ | .node _ _, .leaf true, _ => rfl
+  | .node _ _, .node _ _, hb => by
     simp only [LabelTree.join, hb, Bool.or_true, ite_true]
     rfl
 
@@ -525,19 +520,16 @@ end
 mutual
 public theorem LabelTree.le_join_left : ∀ (a b : LabelTree), a.le (a.join b) = true
   | .leaf false, b => by cases b <;> rfl
-  | .leaf true, b => by
-    cases b with
-    | leaf s => cases s <;> rfl
-    | node _ _ => rfl
+  | .leaf true, .leaf s => by cases s <;> rfl
+  | .leaf true, .node _ _ | .node _ _, .leaf true => rfl
   | .node x _, .leaf false => by cases x <;> simp [LabelTree.join, LabelTree.le_refl]
-  | .node _ _, .leaf true => rfl
   | .node x xs, .node y ys => by
     cases h1 : LabelTree.allSecret (.node x xs) <;> cases h2 : LabelTree.allSecret (.node y ys)
     · have hx : x = false := by cases x <;> simp_all [LabelTree.allSecret]
+      subst hx
       rw [LabelTree.join]
       simp only [h1, h2, Bool.or_false, Bool.false_eq_true, ite_false]
       rw [LabelTree.le]
-      rw [hx] at h1 ⊢
       simp [h1, LabelTree.leList_join_left xs ys]
     all_goals
       rw [LabelTree.join]
@@ -555,20 +547,18 @@ end
 mutual
 public theorem LabelTree.le_join_right : ∀ (a b : LabelTree), b.le (a.join b) = true
   | .leaf false, b => by cases b <;> simp [LabelTree.join, LabelTree.le_refl]
-  | .leaf true, b => by
-    cases b with
-    | leaf s => cases s <;> rfl
-    | node _ _ => simp [LabelTree.join, LabelTree.le]
+  | .leaf true, .leaf s => by cases s <;> rfl
+  | .leaf true, .node _ _ => by simp [LabelTree.join, LabelTree.le]
   | .node s fs, .leaf false => by
     cases hall : LabelTree.allSecret (.node s fs) <;> simp [LabelTree.join, LabelTree.le, hall]
   | .node _ _, .leaf true => rfl
   | .node x xs, .node y ys => by
     cases h1 : LabelTree.allSecret (.node x xs) <;> cases h2 : LabelTree.allSecret (.node y ys)
     · have hy : y = false := by cases y <;> simp_all [LabelTree.allSecret]
+      subst hy
       rw [LabelTree.join]
       simp only [h1, h2, Bool.or_false, Bool.false_eq_true, ite_false]
       rw [LabelTree.le]
-      rw [hy] at h2 ⊢
       simp [h2, LabelTree.leList_join_right xs ys]
     all_goals
       rw [LabelTree.join]
@@ -587,18 +577,16 @@ mutual
 public theorem LabelTree.le_raiseAt :
     ∀ (t : LabelTree) (sel : List Nat) (need : LabelTree), t.le (t.raiseAt sel need) = true
   | t, [], need => by
-    have hr : t.raiseAt [] need = t.join need := by cases t <;> rfl
-    rw [hr]
+    rw [show t.raiseAt [] need = t.join need by cases t <;> rfl]
     exact LabelTree.le_join_left t need
-  | .leaf false, k :: ks, need => by simp [LabelTree.raiseAt, LabelTree.le]
-  | .leaf true, k :: ks, need => by simp [LabelTree.raiseAt, LabelTree.le]
+  | .leaf false, _ :: _, _ | .leaf true, _ :: _, _ => by simp [LabelTree.raiseAt, LabelTree.le]
   | .node s fs, k :: ks, need => by
     cases hall : LabelTree.allSecret (.node s fs)
     · have hs : s = false := by cases s <;> simp_all [LabelTree.allSecret]
+      subst hs
       rw [LabelTree.raiseAt]
       simp only [hall, Bool.false_eq_true, ite_false]
       rw [LabelTree.le]
-      rw [hs] at hall ⊢
       simp [hall, LabelTree.leList_raiseAtList fs k ks need]
     · rw [LabelTree.raiseAt]
       simp only [hall, ite_true]
@@ -725,17 +713,20 @@ where ValAgree.get_eq_of_not_isSecret :
           · simp [LabelTree.allSecret] at hall
         | node _ fs =>
           have h' := h hall
-          cases v₁ <;> cases v₂
-          all_goals
-            first
-            | rfl
-            | exact False.elim (by cases h')
-            |
+          cases v₁ with
+          | agg _ =>
+            cases v₂ with
+            | agg _ =>
               exact
                 ValAgreeList.get_eq_of_not_isSecret h'
                   (by
                     simpa [LabelTree.atPath, LabelTree.field, hall,
                       List.getD_eq_getElem?_getD] using hsec)
+            | _ => cases h'
+          | _ =>
+            cases v₂ with
+            | agg _ => cases h'
+            | _ => rfl
 
 public theorem ValAgree.get_eq_of_not_isSecret :
     ∀ {t : LabelTree} {sel : List Nat} {v₁ v₂ : Val},
@@ -1590,16 +1581,20 @@ private theorem Holds.resolve_index {cells : List Cell} {st : State} {q : PlaceQ
       have hfree := h.get_free (pr := ⟨bp, info.view.tree, v⟩) lies got
       subst hv
       simp [pointsBelow] at hfree
-  split at hr <;> try simp only [reduceCtorEq] at hr
-  all_goals
-    rename_i hget
+  split at hr
+  · rename_i hget
     split at hr <;> try simp only [reduceCtorEq] at hr
     rw [← Option.some.inj hr]
-    first
-    | obtain ⟨tc, at_⟩ := (views _ hget).1 _ rfl
-    | obtain ⟨tc, at_⟩ := (views _ hget).2 _ _ _ rfl
+    obtain ⟨tc, at_⟩ := (views _ hget).1 _ rfl
     exact
       ⟨tc, ⟨at_.rootLt, at_.cell, at_.noRef, by simp [atPath_append, at_.labelEq, LabelTree.field]⟩⟩
+  · rename_i hget
+    split at hr <;> try simp only [reduceCtorEq] at hr
+    rw [← Option.some.inj hr]
+    obtain ⟨tc, at_⟩ := (views _ hget).2 _ _ _ rfl
+    exact
+      ⟨tc, ⟨at_.rootLt, at_.cell, at_.noRef, by simp [atPath_append, at_.labelEq, LabelTree.field]⟩⟩
+  · simp only [reduceCtorEq] at hr
 
 /-- Resolving a dereference place `.deref (.var idx)` yields `LiesIn`. -/
 private theorem Holds.resolve_deref {cells : List Cell} {st : State} {q : PlaceQuery}
