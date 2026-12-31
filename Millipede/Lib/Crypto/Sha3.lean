@@ -100,6 +100,10 @@ public abbrev maxOutLen : Nat :=
 public abbrev maxOutBlocks : Nat :=
   911
 
+/-- Valid FIPS 202 sponge rate in bytes: between `sha3_512Rate` and `maxRate`, lane-aligned. -/
+public abbrev ValidRate (rate : Nat) : Prop :=
+  sha3_512Rate ≤ rate ∧ rate ≤ maxRate ∧ rate % 8 = 0
+
 /-! ## FIPS 202 specification -/
 
 /-- The 24 round constants of Keccak-f[1600] from FIPS 202 Section 3.2.5. -/
@@ -371,6 +375,75 @@ private theorem vector_chi_row (v : Vector UInt64 25) (y : Nat) (hy : y < 5) :
   · simp [hrow, show y * 5 + 4 ≠ i by omega, show y * 5 + 3 ≠ i by omega,
       show y * 5 + 2 ≠ i by omega, show y * 5 + 1 ≠ i by omega, show y * 5 ≠ i by omega]
 
+/-- Column-wise `theta` update invariant through column `k`. -/
+private abbrev ThetaXInv (st st' : Vector UInt64 25) (c : Vector UInt64 5) (k : Nat) : Prop :=
+  ∀ y j,
+    y < 5 →
+      j < 5 →
+      lane st'.toList (j + 5 * y) =
+        if j < k then lane st.toList (j + 5 * y) ^^^ thetaD c.toList j
+        else lane st.toList (j + 5 * y)
+
+/-- Sequential column XOR update matching the five lane assignments of `keccakTheta`. -/
+private def thetaXorCol (v : Vector UInt64 25) (x : Nat) (d : UInt64) (hx : x < 5) :
+    Vector UInt64 25 :=
+  let v1 := v.set x (v[x] ^^^ d) (by omega)
+  let v2 := v1.set (x + 5) (v1[x + 5] ^^^ d) (by omega)
+  let v3 := v2.set (x + 10) (v2[x + 10] ^^^ d) (by omega)
+  let v4 := v3.set (x + 15) (v3[x + 15] ^^^ d) (by omega)
+  v4.set (x + 20) (v4[x + 20] ^^^ d) (by omega)
+
+private theorem thetaD_of_rotl64 {c : Vector UInt64 5} {x : Nat} {r : UInt64}
+    (hr : rotl64.Post (c[(x + 1) % 5]) 1 r) : c[(x + 4) % 5] ^^^ r = thetaD c.toList x := by
+  have h := eq_of_rotl64_post hr
+  simp only [UInt64.reduceToNat] at h
+  rw [h, thetaD_eq]
+
+private theorem keccakTheta_step_x {st st' : Vector UInt64 25} {c : Vector UInt64 5} {x : Nat}
+    (hx : x < 5) (hinv : ThetaXInv st st' c x) :
+    ThetaXInv st (thetaXorCol st' x (thetaD c.toList x) hx) c (x + 1) := by
+  intro y j hy hj
+  rw [lane_toList _ (j + 5 * y) (by omega)]
+  dsimp only [thetaXorCol]
+  simp only [Vector.getElem_set_ne _ _ (by omega : x ≠ x + 5),
+    Vector.getElem_set_ne _ _ (by omega : x ≠ x + 10),
+    Vector.getElem_set_ne _ _ (by omega : x + 5 ≠ x + 10),
+    Vector.getElem_set_ne _ _ (by omega : x ≠ x + 15),
+    Vector.getElem_set_ne _ _ (by omega : x + 5 ≠ x + 15),
+    Vector.getElem_set_ne _ _ (by omega : x + 10 ≠ x + 15),
+    Vector.getElem_set_ne _ _ (by omega : x ≠ x + 20),
+    Vector.getElem_set_ne _ _ (by omega : x + 5 ≠ x + 20),
+    Vector.getElem_set_ne _ _ (by omega : x + 10 ≠ x + 20),
+    Vector.getElem_set_ne _ _ (by omega : x + 15 ≠ x + 20)]
+  rw [vector_xor_col st' x (thetaD c.toList x) hx y j hy hj]
+  by_cases hjp : j = x
+  · have hrhs : j < x + 1 := by omega
+    rw [ite_eq_left hrhs, ite_eq_left hjp]
+    subst hjp
+    have hprev := hinv y j hy hj
+    rw [ite_eq_right (Nat.lt_irrefl _), lane_toList _ _ (by omega)] at hprev
+    rw [hprev]
+  · rw [ite_eq_right hjp]
+    have hprev := hinv y j hy hj
+    rw [lane_toList _ _ (by omega)] at hprev
+    simpa [show j < x + 1 ↔ j < x by omega] using hprev
+
+private theorem keccakTheta_exit {st st' : Vector UInt64 25} {c' : Vector UInt64 5}
+    (hc : ∀ j, j < 5 → lane c'.toList j = if j < 5 then thetaCol st.toList j else 0)
+    (hx : ThetaXInv st st' c' 5) : st'.toList = thetaSpec st.toList := by
+  have hcx : c'.toList = (List.range 5).map (thetaCol st.toList) := by
+    apply List.ext_getElem (by simp)
+    intro j hj _
+    simp only [Vector.length_toList] at hj
+    simpa [lane, List.getD_eq_getElem?_getD, hj] using hc j hj
+  apply List.ext_getElem (by simp [thetaSpec])
+  intro i hi _
+  simp only [Vector.length_toList] at hi
+  have hstep := hx (i / 5) (i % 5) (by omega) (by omega)
+  simp only [show i % 5 < 5 by omega, ↓reduceIte, show i % 5 + 5 * (i / 5) = i by omega] at hstep
+  rw [lane_toList _ i hi] at hstep
+  simp [thetaSpec, ← hcx, hstep, lane, List.getD_eq_getElem?_getD, show i % 5 < 5 by omega]
+
 set_option mp.autoProve false in
 -- FIPS 202 `theta` step on `st`.
 mp def keccakTheta (st : &mut Arr (Labeled ℓ UInt64) 25) ensures st'.toList = thetaSpec st.toList :
@@ -424,65 +497,72 @@ mp prove keccakTheta by
   mp_case loop_entry.x => simp
   mp_case loop_step.x =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    have hd :
-      ∀ (c : Vector UInt64 5) r,
-        rotl64.Post (c[(pref.length + 1) % 5]) 1 r →
-          c[(pref.length + 4) % 5] ^^^ r = thetaD c.toList pref.length := by
-      intro c r hr
-      have h := eq_of_rotl64_post hr
-      simp only [UInt64.reduceToNat] at h
-      rw [h, thetaD_eq]
-    intro y j hy hj
+    have hdd := thetaD_of_rotl64 ‹rotl64.Post _ 1 _›
     simp only [List.length_append, List.length_singleton]
-    rw [lane_toList _ (j + 5 * y) (by omega)]
-    have hset :
-      ∀ (v : Vector UInt64 25) (x : Nat) (d : UInt64) (hx : x < 5),
-        (((((v.set x (v[x] ^^^ d) (by omega)).set (x + 5) (v[x + 5] ^^^ d) (by omega)).set (x + 10)
-                      (v[x + 10] ^^^ d) (by omega)).set
-                  (x + 15) (v[x + 15] ^^^ d) (by omega)).set
-              (x + 20) (v[x + 20] ^^^ d) (by omega))[j + 5 * y]'(by omega) =
-          if j = x then v[j + 5 * y]'(by omega) ^^^ d else v[j + 5 * y]'(by omega) :=
-      fun v x d hx => vector_xor_col v x d hx y j hy hj
-    simp only [Vector.getElem_set_ne _ _ (by omega : pref.length ≠ pref.length + 5),
-      Vector.getElem_set_ne _ _ (by omega : pref.length ≠ pref.length + 10),
-      Vector.getElem_set_ne _ _ (by omega : pref.length + 5 ≠ pref.length + 10),
-      Vector.getElem_set_ne _ _ (by omega : pref.length ≠ pref.length + 15),
-      Vector.getElem_set_ne _ _ (by omega : pref.length + 5 ≠ pref.length + 15),
-      Vector.getElem_set_ne _ _ (by omega : pref.length + 10 ≠ pref.length + 15),
-      Vector.getElem_set_ne _ _ (by omega : pref.length ≠ pref.length + 20),
-      Vector.getElem_set_ne _ _ (by omega : pref.length + 5 ≠ pref.length + 20),
-      Vector.getElem_set_ne _ _ (by omega : pref.length + 10 ≠ pref.length + 20),
-      Vector.getElem_set_ne _ _ (by omega : pref.length + 15 ≠ pref.length + 20)]
-    rw [hset st' pref.length _ (by omega)]
-    by_cases hjp : j = pref.length
-    · have hrhs : j < pref.length + 1 := by omega
-      rw [if_pos hrhs, if_pos hjp]
-      subst hjp
-      have hprev := ‹∀ y j, y < 5 → j < 5 → _› y pref.length hy hj
-      rw [if_neg (Nat.lt_irrefl _), lane_toList _ _ (by omega)] at hprev
-      have hdd := hd _ _ ‹rotl64.Post _ 1 _›
-      rw [hprev, hdd]
-    · rw [if_neg hjp]
-      have hprev := ‹∀ y j, y < 5 → j < 5 → _› y j hy hj
-      rw [lane_toList _ _ (by omega)] at hprev
-      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hprev
-  mp_case
-    loop_exit.x =>
-    have hc : ∀ j, j < 5 → lane c'.toList j = if j < 5 then thetaCol st.toList j else 0 := by
-      simpa [length_range_usize] using ‹∀ j, j < 5 → _›
-    have hcx : c'.toList = (List.range 5).map (thetaCol st.toList) := by
-      apply List.ext_getElem (by simp)
-      intro j hj _
-      simp only [Vector.length_toList] at hj
-      simpa [lane, List.getD_eq_getElem?_getD, hj] using hc j hj
-    apply List.ext_getElem (by simp [thetaSpec])
-    intro i hi _
-    simp only [Vector.length_toList] at hi
-    have hstep := ‹∀ y j, y < 5 → j < 5 → _› (i / 5) (i % 5) (by omega) (by omega)
-    simp only [length_range_usize, show i % 5 < 5 by omega, ↓reduceIte,
-      show i % 5 + 5 * (i / 5) = i by omega] at hstep
-    rw [lane_toList _ i hi] at hstep
-    simp [thetaSpec, ← hcx, hstep, lane, List.getD_eq_getElem?_getD, show i % 5 < 5 by omega]
+    rw [hdd]
+    exact keccakTheta_step_x (by omega) ‹∀ y j, y < 5 → j < 5 → _›
+  mp_case loop_exit.x =>
+    exact
+      keccakTheta_exit (by simpa [length_range_usize] using ‹∀ j, j < 5 → _›)
+        (by simpa [length_range_usize] using ‹∀ y j, y < 5 → j < 5 → _›)
+
+/-- Loop invariant for the first loop of `keccakRhoPi` filling `b`. -/
+private abbrev RhoPiFillInv (st b : Vector UInt64 25) (k : Nat) : Prop :=
+  ∀ j,
+    j < 25 →
+      lane b.toList j =
+        if j < k then rotl64Spec (lane st.toList (piSrcList.getD j 0)) (piRotList.getD j 0) else 0
+
+private theorem keccakRhoPi_step_i {st b' : Vector UInt64 25} {i : Nat} {v : UInt64} (hi : i < 25)
+    (hrot : rotl64.Post (st[piSrcTab[i].toNat]'(piSrcTab_lt i hi)) piRotTab[i].toUInt64 v)
+    (hinv : RhoPiFillInv st b' i) : RhoPiFillInv st (b'.set i v hi) (i + 1) := by
+  have hs : piSrcTab[i].toNat = piSrcList.getD i 0 := by
+    rw [piSrcTab.get i hi]
+    exact piSrc_val i hi
+  have hr : piRotTab[i].toUInt64.toNat = piRotList.getD i 0 := by
+    rw [UInt8.toNat_toUInt64, piRotTab.get i hi]
+    exact piRot_val i hi
+  intro j hj
+  rw [lane_toList _ j hj, Vector.getElem_set]
+  by_cases hjp : j = i
+  · subst hjp
+    rw [ite_eq_left rfl, ite_eq_left (Nat.lt_succ_self _), eq_of_rotl64_post hrot, hr, ←
+      lane_toList st _ (piSrcTab_lt j hj), hs]
+  · rw [ite_eq_right (Ne.symm hjp)]
+    have hp := hinv j hj
+    rw [lane_toList _ j hj] at hp
+    simpa [show j < i + 1 ↔ j < i by omega] using hp
+
+private theorem keccakRhoPi_step_k {st st' b : Vector UInt64 25} {k : Nat} (hk : k < 25)
+    (hinv : ∀ j, j < 25 → lane st'.toList j = if j < k then lane b.toList j else lane st.toList j) :
+    ∀ j,
+      j < 25 →
+        lane (st'.set k (b[k]'hk) hk).toList j =
+          if j < k + 1 then lane b.toList j else lane st.toList j := by
+  intro j hj
+  rw [lane_toList _ j hj, Vector.getElem_set]
+  by_cases hjp : j = k
+  · subst hjp
+    rw [ite_eq_left rfl, ite_eq_left (Nat.lt_succ_self _), lane_toList _ _ hj]
+  · rw [ite_eq_right (Ne.symm hjp)]
+    have hp := hinv j hj
+    rw [lane_toList _ j hj] at hp
+    simpa [show j < k + 1 ↔ j < k by omega] using hp
+
+private theorem keccakRhoPi_exit {st st' b' : Vector UInt64 25} (hb : RhoPiFillInv st b' 25)
+    (hst :
+      ∀ j, j < 25 → lane st'.toList j = if j < 25 then lane b'.toList j else lane st.toList j) :
+    st'.toList = rhoPiSpec st.toList := by
+  apply List.ext_getElem (by simp [rhoPiSpec])
+  intro i hi _
+  simp only [Vector.length_toList] at hi
+  have h1 := hst i hi
+  have h2 := hb i hi
+  simp only [hi, ↓reduceIte] at h1 h2
+  rw [lane_toList _ i hi, lane_toList b' i hi] at h1
+  rw [lane_toList _ i hi] at h2
+  rw [Vector.getElem_toList, h1, h2]
+  simp [rhoPiSpec]
 
 set_option mp.autoProve false in
 -- Combined FIPS 202 `rho` and `pi` steps on `st`.
@@ -526,9 +606,12 @@ mp prove keccakRhoPi by
   mp_case pre =>
     try have := Range.split_usize ‹_ = _ ++ _ :: _›
     first
-    | (simp only [piSrcTab.make.Pre]; try trivial)
-    | (simp only [piRotTab.make.Pre]; try trivial)
-    | (simp only [rotl64.Pre, UInt8.toNat_toUInt64] at *; exact piRotTab_lt _ (by omega))
+    | ( simp only [piSrcTab.make.Pre]
+        try trivial)
+    | ( simp only [piRotTab.make.Pre]
+        try trivial)
+    | ( simp only [rotl64.Pre, UInt8.toNat_toUInt64] at *
+        exact piRotTab_lt _ (by omega))
   mp_case
     loop_entry.i =>
     have h :
@@ -543,56 +626,87 @@ mp prove keccakRhoPi by
     exact h _ ‹_›
   mp_case loop_step.i =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    have hs : piSrcTab[pref.length].toNat = piSrcList.getD pref.length 0 := by
-      rw [piSrcTab.get _ (by omega)]; exact piSrc_val _ (by omega)
-    have hr : piRotTab[pref.length].toUInt64.toNat = piRotList.getD pref.length 0 := by
-      rw [UInt8.toNat_toUInt64, piRotTab.get _ (by omega)]; exact piRot_val _ (by omega)
-    intro j hj
     simp only [List.length_append, List.length_singleton]
-    rw [lane_toList _ j hj, Vector.getElem_set]
-    by_cases hjp : j = pref.length
-    · subst hjp
-      rw [if_pos rfl, if_pos (Nat.lt_succ_self _), eq_of_rotl64_post h_rotl64, hr, ←
-        lane_toList st _ (by assumption), hs]
-    · rw [if_neg (Ne.symm hjp)]
-      have hp := ‹∀ j, j < 25 → _› j hj
-      rw [lane_toList _ j hj] at hp
-      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
+    exact keccakRhoPi_step_i (by omega) h_rotl64 ‹∀ j, j < 25 → _›
   mp_case loop_entry.k => simp
   mp_case loop_step.k =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    intro j hj
     simp only [List.length_append, List.length_singleton]
-    rw [lane_toList _ j hj, Vector.getElem_set]
-    by_cases hjp : j = pref.length
-    · subst hjp; rw [if_pos rfl, if_pos (Nat.lt_succ_self _), lane_toList _ _ hj]
-    · rw [if_neg (Ne.symm hjp)]
-      have hp := ‹∀ j, j < 25 → lane _ j = if j < pref.length then _ else _› j hj
-      rw [lane_toList _ j hj] at hp
-      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
+    exact keccakRhoPi_step_k (by omega) ‹∀ j, j < 25 → lane _ j = if j < pref.length then _ else _›
   mp_case loop_exit.k =>
-    apply List.ext_getElem (by simp [rhoPiSpec])
-    intro i hi _
-    simp only [Vector.length_toList] at hi
-    have h1 :=
-      ‹∀ j,
-            j < 25 →
-              lane _ j =
-                if j < ({ lo := 0, hi := 25 } : Range usize).toList.length then lane b'.toList j
-                else lane st.toList j›
-        i hi
-    have h2 := ‹∀ j, j < 25 → lane b'.toList j = _› i hi
-    simp only [length_range_usize, hi, ↓reduceIte] at h1 h2
-    rw [lane_toList _ i hi, lane_toList b' i hi] at h1
-    rw [lane_toList _ i hi] at h2
-    rw [Vector.getElem_toList, h1, h2]
-    simp [rhoPiSpec]
+    exact
+      keccakRhoPi_exit (by simpa [length_range_usize] using ‹∀ j, j < 25 → lane b'.toList j = _›)
+        (by
+          simpa [length_range_usize] using
+            ‹∀ j,
+                j < 25 →
+                  lane _ j =
+                    if j < ({ lo := 0, hi := 25 } : Range usize).toList.length then lane b'.toList j
+                    else lane st.toList j›)
 
 theorem chiLane_row (b : List UInt64) (y k : Nat) (hk : k < 5) :
     chiLane b (y * 5 + k) =
       lane b (y * 5 + k) ^^^
         (~~~lane b (y * 5 + (k + 1) % 5) &&& lane b (y * 5 + (k + 2) % 5)) := by
   simp [chiLane, show (y * 5 + k) / 5 = y by omega, show (y * 5 + k) % 5 = k by omega]
+
+/-- Row-wise `chi` update invariant through row `k`. -/
+private abbrev ChiRowInv (st st' : Vector UInt64 25) (k : Nat) : Prop :=
+  ∀ i, i < 25 → lane st'.toList i = if i / 5 < k then chiLane st.toList i else lane st.toList i
+
+/-- Sequential row update matching the five lane assignments of `keccakChiIota`. -/
+private def chiApplyRow (v : Vector UInt64 25) (y : Nat) (hy : y < 5) : Vector UInt64 25 :=
+  let r := y * 5
+  let b0 := v[r]'(by omega)
+  let b1 := v[r + 1]'(by omega)
+  let b2 := v[r + 2]'(by omega)
+  let b3 := v[r + 3]'(by omega)
+  let b4 := v[r + 4]'(by omega)
+  let v1 := v.set r (b0 ^^^ (~~~b1 &&& b2)) (by omega)
+  let v2 := v1.set (r + 1) (b1 ^^^ (~~~b2 &&& b3)) (by omega)
+  let v3 := v2.set (r + 2) (b2 ^^^ (~~~b3 &&& b4)) (by omega)
+  let v4 := v3.set (r + 3) (b3 ^^^ (~~~b4 &&& b0)) (by omega)
+  v4.set (r + 4) (b4 ^^^ (~~~b0 &&& b1)) (by omega)
+
+private theorem keccakChiIota_step_y {st st' : Vector UInt64 25} {y : Nat} (hy : y < 5)
+    (hinv : ChiRowInv st st' y) : ChiRowInv st (chiApplyRow st' y hy) (y + 1) := by
+  intro i hi
+  rw [lane_toList _ i hi]
+  dsimp only [chiApplyRow]
+  rw [vector_chi_row st' y hy i hi]
+  by_cases hrow : i / 5 = y
+  · have hk : i % 5 < 5 := Nat.mod_lt _ (by decide)
+    have hb : ∀ k (hk' : k < 5), st'[y * 5 + k] = lane st.toList (y * 5 + k) := by
+      intro k hk'
+      have hp := hinv (y * 5 + k) (by omega)
+      simp only [show (y * 5 + k) / 5 = y by omega, Nat.lt_irrefl, ↓reduceIte] at hp
+      rwa [lane_toList _ _ (by omega)] at hp
+    have h0 := hb 0 (by decide)
+    simp only [Nat.add_zero] at h0
+    have h1 := hb 1 (by decide)
+    have h2 := hb 2 (by decide)
+    have h3 := hb 3 (by decide)
+    have h4 := hb 4 (by decide)
+    have hchi := chiLane_row st.toList y (i % 5) hk
+    rw [show y * 5 + i % 5 = i by omega] at hchi
+    have hrhs : i / 5 < y + 1 := by omega
+    rw [ite_eq_left hrow, ite_eq_left hrhs, hchi]
+    rcases (show i % 5 = 0 ∨ i % 5 = 1 ∨ i % 5 = 2 ∨ i % 5 = 3 ∨ i % 5 = 4 by omega) with _ | _ |
+      _ | _ | _
+    · have hi' : i = y * 5 := by omega
+      simp [hi', h0, h1, h2]
+    · have hi' : i = y * 5 + 1 := by omega
+      simp [hi', h1, h2, h3]
+    · have hi' : i = y * 5 + 2 := by omega
+      simp [hi', h2, h3, h4]
+    · have hi' : i = y * 5 + 3 := by omega
+      simp [hi', h3, h4, h0]
+    · have hi' : i = y * 5 + 4 := by omega
+      simp [hi', h4, h0, h1]
+  · rw [ite_eq_right hrow]
+    have hp := hinv i hi
+    rw [lane_toList _ i hi] at hp
+    simpa [show i / 5 < y + 1 ↔ i / 5 < y by omega] using hp
 
 set_option mp.autoProve false in
 -- Combined FIPS 202 `chi` and `iota` steps on `st` for round constant `rc`.
@@ -626,44 +740,8 @@ mp prove keccakChiIota by
   mp_case loop_entry.y => simp
   mp_case loop_step.y =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    intro i hi
     simp only [List.length_append, List.length_singleton]
-    rw [lane_toList _ i hi, vector_chi_row st' pref.length (by omega) i hi]
-    by_cases hrow : i / 5 = pref.length
-    · have hk : i % 5 < 5 := Nat.mod_lt _ (by decide)
-      have hb :
-        ∀ k (hk' : k < 5), st'[pref.length * 5 + k] = lane st.toList (pref.length * 5 + k) := by
-        intro k hk'
-        have hp := hinv (pref.length * 5 + k) (by omega)
-        simp only [show (pref.length * 5 + k) / 5 = pref.length by omega, Nat.lt_irrefl,
-          ↓reduceIte] at hp
-        rwa [lane_toList _ _ (by omega)] at hp
-      have h0 := hb 0 (by decide)
-      simp only [Nat.add_zero] at h0
-      have h1 := hb 1 (by decide)
-      have h2 := hb 2 (by decide)
-      have h3 := hb 3 (by decide)
-      have h4 := hb 4 (by decide)
-      have hchi := chiLane_row st.toList pref.length (i % 5) hk
-      rw [show pref.length * 5 + i % 5 = i by omega] at hchi
-      have hrhs : i / 5 < pref.length + 1 := by omega
-      rw [if_pos hrow, if_pos hrhs, hchi]
-      rcases (show i % 5 = 0 ∨ i % 5 = 1 ∨ i % 5 = 2 ∨ i % 5 = 3 ∨ i % 5 = 4 by omega) with h | h |
-        h | h | h
-      · have hi' : i = pref.length * 5 := by omega
-        simp [h, hi', h0, h1, h2]
-      · have hi' : i = pref.length * 5 + 1 := by omega
-        simp [h, hi', h1, h2, h3]
-      · have hi' : i = pref.length * 5 + 2 := by omega
-        simp [h, hi', h2, h3, h4]
-      · have hi' : i = pref.length * 5 + 3 := by omega
-        simp [h, hi', h3, h4, h0]
-      · have hi' : i = pref.length * 5 + 4 := by omega
-        simp [h, hi', h4, h0, h1]
-    · rw [if_neg hrow]
-      have hp := hinv i hi
-      rw [lane_toList _ i hi] at hp
-      simpa [show i / 5 < pref.length + 1 ↔ i / 5 < pref.length by omega] using hp
+    exact keccakChiIota_step_y (by omega) hinv
   mp_case loop_exit.y =>
     simp only [keccakChiIota.Post, UInt64.ofNat_toNat]
     apply List.ext_getElem (by simp [chiIotaSpec])
@@ -1357,7 +1435,8 @@ mp prove xorBlock by
     try simp only [decide_eq_true_eq] at h_then
     intro j hj
     rw [show min _ lanes = min pref.length lanes by
-        rw [hlen]; omega]
+        rw [hlen]
+        omega]
     exact hinv j hj
   mp_case loop_step.w.else =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
@@ -1393,11 +1472,77 @@ mp prove xorBlock by
       Nat.min_eq_right (by simp_all [xorBlock.Pre])]
     simp [xorBlockSpec, hi, lane]
 
+/-- Proof-only evidence for the final domain and `0x80` padding XORs of `absorbTail`. -/
+private structure AbsorbTailPadHyps (st st' : Vector UInt64 stateWords) (msg : List UInt8)
+    (off rate : Nat) : Prop where
+  /-- Valid FIPS 202 rate. -/
+  hrate : ValidRate rate
+  /-- Tail offset does not exceed message length. -/
+  hoff : off ≤ msg.length
+  /-- Remaining tail bytes are strictly fewer than `rate`. -/
+  hrem : msg.length - off < rate
+  /-- State `st'` holds `st` XORed with the `msg.length - off` tail bytes. -/
+  hinv : st'.toList = absorbTailBytes st.toList msg off (msg.length - off)
+
+private theorem absorbTail_pad_eq {st st' : Vector UInt64 stateWords} {msg : List UInt8}
+    {off rate : Nat} (dom : UInt8) (h : AbsorbTailPadHyps st st' msg off rate) :
+    let rem := msg.length - off
+    let h1 : rem / 8 < stateWords := by
+      have := h.hrate
+      have := h.hrem
+      dsimp only [ValidRate, maxRate, stateWords] at *
+      omega
+    let h2 : (rate - 1) / 8 < stateWords := by
+      have := h.hrate
+      dsimp only [ValidRate, maxRate, stateWords] at *
+      omega
+    let s1 :=
+      st'.set (rem / 8) (st'[rem / 8]'h1 ^^^ (dom.toUInt64 <<< (UInt64.ofNat (rem % 8) * 8))) h1
+    let s2 := s1.set ((rate - 1) / 8) (s1[(rate - 1) / 8]'h2 ^^^ 9223372036854775808) h2
+    s2.toList = xorBlockSpec st.toList (padTail (msg.drop off) rate dom) 0 (rate / 8) := by
+  have hrate := h.hrate
+  have hoff := h.hoff
+  have hrem := h.hrem
+  dsimp only [ValidRate, sha3_512Rate, maxRate, stateWords] at hrate
+  have hsh := u64_mod8_mul8 (msg.length - off)
+  have hmod : (rate - 1) % 8 = 7 := by omega
+  have h56 : (56 : UInt64) = UInt64.ofNat (((rate - 1) % 8) * 8) := by
+    rw [hmod]
+    rfl
+  have hpad :
+    (9223372036854775808 : UInt64) =
+      padFinalBit.toUInt64 <<< UInt64.ofNat (((rate - 1) % 8) * 8) := by
+    rw [← h56]
+    simp only [padFinalBit]
+    rfl
+  have hv :
+    ∀ (v : Vector UInt64 stateWords) (k : Nat) (hk : k < stateWords),
+      v[k]'(by
+            simp only [stateWords] at hk
+            exact hk) =
+        v.toList.getD k 0 := by
+    intro v k hk
+    rw [← Vector.getElem_toList,
+      getD_eq_getElem _ _ _
+        (by
+          simp only [Vector.length_toList, stateWords] at hk ⊢
+          exact hk)]
+  have hlast : (rate - 1) / 8 < stateWords := by
+    simp only [stateWords]
+    omega
+  have hremIdx : (msg.length - off) / 8 < stateWords := by
+    simp only [stateWords]
+    omega
+  dsimp only
+  rw [Vector.toList_set, hv _ ((rate - 1) / 8) hlast, Vector.toList_set,
+    hv _ ((msg.length - off) / 8) hremIdx, h.hinv, hsh, hpad]
+  exact absorbTail_eq_xorBlock off rate dom (by simp) ⟨by omega, hrate.2.1, hrate.2.2, hoff, hrem⟩
+
 set_option mp.autoProve false in
 -- Absorb remaining bytes from `off`, apply FIPS 202 domain/final padding, and permute.
 mp def absorbTail (st : &mut Arr (Labeled ℓ UInt64) stateWords) (msg : &[Labeled ℓ UInt8])
   (off rate : usize) (dom : UInt8) requires
-  sha3_512Rate ≤ rate ∧ rate ≤ maxRate ∧ rate % 8 = 0 ∧ off ≤ msg.len ∧ msg.len - off < rate ensures
+  ValidRate rate ∧ off ≤ msg.len ∧ msg.len - off < rate ensures
   st'.toList =
     keccakF1600Spec
       (xorBlockSpec st.toList (padTail (msg.toList.drop off) rate (UInt8.ofNat dom)) 0 (rate / 8)) :
@@ -1422,8 +1567,8 @@ mp prove absorbTail by
     have := Slice.bounded msg
     try have := Range.split_usize ‹_ = _ ++ _ :: _›
     try
-      simp_all [absorbTail.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize,
-        sizeMax]
+      simp_all [absorbTail.Pre, ValidRate, sha3_512Rate, maxRate, Slice.len, Scalar.toNat_usize,
+        Scalar.toNat_u64, Scalar.bound_usize, sizeMax]
     try omega
   mp_case pre => try simp_all [keccakF1600.Pre]
   mp_case loop_entry.i => simp only [List.length_nil, Nat.zero_min, absorbTailBytes]
@@ -1432,15 +1577,18 @@ mp prove absorbTail by
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_cons] at hlen
     try simp only [decide_eq_true_eq] at h_then
-    rw [show min _ (msg.len - off) = min pref.length (msg.len - off) by
-        simp only [Slice.len]; rw [hlen]; omega]
+    rw [show min _ (msg.len - off) = min pref.length (msg.len - off)
+        by
+        simp only [Slice.len]
+        rw [hlen]
+        omega]
     exact hinv
   mp_case loop_step.i.else =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
     try simp only [decide_eq_true_eq] at h_else
     simp only [List.length_append, List.length_singleton] at hinv ⊢
-    have hpre := ‹absorbTail.Pre _ _ _ _ _›
-    simp only [absorbTail.Pre, Slice.len] at hpre
+    have hpre := h_pre
+    dsimp only [absorbTail.Pre, ValidRate, sha3_512Rate, maxRate, Slice.len] at hpre
     have hlt : pref.length < msg.toList.length - off := by omega
     rw [show min (pref.length + 1) (msg.toList.length - off) = pref.length + 1 by omega]
     rw [show min pref.length (msg.toList.length - off) = pref.length by omega] at hinv
@@ -1451,35 +1599,46 @@ mp prove absorbTail by
     simp [Nat.zero_add, Slice.toVector]
   mp_case loop_exit.i =>
     simp only [absorbTail.Post, keccakF1600.Post, length_range_usize] at *
-    have hpre := ‹absorbTail.Pre _ _ _ _ _›
-    simp only [absorbTail.Pre, Slice.len] at hpre
-    have hm : min 168 (msg.toList.length - off) = msg.toList.length - off := by omega
+    have hpre := h_pre
+    dsimp only [absorbTail.Pre, Slice.len] at hpre
+    have hrate := hpre.1
+    have hrest := hpre.2
+    have hm : min 168 (msg.toList.length - off) = msg.toList.length - off := by
+      have hr := hrate
+      dsimp only [ValidRate, sha3_512Rate, maxRate] at hr
+      omega
     rw [hm] at hinv
-    have hsh := u64_mod8_mul8 (msg.toList.length - off)
-    have hmod : (rate - 1) % 8 = 7 := by omega
-    have h56 : (56 : UInt64) = UInt64.ofNat (((rate - 1) % 8) * 8) := by
-      rw [hmod]; rfl
-    have hpad :
-      (9223372036854775808 : UInt64) =
-        padFinalBit.toUInt64 <<< UInt64.ofNat (((rate - 1) % 8) * 8) := by
-      rw [← h56]; simp only [padFinalBit]; rfl
-    have hv :
-      ∀ (v : Vector UInt64 stateWords) (k : Nat) (hk : k < stateWords),
-        v[k]'(by
-              simp only [stateWords] at hk; exact hk) =
-          v.toList.getD k 0 := by
-      intro v k hk
-      rw [← Vector.getElem_toList,
-        getD_eq_getElem _ _ _
-          (by
-            simp only [Vector.length_toList, stateWords] at hk ⊢; exact hk)]
-    refine Eq.trans ‹_ = keccakF1600Spec _› ?_
+    refine Eq.trans h_keccakF1600 ?_
     congr 1
-    rw [Vector.toList_set, hv _ ((rate - 1) / 8) (by omega), Vector.toList_set,
-      hv _ ((msg.toList.length - off) / 8) (by omega), hinv, hsh, hpad, UInt8.ofNat_toNat]
-    exact
-      absorbTail_eq_xorBlock off rate dom (by simp)
-        ⟨by omega, hpre.2.1, hpre.2.2.1, hpre.2.2.2.1, hpre.2.2.2.2.1⟩
+    rw [UInt8.ofNat_toNat]
+    exact absorbTail_pad_eq dom ⟨hrate, hrest.1, hrest.2.1, hinv⟩
+
+private theorem absorb_zero_to_replicate {st st' : Vector UInt64 stateWords}
+    (hinv :
+      ∀ j, j < stateWords → lane st'.toList j = if j < stateWords then 0 else lane st.toList j) :
+    st'.toList = List.replicate stateWords 0 := by
+  apply List.ext_getElem (by simp only [Vector.length_toList, List.length_replicate])
+  intro j hj _
+  simp only [Vector.length_toList] at hj
+  have hp := hinv j hj
+  rw [ite_eq_left hj, lane_toList _ j hj] at hp
+  rw [Vector.getElem_toList, hp, List.getElem_replicate]
+
+private theorem absorb_step_zero_lane {st st' : Vector UInt64 stateWords} {i : Nat}
+    (hi : i < stateWords)
+    (hinv : ∀ j, j < stateWords → lane st'.toList j = if j < i then 0 else lane st.toList j) :
+    ∀ j,
+      j < stateWords →
+        lane (st'.set i 0 hi).toList j = if j < i + 1 then 0 else lane st.toList j := by
+  intro j hj
+  rw [lane_toList _ j hj, Vector.getElem_set]
+  by_cases hjp : j = i
+  · subst hjp
+    simp
+  · rw [ite_eq_right (Ne.symm hjp)]
+    have hp := hinv j hj
+    rw [lane_toList _ j hj] at hp
+    simpa [show j < i + 1 ↔ j < i by omega] using hp
 
 set_option mp.autoProve false in
 -- Absorb `msg` into `st` with `rate` bytes per block and domain suffix byte `dom`.
@@ -1511,35 +1670,20 @@ mp prove absorb by
     try omega
   mp_case pre =>
     try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp_all [absorb.Pre, xorBlock.Pre, keccakF1600.Pre, absorbTail.Pre, Slice.len]
+    try
+      simp_all [absorb.Pre, xorBlock.Pre, keccakF1600.Pre, absorbTail.Pre, ValidRate, sha3_512Rate,
+        maxRate, Slice.len]
     try have := block_end_le _ msg.toList.length rate (by omega) (by omega)
     try have := div_mul_le_and_rem_lt msg.toList.length rate (by omega)
     try omega
   mp_case loop_entry.i => simp
   mp_case loop_step.i =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    intro j hj
     simp only [List.length_append, List.length_singleton]
-    rw [lane_toList _ j hj, Vector.getElem_set]
-    by_cases hjp : j = pref.length
-    · subst hjp; simp
-    · rw [if_neg (Ne.symm hjp)]
-      have hp := hinv j hj
-      rw [lane_toList _ j hj] at hp
-      simpa [show j < pref.length + 1 ↔ j < pref.length by omega] using hp
-  mp_case
-    loop_entry.b =>
-    apply
-      List.ext_getElem
-        (by
-          simp only [Vector.length_toList, absorbFullSpec, List.length_nil, Nat.zero_min,
-            List.length_replicate])
-    intro j hj _
-    simp only [Vector.length_toList] at hj
-    have hp := hinv j hj
-    rw [length_range_usize, if_pos hj, lane_toList _ j hj] at hp
-    rw [Vector.getElem_toList, hp]
-    simp only [absorbFullSpec, List.length_nil, Nat.zero_min, List.getElem_replicate]
+    exact absorb_step_zero_lane (by omega) hinv
+  mp_case loop_entry.b =>
+    simp only [absorbFullSpec, List.length_nil, Nat.zero_min]
+    exact absorb_zero_to_replicate (by simpa [length_range_usize] using hinv)
   mp_case loop_step.b.then =>
     have hlen := congrArg List.length hsplit
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
@@ -1548,32 +1692,30 @@ mp prove absorb by
     rw [show min _ (msg.toList.length / rate) = min pref.length (msg.toList.length / rate)
         by
         try simp only [Slice.len]
-        rw [hlen]; omega]
+        rw [hlen]
+        omega]
     exact hinv
   mp_case loop_step.b.else =>
     first
-    | (have := Slice.bounded msg; omega)
+    | ( have := Slice.bounded msg
+        omega)
     | ( obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        try simp only [decide_eq_true_eq] at h_else
-        try simp only [true_and, ↓reduceIte] at *
-        have hx : x.toList = msg.toList := by
-          rw [‹x.toList = Vector.toList msg.toVector›]; rfl
+        try simp only [decide_eq_true_eq, true_and, ↓reduceIte] at *
+        have hx : x.toList = msg.toList := ‹x.toList = Vector.toList msg.toVector›
         simp only [xorBlock.Post, keccakF1600.Post, List.length_append, List.length_singleton] at *
-        rw [show min (pref.length + 1) (msg.toList.length / rate) = pref.length + 1 by omega]
-        rw [show min pref.length (msg.toList.length / rate) = pref.length by omega] at hinv
-        rw [absorbFullSpec, ← hinv, ← hx, h_keccakF1600, h_xorBlock])
+        rw [Nat.min_eq_left (by omega)] at hinv
+        rw [Nat.min_eq_left (by omega), absorbFullSpec, ← hinv, ← hx, h_keccakF1600, h_xorBlock])
   mp_case loop_exit.b =>
     first
-    | (have := Slice.bounded msg; omega)
-    | ( have hpre := ‹absorb.Pre _ _ _ _›
+    | ( have := Slice.bounded msg
+        omega)
+    | ( have hpre := ‹absorb.Pre st msg rate dom›
         simp only [absorb.Pre, Slice.len] at hpre
         try simp only [true_and, ↓reduceIte] at *
-        have hx : x.toList = msg.toList := by
-          rw [‹x.toList = Vector.toList msg.toVector›]; rfl
+        have hx : x.toList = msg.toList := ‹x.toList = Vector.toList msg.toVector›
         simp only [absorb.Post, absorbTail.Post, length_range_usize] at *
-        have hm : min maxMsgBlocks (msg.toList.length / rate) = msg.toList.length / rate :=
-          Nat.min_eq_right (blocks_le_max hpre.1 hpre.2.2.2.1)
-        rw [hm] at hinv
+        have hrest := hpre.2.2
+        rw [Nat.min_eq_right (blocks_le_max hpre.1 hrest.2.1)] at hinv
         rw [h_absorbTail, hinv, hx, absorbSpec])
 
 set_option mp.autoProve false in
@@ -1612,7 +1754,8 @@ mp prove extractBlock by
     simp only [List.length_append, List.length_cons] at hlen
     try simp only [decide_eq_true_eq] at h_then
     rw [show min _ count = min pref.length count by
-        rw [hlen]; omega]
+        rw [hlen]
+        omega]
     exact hinv
   mp_case loop_step.i.else =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
@@ -1624,7 +1767,8 @@ mp prove extractBlock by
     have hpre := ‹extractBlock.Pre st out off count›
     simp only [extractBlock.Pre, Slice.len] at hpre
     have hlen : off + (stateBytes st.toList pref.length).length < out.toList.length := by
-      simp only [length_stateBytes]; omega
+      simp only [length_stateBytes]
+      omega
     have hset :=
       set_take_mid_drop out.toList (stateBytes st.toList pref.length) off
         (st[pref.length / 8] >>> (UInt64.ofNat (pref.length % 8) * 8) &&& 255).toUInt8 hlen
@@ -1642,6 +1786,79 @@ mp prove extractBlock by
     have hm : min 168 count = count := Nat.min_eq_right hpre.1
     rw [hm] at hinv
     exact hinv
+
+/-- Proof-only evidence for computing the `b`-th Keccak state from the loop invariant before
+squeezing block `b`. -/
+private structure SqueezeStateAtHyps (st0 stCur stNext : List UInt64) (b : Nat) : Prop where
+  /-- Loop invariant relating `stCur` to `b` prior blocks. -/
+  hinv : stCur = if b = 0 then st0 else Nat.repeat keccakF1600Spec (b - 1) st0
+  /-- Either `b = 0` and no permutation ran, or `b > 0` and one permutation ran. -/
+  hstep : (b = 0 ∧ stNext = stCur) ∨ (0 < b ∧ stNext = keccakF1600Spec stCur)
+
+private theorem squeeze_state_at {st0 stCur stNext : List UInt64} {b : Nat}
+    (h : SqueezeStateAtHyps st0 stCur stNext b) : stNext = Nat.repeat keccakF1600Spec b st0 := by
+  rcases h.hstep with ⟨hb0, hnext⟩ | ⟨hbpos, hperm⟩
+  · subst hb0
+    rw [hnext, h.hinv]
+    rfl
+  · have hne : b ≠ 0 := by omega
+    have hcur := h.hinv
+    simp only [hne, ↓reduceIte] at hcur
+    rw [hperm, hcur, apply_repeat_succ keccakF1600Spec, Nat.sub_add_cancel (by omega)]
+
+/-- Proof-only evidence for one block squeeze step combining state advance and slice splice. -/
+private structure SqueezeBlockStepHyps (st0 stCur stNext : List UInt64)
+    (out0 outCur outNew : List UInt8) (rate b count : Nat) : Prop where
+  /-- State advance evidence for block `b`. -/
+  hstate : SqueezeStateAtHyps st0 stCur stNext b
+  /-- Output buffer holds `b` squeezed blocks followed by the tail of `out0`. -/
+  hout : outCur = squeezeStream rate b st0 ++ out0.drop (b * rate)
+  /-- `extractBlock` spliced `count` bytes from `stNext` at offset `b * rate`. -/
+  hext :
+    outNew = outCur.take (b * rate) ++ stateBytes stNext count ++ outCur.drop (b * rate + count)
+
+private theorem squeeze_step_full {st0 stCur stNext : List UInt64} {out0 outCur outNew : List UInt8}
+    {rate b : Nat} (h : SqueezeBlockStepHyps st0 stCur stNext out0 outCur outNew rate b rate) :
+    stNext = Nat.repeat keccakF1600Spec b st0 ∧
+      outNew = squeezeStream rate (b + 1) st0 ++ out0.drop ((b + 1) * rate) := by
+  have hst := squeeze_state_at h.hstate
+  refine ⟨hst, ?_⟩
+  rw [h.hext, h.hout, hst, splice_written _ _ _ (b * rate) rate (length_squeezeStream _ _ _), ←
+    squeezeStream_succ, Nat.succ_mul]
+
+private theorem squeeze_exit_zero_rem {st0 : List UInt64} {out0 out' : List UInt8} {rate : Nat}
+    (hrate : 0 < rate)
+    (hout :
+      out' = squeezeStream rate (out0.length / rate) st0 ++ out0.drop (out0.length / rate * rate))
+    (hrem : ¬0 < out0.length - out0.length / rate * rate) :
+    out' = squeezeBytes rate out0.length st0 := by
+  have hd := div_mul_le_and_rem_lt out0.length rate hrate
+  rw [squeezeBytes_of_blocks_rem hrate hd.2
+      (show out0.length = (out0.length / rate) * rate + (out0.length - (out0.length / rate) * rate)
+        by omega)
+      st0,
+    ite_eq_right hrem, List.append_nil, hout, show out0.length / rate * rate = out0.length by omega,
+    List.drop_length, List.append_nil]
+
+private theorem squeeze_exit_pos_rem {st0 stCur stNext : List UInt64}
+    {out0 outCur outNew : List UInt8} {rate : Nat} (hrate : 0 < rate)
+    (hrem : 0 < out0.length - out0.length / rate * rate)
+    (h :
+      SqueezeBlockStepHyps st0 stCur stNext out0 outCur outNew rate (out0.length / rate)
+        (out0.length - out0.length / rate * rate)) :
+    outNew = squeezeBytes rate out0.length st0 := by
+  have hst := squeeze_state_at h.hstate
+  have hd := div_mul_le_and_rem_lt out0.length rate hrate
+  rw [squeezeBytes_of_blocks_rem hrate hd.2
+      (show out0.length = (out0.length / rate) * rate + (out0.length - (out0.length / rate) * rate)
+        by omega)
+      st0,
+    ite_eq_left hrem, h.hext, h.hout, hst,
+    splice_written _ _ _ (out0.length / rate * rate) (out0.length - out0.length / rate * rate)
+      (length_squeezeStream _ _ _),
+    show out0.length / rate * rate + (out0.length - out0.length / rate * rate) = out0.length by
+      omega,
+    List.drop_length, List.append_nil]
 
 set_option mp.autoProve false in
 -- Squeeze `out.len` bytes from post-absorb state `st` into `out` at rate `rate`.
@@ -1666,157 +1883,93 @@ mp def squeeze (st : &mut Arr (Labeled ℓ UInt64) stateWords) (out : &mut [Labe
       keccakF1600 (&mut st)
     extractBlock (&st) out (blocks * rate) rem
 
+private theorem squeeze_blocks_min {st : Vector UInt64 stateWords} {out : Slice UInt8} {rate : Nat}
+    (hpre : squeeze.Pre st out rate) :
+    min maxOutBlocks (out.toList.length / rate) = out.toList.length / rate := by
+  simp only [squeeze.Pre, Slice.len] at hpre
+  have hrest := hpre.2
+  exact Nat.min_eq_right (blocks_le_max hpre.1 hrest.2.1)
+
+private theorem squeeze_state_zero {st0 stCur : List UInt64} {b : Nat}
+    (hinv : stCur = if b = 0 then st0 else Nat.repeat keccakF1600Spec (b - 1) st0) (hb : ¬0 < b) :
+    SqueezeStateAtHyps st0 stCur stCur b :=
+  ⟨hinv, Or.inl ⟨Nat.eq_zero_of_not_pos hb, rfl⟩⟩
+
+private theorem squeeze_state_pos {st0 stCur stNext : List UInt64} {b : Nat}
+    (hinv : stCur = if b = 0 then st0 else Nat.repeat keccakF1600Spec (b - 1) st0) (hb : 0 < b)
+    (hperm : stNext = keccakF1600Spec stCur) : SqueezeStateAtHyps st0 stCur stNext b :=
+  ⟨hinv, Or.inr ⟨hb, hperm⟩⟩
+
+private theorem min_range_eq_of_ge {a b c : Nat} (hle : b ≤ a) (hac : a ≤ c) :
+    min c b = min a b := by omega
+
 mp prove squeeze by
   mp_vcgen
-  mp_case obligation =>
-    have := Slice.bounded out
-    try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try simp_all [squeeze.Pre, Slice.len, Scalar.toNat_usize, Scalar.bound_usize, sizeMax]
-    try have := block_end_le _ out.toList.length rate (by omega) (by omega)
-    try have := div_mul_le_and_rem_lt out.toList.length rate (by omega)
-    try omega
-  mp_case pre =>
-    try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try
-      simp_all [squeeze.Pre, keccakF1600.Pre, extractBlock.Pre, Slice.len, length_squeezeStream,
-        length_range_usize]
-    try have := block_end_le _ out.toList.length rate (by omega) (by omega)
-    try have := div_mul_le_and_rem_lt out.toList.length rate (by omega)
-    try
-      have _hm : min maxOutBlocks (out.toList.length / rate) = out.toList.length / rate :=
-        Nat.min_eq_right (blocks_le_max (by omega) (by omega))
-    try simp only [_hm] at *
-    try rw [Nat.min_eq_left (by omega)] at *
-    try omega
+  all_goals
+    try (
+        have := Slice.bounded out
+        try have := Range.split_usize ‹_ = _ ++ _ :: _›
+        simp_all [squeeze.Pre, keccakF1600.Pre, extractBlock.Pre, Slice.len, Scalar.toNat_usize,
+          Scalar.bound_usize, sizeMax, length_squeezeStream, length_range_usize]
+        try have := block_end_le _ out.toList.length rate (by omega) (by omega)
+        try have := div_mul_le_and_rem_lt out.toList.length rate (by omega)
+        try rw [Nat.min_eq_right (blocks_le_max (by omega) (by omega))] at *
+        try rw [Nat.min_eq_left (by omega)] at *
+        try omega
+        done)
+  all_goals
+    try (
+        simp only [Nat.sub_zero, true_and, ↓reduceIte] at *
+        have hx : x.toList = out'.toList := ‹x.toList = out'.toList›
+        exact ⟨by omega, by simp only [Slice.toList_ofVector, Vector.length_toList, Slice.len, hx]⟩)
   mp_case loop_entry.b => simp [squeezeStream]
   mp_case loop_step.b.then =>
     have hlen := congrArg List.length hsplit
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    obtain ⟨hst, hout⟩ := hinv
-    simp only [List.length_append, List.length_cons] at hlen
-    try simp only [decide_eq_true_eq] at h_then
-    rw [show min _ (out.toList.length / rate) = min pref.length (out.toList.length / rate)
-        by
-        try simp only [Slice.len]
-        rw [hlen]; omega]
-    exact ⟨hst, hout⟩
+    simp only [List.length_append, List.length_cons, decide_eq_true_eq] at *
+    rwa [min_range_eq_of_ge (by omega) (by omega)]
   mp_case loop_step.b.else =>
-    first
-    | (have := Slice.bounded out; omega)
-    | ( simp only [Nat.sub_zero, true_and, ↓reduceIte] at *
-        have hx : x.toList = out'.toList := ‹x.toList = out'.toList›
-        exact ⟨by omega, by simp only [Slice.toList_ofVector, Vector.length_toList, Slice.len, hx]⟩)
-    | ( obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        obtain ⟨hst, hout⟩ := hinv
-        simp only [decide_eq_true_eq, Nat.sub_zero, true_and, ↓reduceIte, List.length_append,
-          List.length_singleton, extractBlock.Post, keccakF1600.Post, Slice.toList_ofVector,
-          Slice.len] at *
-        have hmin1 : min (pref.length + 1) (out.toList.length / rate) = pref.length + 1 := by omega
-        have hmin0 : min pref.length (out.toList.length / rate) = pref.length := by omega
-        rw [hmin0] at hst hout
-        rw [hmin1]
-        simp only [Nat.add_sub_cancel, Nat.succ_ne_zero, ↓reduceIte]
-        by_cases h0 : pref.length = 0
-        · first
-          | (have _hlt : 0 < pref.length := ‹0 < pref.length›; exfalso; omega)
-          | ( simp only [h0, ↓reduceIte] at hst
-              have hs : st'.toList = Nat.repeat keccakF1600Spec pref.length st.toList := by
-                rw [hst, h0]; rfl
-              refine ⟨hs, ?_⟩
-              rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hs,
-                splice_written _ _ _ (pref.length * rate) rate (length_squeezeStream _ _ _), ←
-                squeezeStream_succ, Nat.succ_mul])
-        · first
-          | ( have hnl : ¬0 < pref.length := ‹¬0 < pref.length›
-              exact absurd (Nat.pos_of_ne_zero h0) hnl)
-          | ( simp only [h0, ↓reduceIte] at hst
-              have hk : _ = keccakF1600Spec st'.toList := ‹_ = keccakF1600Spec st'.toList›
-              have hs :
-                keccakF1600Spec st'.toList = Nat.repeat keccakF1600Spec pref.length st.toList := by
-                rw [hst, apply_repeat_succ keccakF1600Spec, Nat.sub_add_cancel (by omega)]
-              refine ⟨by rw [hk, hs], ?_⟩
-              rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hk, hs,
-                splice_written _ _ _ (pref.length * rate) rate (length_squeezeStream _ _ _), ←
-                squeezeStream_succ, Nat.succ_mul]))
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    obtain ⟨hst, hout⟩ := hinv
+    simp only [decide_eq_true_eq, Nat.sub_zero, true_and, ↓reduceIte, List.length_append,
+      List.length_singleton, extractBlock.Post, keccakF1600.Post, Slice.toList_ofVector,
+      Slice.len] at *
+    rw [Nat.min_eq_left (by omega)] at hst hout
+    rw [Nat.min_eq_left (by omega)]
+    simp only [Nat.add_sub_cancel, Nat.succ_ne_zero, ↓reduceIte]
+    have hstAt := by
+      first
+      | exact squeeze_state_pos hst ‹0 < pref.length› ‹_ = keccakF1600Spec st'.toList›
+      | exact squeeze_state_zero hst ‹¬0 < pref.length›
+    exact
+      squeeze_step_full
+        ⟨hstAt, hout, by rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›]⟩
   mp_case loop_exit.b =>
+    obtain ⟨hst, hout⟩ := hinv
+    have hm := squeeze_blocks_min h_pre
+    simp only [squeeze.Pre, length_range_usize, hm, decide_eq_true_eq, Scalar.toNat_usize,
+      Nat.sub_zero, true_and, ↓reduceIte, squeeze.Post, Slice.len, extractBlock.Post,
+      keccakF1600.Post, Slice.toList_ofVector] at *
     first
-    | (have := Slice.bounded out; omega)
-    | ( simp only [Nat.sub_zero, true_and, ↓reduceIte] at *
-        have hx : x.toList = out'.toList := ‹x.toList = out'.toList›
-        exact ⟨by omega, by simp only [Slice.toList_ofVector, Vector.length_toList, Slice.len, hx]⟩)
-    | ( obtain ⟨hst, hout⟩ := hinv
-        have hpre := ‹squeeze.Pre _ _ _›
-        simp only [squeeze.Pre, Slice.len] at hpre
-        have hm : min maxOutBlocks (out.toList.length / rate) = out.toList.length / rate :=
-          Nat.min_eq_right (blocks_le_max hpre.1 hpre.2.2.1)
-        simp only [length_range_usize, hm] at hst hout
-        simp only [decide_eq_true_eq, Nat.sub_zero, true_and, ↓reduceIte, squeeze.Post, Slice.len,
-          extractBlock.Post, keccakF1600.Post, Slice.toList_ofVector] at *
-        have hd := div_mul_le_and_rem_lt out.toList.length rate (by omega)
-        have hsq :=
-          squeezeBytes_of_blocks_rem (by omega) hd.2
-            (show
-              out.toList.length =
-                (out.toList.length / rate) * rate +
-                  (out.toList.length - (out.toList.length / rate) * rate)
-              by omega)
-            st.toList
-        rw [hsq]
-        by_cases hrem : 0 < out.toList.length - (out.toList.length / rate) * rate
-        · first
-          | ( have hnr : ¬0 < out.toList.length - out.toList.length / rate * rate :=
-                ‹¬0 < out.toList.length - out.toList.length / rate * rate›
-              exact absurd hrem hnr)
-          | ( rw [if_pos hrem]
-              by_cases hb0 : out.toList.length / rate = 0
-              · first
-                | ( have _hlt : 0 < out.toList.length / rate := ‹0 < out.toList.length / rate›
-                    exfalso; omega)
-                | ( simp only [hb0, ↓reduceIte] at hst
-                    have hs :
-                      st'.toList =
-                        Nat.repeat keccakF1600Spec (out.toList.length / rate) st.toList := by
-                      rw [hst, hb0]; rfl
-                    rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hs,
-                      splice_written _ _ _ ((out.toList.length / rate) * rate) _
-                        (length_squeezeStream _ _ _),
-                      show
-                        (out.toList.length / rate) * rate +
-                            (out.toList.length - (out.toList.length / rate) * rate) =
-                          out.toList.length
-                        by omega,
-                      List.drop_length, List.append_nil])
-              · first
-                | ( have hnl : ¬0 < out.toList.length / rate := ‹¬0 < out.toList.length / rate›
-                    exact absurd (Nat.pos_of_ne_zero hb0) hnl)
-                | ( simp only [hb0, ↓reduceIte] at hst
-                    have hk : _ = keccakF1600Spec st'.toList := ‹_ = keccakF1600Spec st'.toList›
-                    have hs :
-                      keccakF1600Spec st'.toList =
-                        Nat.repeat keccakF1600Spec (out.toList.length / rate) st.toList := by
-                      rw [hst, apply_repeat_succ keccakF1600Spec, Nat.sub_add_cancel (by omega)]
-                    rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›, hout, hk, hs,
-                      splice_written _ _ _ ((out.toList.length / rate) * rate) _
-                        (length_squeezeStream _ _ _),
-                      show
-                        (out.toList.length / rate) * rate +
-                            (out.toList.length - (out.toList.length / rate) * rate) =
-                          out.toList.length
-                        by omega,
-                      List.drop_length, List.append_nil]))
-        · first
-          | ( have hrp : 0 < out.toList.length - out.toList.length / rate * rate :=
-                ‹0 < out.toList.length - out.toList.length / rate * rate›
-              exact absurd hrp hrem)
-          | ( have heq : (out.toList.length / rate) * rate = out.toList.length := by omega
-              rw [if_neg hrem, List.append_nil, hout, heq, List.drop_length, List.append_nil]))
+    |
+      exact
+        squeeze_exit_zero_rem (by omega) hout
+          ‹¬0 < out.toList.length - out.toList.length / rate * rate›
+    | ( have hstAt := by
+          first
+          |
+            exact
+              squeeze_state_pos hst ‹0 < out.toList.length / rate› ‹_ = keccakF1600Spec st'.toList›
+          | exact squeeze_state_zero hst ‹¬0 < out.toList.length / rate›
+        exact
+          squeeze_exit_pos_rem (by omega) ‹0 < out.toList.length - out.toList.length / rate * rate›
+            ⟨hstAt, hout, by rw [‹a.toList = _›, h_extractBlock, ‹x.toList = out'.toList›]⟩)
 
 set_option mp.autoProve false in
 -- Compute the FIPS 202 sponge output of `msg` into `out`.
 mp def sponge (rate : usize) (dom : UInt8) (msg : &[Labeled ℓ UInt8])
   (out : &mut [Labeled ℓ UInt8]) requires
-  sha3_512Rate ≤ rate ∧
-    rate ≤ maxRate ∧ rate % 8 = 0 ∧ msg.len ≤ maxMsgLen ∧ out.len ≤ maxOutLen ensures
+  ValidRate rate ∧ msg.len ≤ maxMsgLen ∧ out.len ≤ maxOutLen ensures
   out'.toList = spongeSpec rate out.len (UInt8.ofNat dom) msg.toList : Unit := do
   let mut st : Arr (Labeled ℓ UInt64) stateWords := .replicate _ 0
   absorb (&mut st) msg rate dom
@@ -1824,11 +1977,15 @@ mp def sponge (rate : usize) (dom : UInt8) (msg : &[Labeled ℓ UInt8])
 
 mp prove sponge by
   mp_vcgen
-  all_goals try (have := Slice.bounded msg; have := Slice.bounded out; omega)
+  all_goals
+    try (
+        have := Slice.bounded msg
+        have := Slice.bounded out
+        omega)
   all_goals
     try
-      simp_all [sponge.Pre, sponge.Post, absorb.Pre, absorb.Post, squeeze.Pre, squeeze.Post,
-        spongeSpec, UInt8.ofNat_toNat, Slice.len, Slice.toList_ofVector]
+      simp_all [sponge.Pre, sponge.Post, ValidRate, sha3_512Rate, maxRate, absorb.Pre, absorb.Post,
+        squeeze.Pre, squeeze.Post, spongeSpec, UInt8.ofNat_toNat, Slice.len, Slice.toList_ofVector]
   all_goals try (rw [← h_squeeze, Vector.length_toList, ‹x.toList = out.toList›])
   all_goals
     try
@@ -1846,11 +2003,15 @@ public mp def sha3_256 (msg : &[Labeled ℓ UInt8])
 
 mp prove sha3_256 by
   mp_vcgen
-  all_goals try (have := Slice.bounded msg; omega)
+  all_goals
+    try (
+        have := Slice.bounded msg
+        omega)
   all_goals
     try
-      simp_all [sha3_256.Pre, sha3_256.Post, sponge.Pre, sponge.Post, sha3_256Spec, Slice.len,
-        sizeMax, sha3_256Rate, sha3_256Len, Vector.length_toList, Slice.toList_ofVector]
+      simp_all [sha3_256.Pre, sha3_256.Post, sponge.Pre, sponge.Post, ValidRate, sha3_512Rate,
+        maxRate, sha3_256Spec, Slice.len, sizeMax, sha3_256Rate, sha3_256Len, Vector.length_toList,
+        Slice.toList_ofVector]
   all_goals
     try
       (constructor <;>
@@ -1867,11 +2028,15 @@ public mp def sha3_512 (msg : &[Labeled ℓ UInt8])
 
 mp prove sha3_512 by
   mp_vcgen
-  all_goals try (have := Slice.bounded msg; omega)
+  all_goals
+    try (
+        have := Slice.bounded msg
+        omega)
   all_goals
     try
-      simp_all [sha3_512.Pre, sha3_512.Post, sponge.Pre, sponge.Post, sha3_512Spec, Slice.len,
-        sizeMax, sha3_512Rate, sha3_512Len, Vector.length_toList, Slice.toList_ofVector]
+      simp_all [sha3_512.Pre, sha3_512.Post, sponge.Pre, sponge.Post, ValidRate, sha3_512Rate,
+        maxRate, sha3_512Spec, Slice.len, sizeMax, sha3_512Len, Vector.length_toList,
+        Slice.toList_ofVector]
   all_goals
     try
       (constructor <;>
@@ -1888,11 +2053,15 @@ public mp def shake128 (msg : &[Labeled ℓ UInt8]) (out : &mut [Labeled ℓ UIn
 
 mp prove shake128 by
   mp_vcgen
-  all_goals try (have := Slice.bounded msg; have := Slice.bounded out; omega)
+  all_goals
+    try (
+        have := Slice.bounded msg
+        have := Slice.bounded out
+        omega)
   all_goals
     try
-      simp_all [shake128.Pre, shake128.Post, sponge.Pre, sponge.Post, shake128Spec, shake128Rate,
-        Slice.len, Slice.toList_ofVector]
+      simp_all [shake128.Pre, shake128.Post, sponge.Pre, sponge.Post, ValidRate, sha3_512Rate,
+        maxRate, shake128Spec, shake128Rate, Slice.len, Slice.toList_ofVector]
   all_goals try (rw [← h_sponge, Vector.length_toList, ‹x.toList = out.toList›])
   all_goals
     try
@@ -1910,11 +2079,15 @@ public mp def shake256 (msg : &[Labeled ℓ UInt8]) (out : &mut [Labeled ℓ UIn
 
 mp prove shake256 by
   mp_vcgen
-  all_goals try (have := Slice.bounded msg; have := Slice.bounded out; omega)
+  all_goals
+    try (
+        have := Slice.bounded msg
+        have := Slice.bounded out
+        omega)
   all_goals
     try
-      simp_all [shake256.Pre, shake256.Post, sponge.Pre, sponge.Post, shake256Spec, shake256Rate,
-        Slice.len, Slice.toList_ofVector]
+      simp_all [shake256.Pre, shake256.Post, sponge.Pre, sponge.Post, ValidRate, sha3_512Rate,
+        maxRate, shake256Spec, shake256Rate, Slice.len, Slice.toList_ofVector]
   all_goals try (rw [← h_sponge, Vector.length_toList, ‹x.toList = out.toList›])
   all_goals
     try
