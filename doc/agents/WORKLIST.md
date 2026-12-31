@@ -8,7 +8,7 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `a3e9c769` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
+At `905c35cd` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
 `test-readability` with Rule 13 `requires`/`ensures` <= 4 conjuncts, `mp prove` length/semicolons/
 destructure/wildcards/transport, `stale-escape`/`orphan-escape`, `:= fun ... => by`, `where`
 blocks, and 10 diff-only anti-gaming ratchets; `test-meta-audit` across 612 modules; and
@@ -17,37 +17,36 @@ all 16/16 checks passing, covering `/usr/bin/ssh` exec & `-tt` PTY, `/usr/bin/sf
 batch/traversal/symlink-escape, AND `sshClient.run -> /usr/sbin/sshd` `--exec`, `--shell` PTY,
 `internal-sftp` v3 roundtrip, and pre-auth host-key mismatch rejection `rc=1, accepted=3`),
 `MillipedeLib` + `MillipedeMulti` build cleanly (620 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh` reports **173,193** compiler LOC (`Compile` broken below 68k to
-`67,940` `-22.3%`, `Target` `23,934` `-36.9%`, down **`-36,946` net LOC** from the 8/8
-enforcement peak) against the temporary 220,000 rollout ceiling, 47,370 stdlib LOC, 67,130
-examples LOC, and 18,777 test LOC. All six verified targets (`x86_64-linux`, `aarch64-linux`,
-`riscv64-linux`, `riscv32-linux`, `arm64-macos`, `x86_64-windows`) share the unified `LinkFormat`
-/ `ImportLoadedLink` / `ServiceCallsSpec` parametric link stack and have all 12/12 three-axiom
-headline and `CHeadline` theorems pinned in `Millipede/Tests/Axioms.lean` with zero open claims.
-All 6 benchmark kernels run within `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler
-directories** (`Millipede/Backend`, `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`,
-`Millipede/Meta`, `Millipede/Object`, `Millipede/Target`, `Millipede/Translate`) are ratcheted
-into `ENFORCED_DIRS` at 0 readability findings under the hardened linter, `102` total
-`-- readability-allow` escapes (`0` `length`, `0` stale/orphan), and 100% `lean-fmt` compliance.
-All 4 original abstraction waves, all 10/10 Round 2 tracks, **all 10/10 Round 3 tracks**, Round 4
-Wave 4A tracks `R4-2` (`LowerSim{Bytes,Hoare,Copy,Store,Layout}`, `-477` code LOC, `-31` priv
-structs) and `R4-5` (`Inline*`/`CCallProof`/`TypeSound*`/`LinearizeCorrect`, `-142` code LOC,
-`-17` priv structs), Wave L tracks `L1`–`L5` and `L9`, **SSH Stages 1–5**, and `Linter-Hardening`
-have landed.
+are green. `scripts/loc.sh` reports **172,791** compiler LOC (`Compile` `67,940` `-22.3%`,
+`Target` `23,532` `-38.0%`, down **`-37,348` net LOC** from the 8/8 enforcement peak) against the
+temporary 220,000 rollout ceiling, 47,370 stdlib LOC, 68,686 examples LOC, and 18,777 test LOC.
+All six verified targets (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
+`arm64-macos`, `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` /
+`ServiceCallsSpec` parametric link stack and have all 12/12 three-axiom headline and `CHeadline`
+theorems pinned in `Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels
+run within `1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories**
+(`Millipede/Backend`, `Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`,
+`Millipede/Object`, `Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS`
+at 0 readability findings under the hardened linter, `102` total `-- readability-allow` escapes
+(`0` `length`, `0` stale/orphan), and 100% `lean-fmt` compliance. All 4 original abstraction
+waves, all 10/10 Round 2 tracks, **all 10/10 Round 3 tracks**, Round 4 Wave 4A tracks `R4-2`,
+`R4-5`, and `R4-6` (`StubFrameExec` + `SelOk*`, `-402` code LOC, `windowsOverlay 66 -> 22L`),
+Wave L tracks `L1`–`L5` and `L9`, **all 6 SSH Stages (1–6)** (including Rule 13 `0` `>4`-conjunct
+contracts across all 26 SSH files and non-vacuous derivation-bound client `Headline.Holds` host-key
+pinning & post-auth AEAD theorems), `Linter-Hardening`, and the targeted refresh of
+`doc/{PHASES,PROOFS,REFERENCE}.md` have landed.
 
 ## Active tracks
 
-The following tracks are in flight across disjoint CPU slices:
+The following remaining tracks are finishing up cleanly (quota-aware consolidation):
 
-- `Track R4-1-IFlowRelHoareProduct` (Wave 4A, audit polish) runs on `--mem 24G --cpus 0-11`.
-- `Track L6-WgNoiseStepAndPeerMon` (cold-reader polish, on final `lean-fmt`) runs on
-  `--mem 24G --cpus 12-23`.
-- `Track R4-3-LowerSimScopeValueAndEscapes` (Wave 4B) runs on `--mem 24G --cpus 24-35`, clearing
-  18–20 legacy `Compile/LowerSim*` escapes + unifying `EvalCommit`/`CheckedTail`.
-- `Track R4-6-X64StubFrameExecAndSelOk` (Wave 4A) + `Track L8-CryptoBlockLoopAndHygiene` (final
-  verification) run on `--mem 24G --cpus 36-47`.
-- `Track L7-MlKemLoopSplitAndNttCrt` (final full build) runs on `--mem 24G --cpus 48-59`.
-- `Track Ssh-Stage6` (audit polish) runs on `--mem 24G --cpus 60-71`.
+- `Track R4-1-IFlowRelHoareProduct` (Wave 4A, final consolidation) on `--mem 24G --cpus 0-11`.
+- `Track L6-WgNoiseStepAndPeerMon` (in final `CLEAN` re-check: 0 findings across all 18 `Wg` files)
+  on `--cpus 12-23`.
+- `Track R4-3-LowerSimScopeValueAndEscapes` (Wave 4B, checkpointing incrementally) on
+  `--mem 24G --cpus 24-35`.
+- `Track L8-CryptoBlockLoopAndHygiene` (final polish) on `--mem 24G --cpus 36-47`.
+- `Track L7-MlKemLoopSplitAndNttCrt` (final polish) on `--mem 24G --cpus 48-59`.
 
 ## Live queue
 
