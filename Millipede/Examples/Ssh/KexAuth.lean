@@ -1,7 +1,7 @@
 module
 
 public import Millipede.Lib.Codec
-public import Millipede.Examples.Ssh.WireCodec
+public import Millipede.Lib.WireCodec
 
 /-!
 # Verified SSH key exchange and user authentication
@@ -15,7 +15,7 @@ set_option experimental.vcgen true
 
 namespace Millipede.Examples.Ssh.KexAuth
 
-open Millipede Millipede.Lib Millipede.Examples.Ssh.WireCodec
+open Millipede Millipede.Lib Millipede.Lib.WireCodec
 
 public abbrev msgServiceRequest : UInt8 :=
   5

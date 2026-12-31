@@ -7,6 +7,7 @@ public import Millipede.Lib.Bytes
 public import Millipede.Lib.Crc32
 public import Millipede.Lib.Parser
 public import Millipede.Lib.Codec
+public import Millipede.Lib.WireCodec
 public import Millipede.Lib.Mono
 public import Millipede.Lib.Map
 public import Millipede.Lib.Links
