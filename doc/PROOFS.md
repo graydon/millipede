@@ -144,17 +144,17 @@ AArch64 and x86-64 backends with the Mach-O and PE object formats and OS call mo
 `Target/A64/MacosProofs.lean`, `Target/X64/WindowsProofs.lean` and
 `Target/X64/WindowsHeadline.lean`.
 
-Five parametric abstractions share the linking, loading and OS-model proofs across all six targets.
-`Link.LinkFormat` in `Link/Placed.lean` and `Link.ImportLoadedLink` in `Link/ImportLink.lean`
-abstract executable-format loading and import-stub placement over ELF, Mach-O and PE, while
-`Link.ServiceCallsSpec` in `Link/Service.lean` packages target OS service-call refinement for Linux
-raw system calls, macOS libSystem and Windows kernel32. `Link.MappedStage` in `Link/Compiled.lean`
-factors per-function stage lookup across the inliner, `lower` and the backend, and
-`Link.ReactorRunSpec` in `Link/ReactorCall.lean` together with `Backend.ReactorMem` in
-`Backend/ReactorMem.lean` share register zeroing, root-memory zeroing and stub entry proofs across
-targets. `Backend.SelTarget.Overlay` in `Backend/SelOverlay.lean` overlays an OS step function and
-code guard onto a base ISA's `SelTarget`, so arm64 macOS and x86-64 Windows reuse the AArch64 and
-x86-64 selection and placement theorems directly.
+Several parametric abstractions share the linking, loading and OS-model proofs across all six
+targets. `Link.LinkFormat` in `Link/Placed.lean` and `Link.ImportLoadedLink` in
+`Link/ImportLink.lean` abstract executable-format loading and import-stub placement over ELF,
+Mach-O and PE, while `Link.ServiceCallsSpec` in `Link/Service.lean` packages target OS service-call
+refinement for Linux raw system calls, macOS libSystem and Windows kernel32. `Link.MappedStage` in
+`Link/Compiled.lean` factors per-function stage lookup across the inliner, `lower` and the backend,
+and `Link.ReactorRunSpec` in `Link/ReactorCall.lean` together with `ReactorMem.StubCore` and
+`ReactorMem.ZeroLoop` in `Backend/ReactorMem.lean` share register zeroing, root-memory zeroing and
+stub entry proofs across targets. `Backend.SelTarget.Overlay` in `Backend/SelOverlay.lean` overlays
+an OS step function and code guard onto a base ISA's `SelTarget`, so arm64 macOS and x86-64 Windows
+reuse the AArch64 and x86-64 selection and placement theorems directly.
 
 ### The theorems for the six targets
 
@@ -594,10 +594,10 @@ relation or from the call's own arguments.
 ## The checks and the borrow checker
 
 The checks run before any pass, and their results are premises of the proofs of the inliner and of
-`lower`. Two shared Core foundations sit beneath the checks and Core passes: `Core.Exp.eval_hoare`
-and `Core.EntryCellsSpec` in `Core/SemProofs.lean` provide structural Hoare induction and
-call-boundary specifications over `Core.Exp.eval`, and `Core/PathLens.lean` centralises lawful
-value, store, frame-extension, place-resolution and array-window path optics. `Check.fn` of `Millipede/Compile/Check.lean` checks types and signatures: every term has
+`lower`. Beneath the checks and Core passes, `Core.Exp.eval_hoare` and `Core.EntryCellsSpec` in
+`Core/SemProofs.lean` provide structural Hoare induction and call-boundary specifications over
+`Core.Exp.eval`, while `Core/PathLens.lean` centralises lawful value, store, frame-extension,
+place-resolution and array-window path optics. `Check.fn` of `Millipede/Compile/Check.lean` checks types and signatures: every term has
 the type its context expects, every signature has a word convention, every call names a function
 defined before it or imported at its declared signature, and only places that a `let` of the body
 binds or that an exclusive reference reaches are assigned. `Borrow.fn` of
@@ -680,8 +680,9 @@ standard form of noninterference, in which the two runs agree on the shapes of s
 public cell and no event under a secret condition, and `LabelSound.lock` that two runs under a
 public condition and whose visits are typed end in stores that agree on their public cells and on
 the lengths of any slices their cells hold. `Compile/LabelSoundState.lean` factors the mode-indexed
-store relation `RelMode` as the product of `Rel` and `LensInv`, together with `PlaceView` optic
-lemmas shared across `LabelSoundRun`, `LabelSoundLock` and `CtSound`.
+store relation `RelMode` as the product of `Rel` and `LensInvOpt`, instantiated as `RelLens` when
+tracking fixed-length arrays, together with the place-resolution lemmas `Holds.resolve`,
+`Rel.view_eq` and `Rel.resolve_eq` shared across `LabelSoundRun`, `LabelSoundLock` and `CtSound`.
 
 The headline gives the machine the source's traces under every oracle, so the machine makes the
 events whose public part the theorem fixes. No theorem yet joins the label guarantees of a
@@ -892,12 +893,14 @@ added instructions; otherwise it leaves the function unchanged, so a refusal cos
 fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever the
 function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
 changes. The backend takes the target's `RegConv` and the width of its words, and the passes compute
-at that width for the flags `conv` sets. Three shared proof frameworks in `Backend/Pipeline/Opt.lean`
-and `Backend/Pipeline/CodeSlice.lean` factor the pass proofs: `Opt.BlockDomain` and `FactMap` drive
-straight-line basic-block rewrites such as `FrameMem`, `Peephole` and `Rotate`, `Opt.CfgFactDomain`
-drives CFG-wide fact checkers such as `ConstFold`, `CopyProp` and `Strength`, and `Opt.LoopSimCtx`
-together with `CodeSlice.RegionLayout` drive three-region splicing, label relocation and loop
-simulations for `Unroll` and `Licm`.
+at that width for the flags `conv` sets. Shared proof frameworks in `Backend/Pipeline/Opt.lean`
+and `Backend/Pipeline/CodeSlice.lean` factor the pass proofs across the pipeline. `Opt.BlockDomain`
+drives straight-line basic-block rewrites in `FrameMem`, `Peephole` and `Rotate`, while
+`Opt.FactMap` provides slot-fact lookup and preservation across `CopyProp`, `FrameMem`, `Rotate`,
+`IndexAddr`, `DeadStore` and `Peephole`. `Opt.CfgSim` and `Opt.CfgFactDomain` factor CFG-wide
+simulations for `StrengthSound`, `DeadStore` and `Pad`, `Opt.LoopSimCtx` drives strong-induction
+simulations in `Unroll` and `Peephole`, and `CodeSlice.RegionLayout` factors three-region splicing
+and label relocation for `Unroll` and `LicmSound`.
 
 The first pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
 walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
@@ -1378,17 +1381,18 @@ SSH-2.0 client and server over TCP with hybrid `mlkem768x25519-sha256` key excha
 authentication, `chacha20-poly1305` transport encryption, `strict-kex` prefix-truncation
 protection, jailed SFTP v3, and PTY and shell forwarding. `Base64.lean`, `Keys.lean`,
 `Transport.lean`, `KexAuth.lean`, `Channel.lean` and `Sftp.lean` prove canonical wire codecs and
-`jailedPath_confined`. `Examples/Ssh/Theorems.lean` lifts the end-to-end properties onto
-`Headline.Holds`: whole-trace pre-authentication and all-14-phase jailed-filesystem confinement via
-`sshServer_headline_preAuth_no_fs`, `sshServer_headline_unauthenticated_no_fs`,
-`sshServer_headline_jailed_fs_only` and `serverStep_refines_spec`, SFTP functional laws via
-`sftp_readdir_complete`, `sftp_open_write_read_roundtrip` and `sftp_handle_no_leak`, hybrid
-ML-KEM-768 and X25519 key-exchange agreement and rejection via
-`ssh_hybrid_kex_mlkem_x25519_agreement`, `ssh_reactor_hybrid_kex_agreement` and
-`ssh_hybrid_kex_invalid_key_and_fo_rejection`, client host-key pinning via
-`ssh_auth_session_bound_and_host_pinned`, AEAD nonce monotonicity and key zeroization via
-`ssh_aead_nonce_monotone_and_active` and `ssh_zeroization_preserves_inv`, and two-party coupling
-via `ssh_session_coupled`.
+`jailedPath_confined`. `Examples/Ssh/Theorems.lean` lifts the end-to-end properties of `sshServer` and `sshClient` onto
+`Headline.Holds` via `sshServer_headline_invariant` and `sshClient_headline_invariant`. On the
+server, `sshServer_headline_preAuth_no_fs`, `sshServer_headline_unauthenticated_no_fs`,
+`sshServer_headline_jailed_fs_only` and `serverStep_refines_spec` prove whole-trace
+pre-authentication confinement and jailed-filesystem confinement across every session phase, while
+`sftp_readdir_complete`, `sftp_open_write_read_roundtrip` and `sftp_handle_no_leak` prove the SFTP
+functional laws. For key exchange and transport, `ssh_hybrid_kex_mlkem_x25519_agreement`,
+`ssh_reactor_hybrid_kex_agreement` and `ssh_hybrid_kex_invalid_key_and_fo_rejection` prove hybrid
+ML-KEM-768 and X25519 agreement and rejection, `ssh_auth_session_bound_and_host_pinned` proves
+client host-key pinning and session-bound authentication, `ssh_aead_nonce_monotone_and_active` and
+`ssh_zeroization_preserves_inv` prove active AEAD nonce monotonicity and key zeroization, and
+`ssh_session_coupled` proves two-party coupling.
 
 ## Open claims
 
@@ -1504,7 +1508,7 @@ under `Millipede/` that holds each.
 | `A64.link_facts` | `Target/A64/LinkFacts.lean` | what the composition needs of AArch64 |
 | `RV64.link_facts`, `RV32.link_facts` | `Target/RV64/LinkFacts.lean`, `Target/RV32/LinkFacts.lean` | what the composition needs of RISC-V 64 and RISC-V 32 |
 | `Link.LinkFormat`, `ImportLoadedLink`, `ServiceCallsSpec` | `Link/Placed.lean`, `Link/ImportLink.lean`, `Link/Service.lean` | target-parametric format loading, import-stub placement and OS service calls |
-| `Link.ReactorRunSpec`, `MappedStage`, `Backend.ReactorMem` | `Link/ReactorCall.lean`, `Link/Compiled.lean`, `Backend/ReactorMem.lean` | shared reactor-stub specs, stage lookups and zeroing loops |
+| `Link.ReactorRunSpec`, `MappedStage`, `ReactorMem.StubCore` | `Link/ReactorCall.lean`, `Link/Compiled.lean`, `Backend/ReactorMem.lean` | shared reactor-stub specs, stage lookups and zeroing loops |
 | `Backend.SelTarget.Overlay` | `Backend/SelOverlay.lean` | OS step and code-guard overlay reusing base ISA selection |
 | `Link.Compose.holds` | `Link/Compose.lean` | the four properties from a simulation and determinism |
 | `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
@@ -1535,7 +1539,7 @@ under `Millipede/` that holds each.
 | `Link.represents_agree` | `Link/Determined.lean` | what a call leaves is determined |
 | `Core.Layout.roundTrip` | `Core/LayoutProofs.lean` | an encoding decodes back to its value |
 | `Core.Exp.check_sound`, `Fn.safe_of_check` | `Core/Interval.lean` | the interval analysis is sound |
-| `Core.Exp.eval_hoare`, `EntryCellsSpec`, `Core/PathLens.lean` | `Core/SemProofs.lean`, `Core/PathLens.lean` | Core Hoare induction, call-boundary specs and value/store path optics |
+| `Core.Exp.eval_hoare`, `EntryCellsSpec`, `Val.get_hom`, `State.get_set_self`, `Place.resolve_same` | `Core/SemProofs.lean`, `Core/PathLens.lean` | Core Hoare induction, call-boundary specs and value/store path optics |
 | `Core.Exp.eval_steps_le`, `Exp.eval_costHoare` | `Core/Cost.lean`, `Core/CostSizedProofs.lean` | static and size-linear Core step bounds via joint Hoare induction |
 | `Typed.Exp.agrees`, `Loop.eval_agrees` | `Translate/Sound.lean`, `Meta/Loop.lean` | `f.denote_eq` of every body, via parametric CPS `DenAlg` |
 | `checkSealed` | `Meta/Sealed.lean` | proofs see other functions only through contracts |
@@ -1548,7 +1552,7 @@ under `Millipede/` that holds each.
 | `Inline.statement`, `call_statement`, `FrameMorph` | `Compile/InlineCall.lean`, `Compile/InlineProofs.lean` | the inliner keeps meanings via structural frame homomorphism |
 | `Inline.eval_embed` | `Compile/InlineFrame.lean` | a run embedded in the caller's store runs the same way |
 | `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings and charges at most `Lower.tickBound` |
-| `Lower.Sim.ExpSim`, `Inv`, `FlatSpec`, `TiledWrite`, `LocAt`, `ScopeBracket`, `TagChain` | `Compile/LowerSimInv.lean`, `LowerSimHoare.lean`, `LowerSimBytes.lean`, `LowerSimPlace.lean`, `LowerSimScope.lean`, `LowerSimSwitch.lean` | the simulation relation and layered proof combinators of `lower` |
+| `Lower.Sim.ExpSim`, `Inv`, `FlatSpec`, `TiledWrite`, `LocAt`, `ScopeBracket`, `TagChain` | `Compile/LowerSimInv.lean`, `Compile/LowerSimHoare.lean`, `Compile/LowerSimBytes.lean`, `Compile/LowerSimPlace.lean`, `Compile/LowerSimScope.lean`, `Compile/LowerSimSwitch.lean` | the simulation relation and layered proof combinators of `lower` |
 | `Lower.Sim.fn_sim` | `Compile/LowerSimFn.lean` | a simulating body gives a realising function |
 | `Lower.binWord_signed`, `binWord_correct` | `Compile/LowerScalar.lean` | the Flat code of a scalar operation, signed or not |
 | `Typed.binK_some_signed`, `unK_conv`, `unK_convW` | `Translate/SoundScalar.lean` | the normal form's signed operations and conversions |

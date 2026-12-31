@@ -971,7 +971,7 @@ verified library modules written in Millipede:
 - `Millipede/Lib/BitReader.lean` provides LSB-first bit readers `BitBuf` and bit writers `BitOut`
   over byte readers and sticky writers;
 - `Millipede/Lib/Fmt.lean` formats and parses canonical unsigned and signed 64-bit decimal and
-  fixed-width lowercase hexadecimal values with `WireCodec` instances;
+  fixed-width lowercase hexadecimal values with `Codec.WireCodec` values;
 - `Millipede/Lib/Utf8.lean` validates, decodes and encodes RFC 3629 UTF-8 over slices and readers;
 - `Millipede/Lib/Path.lean` validates and joins normalized safe relative POSIX paths, rejecting
   absolute paths, trailing slashes, empty segments, NUL bytes and dot or dot-dot traversal;
