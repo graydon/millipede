@@ -36,6 +36,24 @@ public structure RxState where
 public abbrev RxState.Valid (s : RxState) (cap : Nat) : Prop :=
   s.pos.toNat ≤ s.len.toNat ∧ s.len.toNat ≤ cap
 
+/-- Stream status flags (`eof` and `err`) are unchanged between `s` and `s'`. -/
+public abbrev RxState.SameStatus (s s' : RxState) : Prop :=
+  s'.eof = s.eof ∧ s'.err = s.err
+
+/-- Stream status flags indicate a healthy open stream (`eof = false` and `err = 0`). -/
+public abbrev RxState.Healthy (s : RxState) : Prop :=
+  s.eof = false ∧ s.err = 0
+
+/-- `s'` is the compacted state of `s` over a buffer of length `cap`: valid, reset to offset `0`,
+length reduced by `s.pos`, with unchanged stream status. -/
+public abbrev RxState.Compacted (s s' : RxState) (cap : Nat) : Prop :=
+  RxState.Valid s' cap ∧
+    s'.pos.toNat = 0 ∧ s'.len.toNat = s.len.toNat - s.pos.toNat ∧ RxState.SameStatus s s'
+
+/-- `s` is a freshly initialized empty `RxState` over capacity `cap`. -/
+public abbrev RxState.Empty (s : RxState) (cap : Nat) : Prop :=
+  RxState.Valid s cap ∧ s.pos.toNat = 0 ∧ s.len.toNat = 0 ∧ RxState.Healthy s
+
 /-- Unread byte list held in `buf` between `s.pos` and `s.len`. -/
 @[expose]
 public def RxState.unread (s : RxState) (buf : List UInt8) : List UInt8 :=
@@ -102,13 +120,16 @@ public mp def compactSlice (buf : &mut [UInt8]) (pos : usize) (len : usize) requ
 mp prove compactSlice by
   mp_vcgen
   mp_case obligation.loop_step =>
-    have := Range.split_usize hsplit;
+    have := Range.split_usize hsplit
     simp_all [compactSlice.Pre, Slice.len, Range.toList, sizeMax_eq] <;> omega
   mp_case loop_step =>
     have := Range.split_usize hsplit
     simp only [compactSlice.Pre, Slice.len, Range.toList, Vector.toList_set, List.getElem?_set] at *
     all_goals try refine ⟨?_, ?_, ?_⟩
-    all_goals try (intro j hj; try intro hj2)
+    all_goals
+      try
+        intro j hj
+        try intro hj2
     all_goals try (by_cases hij : i = j <;> simp_all [Vector.getElem_toList] <;> grind)
     all_goals try (split <;> simp_all [List.getElem?_eq_getElem, Vector.getElem_toList] <;> omega)
     all_goals grind
@@ -138,14 +159,20 @@ public mp def copySlice (dst : &mut [UInt8]) (off : usize) (src : &[UInt8]) requ
 mp prove copySlice by
   mp_vcgen
   mp_case obligation.loop_step =>
-    have := Range.split_usize hsplit; have := Slice.bounded src; have := Slice.bounded dst
+    have := Range.split_usize hsplit
+    have := Slice.bounded src
+    have := Slice.bounded dst
     simp_all [copySlice.Pre, Slice.len, Range.toList, sizeMax_eq] <;> omega
   mp_case
     loop_step =>
     simp only [copySlice.Pre, Slice.len, Slice.toVector, Vector.toList_set, List.getElem?_set] at *
     refine ⟨?_, ?_, ?_, ?_, ?_⟩
     all_goals
-      try (intro j hj; try (by_cases hij : i' = j <;> simp_all); try (split <;> grind); try omega)
+      try
+        intro j hj
+        try (by_cases hij : i' = j <;> simp_all)
+        try (split <;> grind)
+        try omega
     all_goals grind
   mp_case loop_exit => simp_all [Range.toList, copySlice.Post]
   all_goals try grind
@@ -154,10 +181,7 @@ mp prove copySlice by
 set_option mp.autoProve false in
 public mp def RxState.compact (s : &mut RxState) (buf : &mut [UInt8]) requires
   RxState.Valid s buf.len ensures
-  RxState.Valid s' buf.len ∧
-    s'.pos.toNat = 0 ∧
-    s'.len.toNat = s.len.toNat - s.pos.toNat ∧
-    s'.eof = s.eof ∧ s'.err = s.err ∧ RxState.unread s' buf'.toList = RxState.unread s buf.toList :
+  RxState.Compacted s s' buf.len ∧ RxState.unread s' buf'.toList = RxState.unread s buf.toList :
   Unit := do
   compactSlice (&mut buf) s.pos.toUsize s.len.toUsize;
   s.len := s.len - s.pos;
@@ -166,17 +190,22 @@ public mp def RxState.compact (s : &mut RxState) (buf : &mut [UInt8]) requires
 mp prove RxState.compact by
   mp_vcgen
   mp_case pre.Millipede.Lib.BufIo.compactSlice =>
-    have := Slice.bounded buf;
+    have := Slice.bounded buf
     simp_all [RxState.compact.Pre, compactSlice.Pre, Slice.len, sizeMax_eq] <;> omega
-  all_goals have := Slice.bounded buf; try simp_all [RxState.compact.Pre, Slice.len, sizeMax_eq]
+  all_goals
+    have := Slice.bounded buf
+    try simp_all [RxState.compact.Pre, Slice.len, sizeMax_eq]
   all_goals try omega
-  simp only [RxState.compact.Post, compactSlice.Post, RxState.Valid, RxState.unread, Slice.len,
-    UInt64.toNat_zero, List.drop_zero] at *
+  simp only [RxState.compact.Post, RxState.Compacted, RxState.SameStatus, compactSlice.Post,
+    RxState.Valid, RxState.unread, Slice.len, UInt64.toNat_zero, List.drop_zero] at *
   have hlen : (s.len - s.pos).toNat = s.len.toNat - s.pos.toNat := by grind
   refine
-    ⟨by
-      rw [hlen]; omega, trivial, hlen, trivial, trivial, ?_⟩
-  rw [hlen]; exact take_compact (by omega) (by grind) (by grind)
+    ⟨⟨by
+        rw [hlen]
+        omega, trivial, hlen, trivial, trivial⟩,
+      ?_⟩
+  rw [hlen]
+  exact take_compact (by omega) (by grind) (by grind)
 
 /- Advance `s.pos` past `n` unread bytes. -/
 public mp def RxState.consume (s : &mut RxState) (n : usize) requires
@@ -239,10 +268,7 @@ public mp def TxState.flush (fd : UInt64) (s : &mut TxState) (buf : &[UInt8]) re
 
 /- Reset `r` for reading from `fd`. -/
 public mp def BufReader.start (r : &mut BufReader) (fd : UInt64) ensures
-  r'.fd.toNat = fd ∧
-    RxState.Valid r'.rx bufCap ∧
-    r'.rx.pos.toNat = 0 ∧ r'.rx.len.toNat = 0 ∧ r'.rx.eof = false ∧ r'.rx.err = 0 :
-  Unit := do
+  r'.fd.toNat = fd ∧ RxState.Empty r'.rx bufCap : Unit := do
   r.fd := fd;
   r.rx.pos := 0;
   r.rx.len := 0;
@@ -262,8 +288,10 @@ private mp def BufReader.compactIf (r : &mut BufReader) (cond : Bool) requires
 
 mp prove BufReader.compactIf by
   mp_vcgen
-  mp_case pre.Millipede.Lib.BufIo.compactSlice =>
-    simp_all [BufReader.compactIf.Pre, compactSlice.Pre, Slice.len, sizeMax_eq]; omega
+  mp_case
+    pre.Millipede.Lib.BufIo.compactSlice =>
+    simp_all [BufReader.compactIf.Pre, compactSlice.Pre, Slice.len, sizeMax_eq]
+    omega
   all_goals
     simp_all [BufReader.compactIf.Pre, BufReader.compactIf.Post, compactSlice.Post, Slice.len,
         sizeMax_eq] <;>

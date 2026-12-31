@@ -1794,15 +1794,20 @@ bytes, and any non-zero `exit` guarantees empty input or `Spec.gunzip` returning
 public theorem gunzip_decodes
     (run : ReactorRun gunzip gunzipInit.coreSpec gunzipStep.coreSpec gunzip.Assumed) :
     ∀ trace, run.machine.PrefixTraces run.start trace → GunzipTraceOk trace :=
-  Io.Reactor.prefixInvariant (init := ⟨gunzipInit.Pre, gunzipInit.Post⟩) (step :=
-    ⟨gunzipStep.Pre, gunzipStep.Post⟩) run.holds run.obligations
-    ⟨run.initContract, run.stepContract⟩ run.meets run.starts gunzip_traceObligations
-    ⟨gunzipTraceOk_prefixClosed, gunzipTraceOk_nil, fun r t (h : gunzip.TraceInvariant r t) => by
-      dsimp only [gunzip.TraceInvariant] at h
-      unfold GunzipStateOk at h
-      split at h
-      · exact gunzipTraceOk_of_running h
-      · exact h⟩
+  let ref : Io.ReactorRefinement GunzipRoot gunzip GunzipTraceOk :=
+    { init := ⟨gunzipInit.Pre, gunzipInit.Post⟩
+      step := ⟨gunzipStep.Pre, gunzipStep.Post⟩
+      assumed := gunzip.Assumed
+      inv := gunzip.TraceInvariant
+      traces := gunzip_traceObligations
+      gives :=
+        ⟨gunzipTraceOk_prefixClosed, gunzipTraceOk_nil, fun r t (h : gunzip.TraceInvariant r t) => by
+          dsimp only [gunzip.TraceInvariant] at h
+          unfold GunzipStateOk at h
+          split at h
+          · exact gunzipTraceOk_of_running h
+          · exact h⟩ }
+  Io.Reactor.prefixInvariant ref (Io.ReactorHeadline.ofHeadlineCtx run rfl rfl rfl)
 
 /-! ## The compressor -/
 
@@ -2234,14 +2239,19 @@ every prefix before `exit` extends to one. -/
 public theorem gzip_encodes
     (run : ReactorRun gzip gzipInit.coreSpec gzipStep.coreSpec gzip.Assumed) :
     ∀ trace, run.machine.PrefixTraces run.start trace → GzipTraceOk trace :=
-  Io.Reactor.prefixInvariant (init := ⟨gzipInit.Pre, gzipInit.Post⟩) (step :=
-    ⟨gzipStep.Pre, gzipStep.Post⟩) run.holds run.obligations ⟨run.initContract, run.stepContract⟩
-    run.meets run.starts gzip_traceObligations
-    ⟨gzipTraceOk_prefixClosed, gzipTraceOk_nil, fun r t (h : gzip.TraceInvariant r t) => by
-      dsimp only [gzip.TraceInvariant, GzipModel.StateOk, GzipRoot.model] at h
-      cases hd : r.done <;> unfold GzipStateOk at h <;> rw [hd] at h
-      · exact gzipTraceOk_of_running h
-      · exact h⟩
+  let ref : Io.ReactorRefinement GzipRoot gzip GzipTraceOk :=
+    { init := ⟨gzipInit.Pre, gzipInit.Post⟩
+      step := ⟨gzipStep.Pre, gzipStep.Post⟩
+      assumed := gzip.Assumed
+      inv := gzip.TraceInvariant
+      traces := gzip_traceObligations
+      gives :=
+        ⟨gzipTraceOk_prefixClosed, gzipTraceOk_nil, fun r t (h : gzip.TraceInvariant r t) => by
+          dsimp only [gzip.TraceInvariant, GzipModel.StateOk, GzipRoot.model] at h
+          cases hd : r.done <;> unfold GzipStateOk at h <;> rw [hd] at h
+          · exact gzipTraceOk_of_running h
+          · exact h⟩ }
+  Io.Reactor.prefixInvariant ref (Io.ReactorHeadline.ofHeadlineCtx run rfl rfl rfl)
 
 end Millipede.Examples.Deflate
 

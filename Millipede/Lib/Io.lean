@@ -1,5 +1,6 @@
 module
 
+public import Millipede.Lib.Reactor
 public import Millipede.Lib.Sys
 public import Millipede.Link.Traces
 
@@ -143,10 +144,14 @@ public structure Output where
   failed : Bool
   deriving Data
 
+/-- `inp` is freshly initialized for descriptor `fd`, with an empty buffer and no EOF or error. -/
+public abbrev Input.Fresh (inp : Input) (fd : Nat) : Prop :=
+  inp.fd.toNat = fd ∧ inp.pos.toNat = 0 ∧ inp.len.toNat = 0 ∧
+    inp.ended = false ∧ inp.failed = false
+
 /- An `Input` of `fd` with nothing read. -/
 public mp def Input.start (inp : &mut Input) (fd : UInt64)
-    ensures inp'.fd.toNat = fd ∧ inp'.pos.toNat = 0 ∧ inp'.len.toNat = 0 ∧
-      inp'.ended = false ∧ inp'.failed = false :
+    ensures inp'.Fresh fd :
     Unit := do
   inp.fd := fd
   inp.pos := 0
@@ -1082,28 +1087,44 @@ public structure ReactorHeadline {R : Type} [Data R] {entry : ProgramEntry}
   starts : Link.Reactor.start toolchain.width entry = some sourceStart
 
 open Link Sim in
-/-- Bridge a `ReactorTraces` invariant and a `Trace.Gives` refinement to every prefix trace of
-a compiled machine via `Link.Headline.Holds.prefixTraces_of_invariant`. -/
-public theorem Reactor.prefixInvariant {toolchain : Toolchain} {meaning : Oracle → Core.Env}
-    {entry : ProgramEntry} {specs : ProgramSpecs} {oracle : Oracle}
-    {sourceStart : Link.Reactor.State} {machine : Semantics} {start : machine.State}
-    {stackPointer : machine.State → Nat} {stackTop : Nat} {stackBound stepBound : Option Nat}
-    {R : Type} [Data R] {init step : Effect.ReactorContract R} {assumed : Event → Prop}
-    {inv : R → World → Prop} {P : List Event → Prop}
-    (holds :
-      Headline.Holds (Link.Reactor.semantics toolchain.exits (meaning oracle) entry)
-        machine sourceStart start stackPointer stackTop stackBound stepBound)
-    (obligations : SourceObligations toolchain meaning entry specs)
-    (contracts :
-      specs.contracts entry.init = (init.spec entry.reactorSig).contract ∧
-        specs.contracts entry.step = (step.spec entry.reactorSig).contract)
-    (meets : OracleMeets oracle assumed)
-    (starts : Link.Reactor.start toolchain.width entry = some sourceStart)
-    (traces : Effect.ReactorTraces init step assumed inv)
-    (gives : Trace.Gives inv P) :
-    ∀ trace, machine.PrefixTraces start trace → P trace :=
-  holds.prefixTraces_of_invariant obligations
-    (TraceObligations.ofReactor traces gives contracts) meets starts
+/-- Build a `ReactorHeadline` from a `Millipede.Lib.Reactor.HeadlineCtx` whose contracts and
+assumed event predicate match `ref`. -/
+@[expose]
+public def ReactorHeadline.ofHeadlineCtx {R : Type} [Data R]
+    {spec : Millipede.Lib.Reactor.HeadlineSpec} {P : List Event → Prop}
+    {ref : ReactorRefinement R spec.entry P}
+    (ctx : Millipede.Lib.Reactor.HeadlineCtx spec)
+    (hinit : spec.initSpec.contract = (ref.init.spec spec.entry.reactorSig).contract)
+    (hstep : spec.stepSpec.contract = (ref.step.spec spec.entry.reactorSig).contract)
+    (hassumed : spec.assumed = ref.assumed) :
+    ReactorHeadline ref where
+  toolchain := ctx.toolchain
+  meaning := ctx.meaning
+  specs := ctx.specs
+  oracle := ctx.oracle
+  sourceStart := ctx.sourceStart
+  machine := ctx.machine
+  start := ctx.start
+  stackPointer := ctx.stackPointer
+  stackTop := ctx.stackTop
+  stackBound := ctx.stackBound
+  stepBound := ctx.stepBound
+  holds := ctx.holds
+  obligations := ctx.obligations
+  initContract := ctx.initContract.trans hinit
+  stepContract := ctx.stepContract.trans hstep
+  meets := Eq.mp (congrArg (OracleMeets ctx.oracle) hassumed) ctx.meets
+  starts := ctx.starts
+
+open Link Sim in
+/-- Bridge a `ReactorRefinement` and a matching `ReactorHeadline` to every prefix trace of a
+compiled machine via `Link.Headline.Holds.prefixTraces_of_invariant`. -/
+public theorem Reactor.prefixInvariant {R : Type} [Data R] {entry : ProgramEntry}
+    {P : List Event → Prop} (ref : ReactorRefinement R entry P) (h : ReactorHeadline ref) :
+    ∀ trace, h.machine.PrefixTraces h.start trace → P trace :=
+  h.holds.prefixTraces_of_invariant h.obligations
+    (TraceObligations.ofReactor ref.traces ref.gives ⟨h.initContract, h.stepContract⟩)
+    h.meets h.starts
 
 open Link Sim in
 /-- Lift a `ReactorRefinement` through a `ReactorHeadline` to every prefix trace of the compiled
@@ -1111,8 +1132,7 @@ machine by delegating to `Reactor.prefixInvariant`. -/
 public theorem Reactor.prefixInvariantOf {R : Type} [Data R] {entry : ProgramEntry}
     {P : List Event → Prop} {ref : ReactorRefinement R entry P} (h : ReactorHeadline ref) :
     ∀ trace, h.machine.PrefixTraces h.start trace → P trace :=
-  Reactor.prefixInvariant h.holds h.obligations ⟨h.initContract, h.stepContract⟩ h.meets h.starts
-    ref.traces ref.gives
+  Reactor.prefixInvariant ref h
 
 end Millipede.Lib.Io
 
