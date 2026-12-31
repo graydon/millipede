@@ -26,11 +26,10 @@ theorem aeadOpen_aeadSeal (key nonce aad pt : List Nat) (hk : key.length = 32)
       some pt := by
   have hkw : (leWords key).length = 8 := by rw [length_leWords, hk]
   have hnw : (leWords nonce).length = 3 := by rw [length_leWords, hn]
-  have hlen : (encrypt key 1 nonce pt).length = pt.length :=
-    length_encryptWords (leWords key) 1 (leWords nonce) pt hkw hnw
+  have hlen : (encrypt key 1 nonce pt).length = pt.length := length_encryptWords 1 pt hkw hnw
   simp only [aeadSeal]
   rw [List.take_left' hlen, List.drop_left' hlen, aeadOpen, ite_eq_left rfl, encrypt, encrypt,
-    encryptWords_encryptWords (leWords key) 1 (leWords nonce) pt hkw hnw]
+    encryptWords_encryptWords 1 pt hkw hnw]
 
 /-- Opening succeeds with `some pt` iff `received` matches the Poly1305 tag over `aad` and `ct`
 and `pt` is the ChaCha20 decryption of `ct`. -/

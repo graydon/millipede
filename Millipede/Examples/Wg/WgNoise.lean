@@ -843,7 +843,7 @@ public theorem length_aeadSeal {key nonce : List Nat} (aad pt : List Nat)
   have hkw : (Rfc8439.leWords key).length = 8 := by rw [Rfc8439.length_leWords, hkn.1]
   have hnw : (Rfc8439.leWords nonce).length = 3 := by rw [Rfc8439.length_leWords, hkn.2]
   simp only [Rfc8439.aeadSeal, Rfc8439.encrypt, List.length_append,
-    Rfc8439.length_encryptWords (Rfc8439.leWords key) 1 (Rfc8439.leWords nonce) pt hkw hnw,
+    Rfc8439.length_encryptWords 1 pt hkw hnw,
     Rfc8439.tag, Rfc8439.mac, length_leBytes]
 
 /-- Opening a `(m + 16)`-byte slice extracted from `msg` at `off` equals opening the mapped
