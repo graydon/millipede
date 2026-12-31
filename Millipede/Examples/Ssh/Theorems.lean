@@ -2,6 +2,7 @@ module
 
 public import Millipede.Examples.Ssh.SshClient
 public import Millipede.Examples.Ssh.SshServer
+public import Millipede.Lib.Reactor
 public import Millipede.Link.Traces
 
 /-!
@@ -14,7 +15,7 @@ zeroization, constant-time discipline, and resource bounds onto `Headline.Holds`
 
 namespace Millipede.Examples.Ssh.Theorems
 
-open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Link Millipede.Sim
+open Millipede Millipede.Lib Millipede.Lib.Crypto Millipede.Lib.Reactor Millipede.Link Millipede.Sim
 open Millipede.Examples.Ssh
 open Millipede.Examples.Ssh.Crypto
 open Millipede.Examples.Ssh.KexAuth
@@ -67,94 +68,14 @@ public structure HeadlineRunCtx where
       start stackPointer stackTop stackBound stepBound
 
 /-- Bundled `Headline.Holds` instantiation context for `sshServer`, capturing toolchain, compiled
-machine semantics, obligations, contracts, oracle assumption, and start state. This is a mix of
-data and proof-only evidence. -/
-public structure SshServerHeadlineCtx where
-  /-- Compiler toolchain configuration. -/
-  toolchain : Toolchain
-  /-- Oracle-indexed Core function environment. -/
-  meaning : Oracle → Core.Env
-  /-- Verified program specifications for `sshServer`. -/
-  specs : ProgramSpecs
-  /-- External environment oracle. -/
-  oracle : Oracle
-  /-- Initial source reactor state. -/
-  sourceStart : Reactor.State
-  /-- Compiled x86-64 machine semantics. -/
-  machine : Semantics
-  /-- Initial compiled machine state. -/
-  start : machine.State
-  /-- Machine stack-pointer projection. -/
-  stackPointer : machine.State → Nat
-  /-- Initial stack top address. -/
-  stackTop : Nat
-  /-- Static upper bound on stack consumption. -/
-  stackBound : Option Nat
-  /-- Static upper bound on step count. -/
-  stepBound : Option Nat
-  /-- End-to-end compiler headline theorem linking source `sshServer` to `machine`. -/
-  holds :
-    Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) sshServer) machine
-      sourceStart start stackPointer stackTop stackBound stepBound
-  /-- Source proof obligations for `sshServer`. -/
-  obligations : SourceObligations toolchain meaning sshServer specs
-  /-- Contract alignment for `serverInit`. -/
-  initContract : specs.contracts sshServer.init = serverInit.coreSpec.contract
-  /-- Contract alignment for `serverStep`. -/
-  stepContract : specs.contracts sshServer.step = serverStep.coreSpec.contract
-  /-- Oracle assumption satisfaction (`True`). -/
-  meets : OracleMeets oracle (fun _ => True)
-  /-- Source reactor entry-state alignment. -/
-  starts : Reactor.start toolchain.width sshServer = some sourceStart
-
-/-- Source reactor semantics of `sshServer` under `ctx.oracle`. -/
-public abbrev SshServerHeadlineCtx.sourceSem (ctx : SshServerHeadlineCtx) : Semantics :=
-  Reactor.semantics ctx.toolchain.exits (ctx.meaning ctx.oracle) sshServer
+machine semantics, obligations, contracts, oracle assumption, and start state. -/
+public abbrev SshServerHeadlineCtx :=
+  HeadlineCtx ⟨sshServer, serverInit.coreSpec, serverStep.coreSpec, fun _ => True⟩
 
 /-- Bundled `Headline.Holds` instantiation context for `sshClient`, capturing toolchain, compiled
-machine semantics, obligations, contracts, oracle assumption, and start state. This is a mix of
-data and proof-only evidence. -/
-public structure SshClientHeadlineCtx where
-  /-- Compiler toolchain configuration. -/
-  toolchain : Toolchain
-  /-- Oracle-indexed Core function environment. -/
-  meaning : Oracle → Core.Env
-  /-- Verified program specifications for `sshClient`. -/
-  specs : ProgramSpecs
-  /-- External environment oracle. -/
-  oracle : Oracle
-  /-- Initial source reactor state. -/
-  sourceStart : Reactor.State
-  /-- Compiled x86-64 machine semantics. -/
-  machine : Semantics
-  /-- Initial compiled machine state. -/
-  start : machine.State
-  /-- Machine stack-pointer projection. -/
-  stackPointer : machine.State → Nat
-  /-- Initial stack top address. -/
-  stackTop : Nat
-  /-- Static upper bound on stack consumption. -/
-  stackBound : Option Nat
-  /-- Static upper bound on step count. -/
-  stepBound : Option Nat
-  /-- End-to-end compiler headline theorem linking source `sshClient` to `machine`. -/
-  holds :
-    Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) sshClient) machine
-      sourceStart start stackPointer stackTop stackBound stepBound
-  /-- Source proof obligations for `sshClient`. -/
-  obligations : SourceObligations toolchain meaning sshClient specs
-  /-- Contract alignment for `clientInit`. -/
-  initContract : specs.contracts sshClient.init = clientInit.coreSpec.contract
-  /-- Contract alignment for `clientStep`. -/
-  stepContract : specs.contracts sshClient.step = clientStep.coreSpec.contract
-  /-- Oracle assumption satisfaction (`True`). -/
-  meets : OracleMeets oracle (fun _ => True)
-  /-- Source reactor entry-state alignment. -/
-  starts : Reactor.start toolchain.width sshClient = some sourceStart
-
-/-- Source reactor semantics of `sshClient` under `ctx.oracle`. -/
-public abbrev SshClientHeadlineCtx.sourceSem (ctx : SshClientHeadlineCtx) : Semantics :=
-  Reactor.semantics ctx.toolchain.exits (ctx.meaning ctx.oracle) sshClient
+machine semantics, obligations, contracts, oracle assumption, and start state. -/
+public abbrev SshClientHeadlineCtx :=
+  HeadlineCtx ⟨sshClient, clientInit.coreSpec, clientStep.coreSpec, fun _ => True⟩
 
 private theorem sshServer_reactor_traces :
     Effect.ReactorTraces ⟨serverInit.Pre, serverInit.Post⟩ ⟨serverStep.Pre, serverStep.Post⟩
@@ -1083,22 +1004,6 @@ public theorem ssh_sftp_encoders_refine : SshSftpEncodersRefineOk :=
 
 /-! ## Whole-Trace `Headline.Holds` Confinement, Spec Refinement, and SFTP Laws -/
 
-/-- Two-segment trace split `(wInit, wRest)`. This is proof-only data. -/
-public structure TraceSplit2 where
-  /-- Initial startup prefix emitted by `serverInit`. -/
-  wInit : List Event
-  /-- Post-init suffix emitted by `serverStep`. -/
-  wRest : List Event
-
-/-- Three-segment trace split `(wInit, wPre, wPost)`. This is proof-only data. -/
-public structure TraceSplit3 where
-  /-- Initial startup prefix emitted by `serverInit`. -/
-  wInit : List Event
-  /-- Pre-auth protocol events emitted before any active post-auth step. -/
-  wPre : List Event
-  /-- Optional post-auth suffix emitted after authentication. -/
-  wPost : List Event
-
 /-- Concrete server states and step count witnessing an authenticated transition along a run.
 This is proof-only data. -/
 public structure AuthWitness where
@@ -1140,56 +1045,33 @@ public def ReachedAuthAt (ctx : SshServerHeadlineCtx) (wInit wPre : List Event) 
 
 /-- Proof witness that `s : TraceSplit3` decomposes `w` into startup `Args.ReadsFile` events,
 pre-auth `PreAuthFsSafe` events (excluding all 13 FS externs), and a post-auth suffix gated by
-`ReachedAuthAt ctx s.wInit s.wPre`. This is proof-only evidence. -/
-public structure PreAuthConfinementOk (ctx : SshServerHeadlineCtx) (w : List Event)
-    (s : TraceSplit3) : Prop where
-  /-- Exact concatenation decomposition `w = s.wInit ++ s.wPre ++ s.wPost`. -/
-  split : w = s.wInit ++ s.wPre ++ s.wPost
-  /-- Every startup event satisfies `Args.ReadsFile`. -/
-  initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every pre-auth event satisfies `PreAuthFsSafe` (excluding all 13 FS externs). -/
-  preOk : Trace.Always PreAuthFsSafe s.wPre
-  /-- Any non-empty post-auth suffix witnesses an actual authenticated state along `ctx`'s run at
-  world `s.wInit ++ s.wPre`. -/
-  postReached : s.wPost ≠ [] → ReachedAuthAt ctx s.wInit s.wPre
+`ReachedAuthAt ctx s.wInit s.wPre`. -/
+public abbrev PreAuthConfinementOk (ctx : SshServerHeadlineCtx) (w : List Event)
+    (s : TraceSplit3) : Prop :=
+  GatedPhaseSplit3Ok Args.ReadsFile PreAuthFsSafe (ReachedAuthAt ctx) w s
 
 /-- Whole-trace pre-auth confinement predicate for `ctx` and trace `w`. -/
-@[expose]
-public def PreAuthConfinement (ctx : SshServerHeadlineCtx) (w : List Event) : Prop :=
-  ∃ s : TraceSplit3, PreAuthConfinementOk ctx w s
+public abbrev PreAuthConfinement (ctx : SshServerHeadlineCtx) (w : List Event) : Prop :=
+  GatedPhaseSplit3 Args.ReadsFile PreAuthFsSafe (ReachedAuthAt ctx) w
 
-/-- Proof witness for a strictly pre-auth trace `w` (no unconstrained suffix). This is proof-only
-evidence. -/
-public structure PreAuthOnlyOk (w : List Event) (s : TraceSplit2) : Prop where
-  /-- Exact concatenation decomposition `w = s.wInit ++ s.wRest`. -/
-  split : w = s.wInit ++ s.wRest
-  /-- Every startup event satisfies `Args.ReadsFile`. -/
-  initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every post-init event satisfies `PreAuthFsSafe`. -/
-  preOk : Trace.Always PreAuthFsSafe s.wRest
+/-- Proof witness for a strictly pre-auth trace `w` (no unconstrained suffix). -/
+public abbrev PreAuthOnlyOk (w : List Event) (s : TraceSplit2) : Prop :=
+  PhaseSplit2Ok Args.ReadsFile PreAuthFsSafe w s
 
 /-- Strictly pre-auth trace predicate (no unconstrained suffix): startup `Args.ReadsFile` events
 followed exclusively by `PreAuthFsSafe` events across all 13 FS externs. -/
-@[expose]
-public def PreAuthOnlyTrace (w : List Event) : Prop :=
-  ∃ s : TraceSplit2, PreAuthOnlyOk w s
+public abbrev PreAuthOnlyTrace (w : List Event) : Prop :=
+  PhaseSplit2 Args.ReadsFile PreAuthFsSafe w
 
-/-- Proof witness for whole-trace jailed filesystem confinement (no unconstrained suffix). This is
-proof-only evidence. -/
-public structure JailedFsOnlyOk (w : List Event) (s : TraceSplit2) : Prop where
-  /-- Exact concatenation decomposition `w = s.wInit ++ s.wRest`. -/
-  split : w = s.wInit ++ s.wRest
-  /-- Every startup event satisfies `Args.ReadsFile`. -/
-  initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every post-init event satisfies `JailedFsOrPtyEvent`. -/
-  runOk : Trace.Always JailedFsOrPtyEvent s.wRest
+/-- Proof witness for whole-trace jailed filesystem confinement (no unconstrained suffix). -/
+public abbrev JailedFsOnlyOk (w : List Event) (s : TraceSplit2) : Prop :=
+  PhaseSplit2Ok Args.ReadsFile JailedFsOrPtyEvent w s
 
 /-- Whole-trace jailed filesystem confinement predicate (no unconstrained suffix): startup
 `Args.ReadsFile` events followed exclusively by `JailedFsOrPtyEvent` events across all phases,
 forbidding `mp_lstat_path`, `mp_mkdirat`, `mp_unlinkat`, `mp_renameat`, and non-PTY `mp_open`. -/
-@[expose]
-public def JailedFsOnlyTrace (w : List Event) : Prop :=
-  ∃ s : TraceSplit2, JailedFsOnlyOk w s
+public abbrev JailedFsOnlyTrace (w : List Event) : Prop :=
+  PhaseSplit2 Args.ReadsFile JailedFsOrPtyEvent w
 
 /-- Condition that `serverInit` in `ctx`'s run configured `--root` (`rInit.cfg.hasRoot = true`). -/
 @[expose]
@@ -1197,109 +1079,6 @@ public def RunHasJailRoot (ctx : SshServerHeadlineCtx) : Prop :=
   ∀ (rInit : ServerRoot) (wInit : List Event),
     ctx.sourceSem.StarN 1 ctx.sourceStart wInit (.running (Data.toVal rInit) wInit) →
       rInit.cfg.hasRoot = true
-
-/-- Prefix slice helper: taking `n` elements of a `Trace.Always P` list preserves `Trace.Always P`.
--/
-private theorem trace_always_take {P : Event → Prop} {xs : List Event} (n : Nat)
-    (h : Trace.Always P xs) : Trace.Always P (xs.take n) :=
-  (Trace.always_append.mp (by rwa [List.take_append_drop])).1
-
-/-- Prefix slice helper: any prefix of a `Trace.Always P` list satisfies `Trace.Always P`. -/
-private theorem trace_always_prefix {P : Event → Prop} {xs ys : List Event} (hpre : xs <+: ys)
-    (h : Trace.Always P ys) : Trace.Always P xs := by
-  rcases hpre with ⟨rest, rfl⟩
-  exact (Trace.always_append.mp h).1
-
-/-- A `StarN` run whose steps preserve `holds` and append events to `world` preserves `holds` and
-appends the entire trace to `world`. -/
-private theorem starN_keeps_world {sem : Semantics} {holds : sem.State → Prop}
-    {world : sem.State → World}
-    (step :
-      ∀ {state next : sem.State} {events : List Event},
-        holds state →
-          sem.Step state events next → holds next ∧ world next = world state ++ events) :
-    ∀ {steps : Nat} {first last : sem.State} {trace : List Event},
-      holds first →
-        sem.StarN steps first trace last → holds last ∧ world last = world first ++ trace := by
-  intro steps first last trace known reaches
-  induction reaches with
-  | refl => exact ⟨known, by simp⟩
-  | step head _ ih =>
-    obtain ⟨known', world'⟩ := step known head
-    obtain ⟨known'', world''⟩ := ih known'
-    exact ⟨known'', by rw [world'', world', List.append_assoc]⟩
-
-/-- Events of which none ends the process are cut nowhere by `Reactor.cutAtExit`. -/
-private theorem cutAtExit_of_continues {exits : ExternCall → Bool} :
-    ∀ {events : List Event},
-      (Reactor.cutAtExit exits events).2 = false → (Reactor.cutAtExit exits events).1 = events
-  | [], _ => rfl
-  | e :: rest, h => by
-    by_cases ends : exits e.call = true
-    · simp [Reactor.cutAtExit, ends] at h
-    · simp only [Reactor.cutAtExit, ends, Bool.false_eq_true, ite_false] at h ⊢
-      rw [cutAtExit_of_continues h]
-
-/-- `PreAuthConfinement ctx` holds of the empty trace. -/
-private theorem PreAuthConfinement.empty (ctx : SshServerHeadlineCtx) : PreAuthConfinement ctx [] :=
-  ⟨⟨[], [], []⟩, ⟨rfl, Trace.always_nil _, Trace.always_nil _, fun h => absurd rfl h⟩⟩
-
-/-- `PreAuthConfinement ctx` is closed under list prefixes. -/
-private theorem PreAuthConfinement.prefixClosed (ctx : SshServerHeadlineCtx) :
-    Trace.PrefixClosed (PreAuthConfinement ctx) := by
-  rintro _ t ⟨rest, rfl⟩ ⟨s, hs⟩
-  have htake : t = (s.wInit ++ s.wPre ++ s.wPost).take t.length := by
-    rw [← hs.split]
-    simp
-  generalize hn : t.length = n at htake
-  by_cases h1 : n ≤ s.wInit.length
-  · have hEq : t = s.wInit.take n := by
-      rw [htake, List.append_assoc, List.take_append_of_le_length h1]
-    refine ⟨⟨t, [], []⟩, ⟨by simp, ?_, Trace.always_nil _, fun hne => absurd rfl hne⟩⟩
-    rw [hEq]
-    exact trace_always_take n hs.initOk
-  · by_cases h2 : n ≤ s.wInit.length + s.wPre.length
-    · have hle : n ≤ (s.wInit ++ s.wPre).length := by
-        simp
-        omega
-      have hEq : t = s.wInit ++ s.wPre.take (n - s.wInit.length) := by
-        rw [htake, List.take_append_of_le_length hle, List.take_append]
-        rw [List.take_of_length_le (by omega)]
-      exact
-        ⟨⟨s.wInit, s.wPre.take (n - s.wInit.length), []⟩,
-          ⟨by simp [hEq], hs.initOk, trace_always_take _ hs.preOk, fun hne => absurd rfl hne⟩⟩
-    · have hge : (s.wInit ++ s.wPre).length ≤ n := by
-        simp
-        omega
-      have hEq : t = s.wInit ++ s.wPre ++ s.wPost.take (n - s.wInit.length - s.wPre.length) := by
-        rw [htake, List.take_append, List.take_of_length_le hge]
-        simp [List.length_append, Nat.sub_add_eq]
-      refine
-        ⟨⟨s.wInit, s.wPre, s.wPost.take (n - s.wInit.length - s.wPre.length)⟩,
-          ⟨hEq, hs.initOk, hs.preOk, fun hne => hs.postReached ?_⟩⟩
-      intro hnil
-      simp [hnil] at hne
-
-/-- `JailedFsOnlyTrace` holds of the empty trace. -/
-private theorem JailedFsOnlyTrace.empty : JailedFsOnlyTrace [] :=
-  ⟨⟨[], []⟩, ⟨rfl, Trace.always_nil _, Trace.always_nil _⟩⟩
-
-/-- `JailedFsOnlyTrace` is closed under list prefixes. -/
-private theorem JailedFsOnlyTrace.prefixClosed : Trace.PrefixClosed JailedFsOnlyTrace := by
-  rintro _ t ⟨rest, rfl⟩ ⟨s, hs⟩
-  have htake : t = (s.wInit ++ s.wRest).take t.length := by
-    rw [← hs.split]
-    simp
-  generalize hn : t.length = n at htake
-  by_cases h1 : n ≤ s.wInit.length
-  · have hEq : t = s.wInit.take n := by rw [htake, List.take_append_of_le_length h1]
-    refine ⟨⟨t, []⟩, ⟨by simp, ?_, Trace.always_nil _⟩⟩
-    rw [hEq]
-    exact trace_always_take n hs.initOk
-  · have hEq : t = s.wInit ++ s.wRest.take (n - s.wInit.length) := by
-      rw [htake, List.take_append, List.take_of_length_le (by omega)]
-    exact
-      ⟨⟨s.wInit, s.wRest.take (n - s.wInit.length)⟩, ⟨hEq, hs.initOk, trace_always_take _ hs.runOk⟩⟩
 
 /-- Running state data carried along `ctx.sourceSem.StarN` for pre-auth confinement. This is
 proof-only data. -/
@@ -1340,22 +1119,6 @@ private def preAuthAtState (ctx : SshServerHeadlineCtx) : Reactor.State → Prop
   | .beforeInit _ world => world = []
   | .running root world => ∃ d : PreAuthRunData, PreAuthRunOk ctx root world d
   | .ended world => PreAuthConfinement ctx world
-
-/-- Preserve `SourceObligations.AtState` across one `ctx.sourceSem.Step`. -/
-private theorem sourceAtState_step (ctx : SshServerHeadlineCtx) {state next : Reactor.State}
-    {events : List Event} (hAt : SourceObligations.AtState ctx.toolchain sshServer ctx.specs state)
-    (hStep : ctx.sourceSem.Step state events next) :
-    SourceObligations.AtState ctx.toolchain sshServer ctx.specs next := by
-  rcases ctx.obligations.progress ctx.oracle hAt with ⟨w, rfl⟩ | hprog
-  · simp [Reactor.transition] at hStep
-  · obtain ⟨ev', nx', hpair⟩ := hprog
-    obtain ⟨hT, hK⟩ := hpair
-    change
-      Reactor.transition ctx.toolchain.exits (ctx.meaning ctx.oracle) sshServer state =
-        some { events, next } at hStep
-    rw [hT, Option.some.injEq, Reactor.Transition.mk.injEq] at hStep
-    rw [← hStep.2]
-    exact hK
 
 /-- Data returned by one `serverInit` step. This is proof-only data. -/
 private structure ServerInitOut where
@@ -1612,7 +1375,7 @@ private theorem preAuth_step_running (ctx : SshServerHeadlineCtx) {root : Core.V
     simp [hend] at hNx
     subst hNx
     exact
-      ⟨PreAuthConfinement.prefixClosed ctx (world ++ o.added) (world ++ events)
+      ⟨GatedPhaseSplit3.prefixClosed (world ++ o.added) (world ++ events)
           ((List.prefix_append_right_inj world).mpr hCutPre) ⟨s', hs'.confOk⟩,
         by simp [Reactor.State.world]⟩
   · have hNoEnd : (Reactor.cutAtExit ctx.toolchain.exits o.added).2 = false :=
@@ -1644,7 +1407,7 @@ private theorem preAuth_step_keeps (ctx : SshServerHeadlineCtx) {state next : Re
     (hStep : ctx.sourceSem.Step state events next) :
     (SourceObligations.AtState ctx.toolchain sshServer ctx.specs next ∧ preAuthAtState ctx next) ∧
       next.world = state.world ++ events := by
-  have hAtNext := sourceAtState_step ctx known.1 hStep
+  have hAtNext := ctx.sourceAtState_step known.1 hStep
   cases state with
   | beforeInit root world =>
     have hW : world = [] := known.2
@@ -1668,25 +1431,28 @@ public theorem sshServer_headline_preAuth_no_fs (ctx : SshServerHeadlineCtx) :
   refine ctx.holds.prefixTraces_of fun trace pref => ?_
   obtain ⟨longer, shorter, rest⟩ := pref
   obtain ⟨last, steps, reaches⟩ := rest
+  have hStart := ctx.sourceAtStart
   have hAtStart :
-    (SourceObligations.AtState ctx.toolchain sshServer ctx.specs ctx.sourceStart ∧
-        preAuthAtState ctx ctx.sourceStart) ∧
-      ctx.sourceStart.world = [] := by
+    SourceObligations.AtState ctx.toolchain sshServer ctx.specs ctx.sourceStart ∧
+      preAuthAtState ctx ctx.sourceStart := by
     have hSt := ctx.starts
     simp only [Reactor.start, Option.map_eq_some_iff] at hSt
     obtain ⟨root, hFound, hEq⟩ := hSt
     rw [← hEq]
-    exact ⟨⟨hFound, rfl⟩, rfl⟩
+    exact ⟨hFound, rfl⟩
   obtain ⟨hLastPair, hWorld⟩ :=
-    starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
-      SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ preAuthAtState ctx s)
-      (world := Reactor.State.world) (fun hk hs => preAuth_step_keeps ctx hk hs) hAtStart.1 reaches
-  rw [hAtStart.2, List.nil_append] at hWorld
-  apply PreAuthConfinement.prefixClosed ctx longer trace shorter
+    WorldStepInv.starN
+      ⟨ctx.sourceSem,
+        fun s => SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ preAuthAtState ctx s,
+        Reactor.State.world, fun hk hs => preAuth_step_keeps ctx hk hs⟩
+      hAtStart reaches
+  dsimp only at hLastPair hWorld
+  rw [hStart.2, List.nil_append] at hWorld
+  apply GatedPhaseSplit3.prefixClosed longer trace shorter
   cases last with
   | beforeInit _ w =>
     rw [← hWorld, hLastPair.2]
-    exact PreAuthConfinement.empty ctx
+    exact GatedPhaseSplit3.empty
   | running root w =>
     obtain ⟨d, hd⟩ := hLastPair.2
     rw [← hWorld]
@@ -1701,12 +1467,9 @@ public theorem sshServer_headline_preAuth_no_fs (ctx : SshServerHeadlineCtx) :
 to any of the 13 FS externs, with no unconstrained suffix). -/
 public theorem sshServer_headline_unauthenticated_no_fs (ctx : SshServerHeadlineCtx)
     (hNoAuth : ∀ wInit wPre, ¬ReachedAuthAt ctx wInit wPre) :
-    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → PreAuthOnlyTrace trace := by
-  intro trace htr
-  obtain ⟨s, hs⟩ := sshServer_headline_preAuth_no_fs ctx trace htr
-  cases hp : s.wPost with
-  | nil => exact ⟨⟨s.wInit, s.wPre⟩, ⟨by simpa [hp] using hs.split, hs.initOk, hs.preOk⟩⟩
-  | cons x xs => exact absurd (hs.postReached (by simp [hp])) (hNoAuth s.wInit s.wPre)
+    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → PreAuthOnlyTrace trace :=
+  fun trace htr =>
+    (sshServer_headline_preAuth_no_fs ctx trace htr).toPhaseSplit2_of_noGate hNoAuth
 
 /-- Running state data for whole-trace jailed confinement under `RunHasJailRoot ctx`. This is
 proof-only data. -/
@@ -1799,7 +1562,7 @@ private theorem jailed_step_running (ctx : SshServerHeadlineCtx) {root : Core.Va
   let s' : TraceSplit2 := ⟨d.split.wInit, d.split.wRest ++ o.added⟩
   have hJAll : JailedFsOnlyOk (world ++ o.added) s' :=
     ⟨by simp [s', st.jailed.split, List.append_assoc], st.jailed.initOk,
-      Trace.always_append.mpr ⟨st.jailed.runOk, hEvOk⟩⟩
+      Trace.always_append.mpr ⟨st.jailed.restOk, hEvOk⟩⟩
   have hCutPre : events <+: o.added := by
     rw [ho.evEq]
     exact Reactor.cutAtExit_prefix ctx.toolchain.exits o.added
@@ -1808,7 +1571,7 @@ private theorem jailed_step_running (ctx : SshServerHeadlineCtx) {root : Core.Va
     simp [hend] at hNx
     subst hNx
     exact
-      ⟨JailedFsOnlyTrace.prefixClosed (world ++ o.added) (world ++ events)
+      ⟨PhaseSplit2.prefixClosed (world ++ o.added) (world ++ events)
           ((List.prefix_append_right_inj world).mpr hCutPre) ⟨s', hJAll⟩,
         by simp [Reactor.State.world]⟩
   · have hNoEnd : (Reactor.cutAtExit ctx.toolchain.exits o.added).2 = false :=
@@ -1831,7 +1594,7 @@ private theorem jailed_step_keeps (ctx : SshServerHeadlineCtx) (hRoot : RunHasJa
     (hStep : ctx.sourceSem.Step state events next) :
     (SourceObligations.AtState ctx.toolchain sshServer ctx.specs next ∧ jailedAtState next) ∧
       next.world = state.world ++ events := by
-  have hAtNext := sourceAtState_step ctx known.1 hStep
+  have hAtNext := ctx.sourceAtState_step known.1 hStep
   cases state with
   | beforeInit root world =>
     have hW : world = [] := known.2
@@ -1856,25 +1619,28 @@ public theorem sshServer_headline_jailed_fs_only (ctx : SshServerHeadlineCtx)
   refine ctx.holds.prefixTraces_of fun trace pref => ?_
   obtain ⟨longer, shorter, rest⟩ := pref
   obtain ⟨last, steps, reaches⟩ := rest
+  have hStart := ctx.sourceAtStart
   have hAtStart :
-    (SourceObligations.AtState ctx.toolchain sshServer ctx.specs ctx.sourceStart ∧
-        jailedAtState ctx.sourceStart) ∧
-      ctx.sourceStart.world = [] := by
+    SourceObligations.AtState ctx.toolchain sshServer ctx.specs ctx.sourceStart ∧
+      jailedAtState ctx.sourceStart := by
     have hSt := ctx.starts
     simp only [Reactor.start, Option.map_eq_some_iff] at hSt
     obtain ⟨root, hFound, hEq⟩ := hSt
     rw [← hEq]
-    exact ⟨⟨hFound, rfl⟩, rfl⟩
+    exact ⟨hFound, rfl⟩
   obtain ⟨hLastPair, hWorld⟩ :=
-    starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
-      SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ jailedAtState s) (world :=
-      Reactor.State.world) (fun hk hs => jailed_step_keeps ctx hRoot hk hs) hAtStart.1 reaches
-  rw [hAtStart.2, List.nil_append] at hWorld
-  apply JailedFsOnlyTrace.prefixClosed longer trace shorter
+    WorldStepInv.starN
+      ⟨ctx.sourceSem,
+        fun s => SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ jailedAtState s,
+        Reactor.State.world, fun hk hs => jailed_step_keeps ctx hRoot hk hs⟩
+      hAtStart reaches
+  dsimp only at hLastPair hWorld
+  rw [hStart.2, List.nil_append] at hWorld
+  apply PhaseSplit2.prefixClosed longer trace shorter
   cases last with
   | beforeInit _ w =>
     rw [← hWorld, hLastPair.2]
-    exact JailedFsOnlyTrace.empty
+    exact PhaseSplit2.empty
   | running root w =>
     obtain ⟨d, hd⟩ := hLastPair.2
     rw [← hWorld]
@@ -2293,95 +2059,22 @@ public def ClientReachedHostPinAt (ctx : SshClientHeadlineCtx) (wInit wPre : Lis
 
 /-- Proof witness that `s : TraceSplit3` decomposes a compiled `sshClient` trace `w` into startup
 `Args.ReadsFile` events, pre-auth `IsSyscallEvent` handshake events excluding all TTY, poll, and FS
-externs, and a post-auth suffix gated by `ClientReachedHostPinAt`. This is proof-only evidence. -/
-public structure ClientPreAuthConfinementOk (ctx : SshClientHeadlineCtx) (w : List Event)
-    (s : TraceSplit3) : Prop where
-  /-- Exact concatenation decomposition `w = s.wInit ++ s.wPre ++ s.wPost`. -/
-  split : w = s.wInit ++ s.wPre ++ s.wPost
-  /-- Every startup event satisfies `Args.ReadsFile`. -/
-  initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every pre-auth event satisfies `IsSyscallEvent`, excluding all TTY, poll, and FS externs. -/
-  preOk : Trace.Always IsSyscallEvent s.wPre
-  /-- Any non-empty post-auth suffix witnesses an actual host-key-pinned authenticated state along
-  `ctx`'s run at world `s.wInit ++ s.wPre`. -/
-  postReached : s.wPost ≠ [] → ClientReachedHostPinAt ctx s.wInit s.wPre
+externs, and a post-auth suffix gated by `ClientReachedHostPinAt`. -/
+public abbrev ClientPreAuthConfinementOk (ctx : SshClientHeadlineCtx) (w : List Event)
+    (s : TraceSplit3) : Prop :=
+  GatedPhaseSplit3Ok Args.ReadsFile IsSyscallEvent (ClientReachedHostPinAt ctx) w s
 
 /-- Whole-trace client host-key pinning and pre-auth confinement predicate for `ctx` and `w`. -/
-@[expose]
-public def ClientPreAuthConfinement (ctx : SshClientHeadlineCtx) (w : List Event) : Prop :=
-  ∃ s : TraceSplit3, ClientPreAuthConfinementOk ctx w s
+public abbrev ClientPreAuthConfinement (ctx : SshClientHeadlineCtx) (w : List Event) : Prop :=
+  GatedPhaseSplit3 Args.ReadsFile IsSyscallEvent (ClientReachedHostPinAt ctx) w
 
-/-- Proof witness for a strictly pre-auth client trace `w` with no unconstrained suffix. This is
-proof-only evidence. -/
-public structure ClientPreAuthOnlyOk (w : List Event) (s : TraceSplit2) : Prop where
-  /-- Exact concatenation decomposition `w = s.wInit ++ s.wRest`. -/
-  split : w = s.wInit ++ s.wRest
-  /-- Every startup event satisfies `Args.ReadsFile`. -/
-  initOk : Trace.Always Args.ReadsFile s.wInit
-  /-- Every post-init event satisfies `IsSyscallEvent`, excluding all TTY, poll, and FS externs. -/
-  preOk : Trace.Always IsSyscallEvent s.wRest
+/-- Proof witness for a strictly pre-auth client trace `w` with no unconstrained suffix. -/
+public abbrev ClientPreAuthOnlyOk (w : List Event) (s : TraceSplit2) : Prop :=
+  PhaseSplit2Ok Args.ReadsFile IsSyscallEvent w s
 
 /-- Strictly pre-auth client trace predicate with no unconstrained suffix. -/
-@[expose]
-public def ClientPreAuthOnlyTrace (w : List Event) : Prop :=
-  ∃ s : TraceSplit2, ClientPreAuthOnlyOk w s
-
-/-- `ClientPreAuthConfinement ctx` holds of the empty trace. -/
-private theorem ClientPreAuthConfinement.empty (ctx : SshClientHeadlineCtx) :
-    ClientPreAuthConfinement ctx [] :=
-  ⟨⟨[], [], []⟩, ⟨rfl, Trace.always_nil _, Trace.always_nil _, fun h => absurd rfl h⟩⟩
-
-/-- `ClientPreAuthConfinement ctx` is closed under list prefixes. -/
-private theorem ClientPreAuthConfinement.prefixClosed (ctx : SshClientHeadlineCtx) :
-    Trace.PrefixClosed (ClientPreAuthConfinement ctx) := by
-  rintro _ t ⟨rest, rfl⟩ ⟨s, hs⟩
-  have htake : t = (s.wInit ++ s.wPre ++ s.wPost).take t.length := by
-    rw [← hs.split]
-    simp
-  generalize hn : t.length = n at htake
-  by_cases h1 : n ≤ s.wInit.length
-  · have hEq : t = s.wInit.take n := by
-      rw [htake, List.append_assoc, List.take_append_of_le_length h1]
-    refine ⟨⟨t, [], []⟩, ⟨by simp, ?_, Trace.always_nil _, fun hne => absurd rfl hne⟩⟩
-    rw [hEq]
-    exact trace_always_take n hs.initOk
-  · by_cases h2 : n ≤ s.wInit.length + s.wPre.length
-    · have hle : n ≤ (s.wInit ++ s.wPre).length := by
-        simp
-        omega
-      have hEq : t = s.wInit ++ s.wPre.take (n - s.wInit.length) := by
-        rw [htake, List.take_append_of_le_length hle, List.take_append]
-        rw [List.take_of_length_le (by omega)]
-      exact
-        ⟨⟨s.wInit, s.wPre.take (n - s.wInit.length), []⟩,
-          ⟨by simp [hEq], hs.initOk, trace_always_take _ hs.preOk, fun hne => absurd rfl hne⟩⟩
-    · have hge : (s.wInit ++ s.wPre).length ≤ n := by
-        simp
-        omega
-      have hEq : t = s.wInit ++ s.wPre ++ s.wPost.take (n - s.wInit.length - s.wPre.length) := by
-        rw [htake, List.take_append, List.take_of_length_le hge]
-        simp [List.length_append, Nat.sub_add_eq]
-      refine
-        ⟨⟨s.wInit, s.wPre, s.wPost.take (n - s.wInit.length - s.wPre.length)⟩,
-          ⟨hEq, hs.initOk, hs.preOk, fun hne => hs.postReached ?_⟩⟩
-      intro hnil
-      simp [hnil] at hne
-
-/-- Preserve `SourceObligations.AtState` across one `ctx.sourceSem.Step` for `sshClient`. -/
-private theorem clientSourceAtState_step (ctx : SshClientHeadlineCtx) {state next : Reactor.State}
-    {events : List Event} (hAt : SourceObligations.AtState ctx.toolchain sshClient ctx.specs state)
-    (hStep : ctx.sourceSem.Step state events next) :
-    SourceObligations.AtState ctx.toolchain sshClient ctx.specs next := by
-  rcases ctx.obligations.progress ctx.oracle hAt with ⟨w, rfl⟩ | hprog
-  · simp [Reactor.transition] at hStep
-  · obtain ⟨ev', nx', hpair⟩ := hprog
-    obtain ⟨hT, hK⟩ := hpair
-    change
-      Reactor.transition ctx.toolchain.exits (ctx.meaning ctx.oracle) sshClient state =
-        some { events, next } at hStep
-    rw [hT, Option.some.injEq, Reactor.Transition.mk.injEq] at hStep
-    rw [← hStep.2]
-    exact hK
+public abbrev ClientPreAuthOnlyTrace (w : List Event) : Prop :=
+  PhaseSplit2 Args.ReadsFile IsSyscallEvent w
 
 /-- Data returned by one `clientInit` step. This is proof-only data. -/
 private structure ClientInitOut where
@@ -2721,7 +2414,7 @@ private theorem clientPreAuth_step_running (ctx : SshClientHeadlineCtx) {root : 
     simp [hend] at hNx
     subst hNx
     exact
-      ⟨ClientPreAuthConfinement.prefixClosed ctx (world ++ o.added) (world ++ events)
+      ⟨GatedPhaseSplit3.prefixClosed (world ++ o.added) (world ++ events)
           ((List.prefix_append_right_inj world).mpr hCutPre) ⟨a.split, ha.confOk⟩,
         by simp [Reactor.State.world]⟩
   · have hNoEnd : (Reactor.cutAtExit ctx.toolchain.exits o.added).2 = false :=
@@ -2757,7 +2450,7 @@ private theorem clientPreAuth_step_keeps (ctx : SshClientHeadlineCtx) {state nex
     (SourceObligations.AtState ctx.toolchain sshClient ctx.specs next ∧
         clientPreAuthAtState ctx next) ∧
       next.world = state.world ++ events := by
-  have hAtNext := clientSourceAtState_step ctx known.1 hStep
+  have hAtNext := ctx.sourceAtState_step known.1 hStep
   cases state with
   | beforeInit root world =>
     have hW : world = [] := known.2
@@ -2784,26 +2477,29 @@ public theorem sshClient_headline_hostkey_pinned_before_auth (ctx : SshClientHea
   refine ctx.holds.prefixTraces_of fun trace pref => ?_
   obtain ⟨longer, shorter, rest⟩ := pref
   obtain ⟨last, steps, reaches⟩ := rest
+  have hStart := ctx.sourceAtStart
   have hAtStart :
-    (SourceObligations.AtState ctx.toolchain sshClient ctx.specs ctx.sourceStart ∧
-        clientPreAuthAtState ctx ctx.sourceStart) ∧
-      ctx.sourceStart.world = [] := by
+    SourceObligations.AtState ctx.toolchain sshClient ctx.specs ctx.sourceStart ∧
+      clientPreAuthAtState ctx ctx.sourceStart := by
     have hSt := ctx.starts
     simp only [Reactor.start, Option.map_eq_some_iff] at hSt
     obtain ⟨root, hFound, hEq⟩ := hSt
     rw [← hEq]
-    exact ⟨⟨hFound, rfl⟩, rfl⟩
+    exact ⟨hFound, rfl⟩
   obtain ⟨hLastPair, hWorld⟩ :=
-    starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
-      SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s)
-      (world := Reactor.State.world) (fun hk hs => clientPreAuth_step_keeps ctx hk hs) hAtStart.1
-      reaches
-  rw [hAtStart.2, List.nil_append] at hWorld
-  apply ClientPreAuthConfinement.prefixClosed ctx longer trace shorter
+    WorldStepInv.starN
+      ⟨ctx.sourceSem,
+        fun s =>
+          SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
+        Reactor.State.world, fun hk hs => clientPreAuth_step_keeps ctx hk hs⟩
+      hAtStart reaches
+  dsimp only at hLastPair hWorld
+  rw [hStart.2, List.nil_append] at hWorld
+  apply GatedPhaseSplit3.prefixClosed longer trace shorter
   cases last with
   | beforeInit _ w =>
     rw [← hWorld, hLastPair.2]
-    exact ClientPreAuthConfinement.empty ctx
+    exact GatedPhaseSplit3.empty
   | running root w =>
     obtain ⟨d, hd⟩ := hLastPair.2
     rw [← hWorld]
@@ -2821,12 +2517,9 @@ Eliminates the post-auth suffix of `sshClient_headline_hostkey_pinned_before_aut
 `hNoPin`. -/
 public theorem sshClient_headline_unpinned_no_tty_poll_or_fs (ctx : SshClientHeadlineCtx)
     (hNoPin : ∀ wInit wPre, ¬ClientReachedHostPinAt ctx wInit wPre) :
-    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → ClientPreAuthOnlyTrace trace := by
-  intro trace htr
-  obtain ⟨s, hs⟩ := sshClient_headline_hostkey_pinned_before_auth ctx trace htr
-  cases hp : s.wPost with
-  | nil => exact ⟨⟨s.wInit, s.wPre⟩, ⟨by simpa [hp] using hs.split, hs.initOk, hs.preOk⟩⟩
-  | cons x xs => exact absurd (hs.postReached (by simp [hp])) (hNoPin s.wInit s.wPre)
+    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → ClientPreAuthOnlyTrace trace :=
+  fun trace htr =>
+    (sshClient_headline_hostkey_pinned_before_auth ctx trace htr).toPhaseSplit2_of_noGate hNoPin
 
 /-- Once `sshClient` enters an active post-KEX phase (`≥ .userAuth`), `ClientPhaseStep` never
 reverts to a plaintext active phase (`.init` or `.bannerExchanged`).
@@ -2890,7 +2583,7 @@ private theorem clientPostKex_step_keeps (ctx : SshClientHeadlineCtx) {rInit rPi
   | running root world =>
     obtain ⟨hAt, hCur⟩ := known
     obtain ⟨rCur, rfl, hCont⟩ := hCur
-    have hAtNext := clientSourceAtState_step ctx hAt hStep
+    have hAtNext := ctx.sourceAtState_step hAt hStep
     obtain ⟨o, ho⟩ := clientStep_step_post ctx hAt hStep
     by_cases hend : (Reactor.cutAtExit ctx.toolchain.exits o.added).2 = true
     · have hNx := ho.nextEq
@@ -3168,11 +2861,12 @@ public theorem sshClient_headline_postAuth_aead_active (ctx : SshClientHeadlineC
   refine ⟨longer, steps, last, ⟨shorter, reaches, ?_, ?_⟩⟩
   · intro rInit r hSplit hPostAuth
     have hReach := hSplit.initReach.trans hSplit.midReach
-    obtain ⟨hPair, _⟩ :=
-      starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
-        SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s)
-        (world := Reactor.State.world) (fun hk hs => clientPreAuth_step_keeps ctx hk hs)
-        (client_sourceStart_preAuth ctx) hReach
+    let inv : WorldStepInv :=
+      ⟨ctx.sourceSem,
+        fun s =>
+          SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
+        Reactor.State.world, fun hk hs => clientPreAuth_step_keeps ctx hk hs⟩
+    obtain ⟨hPair, _⟩ := inv.starN (client_sourceStart_preAuth ctx) hReach
     obtain ⟨d, hd⟩ := hPair.2
     have hEq : r = d.r := Data.toVal_inj.mp hd.rootEq
     have hDet := client_init_det ctx hd.initReach hSplit.initReach
@@ -3189,11 +2883,12 @@ public theorem sshClient_headline_postAuth_aead_active (ctx : SshClientHeadlineC
     exact ⟨hd.cfgEq, hd.hostPkEq, hPin, hAead⟩
   · intro rInit rPin rNext hSplit hActPin
     have hInitAndPin := hSplit.initReach.trans hSplit.pinReach
-    obtain ⟨hPinPair, _⟩ :=
-      starN_keeps_world (sem := ctx.sourceSem) (holds := fun s =>
-        SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s)
-        (world := Reactor.State.world) (fun hk hs => clientPreAuth_step_keeps ctx hk hs)
-        (client_sourceStart_preAuth ctx) hInitAndPin
+    let inv : WorldStepInv :=
+      ⟨ctx.sourceSem,
+        fun s =>
+          SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
+        Reactor.State.world, fun hk hs => clientPreAuth_step_keeps ctx hk hs⟩
+    obtain ⟨hPinPair, _⟩ := inv.starN (client_sourceStart_preAuth ctx) hInitAndPin
     obtain ⟨dPin, hdPin⟩ := hPinPair.2
     have hPinEq : rPin = dPin.r := Data.toVal_inj.mp hdPin.rootEq
     have hDetInit := client_init_det ctx hdPin.initReach hSplit.initReach

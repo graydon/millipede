@@ -3,6 +3,7 @@ module
 public import Millipede.Examples.Wg.WgTable
 public import Millipede.Examples.Wg.WgSetup
 public import Millipede.Link.Traces
+public import Millipede.Lib.Reactor
 
 /-!
 # A WireGuard endpoint over UDP
@@ -987,45 +988,9 @@ public theorem wg_traceObligations : wg.TraceObligations where
 
 open Link Sim in
 /-- A compiled `wg` machine bundled with its refinement proof, source verification obligations,
-reactor contract bindings, oracle assumptions, and initial reactor state. This is a mix of data and
-proofs. -/
-public structure CompiledWg where
-  /-- target toolchain -/
-  toolchain : Toolchain
-  /-- oracle-indexed core environment -/
-  meaning : Oracle → Core.Env
-  /-- program specifications -/
-  specs : ProgramSpecs
-  /-- environment oracle -/
-  oracle : Oracle
-  /-- initial source reactor state -/
-  sourceStart : Reactor.State
-  /-- compiled target machine semantics -/
-  machine : Semantics
-  /-- initial machine state -/
-  start : machine.State
-  /-- machine stack-pointer accessor -/
-  stackPointer : machine.State → Nat
-  /-- initial stack top address -/
-  stackTop : Nat
-  /-- optional stack-usage bound -/
-  stackBound : Option Nat
-  /-- optional step-count bound -/
-  stepBound : Option Nat
-  /-- headline refinement theorem between source reactor and target machine -/
-  holds :
-    Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) wg) machine sourceStart start
-      stackPointer stackTop stackBound stepBound
-  /-- source verification obligations for all units of `wg` -/
-  obligations : SourceObligations toolchain meaning wg specs
-  /-- reactor init contract matches `wgInit` -/
-  initContract : specs.contracts wg.init = wgInit.coreSpec.contract
-  /-- reactor step contract matches `wgStep` -/
-  stepContract : specs.contracts wg.step = wgStep.coreSpec.contract
-  /-- oracle satisfies all assumed effect specifications -/
-  meets : OracleMeets oracle wg.Assumed
-  /-- reactor initializes to `sourceStart` -/
-  starts : Reactor.start toolchain.width wg = some sourceStart
+reactor contract bindings, oracle assumptions, and initial reactor state. -/
+public abbrev CompiledWg :=
+  Millipede.Lib.Reactor.HeadlineCtx ⟨wg, wgInit.coreSpec, wgStep.coreSpec, wg.Assumed⟩
 
 /-- Every type-4 `WgEvent.netSend` carrying a `transportData` header in `trace` has counter
 strictly below `rejectAfterMessages`. -/

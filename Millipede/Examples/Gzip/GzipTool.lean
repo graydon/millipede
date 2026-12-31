@@ -6,6 +6,7 @@ public import Millipede.Examples.Gzip.GzipSpec
 public import Millipede.Examples.Gzip.GzipEncodeProof
 public import Millipede.Link.Traces
 public import Millipede.Lib.Io
+public import Millipede.Lib.Reactor
 import Millipede.Lib.Proof
 
 /-!
@@ -1780,44 +1781,9 @@ public theorem gunzip_traceObligations : gunzip.TraceObligations where
 open Link Sim in
 /-- Bundled compiler and runtime assumptions for a compiled reactor's trace theorem.
 This is data and proof evidence. -/
-public structure ReactorRun (entry : ProgramEntry) (initSpec stepSpec : Core.Spec)
-    (assumed : Event → Prop) where
-  /-- target compiler toolchain -/
-  toolchain : Toolchain
-  /-- oracle-indexed core environment -/
-  meaning : Oracle → Core.Env
-  /-- program specifications -/
-  specs : ProgramSpecs
-  /-- runtime oracle -/
-  oracle : Oracle
-  /-- initial reactor state -/
-  sourceStart : Reactor.State
-  /-- target machine semantics -/
-  machine : Semantics
-  /-- initial machine state -/
-  start : machine.State
-  /-- stack pointer accessor -/
-  stackPointer : machine.State → Nat
-  /-- top of stack address -/
-  stackTop : Nat
-  /-- optional stack bound -/
-  stackBound : Option Nat
-  /-- optional step bound -/
-  stepBound : Option Nat
-  /-- compiler headline simulation theorem holds -/
-  holds :
-    Headline.Holds (Reactor.semantics toolchain.exits (meaning oracle) entry) machine sourceStart
-      start stackPointer stackTop stackBound stepBound
-  /-- program sources meet their obligations -/
-  obligations : SourceObligations toolchain meaning entry specs
-  /-- reactor init contract matches `initSpec` -/
-  initContract : specs.contracts entry.init = initSpec.contract
-  /-- reactor step contract matches `stepSpec` -/
-  stepContract : specs.contracts entry.step = stepSpec.contract
-  /-- oracle meets assumed environment properties -/
-  meets : OracleMeets oracle assumed
-  /-- reactor starts cleanly at `sourceStart` -/
-  starts : Reactor.start toolchain.width entry = some sourceStart
+public abbrev ReactorRun (entry : ProgramEntry) (initSpec stepSpec : Core.Spec)
+    (assumed : Event → Prop) :=
+  Millipede.Lib.Reactor.HeadlineCtx ⟨entry, initSpec, stepSpec, assumed⟩
 
 open Link Sim in
 /-- Where the headline theorem holds of `gunzip`, its sources meet their obligations, the
