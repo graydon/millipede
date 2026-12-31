@@ -8,62 +8,109 @@ operational rules and feature notes live in `doc/decisions.md` and `doc/decision
 
 ## State of main
 
-At `67b5a8df` on `main`, `scripts/gate.sh` passes 30/30 checks (including the newly hardened
-`test-readability` with Rule 13 `requires`/`ensures` <= 4 conjuncts, `mp prove` length/semicolons/
-destructure/wildcards/transport, `stale-escape`/`orphan-escape`, `:= fun ... => by`, `where`
-blocks, and 10 diff-only anti-gaming ratchets; `test-meta-audit` across 612 modules; and
-bidirectional live `OpenSSH_10.0p2` interop in `test-examples` / `scripts/examples/ssh/run.sh`:
-all 16/16 checks passing, covering `/usr/bin/ssh` exec & `-tt` PTY, `/usr/bin/sftp` jail-confined
-batch/traversal/symlink-escape, AND `sshClient.run -> /usr/sbin/sshd` `--exec`, `--shell` PTY,
-`internal-sftp` v3 roundtrip, and pre-auth host-key mismatch rejection `rc=1, accepted=3`),
-`MillipedeLib` + `MillipedeMulti` build cleanly (620 jobs), and `test-rv32` and `test-rv32-exec`
-are green. `scripts/loc.sh` reports **173,482** compiler LOC (`Compile` `68,631`, `Target` `23,532`,
-down **`-36,657` net LOC** from the 8/8 enforcement peak) against the temporary 220,000 rollout
-ceiling, 50,377 stdlib LOC, 69,668 examples LOC, and 18,777 test LOC. All six verified targets
+At `0e763c85` on `main`, the repository is parked cleanly with **zero active subagents, zero
+running background tasks, zero stray worktrees, and a warm synced `.lake/`**. `scripts/gate.sh`
+passes 30/30 checks (including the hardened `test-readability` with Rule 13 `requires`/`ensures`
+<= 4 conjuncts, `mp prove` length/semicolons/destructure/wildcards/transport,
+`stale-escape`/`orphan-escape`, `:= fun ... => by`, `where` blocks, and 10 diff-only anti-gaming
+ratchets; `test-meta-audit` across 612 modules; and bidirectional live `OpenSSH_10.0p2` interop in
+`test-examples` / `scripts/examples/ssh/run.sh`: all 16/16 checks passing, covering `/usr/bin/ssh`
+exec & `-tt` PTY, `/usr/bin/sftp` jail-confined batch/traversal/symlink-escape, AND
+`sshClient.run -> /usr/sbin/sshd` `--exec`, `--shell` PTY, `internal-sftp` v3 roundtrip, and
+pre-auth host-key mismatch rejection `rc=1, accepted=3`), `MillipedeLib` + `MillipedeMulti` build
+cleanly (622 jobs), and `test-rv32` and `test-rv32-exec` are green.
+
+`scripts/loc.sh` reports **173,369** compiler LOC (`Backend 25,458 | Compile 68,518 | Core 9,036 |
+Link 12,993 | Meta 17,800 | Object 10,490 | Target 23,532 | Translate 5,407`, down **`-36,770` net
+LOC** from the 8/8 enforcement peak `210,139`) against the temporary 220,000 rollout ceiling,
+51,207 stdlib LOC, 68,984 examples LOC, and 18,777 test LOC. All six verified targets
 (`x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`, `arm64-macos`,
 `x86_64-windows`) share the unified `LinkFormat` / `ImportLoadedLink` / `ServiceCallsSpec`
 parametric link stack and have all 12/12 three-axiom headline and `CHeadline` theorems pinned in
 `Millipede/Tests/Axioms.lean` with zero open claims. All 6 benchmark kernels run within
-`1.04x–2.61x` of `gcc -O1`. **All eight of eight compiler directories** (`Millipede/Backend`,
-`Millipede/Compile`, `Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`,
-`Millipede/Target`, `Millipede/Translate`) are ratcheted into `ENFORCED_DIRS` at 0 readability
-findings under the hardened linter, **`84` total `-- readability-allow` escapes** (`Backend 6`,
-`Compile 5` down from `23`, `Core 2`, `Link 18`, `Meta 50`, `Object 0`, `Target 0`, `Translate 3`;
-`0` `length`, `0` stale/orphan), and 100% `lean-fmt` compliance. All 4 original abstraction waves,
-all 10/10 Round 2 tracks, **all 10/10 Round 3 tracks**, **all 4/4 Round 4 Wave 4A tracks**
-(`R4-1`, `R4-2`, `R4-5`, `R4-6`), Round 4 Wave 4B `R4-3` (`-18` `Compile` escapes), **all 9/9 Wave
-L tracks** (`L1`–`L9`, including 0 findings across all 18 `Wg` files, `MlKem` `6 -> 0` heartbeat
-overrides, and `Lib/Crypto/*` hygiene), **all 6/6 SSH Stages (1–6)**, `Linter-Hardening`, and the
-targeted refresh of `doc/{PHASES,PROOFS,REFERENCE}.md` have landed.
+`1.04x–2.61x` of `gcc -O1`.
+
+**All eight of eight compiler directories** (`Millipede/Backend`, `Millipede/Compile`,
+`Millipede/Core`, `Millipede/Link`, `Millipede/Meta`, `Millipede/Object`, `Millipede/Target`,
+`Millipede/Translate`) are ratcheted into `ENFORCED_DIRS` at 0 readability findings under the
+hardened linter, **`81` total `-- readability-allow` escapes** (`Backend 6`, `Compile 2` down from
+`23` — only `Lower.lean:1882,1929`, `Core 2`, `Link 18`, `Meta 50`, `Object 0`, `Target 0`,
+`Translate 3`; `0` `length`, `0` stale/orphan), and 100% `lean-fmt` compliance.
+
+Completed major roadmaps landed through `merge-b55`:
+- Original Waves 1–4, Round 2 (`10/10`), Round 3 (`10/10`).
+- Round 4 Wave 4A (`4/4`: `R4-1`, `R4-2`, `R4-5`, `R4-6`) and Wave 4B (`2/2`: `R4-3`, `R4-4`).
+- Wave L (`9/9`: `L1`–`L9`, including 0 findings across all 18 `Wg` files, `MlKem` `6 -> 0`
+  heartbeat overrides, `Lib/Crypto/*` hygiene, plus post-hardening `Field25519` + `Sha3` `57 -> 0`).
+- SSH Interop & Security Proofs (`6/6`: Stages 1–6, live bidirectional OpenSSH `16/16`, Rule 13
+  0 `>4`-conjunct contracts across all 26 SSH files, client & server `Headline.Holds` theorems).
+- Wave `P1` `Examples -> Lib` proof-only promotions (`Lib/WireCodec.lean` deduplicated against
+  `Lib/Codec.lean`, `Lib/Proof.lean` `Effect.Exact` + `slice_copy_step` clearing `MlKemSpec`'s last
+  escape, `Lib/Reactor.lean` `HeadlineCtx`/`PhaseSplit2`/`GatedPhaseSplit3`, `Lib/BitReader.lean`
+  `BitOut.BitAppends`).
+- `Linter-Hardening` (`db743d55`) and human-facing manual refresh (`doc/{PHASES,PROOFS,REFERENCE}.md`).
 
 ## Active tracks
 
-Quota-aware consolidation tracks (checkpointing incrementally):
+None — parked cleanly at `0e763c85` for quota conservation. All standing daemon crons were paused
+for the night and should be re-enabled when resuming autonomous work.
 
-- `Track P1-ExamplesToLibPromotions` (Wave `P1` proof-only promotions, polishing 6 `WireCodec` vs
-  `Codec` deduplications + `lean-fmt` after cold-reader audit) on `--mem 24G --cpus 36-47`.
-- `Track Lib-Crypto-HardenedHygiene` (clearing 118 pre-hardening `mp prove` findings in
-  `Field25519`/`Sha3`/`MlDsa` toward `Millipede/Lib/` `ENFORCED_DIRS` 9/9) on `--mem 24G --cpus 0-11`.
-- `Track R4-4-LowerSimAbiCursorAndCallBoundary` (Wave 4B proof-only: `AbiFrameCursor`/
-  `CallBoundaryStep` + clearing `Compile` escapes `5 -> 2`) on `--mem 24G --cpus 24-35`.
+## Cold-restart handoff
+
+A fresh agent resuming after a pause, reset, or power failure should:
+
+1. Check `git status`, `git worktree list`, and `scripts/agent/cg-run --status` (expect clean
+   `main` at `0e763c85`+this commit, single worktree `/workspaces/millipede`, warm `.lake/`).
+   Verify `git config core.hooksPath` is `scripts/githooks`.
+2. Re-enable the three standing daemon crons (`0 * * * *` hourly watchdog, `0 */6 * * *` 6h
+   readability audit, `0 */12 * * *` 12h modularity audit) before dispatching parallel tracks.
+3. Keep all standing rules in `doc/agents/{DECISIONS,STYLE,WORKING}.md`: independent `research`
+   cold-reader audit before every merge; zero anti-gaming (no anonymous 3+-conjunct hyp packs, no
+   chained-`obtain` / `hrest.2.1` shims, no `def ...Rule := ∀` wrappers, no `@[ext]` outside
+   `Millipede/Meta/`); wrap heavy builds in `scripts/agent/cg-run` keeping `agents.slice < 110 GiB`.
+4. **Saved WIP patch ready for fast pickup (not committed):**
+   - `Millipede/Lib/Crypto/MlDsa.lean` (`61 -> 0` hardened readability findings) has a nearly
+     complete patch preserved at
+     `/home/vscode/.gemini/antigravity/brain/279d8731-b48f-45d0-83af-701e1ac4b766/scratch/mldsa-readability.patch`
+     (lines 1–8723 compile green; only `mp_case post.else` in `mlDsaVerify` remains — replace its
+     `try simp_all only ...` with `HEAD`'s 3-line `Bool.false_eq_true` proof, then `lean-fmt`,
+     `lean-readability.py`, `lake build Millipede.Lib.Crypto.MlDsa Millipede.Tests.CryptoMlDsa`,
+     and `MILLIPEDE_GENERATED_JOBS=4 scripts/test-generated.sh`).
 
 ## Live queue
 
-The following work items are queued in priority order.
+The following work items are queued in priority order for the next session.
 
-1. Finish `R4-3-LowerSimScopeValueAndEscapes` (Wave 4B) and `P1-ExamplesToLibPromotions` (Wave
-   `P1`), audit cold-reader `CLEAN`, and land on `main`.
-2. Clean the remaining 165 pre-hardening `mp prove` findings in `Millipede/Lib/` (mainly
-   `Sha3`/`Ed25519`/`Sha512`/`MlDsa` from `L1`/`L2`) and ratchet `Millipede/Lib/` into
-   `ENFORCED_DIRS` (9/9).
-3. Continue **Round 4 Compiler Abstractions** (`doc/plans/proof_abstraction_roadmap.md`):
-   `R4-4` (Wave 4B proof-only) → Wave 4C `MillipedeElab` (`R4-7`..`R4-10`, clearing `Backend`
-   `6 -> 0`, `Meta/Link` bridge `14 -> 0`, and `26–34` logic/surface escapes).
-4. Execute **Examples-to-Lib Promotion Waves (`P2`–`P3`)** from `doc/plans/proof_abstraction_roadmap.md`
-   (`CtA.zeroize*`/`Aead` helpers, `Crypto/ReplayWindow.lean`, `Lib/Base64.lean`,
-   CLI/TCP/jailed-path/`Dirent`/`Net`).
-5. Deferred work includes Nebula in `doc/plans/nebula_evaluation.md`, SIMD in
-   `doc/plans/simd.md`, and algebraic crypto proofs in `doc/agents/NEXT.md`.
+1. **Ratchet `Millipede/Lib/` into `ENFORCED_DIRS` (9/9 directories):**
+   - Only **108 findings** and **3 `-- readability-allow` escapes** remain across all of
+     `Millipede/Lib/`: `Crypto/MlDsa.lean` (61; apply saved scratch patch above), `Codec.lean`
+     (15), `BufIo.lean` (9), `Crypto/AeadFacts.lean` (8), `Parser.lean` (5), `Utf8.lean` (2),
+     `Proof.lean` (2), `Io.lean` (2), `Fmt.lean` (2), `Path.lean` (1), `Crypto/Poly1305.lean` (1).
+   - Once those reach 0 findings and 100% `lean-fmt`, add `Millipede/Lib` to `ENFORCED_DIRS` in
+     `scripts/lib/lean-readability.py`.
+2. **Round 4 Wave 4C (`MillipedeElab`, `doc/plans/proof_abstraction_roadmap.md`):**
+   - `R4-7-TranslateWriteBackAndLoopDenAlg` (`Translate/{Sound,SoundScalar}.lean`, 2 files,
+     `-1.1k..-1.7k` LOC, `Translate` escapes `3 -> 0`).
+   - `R4-8-BackendFootprintSpRangeAndFixedAsm` (`Backend/{Sel*,FixedAsmRuns,Pipeline/Opt}.lean`,
+     12 files, `-1.6k..-2.5k` LOC, `Backend` escapes `6 -> 0`; also narrow the 5 internal/dead
+     `public` helpers in `Backend/Pipeline/Opt.lean` flagged by 12h audit iter 5).
+   - `R4-9-MetaIrFoldAndBridgeBuilder` (`Meta/*`, `Link/ProgramBridge.lean`, `Core/Contract.lean`,
+     14 files, `-1.5k..-2.3k` LOC, `Meta/Link` bridge escapes `14 -> 0`).
+   - `R4-10-MetaLogicAndLinkSurfaceEscapes` (`Meta/*`, `Link/*`, 16 files, clearing `26–34`
+     remaining logic/surface escapes while preserving all 12 `vcgen` rules).
+3. **`Examples -> Lib` Promotion Waves `P2`–`P3` (`doc/plans/proof_abstraction_roadmap.md`):**
+   - `P2` (runtime CT + proofs): `CtA.zeroize32`/`zeroizeSlice` + AEAD byte-key/nonce helpers,
+     RFC 6479 `Lib/Crypto/ReplayWindow.lean` (from `WgReplay`), RFC 4648 `Lib/Base64.lean` (from
+     `Ssh/Base64` + `WgText` dedup).
+   - `P3` (runtime + proofs): CLI flags + TCP + `Io.readExact` + `JailedPathOk`, `Lib/Dirent.lean`
+     (`getdents64`), `Lib/Net/{Ip,Route}.lean` (from `Wg`), label-polymorphic CT `copySliceRange`.
+4. **Minor `public`-export hygiene (from 12h modularity audit iter 5):**
+   - Narrow the 3 internal `public` items in `Compile/LabelSound{Run,State,Lock}.lean`
+     (`argLabels_getElem`, `viewPlace_of_placeLabel`, `RefBoundEval`/`Rel.refBound_sliceLen`) and
+     the 5 remaining helpers in `Backend/Pipeline/Opt.lean` (`forwardStateAt`, `forwardActiveState`,
+     `forwardRewrite_labels`, dead `runSteps_strong`, `eval_rename`).
+5. **Deferred work:** Nebula (`doc/plans/nebula_evaluation.md`), SIMD (`doc/plans/simd.md`), and
+   algebraic crypto proofs (`doc/agents/NEXT.md`).
 
 ## Standing crons
 
