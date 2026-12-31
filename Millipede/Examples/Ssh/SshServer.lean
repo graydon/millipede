@@ -48,11 +48,8 @@ public mp def serverCloseSocketsAndExit (tcpMode : Bool) (outFd listenFd : UInt6
 /- Inner helper for TCP accept + banner exchange. -/
 public mp def serverBannerInner (r : &mut ServerRoot) requires
   ServerRoot.Inv r ∧ r.phase = .init ensures
-  Spec.UserAuthWf r'.auth ∧ r'.auth.maxAttempts > 0 ∧ Sftp.Channel.Wf r'.chan ∧
-  r'.cfg = r.cfg ∧ r'.tr.vcLen ≤ 256 ∧ r'.tr.vsLen ≤ 256 ∧ r'.tr.icLen ≤ 2048 ∧
-  r'.tr.isLen ≤ 512 ∧ r'.pty.ptyCmdLen ≤ 256 ∧ r'.pty.proc.ptyOpen = false ∧ r'.phase = .init ∧
-  r'.auth = r.auth ∧
-  r'.pipe.cipher.active = false ∧ Trace.Always PreAuthFsSafe events ∧
+  ServerBaseWf r' ∧ ServerPreNewKeysFrame r r' ∧
+  Trace.Always PreAuthFsSafe events ∧
   (result = ok () → r'.transport.state = .bannerSent) : Result Unit Unit := do
   try? serverInitTcpAccept (&mut r)
   return serverStageBanner (&mut r)

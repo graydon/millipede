@@ -721,13 +721,16 @@ mp prove popRealpathSeg by
       slashByte] at *
   all_goals first | trivial | omega
 
+/-- Bounds on a raw path segment `raw[segStart..<segEnd]` and canonical output buffer length. -/
+private abbrev RealpathSegBounds (raw : Slice UInt8) (segStart segEnd outLen : Nat) : Prop :=
+  segStart < segEnd ∧ segEnd ≤ raw.len ∧ raw.len ≤ 254 ∧ 1 ≤ outLen ∧ outLen ≤ 255
+
 /- Append a single non-empty segment `raw[segStart..<segEnd]` onto canonical `out[0..<outLen]`,
 inserting `'/'` when `outLen > 1` and preserving `out[0] = '/'`. -/
 set_option mp.autoProve false in
 private mp def appendRealpathSeg (raw : &[UInt8]) (segStart segEnd : usize)
     (out : &mut Arr UInt8 256) (outLen : usize)
-    requires segStart < segEnd ∧ segEnd ≤ raw.len ∧ raw.len ≤ 254 ∧
-      1 ≤ outLen ∧ outLen ≤ 255 ∧ out[0] = slashByte
+    requires RealpathSegBounds raw segStart segEnd outLen ∧ out[0] = slashByte
     ensures out'[0] = slashByte ∧
       (∀ n, result = ok n → 1 ≤ n ∧ n ≤ 255) : Result Unit usize := do
   let segLen := segEnd - segStart
@@ -750,14 +753,13 @@ mp prove appendRealpathSeg by
   all_goals try have := raw.bounded
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
-    simp only [appendRealpathSeg.Pre, appendRealpathSeg.Post, Slice.len, Scalar.toNat_usize,
+    simp only [appendRealpathSeg.Pre, appendRealpathSeg.Post, RealpathSegBounds, Slice.len,
+      Scalar.toNat_usize,
       Scalar.bound_usize, sizeMax, length_range_usize, decide_eq_true_eq, Bool.and_eq_true,
       beq_iff_eq, slashByte] at *
   all_goals try contradiction
-  all_goals try (
-    have hout0 : out[0] = 47 := by
-      rcases h_pre with ⟨_, _, _, _, _, hout0, _⟩
-      exact hout0)
+  all_goals mp_split_hyps
+  all_goals try (have hout0 : out[0] = 47 := by assumption)
   mp_case loop_step =>
     first
     | (rw [Vector.getElem_set, if_neg (by omega)]
@@ -824,6 +826,13 @@ private theorem realpath_post_of_checks {out : Vector UInt8 256} {outLen rawLen 
     omega)
   rwa [hchk.2.1] at hcd
 
+/-- Postcondition for a lexically canonicalized jail-confined SFTP `FXP_REALPATH` result:
+non-empty, within 255 bytes, starts with `'/'`, and contains no NUL bytes or `".."` segments. -/
+public abbrev CanonicalRealpathOk (out : Vector UInt8 256) (n : Nat) : Prop :=
+  1 ≤ n ∧ n ≤ 255 ∧ (out.toList.take n).head? = some 47 ∧
+    (0 : UInt8) ∉ out.toList.take n ∧
+    (∀ i < n, Sftp.isDotDotAt (out.toList.take n) i = false)
+
 /- Lexically canonicalize an SFTP `FXP_REALPATH` input inside the jail root into `out[0..<n]`.
 Resolves `"."`, repeated `'/'`, and internal `".."` segments (e.g. `"/sub/.."` → `"/"`), while
 rejecting embedded NUL bytes and any `".."` escape above the jail root. The returned slice is
@@ -831,11 +840,7 @@ provably non-empty, starts with `'/'`, contains no NUL bytes, and contains no `"
 set_option mp.autoProve false in
 public mp def canonicalizeRealpath (raw : &[UInt8]) (out : &mut Arr UInt8 256)
     requires raw.len ≤ 254
-    ensures ∀ n, result = ok n →
-      1 ≤ n ∧ n ≤ 255 ∧
-      (out'.toList.take n).head? = some 47 ∧
-      (0 : UInt8) ∉ out'.toList.take n ∧
-      (∀ i < n, Sftp.isDotDotAt (out'.toList.take n) i = false) : Result Unit usize := do
+    ensures ∀ n, result = ok n → CanonicalRealpathOk out' n : Result Unit usize := do
   if !checkNoNul raw then
     return err ()
   out[0] := slashByte
@@ -914,9 +919,10 @@ mp prove canonicalizeRealpath by
   all_goals try have := raw.bounded
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
-    simp only [canonicalizeRealpath.Pre, canonicalizeRealpath.Post,
+    simp only [canonicalizeRealpath.Pre, canonicalizeRealpath.Post, CanonicalRealpathOk,
       checkNoNul.Pre, checkNoNul.Post, checkNoDotDot.Pre, checkNoDotDot.Post,
       popRealpathSeg.Pre, popRealpathSeg.Post, appendRealpathSeg.Pre, appendRealpathSeg.Post,
+      RealpathSegBounds,
       Slice.len, Slice.toList_toVector, Vector.length_toList, Scalar.toNat_usize, Scalar.bound_usize,
       sizeMax, length_range_usize, slashByte, dotByte, decide_eq_true_eq,
       Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', Bool.false_eq_true, Bool.true_eq_false,
@@ -949,7 +955,9 @@ mp prove canonicalizeRealpath by
     first
     | exact ⟨by omega, by omega⟩
     | exact ⟨by omega, by omega, ‹out'[0] = 47›, by omega⟩
-    | exact ⟨by omega, by omega, by omega, by omega, by omega, ‹out'[0] = 47›,
+    | exact ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ‹out'[0] = 47›,
+        by omega, by omega, by omega⟩
+    | exact ⟨⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ‹out'[0] = 47›⟩,
         by omega, by omega, by omega⟩
     | (have happ := h_appendRealpathSeg.2 _ h_appendRealpathSeg_ok
        exact ⟨by omega, by omega, h_appendRealpathSeg.1, by omega⟩)
@@ -958,7 +966,9 @@ mp prove canonicalizeRealpath by
         h_checkNoNul_2, h_checkNoDotDot,
         (by cases ‹Bool› <;> simp_all),
         (by cases r <;> first | rfl | exact absurd rfl h_else_4)⟩
-  all_goals try exact ⟨by omega, by omega, by omega, by omega, by omega, ‹out'[0] = 47›,
+  all_goals try exact ⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ‹out'[0] = 47›,
+    by omega, by omega, by omega⟩
+  all_goals try exact ⟨⟨⟨by omega, by omega, by omega, by omega, by omega⟩, ‹out'[0] = 47›⟩,
     by omega, by omega, by omega⟩
   all_goals try exact ⟨by omega, by omega, ‹out'[0] = 47›, by omega⟩
   all_goals try exact realpath_slice_len_le (by omega) ‹_›

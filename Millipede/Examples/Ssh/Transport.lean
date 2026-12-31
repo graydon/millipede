@@ -161,22 +161,30 @@ public inductive TransportEvent where
 
 /-- Mathematical model of an SSH-2.0 identification string. This is proof-only data. -/
 public structure BannerSpec where
+  /-- Software version token following `"SSH-2.0-"`. -/
   software : List UInt8
+  /-- Optional space-separated comments field before CR/LF. -/
   comments : Option (List UInt8)
   deriving @[expose]DecidableEq, Repr
 
 /-- Mathematical model of an un-MAC'd SSH binary packet. This is proof-only data. -/
 public structure PacketSpec where
+  /-- Binary packet payload bytes. -/
   payload : List UInt8
+  /-- Random padding bytes (4..255). -/
   padding : List UInt8
   deriving @[expose]DecidableEq, Repr
 
 /-- Validated offsets of a parsed SSH-2.0 banner body after `"SSH-2.0-"`.
 Data with one ghost invariant. -/
 public structure BannerSpan where
+  /-- Byte length of the software version token. -/
   softLen : usize
+  /-- Total byte length of the banner body after `"SSH-2.0-"`. -/
   bodyLen : usize
+  /-- Whether an optional comments field follows the software token. -/
   hasComments : Bool
+  /-- Offset ordering and RFC 4253 length invariant. -/
   fits :
     1 ≤ softLen ∧
       softLen ≤ bodyLen ∧
@@ -186,8 +194,11 @@ public structure BannerSpan where
 
 /-- Mutable SSH transport session state with packet sequence counters. This is data. -/
 public structure TransportSession where
+  /-- Current RFC 4253 transport protocol phase. -/
   state : TransportState
+  /-- Outgoing packet sequence counter. -/
   seqOut : UInt64
+  /-- Incoming packet sequence counter. -/
   seqIn : UInt64
   deriving Data
 
@@ -218,12 +229,14 @@ public theorem decodeU32_encodeU32 {v : Nat} (hv : v < 2 ^ 32) (more : List UInt
     decodeU32 (encodeU32 v ++ more) = some (v, more) :=
   Parser.be4_encode v hv more
 
-/-- Decoding a wire `string` of at most `maxPacketLen` bytes prefixed to `more` recovers it. -/
+/-- Decoding a wire `string` of at most `maxPacketLen` bytes prefixed to `more` recovers it.
+Delegates to `Parser.lengthPrefixed_fmt` using `maxPacketLen < 2 ^ 32`. -/
 public theorem decodeString_encodeString {s more : List UInt8} (hs : s.length ≤ maxPacketLen) :
     decodeString (encodeString s ++ more) = some (s, more) :=
   Parser.lengthPrefixed_fmt maxPacketLen s more hs
     (by
-      unfold maxPacketLen at hs; omega)
+      unfold maxPacketLen at hs
+      omega)
 
 /-! ## Version banner specification (`bannerSpec`) -/
 
@@ -492,11 +505,14 @@ public theorem canonical_bannerP : Parser.Canonical bannerP encodeBannerSpec := 
           have h2 := Parser.canonical_splitByte lfByte afterPrefix beforeLf tail' hsp
           have hlast : beforeLf.take (beforeLf.length - 1) ++ [crByte] = beforeLf := by
             apply List.ext_getElem
-            · simp; omega
+            · simp
+              omega
             · intro i hi1 _
               by_cases hlt : i < beforeLf.length - 1
               · simp [List.getElem_append_left, hlt]
-              · have heq : i = beforeLf.length - 1 := by simp at hi1; omega
+              · have heq : i = beforeLf.length - 1 := by
+                  simp at hi1
+                  omega
                 subst heq
                 rw [List.getElem_append_right (by simp)]
                 simp only [List.length_take, Nat.min_eq_left (by omega : beforeLf.length - 1 ≤ beforeLf.length),
@@ -694,7 +710,8 @@ public theorem packetWireSpec_encodePacketSpec {p : PacketSpec} (hw : p.Wf) :
   rcases hw with ⟨hpmin, hpmax, hmin, hmax, _⟩
   let pktLen := 1 + p.payload.length + p.padding.length
   have hpktLt : pktLen < 2 ^ 32 := by
-    unfold maxPacketLen at hmax; omega
+    unfold maxPacketLen at hmax
+    omega
   have hwEq :
     encodePacketSpec p =
       Parser.fmtBE 4 pktLen ++ (UInt8.ofNat p.padding.length :: (p.payload ++ p.padding)) := by
@@ -704,7 +721,8 @@ public theorem packetWireSpec_encodePacketSpec {p : PacketSpec} (hw : p.Wf) :
     exact
       Nat.mod_eq_of_lt
         (by
-          unfold maxPaddingLen at hpmax; omega)
+          unfold maxPaddingLen at hpmax
+          omega)
   have hlen : (encodePacketSpec p).length = 4 + pktLen := by
     rw [hwEq, List.length_append, Parser.length_fmtBE, List.length_cons, List.length_append]
     omega
@@ -715,7 +733,8 @@ public theorem packetWireSpec_encodePacketSpec {p : PacketSpec} (hw : p.Wf) :
   rw [hpad,
     ite_eq_left
       ⟨by
-        unfold minPacketBodyLen minPacketLen at *; omega, hlen.symm, hpmin, by omega⟩,
+        unfold minPacketBodyLen minPacketLen at *
+        omega, hlen.symm, hpmin, by omega⟩,
     show pktLen - 1 - p.padding.length = p.payload.length by omega,
     Parser.take_append p.payload.length p.payload p.padding rfl]
 
@@ -833,14 +852,16 @@ public def transportStepSpec (s : TransportState) (ev : TransportEvent) : Option
 public def transportMonitor : Trace.Monitor TransportState TransportEvent :=
   ⟨.init, transportStepSpec⟩
 
-/-- Every accepted transition preserves or advances the phase rank by at most one step. -/
+/-- Every accepted transition preserves or advances the phase rank by at most one step.
+Case-splits on `(s, ev)` and discharges each surviving transition arm by `TransportState.rank`. -/
 public theorem transportStepSpec_mono {s s' : TransportState} {ev : TransportEvent}
     (h : transportStepSpec s ev = some s') : s.rank ≤ s'.rank ∧ s'.rank ≤ s.rank + 1 := by
   cases s <;> cases ev <;> simp only [transportStepSpec] at h <;>
     repeat
       (first
         | contradiction
-        | (cases h; simp [TransportState.rank])
+        | (cases h
+           simp [TransportState.rank])
         | split at h)
   all_goals
     cases h
@@ -877,12 +898,14 @@ public theorem transportStepSpec_rejects_preAuth_conn {s : TransportState} {m : 
       Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq]
     repeat rw [ite_eq_right (by omega)]
 
-/-- Any trace run of `transportMonitor` preserves or advances the phase rank. -/
+/-- Any trace run of `transportMonitor` preserves or advances the phase rank.
+Proceeds by induction on `trace`, chaining `transportStepSpec_mono` at each step. -/
 public theorem transportMonitor_run_mono {s s' : TransportState} {trace : List TransportEvent}
     (h : transportMonitor.run s trace = some s') : s.rank ≤ s'.rank := by
   induction trace generalizing s with
   | nil =>
-    cases h; exact Nat.le_refl _
+    cases h
+    exact Nat.le_refl _
   | cons ev _ ih =>
     rw [Trace.Monitor.run_cons] at h
     cases hs : transportStepSpec s ev with
@@ -891,31 +914,58 @@ public theorem transportMonitor_run_mono {s s' : TransportState} {trace : List T
       simp only [transportMonitor, hs, Option.bind_some] at h
       exact Nat.le_trans (transportStepSpec_mono hs).1 (ih h)
 
-/-- Reaching `.connected` proves every intermediate rank `k ≤ 6`
-was visited along a prefix of `trace`. -/
+/-- Prefix witness data for `VisitedRank`. This is proof-only data. -/
+public structure VisitedRankData where
+  /-- Prefix of `trace` reaching rank `k`. -/
+  pref : List TransportEvent
+  /-- Intermediate transport state reached after `pref`. -/
+  mid : TransportState
+
+/-- Proof that `d : VisitedRankData` reaches rank `k` along a prefix of `trace`.
+This is proof-only evidence. -/
+public structure VisitedRankOk (s : TransportState) (trace : List TransportEvent) (k : Nat)
+    (d : VisitedRankData) : Prop where
+  /-- `d.pref` is a prefix of `trace`. -/
+  isPrefix : d.pref <+: trace
+  /-- Running `transportMonitor` on `d.pref` reaches `d.mid`. -/
+  reaches : transportMonitor.run s d.pref = some d.mid
+  /-- Reached state `d.mid` has rank `k`. -/
+  rankEq : d.mid.rank = k
+
+/-- Reachability of intermediate rank `k` along some prefix of `trace`. -/
+@[expose]
+public def VisitedRank (s : TransportState) (trace : List TransportEvent) (k : Nat) : Prop :=
+  ∃ d : VisitedRankData, VisitedRankOk s trace k d
+
+/-- Reaching `.connected` proves every intermediate rank `k ≤ 6` was visited along a prefix of
+`trace`.
+Inducts on `trace`, stopping when `s.rank = k` and otherwise stepping via `transportStepSpec_mono`.
+-/
 public theorem transportMonitor_connected_visited_all :
     ∀ {s s' : TransportState} {trace : List TransportEvent} {k : Nat},
       transportMonitor.run s trace = some s' →
         s.rank ≤ k →
         k ≤ s'.rank →
-        ∃ pref mid, pref <+: trace ∧ transportMonitor.run s pref = some mid ∧ mid.rank = k
+        VisitedRank s trace k
   | s, _, [], k, h, _, _ => by
-    cases h; exact ⟨[], s, List.nil_prefix, rfl, by omega⟩
+    cases h
+    refine ⟨⟨[], s⟩, ⟨List.nil_prefix, rfl, ?_⟩⟩
+    dsimp
+    omega
   | s, _, ev :: _, k, h, _, hhi => by
     by_cases heq : s.rank = k
-    · exact ⟨[], s, List.nil_prefix, rfl, heq⟩
+    · exact ⟨⟨[], s⟩, ⟨List.nil_prefix, rfl, heq⟩⟩
     · rw [Trace.Monitor.run_cons] at h
       cases hs : transportStepSpec s ev with
       | none => simp [transportMonitor, hs] at h
       | some mid =>
         simp only [transportMonitor, hs, Option.bind_some] at h
-        have := transportStepSpec_mono hs
-        obtain ⟨pref, fin, hp, hr, hk⟩ := transportMonitor_connected_visited_all h (by omega) hhi
-        refine ⟨ev :: pref, fin, List.cons_prefix_cons.mpr ⟨rfl, hp⟩, ?_, hk⟩
+        have hmono := transportStepSpec_mono hs
+        obtain ⟨d, hd⟩ := transportMonitor_connected_visited_all h (by omega) hhi
+        refine ⟨⟨ev :: d.pref, d.mid⟩, ⟨List.cons_prefix_cons.mpr ⟨rfl, hd.isPrefix⟩, ?_, hd.rankEq⟩⟩
         rw [Trace.Monitor.run_cons]
         simp [transportMonitor, hs]
-        dsimp only [transportMonitor] at hr
-        exact hr
+        exact hd.reaches
 
 /-! ## Constant-time MAC and AEAD tag verification (`ctEq`) -/
 
@@ -987,78 +1037,111 @@ private theorem window_rest_advance_and {α : Type} {x : Slice α} {lo₀ hi₀ 
     (x.toList.drop w₁.lo).take (w₁.hi - w₁.lo) = ((x.toList.drop w₀.lo).take (w₀.hi - w₀.lo)).drop k
   rw [h.1, h.2, List.drop_take, List.drop_drop, Nat.sub_sub]
 
-private theorem window_rest_eq_pair {α : Type} {d : List α} {x y : Slice α} {lo₀ hi₀ lo₁ hi₁ : Nat}
-    {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} (hx : x.toList = d) (hy : y.toList = d)
-    (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi) : Window.rest x w₀ = Window.rest y w₁ :=
-  Window.rest_congr (hx.trans hy.symm) hlo hhi
+/-- Equal backing slices and window endpoints for transporting `Window.rest`. This is proof-only
+evidence. -/
+private structure WindowPairEq {lo₀ hi₀ lo₁ hi₁ : Nat} (d : List UInt8) (x y : Slice UInt8)
+    (w₀ : Window lo₀ hi₀) (w₁ : Window lo₁ hi₁) : Prop where
+  /-- First slice matches `d`. -/
+  hx : x.toList = d
+  /-- Second slice matches `d`. -/
+  hy : y.toList = d
+  /-- Lower window endpoints agree. -/
+  hlo : w₀.lo = w₁.lo
+  /-- Upper window endpoints agree. -/
+  hhi : w₀.hi = w₁.hi
 
-private theorem take_reader_sub_eq {α : Type} {s x : Slice α} {n lo hi : Nat}
-    (w : Window 0 s.toList.length) (sub : Window lo hi)
-    (ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hlo : sub.lo = 0) (hhi : sub.hi = w.lo + n - w.lo) (hn : n ≤ w.hi - w.lo) :
+private theorem window_rest_eq_pair {d : List UInt8} {x y : Slice UInt8} {lo₀ hi₀ lo₁ hi₁ : Nat}
+    {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} (h : WindowPairEq d x y w₀ w₁) :
+    Window.rest x w₀ = Window.rest y w₁ :=
+  Window.rest_congr (h.hx.trans h.hy.symm) h.hlo h.hhi
+
+/-- Sub-reader window conditions for `take_reader_sub_eq`. This is proof-only evidence. -/
+private structure TakeSubEqCond {lo hi : Nat} (s x : Slice UInt8) (n : Nat)
+    (w : Window 0 s.toList.length) (sub : Window lo hi) : Prop where
+  /-- Sub-slice equality produced by `takeReader`. -/
+  ht :
+    if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
+    else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo)
+  /-- Sub-window starts at 0. -/
+  hlo : sub.lo = 0
+  /-- Sub-window ends at `w.lo + n - w.lo`. -/
+  hhi : sub.hi = w.lo + n - w.lo
+  /-- Requested prefix length fits within `w`. -/
+  hn : n ≤ w.hi - w.lo
+
+private theorem take_reader_sub_eq {s x : Slice UInt8} {n lo hi : Nat}
+    (w : Window 0 s.toList.length) (sub : Window lo hi) (hc : TakeSubEqCond s x n w sub) :
     Window.rest x sub = (Window.rest s w).take n := by
   have hw := w.inside
+  have ht := hc.ht
+  have hn := hc.hn
   have htake : x.toList = (s.toList.drop w.lo).take n := by
     split at ht
-    · rename_i hc
-      simp [ht, hc.1, show n = s.toList.length by omega]
+    · rename_i hc'
+      simp [ht, hc'.1, show n = s.toList.length by omega]
     · simpa using ht
   change
     (x.toList.drop sub.lo).take (sub.hi - sub.lo) = ((s.toList.drop w.lo).take (w.hi - w.lo)).take n
-  rw [htake, hlo, hhi, List.drop_zero, List.take_take, Nat.min_eq_left (by omega), List.take_take,
-    Nat.min_eq_left hn]
+  rw [htake, hc.hlo, hc.hhi, List.drop_zero, List.take_take, Nat.min_eq_left (by omega),
+    List.take_take, Nat.min_eq_left hn]
   simp
 
-private theorem take_list_eq_of_eq {α : Type} {d : List α} {x y : Slice α}
-    {lo₀ hi₀ lo₁ hi₁ m₁ m₂ k j : Nat} {w₀ : Window lo₀ hi₀} {w₁ : Window lo₁ hi₁} {v₁ : Vector α m₁}
-    {v₂ : Vector α m₂} (ha : v₁.toList = v₂.toList)
-    (h : List.take k v₂.toList = List.take j (Window.rest x w₀)) (hx : x.toList = d)
-    (hy : y.toList = d) (hlo : w₀.lo = w₁.lo) (hhi : w₀.hi = w₁.hi) :
-    List.take k v₁.toList = List.take j (Window.rest y w₁) := by
-  rw [ha, h, Window.rest_congr (hx.trans hy.symm) hlo hhi]
+private theorem window_rest_len_sub {s : Slice UInt8} {w : Window 0 s.toList.length}
+    (b : Window w.lo w.hi) : (Window.rest s b).length = b.hi - b.lo := by
+  have := w.inside
+  have := b.inside
+  simp only [Window.rest, List.length_take, List.length_drop]
+  omega
 
-private theorem be4_u8_body_len {wire : List UInt8} {x1 x2 : Slice UInt8} {l1 h1 pktLen : Nat}
-    {padByte : UInt8} {b1 : Window l1 h1} {w2 : Window 0 x2.toList.length} {b2 : Window w2.lo w2.hi}
-    (hbe4 : Parser.be4 wire = some (pktLen, Window.rest x1 b1))
-    (hu8 : Parser.u8 (Window.rest x2 w2) = some (padByte, Window.rest x2 b2))
-    (hx1 : x1.toList = wire) (hx2 : x2.toList = wire) (hlo : w2.lo = b1.lo) (hhi : w2.hi = b1.hi) :
-    (Window.rest x2 b2).length = wire.length - 5 ∧ (b2.hi - b2.lo = wire.length - 5) := by
-  have heq : Window.rest x2 w2 = Window.rest x1 b1 := Window.rest_congr (hx2.trans hx1.symm) hlo hhi
+/-- Length of the remaining body after parsing `be4` and `u8` from `wire`.
+Relates `Parser.be4_eq_some` and `Parser.u8_cons` lengths. -/
+private theorem body_win_sub {wire : List UInt8} {x : Slice UInt8}
+    {r : Window 0 x.toList.length} {b : Window r.lo r.hi}
+    (h : (Window.rest x b).length = wire.length - 5) : b.hi - b.lo = wire.length - 5 := by
+  have hlen := window_rest_len_sub b
+  omega
+
+private theorem be4_u8_body_len {wire mid1 mid2 body : List UInt8} {pktLen : Nat} {padByte : UInt8}
+    (hbe4 : Parser.be4 wire = some (pktLen, mid1))
+    (hu8 : Parser.u8 mid2 = some (padByte, body)) (hmid : mid1 = mid2) :
+    body.length = wire.length - 5 := by
+  subst hmid
   have h1 := congrArg List.length ((Parser.be4_eq_some _ _ _).mp hbe4).2.2
   rw [List.length_drop] at h1
-  have h2 : (Window.rest x2 b2).length = (Window.rest x2 w2).length - 1 := by
-    cases hr : Window.rest x2 w2 with
-    | nil => simp [hr, Parser.u8] at hu8
-    | cons _ t =>
-      simp only [hr, Parser.u8_cons, Option.some.injEq, Prod.mk.injEq] at hu8
-      rw [← hu8.2, List.length_cons]
-      omega
-  have hb2 : (Window.rest x2 b2).length = b2.hi - b2.lo := by
-    have := w2.inside
-    have := b2.inside
-    change ((x2.toList.drop b2.lo).take (b2.hi - b2.lo)).length = b2.hi - b2.lo
-    rw [List.length_take, List.length_drop]
-    omega
-  constructor
-  · rw [h2, heq, h1]
-    omega
-  · rw [← hb2, h2, heq, h1]
+  cases mid1 with
+  | nil => simp [Parser.u8] at hu8
+  | cons _ t =>
+    simp only [Parser.u8_cons, Option.some.injEq, Prod.mk.injEq] at hu8
+    rw [← hu8.2]
+    simp only [List.length_cons] at h1
     omega
 
-private theorem window_in_sub_bounds {α : Type} {s x : Slice α} {n : Nat}
-    {w : Window 0 s.toList.length} {sub : Window 0 s.toList.length} {u : Window 0 x.toList.length}
-    {b : Window u.lo u.hi} (hu : u.lo = sub.lo ∧ u.hi = sub.hi)
-    (hsub : sub.lo = 0 ∧ sub.hi = w.lo + n - w.lo)
-    (_ht :
-      if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
-      else x.toList = (s.toList.drop w.lo).take (w.lo + n - w.lo))
-    (hn : n ≤ w.hi - w.lo) :
+/-- Window-bounds transfer conditions for `window_in_sub_bounds`. This is proof-only evidence. -/
+private structure SubWinBoundsCond (s x : Slice UInt8) (n : Nat) (w : Window 0 s.toList.length)
+    (sub : Window 0 s.toList.length) (u : Window 0 x.toList.length) : Prop where
+  /-- `u` matches `sub`'s lower endpoint. -/
+  uLo : u.lo = sub.lo
+  /-- `u` matches `sub`'s upper endpoint. -/
+  uHi : u.hi = sub.hi
+  /-- `sub` starts at 0. -/
+  subLo : sub.lo = 0
+  /-- `sub` ends at `w.lo + n - w.lo`. -/
+  subHi : sub.hi = w.lo + n - w.lo
+  /-- Requested length fits inside `w`. -/
+  nLe : n ≤ w.hi - w.lo
+
+private theorem window_in_sub_bounds {s x : Slice UInt8} {n : Nat}
+    {w sub : Window 0 s.toList.length} {u : Window 0 x.toList.length} {b : Window u.lo u.hi}
+    (hc : SubWinBoundsCond s x n w sub u) :
     0 ≤ b.lo ∧ b.lo ≤ b.hi ∧ b.hi ≤ s.toList.length ∧ s.toList.length ≤ sizeMax := by
   have := w.inside
   have := u.inside
   have := b.inside
+  have := hc.uLo
+  have := hc.uHi
+  have := hc.subLo
+  have := hc.subHi
+  have := hc.nLe
   simp only [sizeMax_eq] at *
   exact ⟨by omega, by omega, by omega, by omega⟩
 
@@ -1070,20 +1153,20 @@ private theorem u8_add_one_lt_bound {u : UInt8} : 1 + u.toNat < Scalar.bound Nat
   simp only [Scalar.bound, sizeMax_eq]
   omega
 
-private theorem vec_eq_toVector {α : Type} {b c : Slice α} {v₁ : Vector α c.toList.length}
-    {v₂ : Vector α b.toList.length} (h1 : v₁.toList = v₂.toList) (h2 : v₂ = b.toVector)
+private theorem vec_eq_toVector {b c : Slice UInt8} {v₁ : Vector UInt8 c.toList.length}
+    {v₂ : Vector UInt8 b.toList.length} (h1 : v₁.toList = v₂.toList) (h2 : v₂ = b.toVector)
     (h3 : b.toList = c.toList) : v₁ = c.toVector := by
   apply Vector.toArray_inj.mp
   apply Array.toList_inj.mp
   change v₁.toList = c.toVector.toList
   rw [h1, h2, Slice.toList_toVector, Slice.toList_toVector, h3]
 
-private theorem window_rest_eq_self {α : Type} {d x : Slice α} {lo hi : Nat} {w : Window lo hi}
+private theorem window_rest_eq_self {d x : Slice UInt8} {lo hi : Nat} {w : Window lo hi}
     (hx : x.toList = d.toList) (hlo : w.lo = 0) (hhi : w.hi = d.toList.length) :
     Window.rest x w = d.toList := by
   rw [Window.rest_whole x w hlo (by simpa [Slice.len, hx] using hhi), hx]
 
-private theorem take_reader_bounds_0 {α : Type} {s x : Slice α} {lo hi n : Nat}
+private theorem take_reader_bounds_0 {s x : Slice UInt8} {lo hi n : Nat}
     (w : Window 0 s.toList.length) (hsub : lo = 0 ∧ hi = w.lo + n - w.lo)
     (ht :
       if w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length then x.toList = s.toList
@@ -1208,25 +1291,46 @@ private theorem all_comment_iff (l : List UInt8) :
   simp only [List.all_eq_true, isCommentByte, spaceByte, asciiTilde, Bool.and_eq_true,
     decide_eq_true_eq, UInt8.reduceToNat]
 
+/-- Character and length validity for splitting a banner body at index `sp`.
+This is proof-only evidence. -/
+private structure BannerBodyParts (body : List UInt8) (sp : Nat) : Prop where
+  /-- Body length fits within `bannerLineBodyMax`. -/
+  lenLe : body.length ≤ bannerLineBodyMax
+  /-- Software prefix is non-empty. -/
+  posSp : 0 < sp
+  /-- `sp` is the first space offset. -/
+  spEq : sp = (body.takeWhile (· != spaceByte)).length
+  /-- Software prefix bytes satisfy `isSoftwareByte`. -/
+  softOk : (body.take sp).all isSoftwareByte = true
+  /-- Optional comment bytes after the space satisfy `isCommentByte`. -/
+  commOk : sp < body.length → (body.drop (sp + 1)).all isCommentByte = true
+
 private theorem bannerBodySpec_of_parts {body : List UInt8} {sp : Nat}
-    (hlen : body.length ≤ bannerLineBodyMax) (hpos : 0 < sp)
-    (hsp : sp = (body.takeWhile (· != spaceByte)).length)
-    (hsoft : (body.take sp).all isSoftwareByte = true)
-    (hcomm : sp < body.length → (body.drop (sp + 1)).all isCommentByte = true) :
+    (hp : BannerBodyParts body sp) :
     bannerBodySpec body =
       some ⟨body.take sp, if sp < body.length then some (body.drop (sp + 1)) else none⟩ := by
-  have hle : sp ≤ body.length := hsp ▸ takeWhile_len_le _ _
+  have hle : sp ≤ body.length := by
+    rw [hp.spEq]
+    exact takeWhile_len_le _ _
   have hne : body.take sp ≠ [] := fun h => by
     have hl := congrArg List.length h
+    have hpos := hp.posSp
     simp only [List.length_take, List.length_nil] at hl
     omega
-  rw [bannerBodySpec, ite_eq_left hlen]
+  rw [bannerBodySpec, ite_eq_left hp.lenLe]
   by_cases hlt : sp < body.length
-  · have hsplit := Parser.splitByte_eq_takeWhile spaceByte body (hsp ▸ hlt)
-    rw [← hsp] at hsplit
-    simp [hsplit, hlt, allSat_isSome_iff, hne, hsoft, hcomm hlt]
+  · have hlt' : (body.takeWhile (· != spaceByte)).length < body.length := by
+      rw [← hp.spEq]
+      exact hlt
+    have hsplit := Parser.splitByte_eq_takeWhile spaceByte body hlt'
+    rw [← hp.spEq] at hsplit
+    simp [hsplit, hlt, allSat_isSome_iff, hne, hp.softOk, hp.commOk hlt]
   · have heq : sp = body.length := by omega
-    have hsplit := Parser.splitByte_none_of_takeWhile spaceByte body (hsp ▸ heq)
+    have heq' : (body.takeWhile (· != spaceByte)).length = body.length := by
+      rw [← hp.spEq]
+      exact heq
+    have hsplit := Parser.splitByte_none_of_takeWhile spaceByte body heq'
+    have hsoft := hp.softOk
     rw [heq, List.take_length] at hsoft hne
     simp [hsplit, allSat_isSome_iff, heq, hne, hsoft]
 
@@ -1240,7 +1344,10 @@ private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
   unfold bannerBodySpec
   split
   · by_cases hlt : sp < body.length
-    · have hsplit := Parser.splitByte_eq_takeWhile spaceByte body (hsp ▸ hlt)
+    · have hlt' : (body.takeWhile (· != spaceByte)).length < body.length := by
+        rw [← hsp]
+        exact hlt
+      have hsplit := Parser.splitByte_eq_takeWhile spaceByte body hlt'
       rw [← hsp] at hsplit
       rcases hbad with h0 | hsoft | ⟨_, hcomm⟩
       · have hnil : body.take sp = [] := by simp [h0]
@@ -1248,9 +1355,14 @@ private theorem bannerBodySpec_none_of_bad {body : List UInt8} {sp : Nat}
       · simp only [hsplit, allSat_isSome_iff, hsoft, Bool.false_eq_true, false_and, and_false,
           ↓reduceIte]
       · simp only [hsplit, allSat_isSome_iff, hcomm, Bool.false_eq_true, and_false, ↓reduceIte]
-    · have hle : sp ≤ body.length := hsp ▸ takeWhile_len_le _ _
+    · have hle : sp ≤ body.length := by
+        rw [hsp]
+        exact takeWhile_len_le _ _
       have heq : sp = body.length := by omega
-      have hsplit := Parser.splitByte_none_of_takeWhile spaceByte body (hsp ▸ heq)
+      have heq' : (body.takeWhile (· != spaceByte)).length = body.length := by
+        rw [← hsp]
+        exact heq
+      have hsplit := Parser.splitByte_none_of_takeWhile spaceByte body heq'
       rcases hbad with h0 | hsoft | ⟨h, _⟩
       · have hnil : body = [] := List.eq_nil_of_length_eq_zero (by omega)
         simp [hnil, Parser.splitByte]
@@ -1269,9 +1381,10 @@ private theorem bannerSpec_of_strip_tag {wire line body : List UInt8}
   have hlen8 : ssh20Prefix.length = bannerPrefixLen := rfl
   have hbodyLen : body.length = line.length - bannerPrefixLen := by
     rw [hbodyDrop, List.length_drop, hlen8]
-  refine
-    ⟨by
-      rw [bannerSpec, ite_eq_left hle, hline]; dsimp only; rw [htag], ?_, ?_⟩
+  refine ⟨?_, ?_, ?_⟩
+  · rw [bannerSpec, ite_eq_left hle, hline]
+    dsimp only
+    rw [htag]
   · unfold bannerMaxLen bannerLineBodyMax bannerPrefixLen at *
     omega
   · rw [hbodyDrop, hlen8, hlineTake, List.drop_take]
@@ -1279,15 +1392,17 @@ private theorem bannerSpec_of_strip_tag {wire line body : List UInt8}
     simp only [List.length_take, List.length_drop]
     omega
 
-private theorem bannerSpec_strip_none {wire : List UInt8} {x1 x2 tag : Slice UInt8}
-    {l1 h1 l2 h2 : Nat} {w1 : Window l1 h1} {w2 : Window l2 h2} (hle : wire.length ≤ bannerMaxLen)
-    (hline : Parser.takeLine 255 wire = some (Window.rest x2 w2, []))
-    (htag : Parser.tag tag.toList (Window.rest x1 w1) = none) (htagEq : tag.toList = ssh20Prefix)
-    (hx1 : x1.toList = wire) (hx2 : x2.toList = wire) (hlo : w1.lo = w2.lo) (hhi : w1.hi = w2.hi) :
+private theorem bannerSpec_strip_none {wire line1 line2 tag : List UInt8}
+    (hle : wire.length ≤ bannerMaxLen)
+    (hline : Parser.takeLine 255 wire = some (line1, []))
+    (htag : Parser.tag tag line2 = none)
+    (hctx : tag = ssh20Prefix ∧ line1 = line2) :
     bannerSpec wire = none := by
+  rcases hctx with ⟨htagEq, hlineEq⟩
+  subst hlineEq
   rw [bannerSpec, ite_eq_left hle, show bannerMaxLen = 255 from rfl, hline]
   dsimp only
-  rw [← htagEq, window_rest_eq_pair hx2 hx1 hlo.symm hhi.symm, htag]
+  rw [← htagEq, htag]
 
 /-- Validated banner body after `Codec.stripLineEnd` and `Codec.expectTag` succeed on `wire`.
 This is proof-only evidence. -/
@@ -1367,8 +1482,8 @@ private theorem ParsedBannerBody.spec_ok {wire body : List UInt8} {span : Banner
     have := span.fits.2.1
     omega
   rw [hb.specEq]
-  refine ⟨_, bannerBodySpec_of_parts hb.lenLe hpos hsp.1 ((all_software_iff _).mpr hsoft)
-    (fun hlt => (all_comment_iff _).mpr (hcomm hlt)), ?_⟩
+  refine ⟨_, bannerBodySpec_of_parts ⟨hb.lenLe, hpos, hsp.1, (all_software_iff _).mpr hsoft,
+    fun hlt => (all_comment_iff _).mpr (hcomm hlt)⟩, ?_⟩
   rw [BannerSpan.spec]
   simp only [hsp.2.1, hsp.2.2]
   by_cases hlt : span.softLen < body.length
@@ -1482,14 +1597,19 @@ mp prove parseBanner by
     have hnone := h_stripLineEnd.1.2 h_err; rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hnone
     exact ⟨⟨(fun h => nomatch h), fun _ => by rw [bannerSpec, ite_eq_left (by unfold bannerMaxLen; omega), hnone]⟩, fun _ _ => trivial⟩
   case post.else.ok.err =>
-    have hline := h_stripLineEnd.1.1 h_ok; rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
+    have hline := h_stripLineEnd.1.1 h_ok
+    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
     exact ⟨⟨(fun h => nomatch h), fun _ => bannerSpec_strip_none (by unfold bannerMaxLen; omega)
-      hline (h_expectTag.1.2 h_err) (by simp [ssh20Prefix, *]) (by assumption) (by assumption) (by omega) (by omega)⟩, fun _ _ => trivial⟩
+      hline (h_expectTag.1.2 h_err)
+      ⟨by simp [ssh20Prefix, *],
+        window_rest_eq_pair ⟨by assumption, by assumption, by omega, by omega⟩⟩⟩,
+      fun _ _ => trivial⟩
   all_goals
     have hline := h_stripLineEnd.1.1 h_ok; have htag := h_expectTag.1.1 h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hline
     have hpb := ParsedBannerBody.of_strip_tag hline htag
-      ⟨by unfold bannerMaxLen; omega, by simp [ssh20Prefix, *], window_rest_eq_pair (by assumption) (by assumption) (by omega) (by omega)⟩
+      ⟨by unfold bannerMaxLen; omega, by simp [ssh20Prefix, *],
+        window_rest_eq_pair ⟨by assumption, by assumption, by omega, by omega⟩⟩
     have hblen := hpb.rest_len
   case obligation.else.ok.ok.else.else.else.then.else | obligation.else.ok.ok.else.else.else.else =>
     exfalso
@@ -1497,60 +1617,177 @@ mp prove parseBanner by
     try simp only [decide_eq_false_iff_not] at *
     omega
   all_goals
-    have hsp := hpb.align_sp h_findByte.2 (window_rest_eq_pair (by assumption) (by assumption) (by omega) (by omega))
+    have hsp := hpb.align_sp h_findByte.2
+      (window_rest_eq_pair ⟨by assumption, by assumption, by omega, by omega⟩)
     try (rw [Codec.window_rest_eq_of_eq _ _ rfl (by assumption), Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at h_allInRange)
-    try (have hdash := h_findByte_2.2; rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hdash)
+    try (have hdash := h_findByte_2.2; rw [take_reader_sub_eq _ _ ⟨by assumption, by omega, by omega, by omega⟩] at hdash)
     try (rw [Codec.window_rest_eq_of_eq _ _ (by assumption) (by assumption), window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption), List.drop_drop] at h_allInRange_2)
   case post.else.ok.ok.then => exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_zero hsp (by assumption)⟩, fun _ _ => trivial⟩
   case post.else.ok.ok.else.then =>
     simp only [Bool.not_eq_true'] at h_then; rw [h_allInRange] at h_then
-    exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_soft_range hsp (hpb.align_take_range h_then (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega)))⟩, fun _ _ => trivial⟩
+    exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_soft_range hsp (hpb.align_take_range h_then (window_rest_eq_pair ⟨by first | rfl | assumption, by assumption, by omega, by omega⟩))⟩, fun _ _ => trivial⟩
   case post.else.ok.ok.else.else.then =>
-    have hd := hpb.align_take_dash hdash (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
+    have hd := hpb.align_take_dash hdash (window_rest_eq_pair ⟨by first | rfl | assumption, by assumption, by omega, by omega⟩)
     exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_soft_dash hsp (by rw [List.length_take, hblen, Nat.min_eq_left (by omega), ← hd]; omega)⟩, fun _ _ => trivial⟩
   case post.else.ok.ok.else.else.else.then.then =>
     simp only [Bool.not_eq_true'] at h_then_2; rw [h_allInRange_2] at h_then_2
-    exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_comment hsp (by omega) (hpb.align_drop_range h_then_2 (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega)))⟩, fun _ _ => trivial⟩
+    exact ⟨⟨(fun h => nomatch h), fun _ => hpb.spec_none_comment hsp (by omega) (hpb.align_drop_range h_then_2 (window_rest_eq_pair ⟨by first | rfl | assumption, by assumption, by omega, by omega⟩))⟩, fun _ _ => trivial⟩
   all_goals
     refine ⟨⟨fun _ => ?_, (fun h => nomatch h)⟩, fun _ h => nomatch h⟩
     have hrange := eq_true_of_not_bang_eq h_else_3; rw [h_allInRange] at hrange
-    have hr := hpb.align_take_range hrange (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
-    have hd := hpb.align_take_dash hdash (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
+    have hr := hpb.align_take_range hrange (window_rest_eq_pair ⟨by first | rfl | assumption, by assumption, by omega, by omega⟩)
+    have hd := hpb.align_take_dash hdash (window_rest_eq_pair ⟨by first | rfl | assumption, by assumption, by omega, by omega⟩)
     refine hpb.spec_ok ⟨hsp, by dsimp only; omega, by dsimp only; simp only [hblen, decide_eq_decide]; omega⟩ ⟨hr, by dsimp only; rw [List.length_take, hblen, Nat.min_eq_left (by omega), ← hd]; omega⟩ ?_
   case post.else.ok.ok.else.else.else.then.else =>
     intro _; have hcrange := eq_true_of_not_bang_eq h_else_5; rw [h_allInRange_2] at hcrange
-    exact hpb.align_drop_range hcrange (window_rest_eq_pair (by first | rfl | assumption) (by assumption) (by omega) (by omega))
+    exact hpb.align_drop_range hcrange (window_rest_eq_pair ⟨by first | rfl | assumption, by assumption, by omega, by omega⟩)
   case post.else.ok.ok.else.else.else.else => intro hlt; dsimp only at hlt; omega
 
-private theorem slice_eq_vec_t {α : Type} {x : Slice α} {n m : Nat} {v1 : Vector α n}
-    {v2 : Vector α m} (h1 : x.toList = v1.toList) (h2 : v1.toList = v2.toList) :
+private theorem slice_eq_vec_t {x : Slice UInt8} {n m : Nat} {v1 : Vector UInt8 n}
+    {v2 : Vector UInt8 m} (h1 : x.toList = v1.toList) (h2 : v1.toList = v2.toList) :
     x.toList = v2.toList :=
   h1.trans h2
 
-private theorem take_banner_of_writes {o a0 a1 a1' a2 a2' a3 a3' a4 : List UInt8}
-    {p b b' : List UInt8} {l0 l1 l1' l2 l2' l3 l3' l4 : Nat} (hp : p = ssh20Prefix) (hb : b' = b)
-    (hl0 : l0 = 0) (hw1 : a1.take l1 = a0.take l0 ++ p) (hl1 : l1 = l0 + p.length) (he1 : a1' = a1)
-    (h1 : l1' = l1) (hw2 : a2.take l2 = a1'.take l1' ++ b') (hl2 : l2 = l1' + b'.length)
-    (he2 : a2' = a2) (h2 : l2' = l2) (hw3 : a3.take l3 = a2'.take l2' ++ [13]) (hl3 : l3 = l2' + 1)
-    (he3 : a3' = a3) (h3 : l3' = l3) (hw4 : a4.take l4 = a3'.take l3' ++ [10]) (hl4 : l4 = l3' + 1)
-    (ho : o = a4) : o.take (10 + b.length) = ssh20Prefix ++ b ++ [13, 10] := by
+/-- Four-step sequential write trace witnessing `o.take l4 = p1 ++ p2 ++ p3 ++ p4`. This is a
+mix of data and proof-only evidence. -/
+private structure FourWriteTrace (o p1 p2 p3 p4 : List UInt8) (l4 : Nat) where
+  /-- Initial buffer snapshot. -/
+  a0 : List UInt8
+  /-- Buffer after write 1. -/
+  a1 : List UInt8
+  /-- Reborrowed buffer before write 2. -/
+  a1' : List UInt8
+  /-- Buffer after write 2. -/
+  a2 : List UInt8
+  /-- Reborrowed buffer before write 3. -/
+  a2' : List UInt8
+  /-- Buffer after write 3. -/
+  a3 : List UInt8
+  /-- Reborrowed buffer before write 4. -/
+  a3' : List UInt8
+  /-- Buffer after write 4. -/
+  a4 : List UInt8
+  /-- Position before write 1. -/
+  l0 : Nat
+  /-- Position after write 1. -/
+  l1 : Nat
+  /-- Reborrowed position before write 2. -/
+  l1' : Nat
+  /-- Position after write 2. -/
+  l2 : Nat
+  /-- Reborrowed position before write 3. -/
+  l2' : Nat
+  /-- Position after write 3. -/
+  l3 : Nat
+  /-- Reborrowed position before write 4. -/
+  l3' : Nat
+  /-- Initial position is 0. -/
+  hl0 : l0 = 0
+  /-- First write appends `p1`. -/
+  hw1 : a1.take l1 = a0.take l0 ++ p1
+  /-- Position after write 1. -/
+  hl1 : l1 = l0 + p1.length
+  /-- First reborrow buffer equality. -/
+  he1 : a1' = a1
+  /-- First reborrow position equality. -/
+  h1 : l1' = l1
+  /-- Second write appends `p2`. -/
+  hw2 : a2.take l2 = a1'.take l1' ++ p2
+  /-- Position after write 2. -/
+  hl2 : l2 = l1' + p2.length
+  /-- Second reborrow buffer equality. -/
+  he2 : a2' = a2
+  /-- Second reborrow position equality. -/
+  h2 : l2' = l2
+  /-- Third write appends `p3`. -/
+  hw3 : a3.take l3 = a2'.take l2' ++ p3
+  /-- Position after write 3. -/
+  hl3 : l3 = l2' + p3.length
+  /-- Third reborrow buffer equality. -/
+  he3 : a3' = a3
+  /-- Third reborrow position equality. -/
+  h3 : l3' = l3
+  /-- Fourth write appends `p4`. -/
+  hw4 : a4.take l4 = a3'.take l3' ++ p4
+  /-- Position after write 4. -/
+  hl4 : l4 = l3' + p4.length
+  /-- Output buffer equals `a4`. -/
+  ho : o = a4
+
+private theorem take_of_four_writes {o p1 p2 p3 p4 : List UInt8} {l4 : Nat}
+    (h : FourWriteTrace o p1 p2 p3 p4 l4) :
+    o.take (p1.length + p2.length + p3.length + p4.length) = p1 ++ p2 ++ p3 ++ p4 := by
+  rcases h with
+    ⟨a0, a1, a1', a2, a2', a3, a3', a4, l0, l1, l1', l2, l2', l3, l3',
+      hl0, hw1, hl1, he1, h1, hw2, hl2, he2, h2, hw3, hl3, he3, h3, hw4, hl4, ho⟩
   subst he1 he2 he3 h1 h2 h3 ho hl0
-  rw [hp, hb] at *
-  have hlen : ssh20Prefix.length = 8 := rfl
-  rw [show 10 + b.length = l4 by omega, hw4, hw3, hw2, hw1]
+  rw [show p1.length + p2.length + p3.length + p4.length = l4 by omega, hw4, hw3, hw2, hw1]
   simp [List.append_assoc]
 
-private theorem take_packet_of_writes {o a0 a1 a1' a2 a2' a3 a3' a4 : List UInt8}
-    {hdr pay pay' pad pad' : List UInt8} {pb : UInt8} {l0 l1 l1' l2 l2' l3 l3' l4 : Nat}
-    (hl0 : l0 = 0) (hw1 : a1.take l1 = a0.take l0 ++ hdr) (hl1 : l1 = l0 + 4) (he1 : a1' = a1)
-    (h1 : l1' = l1) (hw2 : a2.take l2 = a1'.take l1' ++ [pb]) (hl2 : l2 = l1' + 1) (he2 : a2' = a2)
-    (h2 : l2' = l2) (hw3 : a3.take l3 = a2'.take l2' ++ pay') (hl3 : l3 = l2' + pay'.length)
-    (he3 : a3' = a3) (h3 : l3' = l3) (hw4 : a4.take l4 = a3'.take l3' ++ pad')
-    (hl4 : l4 = l3' + pad'.length) (hpay : pay' = pay) (hpad : pad' = pad) (ho : o = a4) :
-    o.take (4 + (1 + pay.length + pad.length)) = hdr ++ pb :: (pay ++ pad) := by
-  subst he1 he2 he3 h1 h2 h3 ho hl0 hpay hpad
-  rw [show 4 + (1 + pay'.length + pad'.length) = l4 by omega, hw4, hw3, hw2, hw1]
-  simp [List.append_assoc]
+/-- Write trace witnessing `formatBanner` writes `ssh20Prefix ++ b ++ [13, 10]`. This is a mix of
+data and proof-only evidence. -/
+private structure BannerWriteTrace (o b : List UInt8) where
+  /-- Prefix slice bytes written first. -/
+  p : List UInt8
+  /-- Body slice bytes written second. -/
+  b' : List UInt8
+  /-- Final cursor offset. -/
+  l4 : Nat
+  /-- Prefix matches `ssh20Prefix`. -/
+  hp : p = ssh20Prefix
+  /-- Body slice matches `b`. -/
+  hb : b' = b
+  /-- Underlying four-write trace. -/
+  writes : FourWriteTrace o p b' [13] [10] l4
+
+private theorem take_banner_of_writes {o b : List UInt8} (h : BannerWriteTrace o b) :
+    o.take (10 + b.length) = ssh20Prefix ++ b ++ [13, 10] := by
+  have h4 := take_of_four_writes h.writes
+  have hplen : h.p.length = 8 := by
+    rw [h.hp]
+    rfl
+  have hblen : h.b'.length = b.length := congrArg List.length h.hb
+  have hlen :
+      10 + b.length =
+        h.p.length + h.b'.length + ([13] : List UInt8).length + ([10] : List UInt8).length := by
+    simp only [hplen, hblen, List.length_singleton]
+    omega
+  exact (congrArg (fun n => o.take n) hlen).trans
+    (h4.trans (by simp [h.hp, h.hb, List.append_assoc]))
+
+/-- Write trace witnessing `encodePacket` writes length, padLen, payload, and padding. This is a
+mix of data and proof-only evidence. -/
+private structure PacketWriteTrace (o pay pad : List UInt8) where
+  /-- Payload slice bytes written third. -/
+  pay' : List UInt8
+  /-- Padding slice bytes written fourth. -/
+  pad' : List UInt8
+  /-- Final cursor offset. -/
+  l4 : Nat
+  /-- Payload slice matches `pay`. -/
+  hpay : pay' = pay
+  /-- Padding slice matches `pad`. -/
+  hpad : pad' = pad
+  /-- Underlying four-write trace. -/
+  writes :
+    FourWriteTrace o (Parser.fmtBE 4 (1 + pay.length + pad.length))
+      [pad.length.toUInt8] pay' pad' l4
+
+private theorem take_packet_of_writes {o pay pad : List UInt8} (h : PacketWriteTrace o pay pad) :
+    o.take (4 + (1 + pay.length + pad.length)) =
+      Parser.fmtBE 4 (1 + pay.length + pad.length) ++
+        Parser.fmtU8 pad.length.toUInt8 ++ pay ++ pad := by
+  have h4 := take_of_four_writes h.writes
+  have hpayLen : h.pay'.length = pay.length := congrArg List.length h.hpay
+  have hpadLen : h.pad'.length = pad.length := congrArg List.length h.hpad
+  have hlen :
+      4 + (1 + pay.length + pad.length) =
+        (Parser.fmtBE 4 (1 + pay.length + pad.length)).length +
+          [pad.length.toUInt8].length + h.pay'.length + h.pad'.length := by
+    simp only [Parser.length_fmtBE, List.length_singleton, hpayLen, hpadLen]
+    omega
+  rw [hlen, h4, h.hpay, h.hpad]
+  simp [Parser.fmtU8, List.append_assoc]
 
 private theorem banner_obl_false {body : Slice UInt8}
     (hpre : ∃ b : BannerSpec, b.Wf ∧ body.toList = bannerBodyBytes b)
@@ -1631,10 +1868,13 @@ mp prove formatBanner by
     have ⟨⟨hw4, hl4, _⟩, _⟩ := h_writeU8_2
     simp only [written] at hw1 hw2 hw3 hw4 hl1 hl2 hl3 hl4
     rw [encodeBannerSpec, ← hbody]
-    exact take_banner_of_writes (by assumption) (by assumption) (by omega) hw1 hl1
-      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw2 hl2
-      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw3 hl3
-      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw4 hl4 (by assumption)
+    exact take_banner_of_writes
+      ⟨_, _, _, by assumption, by assumption,
+        ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+          by omega, hw1, hl1, slice_eq_vec_t (by assumption) (by assumption), by omega,
+          hw2, hl2, slice_eq_vec_t (by assumption) (by assumption), by omega,
+          hw3, hl3, slice_eq_vec_t (by assumption) (by assumption), by omega,
+          hw4, hl4, by assumption⟩⟩
 
 /-! ## Binary packet codec implementations -/
 
@@ -1732,10 +1972,14 @@ mp prove encodePacket by
       Nat.mod_eq_of_lt (by omega : 1 + payload.toList.length + padding.toList.length < 2 ^ 64),
       UInt8.ofNat_toNat] at hw1 hw2 hw3 hw4
     rw [encodePacketSpec]
-    exact take_packet_of_writes (by omega) hw1 hl1 (slice_eq_vec_t (by assumption) (by assumption))
-      (by omega) hw2 hl2 (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw3 hl3
-      (slice_eq_vec_t (by assumption) (by assumption)) (by omega) hw4 hl4 (by assumption)
-      (by assumption) (by assumption)
+    exact take_packet_of_writes
+      ⟨_, _, _, by assumption, by assumption,
+        ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _,
+          by omega, hw1, by simpa [Parser.length_fmtBE] using hl1,
+          slice_eq_vec_t (by assumption) (by assumption), by omega,
+          hw2, hl2, slice_eq_vec_t (by assumption) (by assumption), by omega,
+          hw3, hl3, slice_eq_vec_t (by assumption) (by assumption), by omega,
+          hw4, hl4, by assumption⟩⟩
   case post.else.else.else.else.else.else.then =>
     exact ⟨(fun _ h => nomatch h), fun _ => Or.inr (by omega)⟩
   all_goals
@@ -1768,16 +2012,20 @@ private theorem packetWireSpec_of_parts {wire body : List UInt8} {pktLen : Nat} 
     rw [Parser.take, ite_eq_left (by omega)]
   · rfl
 
-private theorem packetWireSpec_of_be4_u8_none {wire : List UInt8} {x1 x2 : Slice UInt8}
-    {l1 h1 l2 h2 : Nat} {w1 : Window l1 h1} {w2 : Window l2 h2} {pktLen : Nat}
+private theorem packetWireSpec_of_be4_u8_none {wire mid1 mid2 : List UInt8} {pktLen : Nat}
     (hb :
       minPacketLen ≤ wire.length ∧ wire.length ≤ maxPacketLen ∧ wire.length % packetBlockSize = 0)
-    (hbe4 : Parser.be4 wire = some (pktLen, Window.rest x2 w2))
-    (hu8 : Parser.u8 (Window.rest x1 w1) = none) (hx1 : x1.toList = wire) (hx2 : x2.toList = wire)
-    (hlo : w1.lo = w2.lo) (hhi : w1.hi = w2.hi) : packetWireSpec wire = none := by
+    (hbe4 : Parser.be4 wire = some (pktLen, mid1)) (hu8 : Parser.u8 mid2 = none)
+    (hmid : mid1 = mid2) :
+    packetWireSpec wire = none := by
+  subst hmid
   rw [packetWireSpec, ite_eq_left hb, hbe4]
   dsimp only
-  rw [window_rest_eq_pair hx2 hx1 hlo.symm hhi.symm, hu8]
+  rw [hu8]
+
+private theorem take_eq_of_rest_eq {a b c d : List UInt8} {n : Nat}
+    (hab : a = b) (hcopy : b.take n = c) (hrest : c = d) : a.take n = d := by
+  rw [hab, hcopy, hrest]
 
 -- Validate and decode an RFC 4253 binary packet from `wire` into `payloadOut`.
 set_option mp.autoProve false in
@@ -1903,23 +2151,30 @@ mp prove decodePacket by
     exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl (by rw [packetWireSpec, ite_eq_left
       (by simp only [minPacketLen, maxPacketLen, packetBlockSize]; exact ⟨by omega, by omega, by omega⟩), hnone])⟩, fun _ _ => trivial⟩
   case post.else.else.else.ok.err =>
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1; rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
+    have hbe4 := (h_readBE4.1.1 _ h_ok).1
+    rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
     exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl (packetWireSpec_of_be4_u8_none
       (by simp only [minPacketLen, maxPacketLen, packetBlockSize]; exact ⟨by omega, by omega, by omega⟩)
-      hbe4 (h_readU8.1.2 h_err) (by assumption) (by assumption) (by omega) (by omega))⟩, fun _ _ => trivial⟩
+      hbe4 (h_readU8.1.2 h_err)
+      (window_rest_eq_pair ⟨by assumption, by assumption, by omega, by omega⟩))⟩,
+      fun _ _ => trivial⟩
   all_goals
-    have hbe4 := (h_readBE4.1.1 _ h_ok).1; have hu8 := h_readU8.1.1 _ h_ok_2
+    have hbe4 := (h_readBE4.1.1 _ h_ok).1
+    have hu8 := h_readU8.1.1 _ h_ok_2
     rw [window_rest_eq_self (d := wire) (by assumption) (by omega) (by omega)] at hbe4
-    have ⟨_, _⟩ := be4_u8_body_len hbe4 hu8 (by assumption) (by assumption) (by omega) (by omega)
+    have hblen := be4_u8_body_len hbe4 hu8
+      (window_rest_eq_pair ⟨by assumption, by assumption, by omega, by omega⟩)
+    have hb2eq := body_win_sub hblen
     try first
       | (exfalso; have := window_lo_hi_max w; simp only [Scalar.bound, sizeMax_eq] at *; omega)
       | (have := window_lo_hi_max w; exact ⟨by omega, by omega, by omega, by omega⟩)
       | exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
-      | exact window_in_sub_bounds (by assumption) (by assumption) (by assumption) (by omega)
+      | exact window_in_sub_bounds ⟨And.left (by assumption), And.right (by assumption),
+          And.left (by assumption), And.right (by assumption), by omega⟩
   all_goals
     have hdh := DecodedPktHdr.of_reads hbe4 hu8
       ⟨by simp only [minPacketLen, maxPacketLen, packetBlockSize]; exact ⟨by omega, by omega, by omega⟩,
-        window_rest_eq_pair (by assumption) (by assumption) (by omega) (by omega)⟩
+        window_rest_eq_pair ⟨by assumption, by assumption, by omega, by omega⟩⟩
     try exact ⟨⟨(fun _ h => nomatch h), fun _ => Or.inl (hdh.spec_none (by simp only [minPacketBodyLen, minPaddingLen]; omega))⟩, fun _ _ => trivial⟩
   all_goals
     have ⟨hspec, hplen⟩ := hdh.spec_valid (by simp only [minPacketBodyLen, minPaddingLen]; exact ⟨by omega, by omega, by omega, by omega⟩)
@@ -1932,25 +2187,31 @@ mp prove decodePacket by
   case post.else.else.else.ok.ok.else.else.else.else.else.ok =>
     refine ⟨⟨fun n hn => ?_, (fun h => nomatch h)⟩, fun _ h => nomatch h⟩; cases hn
     have ⟨hnEq, hnLe, hout, _⟩ := h_copyToSlice.1.1 _ h_ok_3
-    rw [take_reader_sub_eq _ _ (by assumption) (by omega) (by omega) (by omega)] at hout
+    rw [take_reader_sub_eq _ _ ⟨by assumption, by omega, by omega, by omega⟩] at hout
     have hpLen := congrArg List.length (by assumption : _ = payloadOut.toList)
-    exact ⟨_, hspec, by dsimp only; omega, by omega, take_list_eq_of_eq (by assumption) hout
-      (by first | rfl | assumption) (by first | rfl | assumption) (by omega) (by omega)⟩
+    refine ⟨_, hspec, by dsimp only; omega, by omega, ?_⟩
+    exact take_eq_of_rest_eq (by assumption) hout
+      (congrArg (List.take _)
+        (window_rest_eq_pair ⟨by first | rfl | assumption, by first | rfl | assumption, by omega, by omega⟩))
 
-/-- Decoding the slice produced by `encodePacket` recovers `payload` and its byte length. -/
-public theorem encodePacket_decodePacket {payload padding out wire payloadOut : Slice UInt8}
-    {out' : Arr UInt8 out.len} {payloadOut' : Arr UInt8 payloadOut.len} {n m : Nat}
+/-- Decoding the slice produced by `encodePacket` recovers `payload` and its byte length.
+Combines `encodePacket.Post`, `packetWireSpec_encodePacketSpec`, and `decodePacket.Post`. -/
+public theorem encodePacket_decodePacket {payload padding out wire payloadOut out' payloadOut' n m}
     (henc : encodePacket.Post payload padding out (ok n) out')
     (hwire : wire.toList = out'.toList.take n)
     (hdec : decodePacket.Post wire payloadOut (ok m) payloadOut') :
     m = payload.toList.length ∧ payloadOut'.toList.take m = payload.toList := by
-  obtain ⟨_, _, _, _, hwf, htake⟩ := henc.1.1 n rfl
-  obtain ⟨p, hp, rfl, _, hout⟩ := hdec.1.1 m rfl
-  rw [show packetWireSpec wire.toList = some ⟨payload.toList, padding.toList⟩ from by
-      rw [hwire, htake]; exact packetWireSpec_encodePacketSpec hwf,
-    Option.some.injEq] at hp
+  obtain ⟨_, _, h1⟩ := henc.1.1 n rfl
+  obtain ⟨_, _, h2⟩ := h1
+  obtain ⟨hwf, htake⟩ := h2
+  obtain ⟨p, hp, hdecRest⟩ := hdec.1.1 m rfl
+  obtain ⟨hmEq, _, hout⟩ := hdecRest
+  have hspec : packetWireSpec wire.toList = some ⟨payload.toList, padding.toList⟩ := by
+    rw [hwire, htake]
+    exact packetWireSpec_encodePacketSpec hwf
+  rw [hspec, Option.some.injEq] at hp
   cases hp
-  exact ⟨rfl, hout⟩
+  exact ⟨hmEq, hout⟩
 
 /-! ## Transport state machine implementations -/
 

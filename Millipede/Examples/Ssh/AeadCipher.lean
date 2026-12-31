@@ -109,9 +109,13 @@ public mp def CipherState.install (cs : &mut CipherState) ensures
   cs.active := true
   return ok ()
 
+/-- Preserves `active` and `epoch` metadata across a `CipherState` sequence step. -/
+public abbrev CipherState.SameMeta (a b : CipherState) : Prop :=
+  b.active = a.active ∧ b.epoch = a.epoch
+
 /- Advance `cs.sendSeq` without silent wraparound and return the sequence number to use. -/
 public mp def CipherState.nextSendSeq (cs : &mut CipherState) requires cs.active = true ensures
-    cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+    cs.SameMeta cs' ∧
     cs.sendSeq.toNat ≤ cs'.sendSeq.toNat ∧ cs'.recvSeq = cs.recvSeq ∧
     (∀ s, result = ok s → s = cs.sendSeq ∧ cs'.sendSeq.toNat = cs.sendSeq.toNat + 1) :
     Result Unit UInt64 := do
@@ -123,7 +127,7 @@ public mp def CipherState.nextSendSeq (cs : &mut CipherState) requires cs.active
 
 /- Advance `cs.recvSeq` without silent wraparound and return the sequence number to use. -/
 public mp def CipherState.nextRecvSeq (cs : &mut CipherState) requires cs.active = true ensures
-    cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+    cs.SameMeta cs' ∧
     cs'.sendSeq = cs.sendSeq ∧ cs.recvSeq.toNat ≤ cs'.recvSeq.toNat ∧
     (∀ s, result = ok s → s = cs.recvSeq ∧ cs'.recvSeq.toNat = cs.recvSeq.toNat + 1) :
     Result Unit UInt64 := do

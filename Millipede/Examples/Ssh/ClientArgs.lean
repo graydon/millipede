@@ -50,12 +50,16 @@ public structure ClientCliArgs where
   testKeys : Bool
   deriving Data
 
+attribute [local grind =] Args.ReadsFile Trace.always_append Trace.always_cons
+attribute [local grind .] Trace.always_nil
+
 /- Load client OpenSSH private key from `--key` CLI flag; returns `ok true` if loaded, `ok false`
 if absent. -/
 set_option maxRecDepth 2048 in
 public mp def clientInitUserKey (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (ks : &mut KeyFileScratch) (userSk : &mut Arr (Secret UInt8) 32)
-  (userPk : &mut Arr UInt8 32) requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
+  (userPk : &mut Arr UInt8 32) requires cmdLen ≤ 4096 ensures
+  Trace.Always Args.ReadsFile events : Result Unit Bool := do
   let mut valBuf : Arr UInt8 256 := .replicate _ 0
   match findFlagValue (&cmdBuf) cmdLen (&"--key") (&mut valBuf) with
   | ok klen =>
@@ -72,7 +76,7 @@ public mp def clientInitUserKey (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 set_option maxRecDepth 2048 in
 public mp def clientInitHostPub (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (ks : &mut KeyFileScratch) (expectedHostPk : &mut Arr UInt8 32)
-  requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
+  requires cmdLen ≤ 4096 ensures Trace.Always Args.ReadsFile events : Result Unit Bool := do
   let mut valBuf : Arr UInt8 256 := .replicate _ 0
   match findFlagValue (&cmdBuf) cmdLen (&"--host-pub") (&mut valBuf) with
   | ok hlen =>
@@ -88,7 +92,7 @@ public mp def clientInitHostPub (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
 public mp def clientInitLoadKeys (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
   (ks : &mut KeyFileScratch) (userSk : &mut Arr (Secret UInt8) 32)
   (userPk expectedHostPk : &mut Arr UInt8 32)
-  requires cmdLen ≤ 4096 ensures True : Result Unit Bool := do
+  requires cmdLen ≤ 4096 ensures Trace.Always Args.ReadsFile events : Result Unit Bool := do
   let hasUser := try? clientInitUserKey (&cmdBuf) cmdLen (&mut ks) (&mut userSk) (&mut userPk)
   let hasHost := try? clientInitHostPub (&cmdBuf) cmdLen (&mut ks) (&mut expectedHostPk)
   return ok (hasUser && hasHost)
@@ -190,37 +194,47 @@ private mp def clientInitUserName (cmdBuf : &Arr UInt8 4096) (cmdLen : usize)
     Codec.writeBytes (&mut w) (&"alice")
     return ok 5
 
+/-- Bounds on CLI string lengths produced by `clientInitFromArgs`. -/
+@[expose, grind =]
+public def ClientCliArgsWf (cli : ClientCliArgs) : Prop :=
+  cli.execCmdLen.toNat ≤ 255 ∧ 1 ≤ cli.userNameLen.toNat ∧ cli.userNameLen.toNat ≤ 64
+
 /- Parse CLI args and load OpenSSH client key / host public key (or `--test-keys`) into `cli`,
 returning `testPathLen`. -/
 public mp def clientInitFromArgs (cmdBuf : &mut Arr UInt8 4096)
   (ks : &mut KeyFileScratch) (userSk : &mut Arr (Secret UInt8) 32)
   (userPk expectedHostPk : &mut Arr UInt8 32) (cli : &mut ClientCliArgs)
-  ensures (∀ l, result = ok l → l ≤ 255) ∧ cli'.execCmdLen ≤ 255 ∧
-    1 ≤ cli'.userNameLen ∧ cli'.userNameLen ≤ 64 : Result Unit usize := do
+  ensures (∀ l, result = ok l → l ≤ 255) ∧ ClientCliArgsWf cli' ∧
+    Trace.Always Args.ReadsFile events : Result Unit usize := do
   let cmdLen := Args.readCmdline (&mut cmdBuf)
   cli.execCmdLen := 0
   cli.userNameLen := 5
   cli.keysLoaded := false
-  cli.testKeys := hasFlag (&cmdBuf) cmdLen (&"--test-keys")
+  let useTestKeys := hasFlag (&cmdBuf) cmdLen (&"--test-keys")
+  cli.testKeys := useTestKeys
   try? clientInitConnectPort (&cmdBuf) cmdLen (&mut cli.tcpMode) (&mut cli.connectPort)
   let tlen := try? clientInitTestPath (&cmdBuf) cmdLen (&mut cli.testMode) (&mut cli.testPath)
   let clen := try? clientInitSessionMode (&cmdBuf) cmdLen (&mut cli.sessionMode) (&mut cli.execCmd)
   cli.execCmdLen := clen.toUInt64
   let ulen := try? clientInitUserName (&cmdBuf) cmdLen (&mut cli.userName)
   cli.userNameLen := ulen.toUInt64
-  if cli.testKeys then
+  if useTestKeys then
     clientInitDefaultKeys (&mut expectedHostPk) (&mut userSk) (&mut userPk)
     cli.keysLoaded := true
+    return ok tlen
   else
-    let loaded := try? clientInitLoadKeys (&cmdBuf) cmdLen (&mut ks) (&mut userSk) (&mut userPk)
-      (&mut expectedHostPk)
-    cli.keysLoaded := loaded
-  return ok tlen
+    match clientInitLoadKeys (&cmdBuf) cmdLen (&mut ks) (&mut userSk) (&mut userPk)
+        (&mut expectedHostPk) with
+    | err _ =>
+      return err ()
+    | ok loaded =>
+      cli.keysLoaded := loaded
+      return ok tlen
 
 /- Connect TCP socket to `127.0.0.1:<r.cfg.connectPort>` when TCP mode is active. -/
 public mp def clientInitTcpConnect (r : &mut ClientRoot) requires
   ClientRoot.Inv r ∧ r.phase = .init ensures
-  ClientRoot.Inv r' ∧ r'.phase = r.phase ∧ r'.pipe.cipher.active = r.pipe.cipher.active :
+  ClientRoot.Inv r' ∧ ClientFrame r r' ∧ Trace.Always IsSyscallEvent events :
   Result Unit Unit := do
   if !r.cfg.tcpMode || r.pipe.outFd != stdoutFd then
     return ok ()
@@ -236,7 +250,8 @@ public mp def clientInitTcpConnect (r : &mut ClientRoot) requires
 /- Initialise `ClientRoot` from CLI arguments and OpenSSH key files. -/
 set_option maxRecDepth 2048 in
 public mp def clientInit (r : &mut ClientRoot) ensures
-  ClientRoot.Inv r' : Unit := do
+  ClientRoot.Inv r' ∧ r'.phase = .init ∧ r'.closed = false ∧
+    Trace.Always Args.ReadsFile events : Unit := do
   Input.start (&mut r.pipe.io.inp) stdinFd
   CipherState.init (&mut r.pipe.cipher)
   zeroizeSec32 (&mut r.sec.userSk)

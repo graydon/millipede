@@ -84,6 +84,11 @@ public structure KeyFileScratch where
   priv : Arr UInt8 512
   deriving Data
 
+/-- Preserves `PacketPipe` descriptor and cipher metadata and `PacketSec` keys across wire I/O. -/
+public abbrev PipeFrame (pipe pipe' : PacketPipe) (psec psec' : PacketSec) : Prop :=
+  pipe'.outFd = pipe.outFd ∧ pipe.cipher.SameMeta pipe'.cipher ∧
+    psec'.cipherKeys = psec.cipherKeys
+
 /-- Masking a `UInt64` with `0xFFFFFFFF` yields a value strictly below `2 ^ 32`.
 Reduces the bitmask to `Nat.mod_lt`. -/
 public theorem u64_land_ffff_lt (x : UInt64) : (x &&& 0xFFFFFFFF).toNat < 2 ^ 32 := by
@@ -147,7 +152,8 @@ mp prove zeroizeSecretWire32At by
   mp_vcgen
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals simp_all [zeroizeSecretWire32At.Pre, sizeMax_eq]
-  all_goals first | trivial | omega
+  all_goals try trivial
+  all_goals omega
 
 /- Zeroize a `sessionWireMax` (`130 * 32 = 4160`) `Secret UInt8` wire buffer on close or error. -/
 set_option mp.autoProve false in
@@ -162,7 +168,8 @@ mp prove zeroizeSecretWire by
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals simp_all [zeroizeSecretWire.Pre, zeroizeSecretWire.Post, zeroizeSecretWire32At.Pre,
     sizeMax_eq]
-  all_goals first | trivial | omega
+  all_goals try trivial
+  all_goals omega
 
 /- Initialize `PacketSec` by clearing AEAD keys and plaintext staging bytes. -/
 public mp def PacketSec.init (psec : &mut PacketSec) ensures True : Unit := do
@@ -265,8 +272,8 @@ public mp def readRandomBytes (randBuf : &mut Arr UInt8 96) (len : usize) requir
 
 /- Read 16 random bytes via `readRandomBytes` and unpack four 32-bit cookie words. -/
 public mp def getRandomCookie (randBuf : &mut Arr UInt8 96) (c0 c1 c2 c3 : &mut UInt64)
-  requires c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧ c3 < 4294967296
-  ensures c0' < 4294967296 ∧ c1' < 4294967296 ∧ c2' < 4294967296 ∧ c3' < 4294967296 ∧
+  requires CookieWordsOk c0 c1 c2 c3
+  ensures CookieWordsOk c0' c1' c2' c3' ∧
     Trace.Always (Trace.Calls (.syscall 318)) events :
   Result Unit Unit := do
   if !readRandomBytes (&mut randBuf) 16 then
@@ -290,20 +297,16 @@ public mp def getRandomCookie (randBuf : &mut Arr UInt8 96) (c0 c1 c2 c3 : &mut 
 /- Send a framed SSH packet over `pipe` using the AEAD keys and staging buffer in `psec`. -/
 public mp def sendPkt (payload : &[UInt8]) (pipe : &mut PacketPipe) (psec : &mut PacketSec)
   requires 1 ≤ payload.len ∧ payload.len ≤ sessionPayloadMax ensures
-  pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  pipe'.cipher.epoch = pipe.cipher.epoch ∧
+  PipeFrame pipe pipe' psec psec' ∧
   (pipe.cipher.active = true → pipe.cipher.sendSeq.toNat ≤ pipe'.cipher.sendSeq.toNat) ∧
-  psec'.cipherKeys = psec.cipherKeys ∧
   Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   return sendStreamPacket pipe.outFd payload (&mut pipe.io) (&mut pipe.cipher)
     (&psec.cipherKeys) (&mut psec.ptSec)
 
 /- Receive a framed SSH packet from `pipe` using the AEAD keys and staging buffer in `psec`. -/
 public mp def recvPkt (pipe : &mut PacketPipe) (psec : &mut PacketSec) ensures
-  pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  pipe'.cipher.epoch = pipe.cipher.epoch ∧
+  PipeFrame pipe pipe' psec psec' ∧
   (pipe.cipher.active = true → pipe.cipher.recvSeq.toNat ≤ pipe'.cipher.recvSeq.toNat) ∧
-  psec'.cipherKeys = psec.cipherKeys ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
   Trace.Always (Trace.Calls (.syscall sysReadNr)) events : Result Unit usize := do
   return recvStreamPacket (&mut pipe.io) (&mut pipe.cipher) (&psec.cipherKeys) (&mut psec.ptSec)
@@ -329,9 +332,7 @@ private mp def parseGlobalReqWantReply (pkt : &[UInt8]) (n : usize)
 `SSH_MSG_DEBUG` (4), `SSH_MSG_EXT_INFO` (7), and `SSH_MSG_CHANNEL_WINDOW_ADJUST` (93), and
 replies `SSH_MSG_REQUEST_FAILURE` (82) to `SSH_MSG_GLOBAL_REQUEST` (80) when `want_reply != 0`. -/
 public mp def recvAppPkt (pipe : &mut PacketPipe) (psec : &mut PacketSec) ensures
-  pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  pipe'.cipher.epoch = pipe.cipher.epoch ∧
-  psec'.cipherKeys = psec.cipherKeys ∧
+  PipeFrame pipe pipe' psec psec' ∧
   (∀ n, result = ok n → 1 ≤ n ∧ n ≤ sessionPayloadMax) ∧
   Trace.Always IsSyscallEvent events : Result Unit usize := do
   let mut done := false
@@ -375,9 +376,7 @@ public mp def recvAppPkt (pipe : &mut PacketPipe) (psec : &mut PacketSec) ensure
 `CHANNEL_EOF`, or `CHANNEL_CLOSE`) addressed to `recipientId`. -/
 public mp def sendChannelCtrlTo (msgType : UInt8) (recipientId : UInt32)
   (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  pipe'.cipher.epoch = pipe.cipher.epoch ∧
-  psec'.cipherKeys = psec.cipherKeys ∧
+  ensures PipeFrame pipe pipe' psec psec' ∧
   Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   let mut buf : Arr UInt8 sessionChannelCtrlLen := .replicate _ 0
   encodeChannelCtrlTo msgType recipientId (&mut buf)
@@ -385,18 +384,14 @@ public mp def sendChannelCtrlTo (msgType : UInt8) (recipientId : UInt32)
 
 /- Encode and send a 5-byte channel control message on channel 0. -/
 public mp def sendChannelCtrl (msgType : UInt8) (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  pipe'.cipher.epoch = pipe.cipher.epoch ∧
-  psec'.cipherKeys = psec.cipherKeys ∧
+  ensures PipeFrame pipe pipe' psec psec' ∧
   Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   return sendChannelCtrlTo msgType 0 (&mut pipe) (&mut psec)
 
 /- Encode and send `SSH_MSG_CHANNEL_WINDOW_ADJUST` (93) to `recipientId`. -/
 public mp def sendWindowAdjust (recipientId bytesToAdd : UInt32)
   (pipe : &mut PacketPipe) (psec : &mut PacketSec)
-  ensures pipe'.outFd = pipe.outFd ∧ pipe'.cipher.active = pipe.cipher.active ∧
-  pipe'.cipher.epoch = pipe.cipher.epoch ∧
-  psec'.cipherKeys = psec.cipherKeys ∧
+  ensures PipeFrame pipe pipe' psec psec' ∧
   Trace.Always (Trace.Calls (.syscall sysWriteNr)) events : Result Unit Unit := do
   let mut buf : Arr UInt8 sessionWindowAdjustLen := .replicate _ 0
   let mut w := buf.writer

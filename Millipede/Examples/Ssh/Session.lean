@@ -218,16 +218,20 @@ public theorem sessionStep_implies_Step {phase next : SessionPhase} {msg : Sessi
     cases h
     first | exact SessionPhase.Step.fail _ | constructor
 
-/-- Every accepted transition of `sessionStep` preserves or advances `SessionPhase.rank`. -/
+/-- Every accepted transition of `sessionStep` preserves or advances `SessionPhase.rank`.
+Case-splits on `phase` and `msg`, simplifying each transition's rank inequality. -/
 public theorem sessionStep_mono {phase next : SessionPhase} {msg : SessionMsg}
     (h : sessionStep phase msg = some next) : phase.rank ≤ next.rank := by
   cases phase <;> cases msg <;> simp only [sessionStep] at h <;>
     repeat
       (first
         | contradiction
-        | (cases h; simp [SessionPhase.rank])
+        | (cases h
+           simp [SessionPhase.rank])
         | split at h)
-  all_goals (cases h; simp [SessionPhase.rank])
+  all_goals
+    cases h
+    simp [SessionPhase.rank]
 
 /-- Every non-rejected transition of `sessionStep` refines `transportStepSpec`. -/
 public theorem sessionStep_refines_transport {phase next : SessionPhase} {msg : SessionMsg}
@@ -370,17 +374,34 @@ public def sshGlobalStep (phase : SessionPhase) (m : Msg SessionMsg) : Option Se
 public def sshGlobal : Trace.Monitor SessionPhase (Msg SessionMsg) :=
   ⟨.init, sshGlobalStep⟩
 
+/-- Hypotheses that two data messages both step `sshGlobalStep` from `phase`.
+This is a predicate. -/
+public structure GlobalDataStepPair (phase next1 next2 : SessionPhase)
+    (a b : Msg SessionMsg) : Prop where
+  /-- Message `a` carries wire data. -/
+  aData : a.payload.isData = true
+  /-- Message `b` carries wire data. -/
+  bData : b.payload.isData = true
+  /-- Message `a` steps `sshGlobalStep` to `next1`. -/
+  stepA : sshGlobalStep phase a = some next1
+  /-- Message `b` steps `sshGlobalStep` to `next2`. -/
+  stepB : sshGlobalStep phase b = some next2
+
 /-- In the handshake and auth-initiation phases of `sshGlobal`, at most one party may send wire
-data. -/
+data.
+Splits on message directions and checks that opposing directions cannot both step. -/
 public theorem sshGlobal_oneSpeaker_kex_sftp {phase next1 next2 : SessionPhase}
     {a b : Msg SessionMsg}
     (hphase :
       phase = .init ∨
         phase = .bannerExchanged ∨
         phase = .kexInit ∨ phase = .kexDone ∨ phase = .newKeys ∨ phase = .authenticated)
-    (ha : a.payload.isData = true) (hb : b.payload.isData = true)
-    (h1 : sshGlobalStep phase a = some next1) (h2 : sshGlobalStep phase b = some next2) :
+    (h : GlobalDataStepPair phase next1 next2 a b) :
     a.dir = b.dir := by
+  have ha := h.aData
+  have hb := h.bData
+  have h1 := h.stepA
+  have h2 := h.stepB
   cases a with
   | mk da pa =>
     cases b with
@@ -615,7 +636,8 @@ private theorem sshGlobalFullStep_dir {phase next : SshFullPhase} {m : Msg Sessi
   simp only [hnc, ↓reduceIte] at h
   cases phase <;> simp only [SshFullPhase.speakerDir] <;>
     try (split at h <;> simp_all)
-  · rcases m with ⟨d, p⟩; cases d <;> cases p <;> simp_all
+  · rcases m with ⟨d, p⟩
+    cases d <;> cases p <;> simp_all
   · split at h
     · simp_all
     · split at h <;> simp_all
@@ -945,12 +967,15 @@ public mp def recvPacket (inp : &mut Input) (ibuf : &mut Arr UInt8 sessionIoBufM
   try? readExact (&mut inp) (&mut ibuf) (&mut wire) 4 pktLen
   return decodePacket (&wire[0...<4 + pktLen]) (&mut payloadOut[0...<sessionPayloadMax])
 
+/-- Bounds four 32-bit `KEXINIT` cookie words to `< 2 ^ 32`. -/
+public abbrev CookieWordsOk (c0 c1 c2 c3 : Nat) : Prop :=
+  c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧ c3 < 4294967296
+
 /- Build a valid `SSH_MSG_KEXINIT` payload with `kexAlgs` and random 16-byte cookie `c0..c3` into
 `out`, returning the written length. -/
 public mp def buildKexInitPayloadWith (kexAlgs : &[UInt8]) (c0 c1 c2 c3 : UInt64)
   (out : &mut Arr UInt8 sessionBannerMax)
-  requires kexAlgs.len ≤ 64 ∧ c0 < 4294967296 ∧ c1 < 4294967296 ∧ c2 < 4294967296 ∧
-    c3 < 4294967296
+  requires kexAlgs.len ≤ 64 ∧ CookieWordsOk c0 c1 c2 c3
   ensures result ≤ sessionBannerMax : usize := do
   let mut w := out.writer
   Codec.writeU8 (&mut w) KexAuth.msgKexInit
@@ -1205,7 +1230,7 @@ public mp def openStreamAead (io : &mut IoStream) (pktLen : usize) (cs : &mut Ci
 from `io` and decode its payload into `io.pkt`. -/
 public mp def recvStreamPacket (io : &mut IoStream) (cs : &mut CipherState) (ck : &CipherKeys)
   (ptSec : &mut Arr (Secret UInt8) sessionWireMax) ensures
-  cs'.active = cs.active ∧ cs'.epoch = cs.epoch ∧
+  cs.SameMeta cs' ∧
   (cs.active = true → cs.recvSeq.toNat ≤ cs'.recvSeq.toNat) ∧
   (∀ n, result = ok n → n ≤ sessionPayloadMax) ∧
     Trace.Always (Trace.Calls (.syscall sysReadNr)) events :
@@ -1682,8 +1707,12 @@ public def IsSyscallEvent (e : Event) : Prop :=
 
 @[grind =]
 private theorem trace_always_singleton_eq (P : Event → Prop) (e : Event) :
-    Trace.Always P [e] = P e :=
-  propext ⟨fun h => h e (by simp), fun h x hx => by simp at hx; subst hx; exact h⟩
+    Trace.Always P [e] = P e := by
+  apply propext
+  refine ⟨fun h => h e (by simp), fun h x hx => ?_⟩
+  simp at hx
+  subst hx
+  exact h
 
 @[grind ->]
 private theorem isSyscallEvent_of_calls (n : Nat) (w : List Event)
@@ -1751,7 +1780,8 @@ public mp def tcpAccept (lfd : UInt64) ensures Trace.Always IsSyscallEvent event
 
 /- Connect a TCP socket to `ip0.ip1.ip2.ip3:port`. -/
 public mp def tcpConnect (ip0 ip1 ip2 ip3 : UInt8) (port : UInt64)
-  requires 1 ≤ port ∧ port < 65536 ensures True : Result Unit UInt64 := do
+  requires 1 ≤ port ∧ port < 65536 ensures Trace.Always IsSyscallEvent events :
+  Result Unit UInt64 := do
   match Sys.trySocket Sys.afInet Sys.sockStream 0 with
   | err _ => return err ()
   | ok fd =>
