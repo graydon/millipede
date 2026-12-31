@@ -510,13 +510,6 @@ private theorem peerMonNoRx_world {c : PeerCtx} {p1 p2 p3 : Peer} {w1 w2 w3 : Wo
     w3 = w1 ++ (e1 ++ e2) ∧ PeerMonNoRxStep c.iface c.slot p1 p3 (e1 ++ e2) :=
   ⟨eq_append_trans h2.1 h1.1, peerMonNoRx_trans h1.2 h2.2⟩
 
-/-- Lifts a world-threaded `PeerMonNoRxStep` into a world-threaded `PeerMonStep` with `NoTunWrite`.
-Proved by `peerMonStep_of_noRx`. -/
-private theorem peerMonStep_world_of_noRx {c : PeerCtx} {p1 p2 : Peer} {w0 w1 : World}
-    {e : List Event} (h : w1 = w0 ++ e ∧ PeerMonNoRxStep c.iface c.slot p1 p2 e) :
-    w1 = w0 ++ e ∧ PeerMonStep c.iface c.rx c.slot p1 p2 e ∧ ∀ x ∈ e, NoTunWrite x :=
-  ⟨h.1, peerMonStep_of_noRx h.2⟩
-
 /-! ## One peer of the table -/
 
 /-- Closes the type-3 cookie branch of `onDatagram`. Proved directly from `hinv` and `hstamp`. -/
@@ -695,15 +688,24 @@ private structure TakeDgCtx where
   /-- datagram length in bytes -/
   n : Nat
 
+/-- Postcondition bundle for `takeInitiation`. This is proof-only evidence. -/
+private structure TakeInitPost (c : TakeDgCtx) (iface' : Iface) (peers' : Vector Peer 16)
+    (events : List Event) : Prop where
+  /-- interface frame is preserved -/
+  frame : IfaceFrame c.iface iface'
+  /-- peer table advances under `TableStep` -/
+  step : TableStep c.iface iface' c.rx c.rx c.peers peers' events
+  /-- invalid `mac1` leaves peers unchanged and emits no events -/
+  reject :
+    ¬initMacOkSpec c.iface.pub.toList c.rx.datagram.toList →
+      AllPeerStateEq peers' c.peers ∧ events = []
+
 /-- Closes the early-return branches of `takeInitiation` after `checkInitiationLoad`. Proved by
 `view_noop`, `tunEvent_of_noTunWrite`, and `allStampMono_refl`. -/
 private theorem takeInitiation_early_post {c : TakeDgCtx} {iface' : Iface} {ok : Bool}
     {events : List Event} (hinv : AllInv c.peers)
     (hload : InitLoadStep c.iface iface' c.rx ok events) :
-    IfaceFrame c.iface iface' ∧
-      TableStep c.iface iface' c.rx c.rx c.peers c.peers events ∧
-      (¬initMacOkSpec c.iface.pub.toList c.rx.datagram.toList →
-        AllPeerStateEq c.peers c.peers ∧ events = []) :=
+    TakeInitPost c iface' c.peers events :=
   ⟨hload.frame,
     ⟨hload.frame.2.1, hinv, view_noop hload.frame.1 (hload.noop _), fun e he =>
       tunEvent_of_noTunWrite (hload.noTun e he), allStampMono_refl _⟩,
@@ -724,10 +726,7 @@ private theorem takeInitiation_dispatch_post {u : TakeInitDispatchCtx} {peers' :
     {e1 e2 : List Event} (hload : InitLoadStep u.dg.iface u.iface1 u.dg.rx u.ok e1)
     (hok : ¬(!u.ok) = true)
     (hstep : TableStep u.iface1 u.iface1 u.dg.rx u.dg.rx u.dg.peers peers' e2) :
-    IfaceFrame u.dg.iface u.iface1 ∧
-      TableStep u.dg.iface u.iface1 u.dg.rx u.dg.rx u.dg.peers peers' (e1 ++ e2) ∧
-      (¬initMacOkSpec u.dg.iface.pub.toList u.dg.rx.datagram.toList →
-        AllPeerStateEq peers' u.dg.peers ∧ e1 ++ e2 = []) := by
+    TakeInitPost u.dg u.iface1 peers' (e1 ++ e2) := by
   refine ⟨hload.frame, ⟨hload.frame.2.1, hstep.inv, ?_, ?_, hstep.stamp⟩, fun hbad => ?_⟩
   · exact protocol_run_append (view_noop hload.frame.1 (hload.noop _)) hstep.run
   · intro e he
@@ -800,7 +799,7 @@ mp prove takeInitiation by
     try
       simp only [takeInitiation.Pre, takeInitiation.Post, checkInitiationLoad.Pre,
         checkInitiationLoad.Post, takeFor.Pre, takeFor.Post, Scalar.toNat_usize, decide_eq_true_eq,
-        true_and] at *
+        sizeMax, true_and] at *
     try
       have vec_headD_zero : ∀ v : Vector UInt8 2048, v.toList.headD 0 = v[0] := fun v =>
         (getElem_zero_eq v (by omega)).symm
@@ -813,25 +812,21 @@ mp prove takeInitiation by
     try exact decide_lt_pow (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›
     try exact ⟨rfl, Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›⟩
     try exact ⟨rfl, decide_lt_pow (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›⟩
-    try (
-        simp only [sizeMax] at *
-        omega)
     try
       exact
         ⟨⟨by omega, by omega, by assumption, by omega, by omega⟩,
           decide_lt_pow (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›,
           decide_lt_pow (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›⟩
     try
-      exact
-        ⟨_, ‹_ = world ++ _›,
-          takeInitiation_early_post (c := ⟨iface, rx, peers, n⟩) (by assumption)
-            ⟨by assumption, by assumption, by assumption, by assumption⟩⟩
+      have he :=
+        takeInitiation_early_post (c := ⟨iface, rx, peers, n⟩) (by assumption)
+          ⟨by assumption, by assumption, by assumption, by assumption⟩
+      exact ⟨_, ‹_ = world ++ _›, he.frame, he.step, he.reject⟩
   all_goals
-    exact
-      ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-        takeInitiation_dispatch_post (u := ⟨⟨iface, rx, peers, n⟩, _, _⟩)
-          ⟨by assumption, by assumption, by assumption, by assumption⟩ (by assumption)
-          (by assumption)⟩
+    have hd :=
+      takeInitiation_dispatch_post (u := ⟨⟨iface, rx, peers, n⟩, _, _⟩)
+        ⟨by assumption, by assumption, by assumption, by assumption⟩ (by assumption) (by assumption)
+    exact ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›, hd.frame, hd.step, hd.reject⟩
 
 /-- Closes the type-1 initiation branch of `takeDatagram`. Proved by ruling out non-type-1 cases
 of `InvalidDatagram`. -/
@@ -1138,8 +1133,10 @@ mp prove peerTimers by
   all_goals try exact ⟨by omega, by assumption⟩
   all_goals try exact ⟨by omega, PeerMonNoRxStep.inv (by assumption)⟩
   all_goals
+    suffices h : ∃ e, _ = world ++ e ∧ PeerMonNoRxStep iface slot.toNat peer _ e by
+      obtain ⟨e, hw, hs⟩ := h
+      exact ⟨e, hw, peerMonStep_of_noRx hs⟩
     apply Exists.intro
-    apply peerMonStep_world_of_noRx (c := ⟨iface, rx, slot.toNat⟩)
     apply peerMonNoRx_world (c := ⟨iface, rx, slot.toNat⟩)
     · exact ⟨by assumption, by assumption⟩
     apply peerMonNoRx_world (c := ⟨iface, rx, slot.toNat⟩)

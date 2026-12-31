@@ -83,14 +83,23 @@ private abbrev logSessionBuf (xs : Vector UInt8 40) (pos : Nat) (hlt : pos < 40)
   ((((xs.set pos bpos hlt).set 0 b0 (by omega)).set 8 b8 (by omega)).set 9 b9 (by omega)).set 11 b11
     (by omega)
 
+/-- Fixed header byte equations for a written session log slice. This is proof-only evidence. -/
+private structure LogSessionHeader (l : List UInt8) (b0 b8 b9 b11 : UInt8) : Prop where
+  /-- byte 0 matches `b0` -/
+  b0Eq : l.headD 0 = b0
+  /-- byte 8 matches `b8` -/
+  b8Eq : l.getD 8 0 = b8
+  /-- byte 9 matches `b9` -/
+  b9Eq : l.getD 9 0 = b9
+  /-- byte 11 matches `b11` -/
+  b11Eq : l.getD 11 0 = b11
+
 /-- Writing the fixed session-log header bytes into `logSessionBuf` fixes bytes `0`, `8`, `9`, and
 `11` of the `n`-byte written slice. Proved by `getD_take_lt` and `Vector.getElem_set`. -/
 private theorem logSession_bytes {xs : Vector UInt8 40} {pos n : Nat} (hb : LogSessionBounds pos n)
     (bpos b0 b8 b9 b11 : UInt8) :
-    ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).headD 0 = b0 ∧
-      ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).getD 8 0 = b8 ∧
-      ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).getD 9 0 = b9 ∧
-      ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).getD 11 0 = b11 := by
+    LogSessionHeader ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n) b0 b8 b9
+      b11 := by
   have hhead : ∀ (ys : List UInt8), ys ≠ [] → ys.headD 0 = ys.getD 0 0 := by
     intro ys hys
     rcases ys with _ | ⟨y, _⟩ <;> simp_all
@@ -100,22 +109,27 @@ private theorem logSession_bytes {xs : Vector UInt8 40} {pos n : Nat} (hb : LogS
     simp [l, v]
     have := hb.nGe
     omega
-  rw [hhead l hlne]
   have hpos := hb.posGe
   have hlt := hb.posLt
   have hn := hb.nGe
-  simp only [l, getD_take_lt (by omega : 0 < n), getD_take_lt (by omega : 8 < n),
-    getD_take_lt (by omega : 9 < n), getD_take_lt (by omega : 11 < n)]
   have hget : ∀ (k : Nat) (hk : k < 40), v.toList.getD k 0 = v[k] := by
     intro k hk
     have hvlen : v.toList.length = 40 := by simp
     simp [List.getD_eq_getElem?_getD, hvlen, hk]
-  rw [hget 0 (by omega), hget 8 (by omega), hget 9 (by omega), hget 11 (by omega)]
   refine ⟨?_, ?_, ?_, ?_⟩
-  · simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
-  · simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
-  · simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
-  · simp [v, logSessionBuf, Vector.getElem_set_self]
+  · change l.headD 0 = b0
+    rw [hhead l hlne, show l.getD 0 0 = v.toList.getD 0 0 from getD_take_lt (by omega),
+      hget 0 (by omega)]
+    simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
+  · change l.getD 8 0 = b8
+    rw [show l.getD 8 0 = v.toList.getD 8 0 from getD_take_lt (by omega), hget 8 (by omega)]
+    simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
+  · change l.getD 9 0 = b9
+    rw [show l.getD 9 0 = v.toList.getD 9 0 from getD_take_lt (by omega), hget 9 (by omega)]
+    simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
+  · change l.getD 11 0 = b11
+    rw [show l.getD 11 0 = v.toList.getD 11 0 from getD_take_lt (by omega), hget 11 (by omega)]
+    simp [v, logSessionBuf, Vector.getElem_set_self]
 
 /-- Event predicate for writing `session PP R N` to standard output. -/
 @[expose]
@@ -198,7 +212,8 @@ mp prove logSession by
   all_goals try omega
   all_goals
     have hbytes := @logSession_bytes
-    grind [LogSessionBounds.mk, startsSession, peerOfLine, roleOf, byteAt]
+    grind [LogSessionBounds.mk, LogSessionHeader.b0Eq, LogSessionHeader.b8Eq, LogSessionHeader.b9Eq,
+      LogSessionHeader.b11Eq, startsSession, peerOfLine, roleOf, byteAt]
 
 /-! ## Transport messages -/
 

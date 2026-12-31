@@ -137,14 +137,21 @@ private abbrev putLE4Vec (msg : Vector UInt8 256) (pos : Nat) (b0 b1 b2 b3 : UIn
   (((msg.set pos b0 (by omega)).set (pos + 1) b1 (by omega)).set (pos + 2) b2 (by omega)).set
     (pos + 3) b3 (by omega)
 
+/-- Postcondition bundle for `putLE4`: the four-byte window holds `le4Spec v` and surrounding
+bytes are preserved. This is proof-only evidence. -/
+private structure PutLE4Post (msg msg' : Vector UInt8 256) (pos : Nat) (v : UInt64) : Prop where
+  /-- bytes `[pos, pos + 4)` encode `le4Spec v` -/
+  winEq : ((msg'.toList.drop pos).take 4).map UInt8.toNat = le4Spec v.toNat
+  /-- bytes before `pos` are unchanged -/
+  preEq : msg'.toList.take pos = msg.toList.take pos
+  /-- bytes from `pos + 4` onward are unchanged -/
+  sufEq : msg'.toList.drop (pos + 4) = msg.toList.drop (pos + 4)
+
 /-- Writing the four little-endian bytes of `v` at `pos` encodes `le4Spec v` and frames all other
 bytes. Proved by `List.ext_getElem` on the window, prefix, and suffix. -/
 private theorem putLE4_helper {msg : Vector UInt8 256} {pos : Nat} {b0 b1 b2 b3 : UInt8}
     {v : UInt64} (hpos : pos + 4 ≤ 256) (hb : PutLE4Bytes b0 b1 b2 b3 v) :
-    (((putLE4Vec msg pos b0 b1 b2 b3 hpos).toList.drop pos).take 4).map UInt8.toNat =
-        le4Spec v.toNat ∧
-      (putLE4Vec msg pos b0 b1 b2 b3 hpos).toList.take pos = msg.toList.take pos ∧
-      (putLE4Vec msg pos b0 b1 b2 b3 hpos).toList.drop (pos + 4) = msg.toList.drop (pos + 4) := by
+    PutLE4Post msg (putLE4Vec msg pos b0 b1 b2 b3 hpos) pos v := by
   refine ⟨?_, ?_, ?_⟩
   · apply List.ext_getElem
     · simp [putLE4Vec, le4Spec]
@@ -196,7 +203,9 @@ mp prove putLE4 by
   mp_vcgen
   mp_case post =>
     simp only [putLE4.Post, lowByte.Post] at *
-    exact putLE4_helper (by omega) ⟨h_lowByte, h_lowByte_2, h_lowByte_3, h_lowByte_4⟩
+    have hp := putLE4_helper (msg := msg) (pos := pos) (by omega)
+      ⟨h_lowByte, h_lowByte_2, h_lowByte_3, h_lowByte_4⟩
+    exact ⟨hp.winEq, hp.preEq, hp.sufEq⟩
   all_goals
     try
       simp only [putLE4.Pre, lowByte.Pre, UInt64.reduceToNat, Scalar.toNat_u64, Scalar.toNat_usize,
@@ -404,8 +413,12 @@ proof-only evidence. -/
 private structure SealPartPostCtx {lo hi : Nat} (dhPriv peer ck h ck' k' hOut : Vector UInt8 32)
     (plain : Slice UInt8) (out a : Vector UInt8 256) (bLen : Nat) (b : Vector UInt8 bLen) :
     Prop where
-  /-- window bounds and plaintext length match `hi - lo` -/
-  bounds : lo ≤ hi ∧ hi ≤ 256 ∧ plain.toList.length + 16 = hi - lo
+  /-- start offset does not exceed end offset -/
+  loLe : lo ≤ hi
+  /-- end offset lies within the 256-byte buffer -/
+  hiLe : hi ≤ 256
+  /-- plaintext length plus 16-byte tag fills `hi - lo` -/
+  lenEq : plain.toList.length + 16 = hi - lo
   /-- the DH shared secret is non-zero -/
   nz :
     isZeroBytes (Rfc7748.x25519 (dhPriv.toList.map UInt8.toNat) (peer.toList.map UInt8.toNat)) =
@@ -441,7 +454,9 @@ private theorem sealPart_post_helper {lo hi bLen : Nat}
       SealPartOk (dhPriv.toList.map UInt8.toNat) (peer.toList.map UInt8.toNat)
         (plain.toList.map UInt8.toNat) (ck.toList.map UInt8.toNat) (h.toList.map UInt8.toNat) out a
         lo hi ck' hOut ct ck's h's := by
-  have hb := ctx.bounds
+  have hlo := ctx.loLe
+  have hhi := ctx.hiLe
+  have hlen := ctx.lenEq
   have h_bvlen : b.toList.length = hi - lo := by
     rw [Vector.length_toList, ctx.bLenEq, List.length_take, List.length_drop, Vector.length_toList]
     omega
@@ -503,7 +518,7 @@ mp prove sealPart by
       rw [hx_mix] at h_mixHash
       exact
         sealPart_post_helper
-          ⟨⟨by omega, by omega, by omega⟩, h_mixDh.1.mp (bool_not_bang h_else),
+          ⟨by omega, by omega, by omega, h_mixDh.1.mp (bool_not_bang h_else),
             h_mixDh.2.1 (bool_not_bang h_else), congrArg List.length hx_out, ha_slice, hseal,
             h_mixHash⟩
   all_goals try clear h_mixDh
@@ -559,8 +574,8 @@ private theorem mac1Spec_eq_mac1NatSpec (pub msg : List UInt8) :
     mac1Spec pub msg = mac1NatSpec (pub.map UInt8.toNat) (msg.map UInt8.toNat) :=
   rfl
 
-/-- The three specification outputs (`initHeadSpec` and both `sealPartSpec` steps) that assemble
-`initMsgSpec`. This is proof-only evidence. -/
+/-- The three specification outputs that assemble `initMsgSpec` from `initHeadSpec` and both
+`sealPartSpec` steps. This is proof-only evidence. -/
 private structure InitMsgParts (dh : List Nat → List Nat → List Nat) (pk : List Nat → List Nat)
     (peer pub priv eph ts msg40 ck1 h1 ct1 ck2 h2 ct2 ck3 h3 : List Nat) (sender : Nat) : Prop where
   /-- `initHeadSpec` produces `(msg40, ck1, h1)` -/
@@ -624,8 +639,7 @@ public mp def initiation (keys : &Statics) (priv eph : &Arr (Secret UInt8) 32) (
   return true
 
 /-- Bundles the post-call state and evidence needed to establish `initiation.Post` after both
-`sealPart` steps, `mac1`, and the trailing copy loop succeed. This is a mix: the keys, buffers,
-and MAC are data, and the remaining fields are proofs. -/
+`sealPart` steps, `mac1`, and the trailing copy loop succeed. This mixes data and proof fields. -/
 private structure InitiationPostCtx where
   /-- static public keys -/
   keys : Statics
@@ -1047,7 +1061,7 @@ private theorem consume_epr_helper {resp : List UInt8} {epr : Vector UInt8 32}
   rw [← List.map_drop, ← List.map_take]
   exact congrArg (List.map UInt8.toNat) (vec_toList_of_copy (by simp [hlen, responseLen]) hepr)
 
-/-- Inputs to `consumeRespSpec` bundled for step-wise unfolding. This is proof-only data. -/
+/-- Inputs to `consumeRespSpec` bundled for step-wise unfolding. This is data. -/
 private structure ConsumeCtx where
   /-- initiator static public key bytes -/
   pub : List Nat
@@ -1253,14 +1267,17 @@ private structure ConsumeEprBounds (resp : Slice UInt8) (pref : List Nat) (i : N
   /-- `0 + (12 + i)` lies inside `resp.len` -/
   lenLt : 0 + (12 + i) < resp.len
 
+/-- Loop invariant asserting the first `n` bytes of `epr` match bytes `[12, 12 + n)` of `resp`. -/
+private def EprCopyInv (resp : Slice UInt8) (epr : Vector UInt8 32) (n : Nat) : Prop :=
+  ∀ (j : Nat) (_ : j < 32), j < n → epr[j] = resp.toList[12 + j]!
+
 /-- Extends the ephemeral-key copy invariant by one byte. Proved by `Vector.getElem_set` and
 `getElem!_pos`. -/
 private theorem consume_epr_step_helper {resp : Slice UInt8} {epr' : Vector UInt8 32}
     {pref : List Nat} {i : Nat} (hb : ConsumeEprBounds resp pref i)
-    (hinv : ∀ (j : Nat) (hj : j < 32), j < pref.length → epr'[j] = resp.toList[12 + j]!) :
-    ∀ (j : Nat) (hj : j < 32),
-      j < (pref ++ [i]).length →
-        (epr'.set i (resp.toVector[0 + (12 + i)]'hb.lenLt) hb.idxLt)[j] = resp.toList[12 + j]! := by
+    (hinv : EprCopyInv resp epr' pref.length) :
+    EprCopyInv resp (epr'.set i (resp.toVector[0 + (12 + i)]'hb.lenLt) hb.idxLt)
+      (pref ++ [i]).length := by
   intro j hj hl
   have hi_eq := hb.idxEq
   have h_lt := hb.listLt
@@ -1272,8 +1289,8 @@ private theorem consume_epr_step_helper {resp : Slice UInt8} {epr' : Vector UInt
     simp only [Nat.zero_add, ← Slice.toList_toVector, Vector.getElem_toList]
   · exact hinv j hj (by omega)
 
-/-- Evidence that MAC1 computed over `resp[0..60)` matches bytes `[60, 76)` of `resp`. This is
-a mix: `xMac`, `mac`, and `ok` are data, and the remaining fields are proofs. -/
+/-- Evidence that MAC1 computed over `resp[0..60)` matches bytes `[60, 76)` of `resp`. This mixes
+data and proof fields. -/
 private structure ConsumeMacSlice (resp : Slice UInt8) (pub : Vector UInt8 32) where
   /-- the 60-byte prefix slice of `resp` -/
   xMac : Slice UInt8
@@ -1656,19 +1673,19 @@ mp prove consume by
     all_goals
       try exact consume_same_mismatch ⟨hi_eq, by omega, by omega⟩ h_then
       try exact consume_epr_step_helper ⟨hi_eq, ‹_›, by omega, consume_epr_len_lt (by omega)⟩ hinv
-      try exact consume_same_match_step (c := ⟨resp, _, _, _, _⟩) ⟨hi_eq, ‹_›, h_else⟩ h_else_2 hinv
+      try
+        exact
+          consume_same_match_step (c := { resp, mac := _, pref := _, i := _, same := _ })
+            ⟨hi_eq, ‹_›, h_else⟩ h_else_2 hinv
       try simp only [Scalar.toNat, Scalar.bound, id, sizeMax] at *
       try omega
-  mp_case
-    loop_exit.i.else.then =>
+  mp_case loop_exit.i.else.then =>
     simp only [mac1.Post, length_range_usize, and_self, true_and, Nat.sub_zero, Nat.zero_add,
       Slice.toList_toVector] at *
     rename_i _ _ mac hx_mac
-    exact
-      consume_mac_fail_exit (a := ⟨keys, priv, psk, eph, ck0, h0, resp, send, recv⟩)
-        ⟨h_else, hx_mac, h_mac1, hinv, h_then⟩
-  mp_case
-    loop_exit.i.else.else =>
+    exact consume_mac_fail_exit (a := ⟨keys, priv, psk, eph, ck0, h0, resp, send, recv⟩)
+      ⟨h_else, hx_mac, h_mac1, hinv, h_then⟩
+  mp_case loop_exit.i.else.else =>
     all_goals
       try
         simp only [mac1.Post, mac1Spec, mac1KeySpec, Blake2s.mixHash.Post, kdf1.Post, mixDh1.Post,
@@ -1681,15 +1698,14 @@ mp prove consume by
       try rw [‹Slice.toList _ = psk.toList›] at h_kdf3
       try rw [‹Slice.toList _ = List.take (60 - 44) (List.drop 44 resp.toList)›] at h_openEmpty
       try simp only [‹Slice.toList _ = []›, List.map_nil] at h_kdf2
-      have hpre :=
-        consume_mk_pre (a := ⟨keys, priv, psk, eph, ck0, h0, resp, send, recv⟩)
-          ⟨_, _, _, consume_resp_len h_else, ‹_›, h_mac1, ‹_›, h_else_2⟩
-          ⟨fun i hi => hinv i hi hi, h_mixHash, h_kdf1⟩
+      have hpre := consume_mk_pre (a := ⟨keys, priv, psk, eph, ck0, h0, resp, send, recv⟩)
+        ⟨_, _, _, consume_resp_len h_else, ‹_›, h_mac1, ‹_›, h_else_2⟩
+        ⟨fun i hi => hinv i hi hi, h_mixHash, h_kdf1⟩
       try exact consume_dh1_fail_post hpre h_mixDh1.1 h_then
       try exact consume_dh2_fail_exit hpre ⟨h_mixDh1, h_else_3⟩ ⟨h_mixDh1_2.1, h_then⟩
       try
-        have hstep :=
-          consume_mk_kdf3 hpre ⟨⟨_, h_mixDh1, h_else_3⟩, ⟨_, h_mixDh1_2, h_else_4⟩⟩ h_kdf3
+        have hstep := consume_mk_kdf3 hpre
+          ⟨⟨_, h_mixDh1, h_else_3⟩, ⟨_, h_mixDh1_2, h_else_4⟩⟩ h_kdf3
         try exact consume_open_fail_post hstep ⟨h_openEmpty, h_then⟩
         try exact consume_ok_post hstep ⟨h_openEmpty.mp (bool_not_bang h_else_5), h_kdf2⟩
   all_goals

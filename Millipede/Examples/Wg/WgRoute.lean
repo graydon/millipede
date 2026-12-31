@@ -317,7 +317,9 @@ mp prove prefixMask by
     | {
         have hne : bits.toNat ≠ 0 := fun h => ‹¬ bits = 0› (UInt64.toNat_inj.mp (by simp [h]))
         have h64 : ((64 : UInt64) - bits).toNat = 64 - bits.toNat := by
-          rw [UInt64.toNat_sub]; simp; omega
+          rw [UInt64.toNat_sub]
+          simp
+          omega
         first
         | omega
         | {
@@ -406,61 +408,98 @@ private theorem routes_toList_append (t t' : Routes) (hc : t.count.toNat < 64)
       rw [List.getElem_append_right (by omega)]
       simp [hlen]
 
+/-- Proves the IPv6 matching equivalence for a newly inserted route in `addRoute`. Proved by
+`cidr6_matches_iff` and modular arithmetic on `bits - 64`. -/
+private theorem addRoute_v6_matches {hi lo khi klo bits mhi mlo : UInt64} (hbits : bits.toNat ≤ 128)
+    (hm :
+      (bits.toNat < 64 ∧
+          mhi.toNat = (if bits.toNat = 0 then 0 else 2 ^ 64 - 2 ^ (64 - bits.toNat)) ∧
+          mlo = 0) ∨
+        (64 ≤ bits.toNat ∧ mhi = 18446744073709551615 ∧
+          mlo.toNat =
+            (if (18446744073709551552 + bits.toNat) % 18446744073709551616 = 0 then 0
+            else
+              2 ^ 64 - 2 ^ (64 - (18446744073709551552 + bits.toNat) % 18446744073709551616)))) :
+    (khi &&& mhi = hi &&& mhi ∧ klo &&& mlo = lo &&& mlo) ↔
+      prefixMatches 128 (hi.toNat * 2 ^ 64 + lo.toNat) (khi.toNat * 2 ^ 64 + klo.toNat)
+        bits.toNat := by
+  simp only [← UInt64.toNat_inj, UInt64.toNat_and]
+  have hc64 := cidr6_matches_iff hi.toNat lo.toNat khi.toNat klo.toNat bits.toNat
+    ⟨hi.toNat_lt, lo.toNat_lt, khi.toNat_lt, klo.toNat_lt, hbits⟩
+  by_cases hlt64 : bits.toNat < 64
+  · rcases hm with ⟨_, hmhi, hmlo⟩ | ⟨hge, _, _⟩
+    · simp only [hlt64, ↓reduceIte] at hc64
+      simp_all
+    · omega
+  · rcases hm with ⟨hlt, _, _⟩ | ⟨_, hmhi, hmlo⟩
+    · omega
+    · simp only [hlt64, ↓reduceIte] at hc64
+      have h64 : (18446744073709551552 + bits.toNat) % 18446744073709551616 =
+          bits.toNat - 64 := by
+        rw [show 18446744073709551552 + bits.toNat =
+            18446744073709551616 + (bits.toNat - 64) by omega,
+          Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+      simp_all
+
 mp prove addRoute by
   mp_vcgen
   all_goals
-    (try simp only [addRoute.Pre, addRoute.Post, prefixMask.Pre, prefixMask.Post, Bool.false_eq_true,
-      Bool.true_eq_false, Bool.not_eq_true', UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
-      UInt64.toNat_sub, UInt64.reduceToNat, Scalar.toNat_u64, Scalar.bound_u64, decide_eq_true_eq,
-      sizeMax] at *)
+    try
+      simp only [addRoute.Pre, addRoute.Post, prefixMask.Pre, prefixMask.Post, Bool.false_eq_true,
+        Bool.true_eq_false, Bool.not_eq_true', UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
+        UInt64.toNat_sub, UInt64.reduceToNat, Scalar.toNat_u64, Scalar.bound_u64, decide_eq_true_eq,
+        sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | (refine ⟨⟨False.elim, fun ⟨_, _⟩ => by grind⟩, fun _ => by simp, False.elim⟩)
-    | (first
-      | (cases v6 <;> simp_all; done)
-      | {
-        have hc : t.count.toNat < 64 := by omega
-        have hcount : (t.count + 1).toNat = t.count.toNat + 1 := by simp [UInt64.toNat_add]; omega
-        refine ⟨⟨fun _ => ⟨hc, ?_⟩, fun _ => by simp⟩, False.elim, fun _ => ?_⟩
-        · first | (left; grind) | (right; grind)
-        · refine ⟨_, routes_toList_append _ _ hc hcount fun j hj => ?_, ?_, ?_, ?_, ?_⟩
-          · have hne : t.count.toNat ≠ j := by omega
-            simp only [Routes.entry, Fin.getElem_fin, Vector.getElem_set, hne, ↓reduceIte]
-          · simp [Routes.entry, Vector.getElem_set_self]
-          · simp [Routes.entry, Vector.getElem_set_self]
-          · simp [Routes.entry, Vector.getElem_set_self]
-          · constructor
-            · intro hv6
-              first
-              | (exfalso; simp_all; done)
-              | (refine ⟨by simp_all [Routes.entry, Vector.getElem_set_self],
-                  by simp_all [Routes.entry, Vector.getElem_set_self], fun k hkv6 => ?_⟩
-                 simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
-                   hv6, hkv6, true_and, ← UInt64.toNat_inj, UInt64.toNat_and, UInt64.toNat_shiftRight,
-                   Nat.shiftRight_eq_div_pow]
-                 have hdiv := topMask64_div_32 bits.toNat (by omega)
-                 simp_all [and_topMask_eq_iff 32 lo.toNat k.lo.toNat bits.toNat (by omega)])
-            · intro hv6 k hkv6
-              first
-              | (exfalso; simp_all; done)
-              | (simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
-                   hv6, hkv6, true_and, ← UInt64.toNat_inj, UInt64.toNat_and]
-                 have hc64 := cidr6_matches_iff hi.toNat lo.toNat k.hi.toNat k.lo.toNat bits.toNat
-                   ⟨hi.toNat_lt, lo.toNat_lt, k.hi.toNat_lt, k.lo.toNat_lt, by omega⟩
-                 by_cases hlt64 : bits.toNat < 64
-                 · first | omega | (rw [if_pos hlt64] at hc64; simp_all)
-                 · first | omega | (
-                     rw [if_neg hlt64] at hc64
-                     have h64 : (18446744073709551552 + bits.toNat) % 18446744073709551616 =
-                         bits.toNat - 64 := by
-                       rw [show 18446744073709551552 + bits.toNat =
-                           18446744073709551616 + (bits.toNat - 64) by omega,
-                         Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-                     simp_all))
-      })
+    try exact ⟨⟨False.elim, fun ⟨_, _⟩ => by grind⟩, fun _ => by simp, False.elim⟩
+  all_goals
+    try (
+      cases v6 <;> simp_all
+      done)
+  all_goals
+    have hc : t.count.toNat < 64 := by omega
+    have hcount : (t.count + 1).toNat = t.count.toNat + 1 := by
+      simp [UInt64.toNat_add]
+      omega
+    refine ⟨⟨fun _ => ⟨hc, ?_⟩, fun _ => by simp⟩, False.elim, fun _ => ?_⟩
+    · try (
+        left
+        grind)
+      try (
+        right
+        grind)
+    · refine ⟨_, routes_toList_append _ _ hc hcount fun j hj => ?_, ?_, ?_, ?_, ?_⟩
+      · have hne : t.count.toNat ≠ j := by omega
+        simp only [Routes.entry, Fin.getElem_fin, Vector.getElem_set, hne, ↓reduceIte]
+      · simp [Routes.entry, Vector.getElem_set_self]
+      · simp [Routes.entry, Vector.getElem_set_self]
+      · simp [Routes.entry, Vector.getElem_set_self]
+      · constructor
+        · intro hv6
+          try (
+            exfalso
+            simp_all
+            done)
+          try
+            refine ⟨by simp_all [Routes.entry, Vector.getElem_set_self],
+              by simp_all [Routes.entry, Vector.getElem_set_self], fun k hkv6 => ?_⟩
+            simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
+              hv6, hkv6, true_and, ← UInt64.toNat_inj, UInt64.toNat_and, UInt64.toNat_shiftRight,
+              Nat.shiftRight_eq_div_pow]
+            have hdiv := topMask64_div_32 bits.toNat (by omega)
+            simp_all [and_topMask_eq_iff 32 lo.toNat k.lo.toNat bits.toNat (by omega)]
+        · intro hv6 k hkv6
+          try (
+            exfalso
+            simp_all
+            done)
+          try
+            simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
+              hv6, hkv6, true_and]
+            exact addRoute_v6_matches (by omega)
+              (by try exact Or.inl ⟨by omega, by assumption, rfl⟩
+                  try exact Or.inr ⟨by omega, rfl, by assumption⟩)
 
 /-! ## Looking an address up -/
 
@@ -809,7 +848,7 @@ mp prove be32At by
       simp [List.getD_eq_getElem?_getD, hk]
     rw [hget pos (by omega), hget (pos + 1) (by omega),
       hget (pos + 2) (by omega), hget (pos + 3) (by omega)]
-    exact be32_bitwise _ _ _ _
+    apply be32_bitwise
   all_goals first | done | exact True.intro | omega
 
 -- The big-endian number of the eight bytes at `pos` of `pkt`.
@@ -871,11 +910,19 @@ mp def isV4 (pkt : &Arr UInt8 2048) (len : usize)
 mp prove isV4 by
   mp_vcgen
   all_goals
-    (try simp only [isV4.Pre, isV4.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
-      UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *)
-    first | done | exact True.intro | omega |
-      (rw [false_iff]; rintro ⟨_, _⟩; omega) |
-      (simp only [true_iff]; exact ⟨by omega, by omega⟩)
+    try
+      simp only [isV4.Pre, isV4.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
+        UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+      rw [false_iff]
+      rintro ⟨_, _⟩
+      omega)
+  all_goals
+    simp only [true_iff]
+    exact ⟨by omega, by omega⟩
 
 -- Whether the packet of `len` bytes in `pkt` is an IPv6 packet: its version is 6 and it holds a
 -- header of 40 bytes.
@@ -887,11 +934,19 @@ mp def isV6 (pkt : &Arr UInt8 2048) (len : usize)
 mp prove isV6 by
   mp_vcgen
   all_goals
-    (try simp only [isV6.Pre, isV6.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
-      UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *)
-    first | done | exact True.intro | omega |
-      (rw [false_iff]; rintro ⟨_, _⟩; omega) |
-      (simp only [true_iff]; exact ⟨by omega, by omega⟩)
+    try
+      simp only [isV6.Pre, isV6.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
+        UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+      rw [false_iff]
+      rintro ⟨_, _⟩
+      omega)
+  all_goals
+    simp only [true_iff]
+    exact ⟨by omega, by omega⟩
 
 -- The destination address of the packet of `len` bytes in `pkt` into `k`: false, with `k` as it
 -- was, when the packet is neither an IPv4 nor an IPv6 packet.

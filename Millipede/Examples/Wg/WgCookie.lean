@@ -499,8 +499,8 @@ mp prove sealCookie by
     simp_all [sealCookie.Post, xaeadSeal.Post, xaeadSealSpec, Slice.len, List.take_of_length_le]
   all_goals try omega
 
-/-- Context of a 64-byte cookie reply opening attempt after copying the 24-byte nonce.
-This is a mix: the keys, slices, and nonce are data, and the length and copy facts are proofs. -/
+/-- Context of a 64-byte cookie reply opening attempt after copying the 24-byte nonce. This mixes
+data and proof fields. -/
 private structure OpenCookieCtx where
   /-- the responder cookie key -/
   key : Vector UInt8 32
@@ -513,7 +513,7 @@ private structure OpenCookieCtx where
   /-- the 16-byte output scratch slice -/
   xOut : Slice UInt8
   /-- the reply has the 64-byte cookie-reply wire length -/
-  lenOk : reply.toList.length = 64
+  lenOk : reply.toList.length = cookieReplyLen
   /-- the nonce copy loop filled all 24 bytes from `reply[8..32)` -/
   nonceCopy :
     ∀ (j : Nat) (h : j < 24),
@@ -536,6 +536,7 @@ private theorem openCookie_fail_step (ctx : OpenCookieCtx) {cookie : Vector UInt
             true)
     (hthen : (!ok) = true) : openCookie.Post ctx.key ctx.reply ctx.mac1 cookie false cookie := by
   have hlen := ctx.lenOk
+  simp only [cookieReplyLen] at hlen
   have hslen := ctx.outLen
   have hnv : ctx.nonce.toList = List.take 24 (List.drop 8 ctx.reply.toList) :=
     vec_toList_of_copy (by omega) fun j hj =>
@@ -567,6 +568,7 @@ private theorem openCookie_ok_step (ctx : OpenCookieCtx) {cookie cookie' : Vecto
             pt) :
     openCookie.Post ctx.key ctx.reply ctx.mac1 cookie true cookie' := by
   have hlen := ctx.lenOk
+  simp only [cookieReplyLen] at hlen
   have hslen := ctx.outLen
   have hnv : ctx.nonce.toList = List.take 24 (List.drop 8 ctx.reply.toList) :=
     vec_toList_of_copy (by omega) fun j hj =>
@@ -616,7 +618,7 @@ private theorem openCookie_copy_step {n off i : Nat} {v : Vector UInt8 n} {src :
 
 /-- Closes the wrong-length rejection branch of `openCookie`. Proved by contradicting `hneq`. -/
 private theorem openCookie_len_fail {key : Vector UInt8 32} {reply : Slice UInt8}
-    {mac1 cookie : Vector UInt8 16} (hneq : reply.toList.length ≠ 64) :
+    {mac1 cookie : Vector UInt8 16} (hneq : reply.toList.length ≠ cookieReplyLen) :
     openCookie.Post key reply mac1 cookie false cookie := by
   simp only [openCookie.Post, Slice.len]
   exact
@@ -653,11 +655,13 @@ mp prove openCookie by
     all_goals
       try
         exact
-          openCookie_fail_step ⟨key, mac1, reply, nonce', x, ‹reply.toList.length = 64›, hinv, hout⟩
+          openCookie_fail_step
+            ⟨key, mac1, reply, nonce', x, ‹reply.toList.length = cookieReplyLen›, hinv, hout⟩
             h_xaeadOpen.1 h_then
     all_goals
       exact
-        openCookie_ok_step ⟨key, mac1, reply, nonce', x, ‹reply.toList.length = 64›, ‹_›, hout⟩
+        openCookie_ok_step
+          ⟨key, mac1, reply, nonce', x, ‹reply.toList.length = cookieReplyLen›, ‹_›, hout⟩
           (openCookie_vec_eq (by simpa [Range.toList, Counter.ofNat] using hinv) h_aout)
           (by simpa [Slice.toList_ofVector] using h_xaeadOpen.2.2 (bool_not_bang h_else_2))
   mp_case loop_exit.i.else =>

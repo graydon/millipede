@@ -71,9 +71,13 @@ mp prove putHeader by
       byte_of_mod h_lowByte_10, byte_of_mod h_lowByte_11, byte_of_mod h_lowByte_12]
     rw [take_sixteen _ (by decide), header_bytes]
     simp [List.ofFn_succ, Vector.getElem_set]
-  all_goals first
-    | (simp [lowByte.Pre]; done)
-    | (exfalso; simp_all)
+  all_goals
+    try (
+      simp [lowByte.Pre]
+      done)
+  all_goals
+    exfalso
+    simp_all
 
 -- Seal the packet `pkt` as the transport message `c` to the receiver `receiver` under `key` into
 -- the front of `out`: the message's length, or 0 when the packet is longer than `maxPacket`.

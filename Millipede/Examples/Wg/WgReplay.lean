@@ -127,7 +127,8 @@ mp prove mark by
     Window.slot, windowSize, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt, Scalar.toNat_u64,
     Scalar.bound_u64, decide_eq_true_eq, UInt64.toNat_mod, UInt64.toNat_add, UInt64.toNat_sub,
     UInt64.reduceToNat] at *
-  all_goals have := UInt64.toNat_lt c; have := UInt64.toNat_lt w.next
+  all_goals have := UInt64.toNat_lt c
+  all_goals have := UInt64.toNat_lt w.next
   all_goals try rw [show (c.toNat + 1) % 2 ^ 64 = c.toNat + 1 by omega] at *
   all_goals try rw [show (2 ^ 64 - w.next.toNat + c.toNat) % 2 ^ 64 = c.toNat - w.next.toNat by
     omega] at *

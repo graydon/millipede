@@ -781,14 +781,23 @@ private structure StartIdle (t : StartTarget) (peers : Vector Peer 16) : Prop wh
   /-- every peer satisfies `Peer.Inv` and starts in `.idle` -/
   idle : ∀ j (hj : j < 16), peers[j].Inv ∧ peers[j].mon.phase = .idle
 
+/-- Postcondition bundle for `start` after `setup` and optional `initiateAll`. This is proof-only
+evidence. -/
+private structure StartPost (iface : Iface) (rx : Rx) (peers : Vector Peer 16)
+    (events : List Event) : Prop where
+  /-- every peer in the table satisfies `Peer.Inv` -/
+  inv : AllInv peers
+  /-- `protocol` advances from `protocol.start` to `view iface rx peers` -/
+  run : protocol.run protocol.start events = some (view iface rx peers)
+  /-- no TUN write event was emitted -/
+  noTun : ∀ e ∈ events, NoTunWrite e
+
 /-- Closes the success branch of `start` after `setup` and `initiateAll`. Proved by rewriting
 `view_start` and composing with `protocol_run_append`. -/
 private theorem start_ok_post {t : StartTarget} {peers0 peers1 : Vector Peer 16}
     {e1 e2 : List Event} (hidle : StartIdle t peers0) (hq : QuietStep e1)
     (hinit : TableNoTunStep t.iface t.rx peers0 peers1 e2) :
-    AllInv peers1 ∧
-      protocol.run protocol.start (e1 ++ e2) = some (view t.iface t.rx peers1) ∧
-      ∀ e ∈ e1 ++ e2, NoTunWrite e := by
+    StartPost t.iface t.rx peers1 (e1 ++ e2) := by
   refine ⟨hinit.inv, ?_, fun e he => ?_⟩
   · have hqrun : protocol.run protocol.start e1 = some (view t.iface t.rx peers0) := by
       rw [← view_start hidle.recvsZero hidle.firstZero (fun j hj => (hidle.idle j hj).2)]
@@ -801,9 +810,7 @@ private theorem start_ok_post {t : StartTarget} {peers0 peers1 : Vector Peer 16}
 /-- Closes the early-return branch of `start` when `setup` fails. Proved by `view_start` and
 `protocol_run_quiet`. -/
 private theorem start_fail_post {t : StartTarget} {peers : Vector Peer 16} {e : List Event}
-    (hidle : StartIdle t peers) (hq : QuietStep e) :
-    AllInv peers ∧
-      protocol.run protocol.start e = some (view t.iface t.rx peers) ∧ ∀ ev ∈ e, NoTunWrite ev := by
+    (hidle : StartIdle t peers) (hq : QuietStep e) : StartPost t.iface t.rx peers e := by
   refine ⟨fun j hj => (hidle.idle j hj).1, ?_, hq.2⟩
   rw [← view_start hidle.recvsZero hidle.firstZero (fun j hj => (hidle.idle j hj).2)]
   exact protocol_run_quiet hq.1
@@ -814,9 +821,7 @@ private theorem start_fail_post {t : StartTarget} {peers : Vector Peer 16} {e : 
 set_option mp.autoProve false in
 mp def start (iface : &mut Iface) (rx : &mut Rx) (peers : &mut Arr Peer 16)
   (peerKeys : &mut Arr PeerKeys 16) (bufs : &mut Bufs) (input : &mut Input) ensures
-  AllInv peers' ∧
-    protocol.run protocol.start events = some (view iface' rx' peers') ∧
-    (∀ e ∈ events, NoTunWrite e) :
+  StartPost iface' rx' peers' events :
   Unit := do
   let ok := setup (&mut iface) (&mut input)
   for k in 0...<16
@@ -876,20 +881,18 @@ mp prove start by
   all_goals try omega
   all_goals
     try
-      (exact
-          ⟨_, ‹_ = world ++ _›,
-            start_fail_post (t := ⟨_, _⟩)
-              ⟨rfl, Vector.getElem_set_self _, fun j hj =>
-                hinv j hj (by grind [length_range_usize])⟩
-              (by assumption)⟩)
+      exact
+        ⟨_, ‹_ = world ++ _›,
+          start_fail_post (t := ⟨_, _⟩)
+            ⟨rfl, Vector.getElem_set_self _, fun j hj => hinv j hj (by grind [length_range_usize])⟩
+            (by assumption)⟩
   all_goals
     try
-      (exact
-          ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-            start_ok_post (t := ⟨_, _⟩)
-              ⟨rfl, Vector.getElem_set_self _, fun j hj =>
-                hinv j hj (by grind [length_range_usize])⟩
-              (by assumption) (by assumption)⟩)
+      exact
+        ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
+          start_ok_post (t := ⟨_, _⟩)
+            ⟨rfl, Vector.getElem_set_self _, fun j hj => hinv j hj (by grind [length_range_usize])⟩
+            (by assumption) (by assumption)⟩
   all_goals
     try intro j hj
     grind [AllInv, length_range_usize, List.length_nil, Peer.Inv, Session.Covers, Mon.phase,
@@ -947,6 +950,10 @@ mp prove wgInit by
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
+  all_goals
+    try
+      rename_i hw hpost
+      exact ⟨_, hw, hpost.inv, hpost.run, hpost.noTun⟩
   all_goals grind
 
 mp program wg units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Millipede.Lib.Bytes,
