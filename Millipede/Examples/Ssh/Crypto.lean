@@ -1,6 +1,7 @@
 module
 
 public import Millipede.Lib.Sys
+import Millipede.Lib.Proof
 public import Millipede.Lib.Crypto.Sha256
 public import Millipede.Lib.Crypto.Ed25519
 public import Millipede.Lib.Crypto.MlKem
@@ -911,10 +912,14 @@ mp prove splitRand64 by
     obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
     simp only [List.length_append, List.length_singleton]
     refine ⟨?_, ?_⟩
-    · exact MlKem.slice_copy_step _ rand64.toList pref.length (by omega) (by simp; omega)
-        rand64[pref.length] rfl hinv.1
-    · exact MlKem.slice_copy_step _ (rand64.toList.drop 32) pref.length (by omega) (by simp; omega)
-        rand64[32 + pref.length] (by simp) hinv.2
+    · have hlt : pref.length < rand64.toList.length := by
+        rw [Vector.length_toList]
+        omega
+      exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, hlt, rfl, hinv.1⟩
+    · have hlt : pref.length < (rand64.toList.drop 32).length := by
+        rw [List.length_drop, Vector.length_toList]
+        omega
+      exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, hlt, by simp, hinv.2⟩
   case loop_exit.i =>
     have h1 : m'.toList.take 32 = rand64.toList.take 32 := by simpa [Range.toList] using hinv.1
     have h2 : xSkS'.toList.take 32 = (rand64.toList.drop 32).take 32 := by
@@ -949,12 +954,18 @@ mp prove splitRand96 by
     obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
     simp only [List.length_append, List.length_singleton]
     refine ⟨?_, ?_, ?_⟩
-    · exact MlKem.slice_copy_step _ rand96.toList pref.length (by omega) (by simp; omega)
-        rand96[pref.length] rfl hinv.1
-    · exact MlKem.slice_copy_step _ (rand96.toList.drop 32) pref.length (by omega) (by simp; omega)
-        rand96[32 + pref.length] (by simp) hinv.2.1
-    · exact MlKem.slice_copy_step _ (rand96.toList.drop 64) pref.length (by omega) (by simp; omega)
-        rand96[64 + pref.length] (by simp) hinv.2.2
+    · have hlt : pref.length < rand96.toList.length := by
+        rw [Vector.length_toList]
+        omega
+      exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, hlt, rfl, hinv.1⟩
+    · have hlt : pref.length < (rand96.toList.drop 32).length := by
+        rw [List.length_drop, Vector.length_toList]
+        omega
+      exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, hlt, by simp, hinv.2.1⟩
+    · have hlt : pref.length < (rand96.toList.drop 64).length := by
+        rw [List.length_drop, Vector.length_toList]
+        omega
+      exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, hlt, by simp, hinv.2.2⟩
   case loop_exit.i =>
     have h1 : d'.toList.take 32 = rand96.toList.take 32 := by simpa [Range.toList] using hinv.1
     have h2 : z'.toList.take 32 = (rand96.toList.drop 32).take 32 := by

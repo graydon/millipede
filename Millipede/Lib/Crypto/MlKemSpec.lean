@@ -81,14 +81,6 @@ public theorem list_eq_of_take_eq {α : Type} {xs ys : List α} {m : Nat} (hx : 
     (hy : ys.length ≤ m) (h : xs.take m = ys.take m) : xs = ys := by
   rwa [List.take_of_length_le hx, List.take_of_length_le hy] at h
 
-/-- Advancing a byte-copy loop by one index appends `src[i]` to the copied prefix. -/
--- readability-allow: binders (pre-existing public signature called by Examples/Ssh/Crypto.lean:876)
-public theorem slice_copy_step {α : Type} {n : Nat} (dst : Vector α n) (src : List α) (i : Nat)
-    (hi : i < n) (his : i < src.length) (x : α) (hx : x = src[i])
-    (hinv : dst.toList.take i = src.take i) :
-    (dst.set i x).toList.take (i + 1) = src.take (i + 1) := by
-  rw [Millipede.Lib.Proof.take_set_succ dst x hi, hinv, hx, List.take_succ_eq_append_getElem his]
-
 /-- Extending `l1.take p.length = p` with a slice write of `chunk` gives `l2.take (p.length + chunk.length) = p ++ chunk`. -/
 public theorem list_take_concat_two {α : Type} {l0 l1 l2 in1 in2 : List α}
     (h1 : l1 = l0.take 0 ++ in1 ++ l0.drop in1.length)

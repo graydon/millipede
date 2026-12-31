@@ -6,6 +6,7 @@ public import Millipede.Examples.Gzip.GzipSpec
 public import Millipede.Examples.Gzip.GzipEncodeProof
 public import Millipede.Link.Traces
 public import Millipede.Lib.Io
+import Millipede.Lib.Proof
 
 /-!
 # gunzip and gzip
@@ -854,10 +855,7 @@ private theorem fillInput_core_triple {ctx : Core.Ctx}
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 65536 × Positions =>
       [Data.toVal x.1, Data.toVal x.2]) hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext (Subsingleton.elim _ _) (Prod.ext h.2.1 h.2.2))
-      (inbuf, p) w)
+      (Millipede.Lib.Proof.exact_pair Millipede.Lib.Proof.exact_1) (inbuf, p) w)
     (fun _ =>
       ⟨trivial, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, fillInput.sig,
@@ -879,11 +877,7 @@ private theorem stepOut_core_triple {ctx : Core.Ctx}
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : GunzipRoot × UInt64 =>
-      [Data.toVal x.1, Data.toVal x.2]) hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext (Subsingleton.elim _ _) h.2)
-      (r, lo) w)
+      [Data.toVal x.1, Data.toVal x.2]) hspec Millipede.Lib.Proof.exact_1 (r, lo) w)
     (fun _ =>
       ⟨trivial, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, stepOut.sig,
@@ -910,10 +904,7 @@ private theorem peekMore_core_triple {ctx : Core.Ctx}
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 65536 × Positions =>
       [Data.toVal x.1, Data.toVal x.2]) hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext (Subsingleton.elim _ _) (Prod.ext h.2.1 h.2.2))
-      (inbuf, p) w)
+      (Millipede.Lib.Proof.exact_pair Millipede.Lib.Proof.exact_1) (inbuf, p) w)
     (fun _ =>
       ⟨trivial, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, peekMore.sig,
@@ -1289,10 +1280,7 @@ private theorem checkTrailer_core_triple {ctx : Core.Ctx}
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : GunzipRoot => [Data.toVal x]) hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext h.1 h.2)
-      r w)
+      Millipede.Lib.Proof.exact_1 r w)
     (fun _ =>
       ⟨trivial, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, checkTrailer.sig,
@@ -1460,11 +1448,7 @@ private theorem finishStep_core_triple {ctx : Core.Ctx}
     (Millipede.Effect.call_triple (vals := fun x : GunzipRoot × UInt64 × UInt64 × UInt64 =>
       match x with
       | (r, (lo, (hi, before))) => [Data.toVal r, Data.toVal lo, Data.toVal hi, Data.toVal before])
-      hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext (Subsingleton.elim _ _) h.2)
-      (arg.root, arg.lo, arg.hi, arg.before) w)
+      hspec Millipede.Lib.Proof.exact_1 (arg.root, arg.lo, arg.hi, arg.before) w)
     (fun _ =>
       ⟨trivial, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, finishStep.sig,
@@ -2105,10 +2089,7 @@ private theorem readChunk_core_triple {ctx : Core.Ctx}
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 65535 × Bool =>
       [Data.toVal x.1, Data.toVal x.2]) hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext h.1 (Prod.ext h.2.1 h.2.2))
-      (raw, ended) w)
+      (Millipede.Lib.Proof.exact_pair Millipede.Lib.Proof.exact_1) (raw, ended) w)
     (fun hpre =>
       ⟨hpre, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, readChunk.sig,

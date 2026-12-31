@@ -94,4 +94,59 @@ public theorem ite_slice_eq {α : Type} (x l : List α) (a b : Nat) :
     simp
   · rfl
 
+/-! ## `Effect.Exact` arity combinators -/
+
+/-- `Effect.Exact` for a `Unit` return type with no mutable outputs. Proved by `Subsingleton.elim`.
+-/
+public theorem exact_unit {f : Unit → Core.Val × List Core.Val} : Effect.Exact f := fun a b _ =>
+  Subsingleton.elim a b
+
+/-- `Effect.Exact` for a single `Data`-encoded return value with no mutable outputs. Proved by
+injectivity of `Data.toVal`. -/
+public theorem exact_nil {α : Type} [Data α] [Data.Inj α] :
+    Effect.Exact (fun b : α => (Data.toVal b, ([] : List Core.Val))) := by
+  intro a b h
+  simp only [Prod.mk.injEq, and_true, Data.toVal_inj] at h
+  exact h
+
+/-- `Effect.Exact` for one `Data`-encoded return value and one mutable output. Proved by `Prod.ext`
+and injectivity of `Data.toVal`. -/
+public theorem exact_1 {α β : Type} [Data α] [Data.Inj α] [Data β] [Data.Inj β] :
+    Effect.Exact (fun b : α × β => (Data.toVal b.1, [Data.toVal b.2])) := by
+  intro a b h
+  simp only [Prod.mk.injEq, List.cons.injEq, and_true, Data.toVal_inj] at h
+  exact Prod.ext h.1 h.2
+
+/-- Prepending one `Data`-encoded mutable output preserves `Effect.Exact`. Proved by applying `hf`
+to the tail and `Data.toVal_inj` to the head. -/
+public theorem exact_pair {α β γ : Type} [Data β] [Data.Inj β]
+    {f : α × γ → Core.Val × List Core.Val} (hf : Effect.Exact f) :
+    Effect.Exact
+      (fun b : α × β × γ => ((f (b.1, b.2.2)).1, Data.toVal b.2.1 :: (f (b.1, b.2.2)).2)) := by
+  intro a b h
+  simp only [Prod.mk.injEq, List.cons.injEq, Data.toVal_inj] at h
+  have hfg : (a.1, a.2.2) = (b.1, b.2.2) := hf (a.1, a.2.2) (b.1, b.2.2) (Prod.ext h.1 h.2.2)
+  exact Prod.ext (Prod.mk.inj hfg).1 (Prod.ext h.2.1 (Prod.mk.inj hfg).2)
+
+/-! ## Vector-prefix copy loop step -/
+
+/-- Preconditions for extending a vector-prefix copy invariant from index `i` to `i + 1` by writing
+`x` into `dst[i]`. This is proof-only evidence. -/
+public structure SliceCopyHyp {α : Type} {n : Nat} (dst : Vector α n) (src : List α) (i : Nat)
+    (x : α) : Prop where
+  /-- The target index lies within the destination vector. -/
+  dstLt : i < n
+  /-- The target index lies within the source list. -/
+  srcLt : i < src.length
+  /-- The written value matches the source element at index `i`. -/
+  elemEq : x = src[i]
+  /-- The prefix strictly before index `i` already matches `src`. -/
+  prefixEq : dst.toList.take i = src.take i
+
+/-- Advancing a byte-copy loop by one index appends `src[i]` to the copied prefix. Proved by
+combining `take_set_succ` with `List.take_succ_eq_append_getElem`. -/
+public theorem slice_copy_step {α : Type} {n i : Nat} {dst : Vector α n} {src : List α} {x : α}
+    (h : SliceCopyHyp dst src i x) : (dst.set i x h.dstLt).toList.take (i + 1) = src.take (i + 1) := by
+  rw [take_set_succ dst x h.dstLt, h.prefixEq, h.elemEq, List.take_succ_eq_append_getElem h.srcLt]
+
 end Millipede.Lib.Proof

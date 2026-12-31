@@ -5,6 +5,7 @@ public import Millipede.Examples.Wg.WgProto
 public import Millipede.Examples.Wg.WgReplay
 public import Millipede.Examples.Wg.WgResponder
 public import Millipede.Lib.Args
+public import Millipede.Lib.Proof
 
 /-!
 # The root and the input of the WireGuard peer
@@ -319,37 +320,6 @@ holds. Proved by unfolding `Trace.Monitor.run_nil`. -/
 public theorem PeerMonNoRxStep.nil {iface : Iface} {slot : Nat} {peer : Peer} (hinv : peer.Inv) :
     PeerMonNoRxStep iface slot peer peer [] :=
   ⟨hinv, fun _ _ => rfl, fun _ h => absurd h (List.not_mem_nil), rfl⟩
-
-/-- `Exact` for a `Unit` return type with no mutable outputs. Proved by `Subsingleton.elim`. -/
-public theorem exact_unit {f : Unit → Core.Val × List Core.Val} : Effect.Exact f := fun a b _ =>
-  Subsingleton.elim a b
-
-/-- `Exact` for a single `Data`-encoded return value with no mutable outputs. Proved by
-injectivity of `Data.toVal`. -/
-public theorem exact_nil {α : Type} [Data α] [Data.Inj α] :
-    Effect.Exact (fun b : α => (Data.toVal b, ([] : List Core.Val))) := by
-  intro a b h
-  simp only [Prod.mk.injEq, and_true, Data.toVal_inj] at h
-  exact h
-
-/-- `Exact` for one return value and one mutable output. Proved by `Prod.ext` and injectivity of
-`Data.toVal`. -/
-public theorem exact_1 {α β : Type} [Data α] [Data.Inj α] [Data β] [Data.Inj β] :
-    Effect.Exact (fun b : α × β => (Data.toVal b.1, [Data.toVal b.2])) := by
-  intro a b h
-  simp only [Prod.mk.injEq, List.cons.injEq, and_true, Data.toVal_inj] at h
-  exact Prod.ext h.1 h.2
-
-/-- Prepending one `Data`-encoded mutable output preserves `Exact`. Proved by applying `hf` to the
-tail and `Data.toVal_inj` to the head. -/
-public theorem exact_pair {α β γ : Type} [Data β] [Data.Inj β]
-    {f : α × γ → Core.Val × List Core.Val} (hf : Effect.Exact f) :
-    Effect.Exact
-      (fun b : α × β × γ => ((f (b.1, b.2.2)).1, Data.toVal b.2.1 :: (f (b.1, b.2.2)).2)) := by
-  intro a b h
-  simp only [Prod.mk.injEq, List.cons.injEq, Data.toVal_inj] at h
-  have hfg : (a.1, a.2.2) = (b.1, b.2.2) := hf (a.1, a.2.2) (b.1, b.2.2) (Prod.ext h.1 h.2.2)
-  exact Prod.ext (Prod.mk.inj hfg).1 (Prod.ext h.2.1 (Prod.mk.inj hfg).2)
 
 /-- A peer's current, previous, and next session slots and monitor state are unchanged. -/
 @[expose]

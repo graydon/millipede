@@ -58,7 +58,7 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args
+open Millipede Millipede.Lib Millipede.Lib.Proof Millipede.Lib.Sys Millipede.Lib.Args
 
 /-- The state of the monitor, which the root holds. -/
 @[expose]

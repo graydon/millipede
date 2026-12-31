@@ -4,6 +4,7 @@ public import Millipede.Examples.Lz4.Lz4Frame
 public import Millipede.Examples.Lz4.Lz4RoundTrip
 public import Millipede.Lib.Io
 public import Millipede.Link.Traces
+import Millipede.Lib.Proof
 
 /-!
 # An LZ4 compressor and decompressor
@@ -272,10 +273,7 @@ private theorem rootFn_core_triple {R : Type} [Data R] [Data.Inj R] (rc : RootCa
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Lz4Root => [Data.toVal x]) rc.hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true] at h
-        exact Prod.ext (Millipede.Data.toVal_inj.mp h.1) (Millipede.Data.toVal_inj.mp h.2))
-      r w)
+      Millipede.Lib.Proof.exact_1 r w)
     (fun h =>
       ⟨h, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, Core.Sig.admitsArgs,
@@ -382,10 +380,7 @@ private theorem readRawBlock_core_triple (ctx : Core.Ctx) (raw : Arr UInt8 block
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 blockMax => [Data.toVal x]) hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext h.1 h.2)
-      raw w)
+      Millipede.Lib.Proof.exact_1 raw w)
     (fun _ =>
       ⟨trivial, by
         simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits, readRawBlock.sig,
@@ -586,11 +581,7 @@ private theorem readField_core_triple
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 headerSize × usize =>
-      [Data.toVal x.1, Data.toVal x.2]) c.hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext h.1 h.2)
-      (field, n) w)
+      [Data.toVal x.1, Data.toVal x.2]) c.hspec Millipede.Lib.Proof.exact_1 (field, n) w)
     (fun ⟨h1, h2⟩ => ⟨by simpa [readField.Pre] using ⟨h1, h2⟩, admits_arr_usize _ field h2⟩)
     (fun _ h => h)
 
@@ -609,11 +600,7 @@ private theorem readPacked_core_triple
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Arr UInt8 packedMax × usize =>
-      [Data.toVal x.1, Data.toVal x.2]) c.hspec
-      (fun _ _ h => by
-        simp only [Prod.mk.injEq, List.cons.injEq, and_true, Millipede.Data.toVal_inj] at h
-        exact Prod.ext h.1 h.2)
-      (packed, n) w)
+      [Data.toVal x.1, Data.toVal x.2]) c.hspec Millipede.Lib.Proof.exact_1 (packed, n) w)
     (fun ⟨h1, h2⟩ => ⟨by simpa [readPacked.Pre] using ⟨h1, h2⟩, admits_arr_usize _ packed h2⟩)
     (fun _ h => h)
 
