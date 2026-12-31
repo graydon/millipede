@@ -71,8 +71,9 @@ private structure Computed (width : Width) (baseSlot bad : Nat) (slots : Checked
 
 /-! ## Narrow checked arithmetic -/
 
-/-- Context for narrow checked arithmetic computation lemmas. This is data. -/
-private structure ComputeCtx (width : Width) where
+/-- Context and preconditions for narrow checked arithmetic computation lemmas. This is a mix of
+data and proof obligations. -/
+private structure ComputeNarrow (width : Width) where
   /-- Flat execution context -/
   ctx : Flat.Ctx width.bits
   /-- starting Flat state -/
@@ -91,24 +92,20 @@ private structure ComputeCtx (width : Width) where
   ty : Scalar
   /-- expected Core `Result` value -/
   res : Val
-
-/-- What a narrow checked operation's code needs of its operands and slots. This is proof-only
-evidence. -/
-private structure ComputeReady {width : Width} (c : ComputeCtx width) : Prop where
   /-- the first operand's word -/
-  lhsEval : c.a.eval c.fst.frame = BitVec.ofNat width.bits c.x
+  lhsEval : a.eval fst.frame = BitVec.ofNat width.bits x
   /-- the second operand's word -/
-  rhsEval : c.b.eval c.fst.frame = BitVec.ofNat width.bits c.y
-  /-- the first operand's slots lie below `c.r` -/
-  aBelow : ∀ m ∈ operandSlots c.a, m < c.r
-  /-- the second operand's slots lie below `c.r` -/
-  bBelow : ∀ m ∈ operandSlots c.b, m < c.r
+  rhsEval : b.eval fst.frame = BitVec.ofNat width.bits y
+  /-- the first operand's slots lie below `r` -/
+  aBelow : ∀ m ∈ operandSlots a, m < r
+  /-- the second operand's slots lie below `r` -/
+  bBelow : ∀ m ∈ operandSlots b, m < r
   /-- the first number is of the type -/
-  lhsLt : c.x < c.ty.size width
+  lhsLt : x < ty.size width
   /-- the second number is of the type -/
-  rhsLt : c.y < c.ty.size width
+  rhsLt : y < ty.size width
   /-- the type is a whole word or at most a byte -/
-  size : c.ty.size width = 2 ^ width.bits ∨ c.ty.size width ≤ 256
+  size : ty.size width = 2 ^ width.bits ∨ ty.size width ≤ 256
 
 /-- Unpacks `CheckedOp.apply` for addition into overflow and non-overflow cases. -/
 private theorem checked_add_apply {width : Width} {ty : Scalar} {x y : Nat} {res : Val}
@@ -154,7 +151,7 @@ private theorem checked_sub_apply {width : Width} {ty : Scalar} {x y : Nat} {res
 
 /-- A pure narrow checked statement writing only slots `≥ c.r` establishes `Reaches` and
 `Computed`. -/
-private theorem ComputeCtx.ofPure {width : Width} {c : ComputeCtx width} {code : Flat.Stmt}
+private theorem ComputeNarrow.ofPure {width : Width} {c : ComputeNarrow width} {code : Flat.Stmt}
     (hPure : isPure code = true) (hWrites : ∀ d ∈ pureWrites code, c.r ≤ d)
     (hPost :
       (∃ n,
@@ -173,16 +170,16 @@ private theorem width_word_bounds (width : Width) : width.bits ≠ 0 ∧ 65536 <
   rcases width.valid with h | h <;> rw [h] <;> decide
 
 /-- Both narrow checked operands fit inside a machine word. -/
-private theorem ComputeReady.operandsInWord {width : Width} {c : ComputeCtx width}
-    (ready : ComputeReady c) : c.x < 2 ^ width.bits ∧ c.y < 2 ^ width.bits := by
+private theorem ComputeNarrow.operandsInWord {width : Width} (c : ComputeNarrow width) :
+    c.x < 2 ^ width.bits ∧ c.y < 2 ^ width.bits := by
   have := width_word_bounds width
-  have := ready.lhsLt
-  have := ready.rhsLt
-  have := ready.size
+  have := c.lhsLt
+  have := c.rhsLt
+  have := c.size
   exact ⟨by omega, by omega⟩
 
 /-- The code of a narrow checked addition leaves the sum and overflow flag in `(c.r, c.r + 1)`. -/
-private theorem compute_add {width : Width} {c : ComputeCtx width} (ready : ComputeReady c)
+private theorem compute_add {width : Width} (c : ComputeNarrow width)
     (h : CheckedOp.apply width .add c.ty c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx
@@ -193,10 +190,10 @@ private theorem compute_add {width : Width} {c : ComputeCtx width} (ready : Comp
           c.fst fst' ∧
         Computed width c.r (c.r + 1) (.narrow c.r) c.fst fst' c.res c.ty := by
   have hW := width_word_bounds width
-  obtain ⟨hxw, hyw⟩ := ready.operandsInWord
-  have hx := ready.lhsLt
-  have hy := ready.rhsLt
-  have size := ready.size
+  obtain ⟨hxw, hyw⟩ := c.operandsInWord
+  have hx := c.lhsLt
+  have hy := c.rhsLt
+  have size := c.size
   have hMaxLt : c.ty.size width - 1 < 2 ^ width.bits := by omega
   have hCases := checked_add_apply h
   have hWr :
@@ -210,19 +207,19 @@ private theorem compute_add {width : Width} {c : ComputeCtx width} (ready : Comp
     · refine .inl ⟨c.x + c.y, hRes, lt, ?_, ?_⟩
       · dsimp only [runPure, seqs]
         simp (disch := omega) only [Frame.set_slots, ↓reduceIte, Operand.eval_slot,
-          operand_eval_set_ge ready.aBelow, ready.lhsEval, ready.rhsEval, Flat.BinOp.eval,
-          BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
+          operand_eval_set_ge c.aBelow, c.lhsEval, c.rhsEval, Flat.BinOp.eval, BitVec.toNat_add,
+          BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
         rw [Nat.mod_eq_of_lt (show c.x + c.y < 2 ^ width.bits by omega)]
         exact ite_eq_right (by omega)
       · dsimp only [CheckedSlots.holds, runPure, seqs]
-        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, ready.lhsEval,
-          ready.rhsEval, Flat.BinOp.eval]
+        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, c.lhsEval, c.rhsEval,
+          Flat.BinOp.eval]
         exact BitVec.ofNat_add_ofNat _ _
     · refine .inr ⟨hRes, ?_⟩
       dsimp only [runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ↓reduceIte, Operand.eval_slot,
-        operand_eval_set_ge ready.aBelow, ready.lhsEval, ready.rhsEval, Flat.BinOp.eval,
-        BitVec.toNat_add, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
+        operand_eval_set_ge c.aBelow, c.lhsEval, c.rhsEval, Flat.BinOp.eval, BitVec.toNat_add,
+        BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
       have hlt_lt : (c.x + c.y) % 2 ^ width.bits < c.x := by
         rw [Nat.mod_eq_sub_mod (by omega), Nat.mod_eq_of_lt (by omega)]
         omega
@@ -232,18 +229,18 @@ private theorem compute_add {width : Width} {c : ComputeCtx width} (ready : Comp
     · refine .inl ⟨c.x + c.y, hRes, lt, ?_, ?_⟩
       · dsimp only [runPure, seqs]
         simp (disch := omega) only [Frame.set_slots, ↓reduceIte, Operand.eval_slot,
-          Operand.eval_imm, ready.lhsEval, ready.rhsEval, Flat.BinOp.eval, BitVec.toNat_add,
+          Operand.eval_imm, c.lhsEval, c.rhsEval, Flat.BinOp.eval, BitVec.toNat_add,
           BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw, Nat.mod_eq_of_lt hMaxLt]
         rw [Nat.mod_eq_of_lt (show c.x + c.y < 2 ^ width.bits by omega)]
         exact ite_eq_right (by omega)
       · dsimp only [CheckedSlots.holds, runPure, seqs]
-        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, ready.lhsEval,
-          ready.rhsEval, Flat.BinOp.eval]
+        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, c.lhsEval, c.rhsEval,
+          Flat.BinOp.eval]
         exact BitVec.ofNat_add_ofNat _ _
     · refine .inr ⟨hRes, ?_⟩
       dsimp only [runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ↓reduceIte, Operand.eval_slot, Operand.eval_imm,
-        ready.lhsEval, ready.rhsEval, Flat.BinOp.eval, BitVec.toNat_add, BitVec.toNat_ofNat,
+        c.lhsEval, c.rhsEval, Flat.BinOp.eval, BitVec.toNat_add, BitVec.toNat_ofNat,
         Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
       simp [Nat.mod_eq_of_lt (show c.x + c.y < 2 ^ width.bits by omega), Nat.mod_eq_of_lt hMaxLt,
         hW.1]
@@ -251,14 +248,14 @@ private theorem compute_add {width : Width} {c : ComputeCtx width} (ready : Comp
 
 /-- The code of a narrow checked subtraction leaves the difference and borrow flag in
 `(c.r, c.r + 1)`. -/
-private theorem compute_sub {width : Width} {c : ComputeCtx width} (ready : ComputeReady c)
+private theorem compute_sub {width : Width} (c : ComputeNarrow width)
     (h : CheckedOp.apply width .sub c.ty c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx (seqs [.bin c.r .sub c.a c.b, .bin (c.r + 1) .ult c.a c.b]) c.fst fst' ∧
         Computed width c.r (c.r + 1) (.narrow c.r) c.fst fst' c.res c.ty := by
   have hW := width_word_bounds width
-  obtain ⟨hxw, hyw⟩ := ready.operandsInWord
-  have hx := ready.lhsLt
+  obtain ⟨hxw, hyw⟩ := c.operandsInWord
+  have hx := c.lhsLt
   refine
     c.ofPure rfl
       (fun d hd => by
@@ -269,12 +266,11 @@ private theorem compute_sub {width : Width} {c : ComputeCtx width} (ready : Comp
   · refine .inl ⟨c.x - c.y, hRes, lt, ?_, ?_⟩
     · dsimp only [runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte,
-        operand_eval_set_ge ready.aBelow, operand_eval_set_ge ready.bBelow, ready.lhsEval,
-        ready.rhsEval, Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw,
-        Nat.mod_eq_of_lt hyw]
+        operand_eval_set_ge c.aBelow, operand_eval_set_ge c.bBelow, c.lhsEval, c.rhsEval,
+        Flat.BinOp.eval, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
     · dsimp only [CheckedSlots.holds, runPure, seqs]
-      simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, ready.lhsEval,
-        ready.rhsEval, Flat.BinOp.eval]
+      simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, c.lhsEval, c.rhsEval,
+        Flat.BinOp.eval]
       apply BitVec.eq_of_toNat_eq
       simp only [BitVec.toNat_sub, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw,
         Nat.mod_eq_of_lt (show c.x - c.y < 2 ^ width.bits by omega)]
@@ -282,13 +278,13 @@ private theorem compute_sub {width : Width} {c : ComputeCtx width} (ready : Comp
       omega
   · refine .inr ⟨hRes, ?_⟩
     dsimp only [runPure, seqs]
-    simp (disch := omega) only [Frame.set_slots, ↓reduceIte, operand_eval_set_ge ready.aBelow,
-      operand_eval_set_ge ready.bBelow, ready.lhsEval, ready.rhsEval, Flat.BinOp.eval,
-      BitVec.toNat_ofNat, Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
+    simp (disch := omega) only [Frame.set_slots, ↓reduceIte, operand_eval_set_ge c.aBelow,
+      operand_eval_set_ge c.bBelow, c.lhsEval, c.rhsEval, Flat.BinOp.eval, BitVec.toNat_ofNat,
+      Nat.mod_eq_of_lt hxw, Nat.mod_eq_of_lt hyw]
     simp [hW.1, lt]
 
 /-- Full-word branch of `compute_mul` when `c.ty` occupies a whole machine word. -/
-private theorem compute_mul_full {width : Width} {c : ComputeCtx width} (ready : ComputeReady c)
+private theorem compute_mul_full {width : Width} (c : ComputeNarrow width)
     (hFull : c.ty.size width - 1 + 1 = 2 ^ width.bits)
     (cases :
       (c.x * c.y < c.ty.size width ∧ c.res = .ok (.scalar c.ty (c.x * c.y))) ∨
@@ -302,7 +298,7 @@ private theorem compute_mul_full {width : Width} {c : ComputeCtx width} (ready :
           c.fst fst' ∧
         Computed width c.r (c.r + 1) (.narrow c.r) c.fst fst' c.res c.ty := by
   have hW := width_word_bounds width
-  obtain ⟨hxw, hyw⟩ := ready.operandsInWord
+  obtain ⟨hxw, hyw⟩ := c.operandsInWord
   refine
     c.ofPure rfl
       (fun d hd => by
@@ -314,13 +310,13 @@ private theorem compute_mul_full {width : Width} {c : ComputeCtx width} (ready :
     · refine .inl ⟨0, by simpa [zero] using hRes, by simpa [zero] using lt, ?_, ?_⟩
       · dsimp only [runPure, seqs]
         simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-          Operand.eval_imm, operand_eval_set_ge ready.aBelow, operand_eval_set_ge ready.bBelow,
-          ready.lhsEval, ready.rhsEval, zero, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, Nat.zero_mul]
+          Operand.eval_imm, operand_eval_set_ge c.aBelow, operand_eval_set_ge c.bBelow, c.lhsEval,
+          c.rhsEval, zero, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, Nat.zero_mul]
         simp
       · dsimp only [CheckedSlots.holds, runPure, seqs]
-        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, ready.lhsEval,
-          ready.rhsEval, zero, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, Nat.zero_mul]
-    · have := ready.lhsLt
+        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, c.lhsEval, c.rhsEval,
+          zero, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, Nat.zero_mul]
+    · have := c.lhsLt
       rw [zero, Nat.zero_mul] at ge
       omega
   · have hpos : 0 < 2 ^ width.bits := Nat.two_pow_pos width.bits
@@ -336,19 +332,19 @@ private theorem compute_mul_full {width : Width} {c : ComputeCtx width} (ready :
     · refine .inl ⟨c.x * c.y, hRes, lt, ?_, ?_⟩
       · dsimp only [runPure, seqs]
         simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-          Operand.eval_imm, operand_eval_set_ge ready.aBelow, operand_eval_set_ge ready.bBelow,
-          ready.lhsEval, ready.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, hxNe0,
+          Operand.eval_imm, operand_eval_set_ge c.aBelow, operand_eval_set_ge c.bBelow, c.lhsEval,
+          c.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, hxNe0,
           mt (ofNat_eq_iff c.x 0 hxw hpos).1 zero, q, ofNat_eq_iff _ _ small hyw]
         rw [Nat.mod_eq_of_lt (by omega), Nat.mul_div_cancel_left _ (Nat.pos_of_ne_zero zero)]
         simp
       · dsimp only [CheckedSlots.holds, runPure, seqs]
-        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, ready.lhsEval,
-          ready.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
+        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, c.lhsEval, c.rhsEval,
+          Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
     · refine .inr ⟨hRes, ?_⟩
       dsimp only [runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-        Operand.eval_imm, operand_eval_set_ge ready.aBelow, operand_eval_set_ge ready.bBelow,
-        ready.lhsEval, ready.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, hxNe0,
+        Operand.eval_imm, operand_eval_set_ge c.aBelow, operand_eval_set_ge c.bBelow, c.lhsEval,
+        c.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, hxNe0,
         mt (ofNat_eq_iff c.x 0 hxw hpos).1 zero, q, ofNat_eq_iff _ _ small hyw]
       have le := Nat.div_mul_le_self (c.x * c.y % 2 ^ width.bits) c.x
       have hNe : c.x * c.y % 2 ^ width.bits / c.x ≠ c.y := fun eq => by
@@ -359,7 +355,7 @@ private theorem compute_mul_full {width : Width} {c : ComputeCtx width} (ready :
 
 /-- The code of a narrow checked multiplication leaves the product and overflow flag in
 `(c.r, c.r + 1)`. -/
-private theorem compute_mul {width : Width} {c : ComputeCtx width} (ready : ComputeReady c)
+private theorem compute_mul {width : Width} (c : ComputeNarrow width)
     (h : CheckedOp.apply width .mul c.ty c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx
@@ -374,12 +370,12 @@ private theorem compute_mul {width : Width} {c : ComputeCtx width} (ready : Comp
           c.fst fst' ∧
         Computed width c.r (c.r + 1) (.narrow c.r) c.fst fst' c.res c.ty := by
   have hW := width_word_bounds width
-  have hx := ready.lhsLt
-  have hy := ready.rhsLt
-  have size := ready.size
+  have hx := c.lhsLt
+  have hy := c.rhsLt
+  have size := c.size
   have hCases := checked_mul_apply h
   split
-  · exact compute_mul_full ready ‹_› hCases
+  · exact compute_mul_full c ‹_› hCases
   · have hProdLe := Nat.mul_le_mul (show c.x ≤ 255 by omega) (show c.y ≤ 255 by omega)
     refine
       c.ofPure rfl
@@ -391,16 +387,16 @@ private theorem compute_mul {width : Width} {c : ComputeCtx width} (ready : Comp
     · refine .inl ⟨c.x * c.y, hRes, lt, ?_, ?_⟩
       · dsimp only [runPure, seqs]
         simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-          Operand.eval_imm, ready.lhsEval, ready.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat,
+          Operand.eval_imm, c.lhsEval, c.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat,
           BitVec.toNat_ofNat, Nat.mod_eq_of_lt (show c.x * c.y < 2 ^ width.bits by omega),
           Nat.mod_eq_of_lt (show c.ty.size width - 1 < 2 ^ width.bits by omega)]
       · dsimp only [CheckedSlots.holds, runPure, seqs]
-        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, ready.lhsEval,
-          ready.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
+        simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, c.lhsEval, c.rhsEval,
+          Flat.BinOp.eval, BitVec.ofNat_mul_ofNat]
     · refine .inr ⟨hRes, ?_⟩
       dsimp only [runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ↓reduceIte, Operand.eval_slot, Operand.eval_imm,
-        ready.lhsEval, ready.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, BitVec.toNat_ofNat,
+        c.lhsEval, c.rhsEval, Flat.BinOp.eval, BitVec.ofNat_mul_ofNat, BitVec.toNat_ofNat,
         Nat.mod_eq_of_lt (show c.x * c.y < 2 ^ width.bits by omega),
         Nat.mod_eq_of_lt (show c.ty.size width - 1 < 2 ^ width.bits by omega)]
       simp [hW.1]
@@ -853,8 +849,9 @@ private theorem checked_tail_wide {t : CheckedTail .w32} {rlo rhi : Nat}
 
 /-! ## Wide (`u64`) checked operations on 32-bit targets -/
 
-/-- Context for 64-bit checked arithmetic computation lemmas on 32-bit targets. This is data. -/
-private structure ComputeWideCtx where
+/-- Context and preconditions for 64-bit checked arithmetic computation lemmas on 32-bit targets.
+This is a mix of data and proof obligations. -/
+private structure ComputeWide where
   /-- Flat execution context -/
   ctx : Flat.Ctx 32
   /-- starting Flat state -/
@@ -875,34 +872,30 @@ private structure ComputeWideCtx where
   r : Nat
   /-- expected Core `Result` value -/
   res : Val
-
-/-- Input operands and bounds for a 64-bit checked operation on a 32-bit target. This is
-proof-only evidence. -/
-private structure ComputeReadyWide (c : ComputeWideCtx) : Prop where
-  /-- low operand of `c.x` holds `c.x % 2 ^ 32` -/
-  halo : c.alo.eval c.fst.frame = BitVec.ofNat 32 (c.x % 2 ^ 32)
-  /-- high operand of `c.x` holds `c.x / 2 ^ 32` -/
-  hahi : c.ahi.eval c.fst.frame = BitVec.ofNat 32 (c.x / 2 ^ 32)
-  /-- low operand of `c.y` holds `c.y % 2 ^ 32` -/
-  hblo : c.blo.eval c.fst.frame = BitVec.ofNat 32 (c.y % 2 ^ 32)
-  /-- high operand of `c.y` holds `c.y / 2 ^ 32` -/
-  hbhi : c.bhi.eval c.fst.frame = BitVec.ofNat 32 (c.y / 2 ^ 32)
-  /-- `c.alo` reads only slots below `c.r` -/
-  aloB : ∀ m ∈ operandSlots c.alo, m < c.r
-  /-- `c.ahi` reads only slots below `c.r` -/
-  ahiB : ∀ m ∈ operandSlots c.ahi, m < c.r
-  /-- `c.blo` reads only slots below `c.r` -/
-  bloB : ∀ m ∈ operandSlots c.blo, m < c.r
-  /-- `c.bhi` reads only slots below `c.r` -/
-  bhiB : ∀ m ∈ operandSlots c.bhi, m < c.r
-  /-- `c.x` fits in `u64` -/
-  lhsLt : c.x < 2 ^ 64
-  /-- `c.y` fits in `u64` -/
-  rhsLt : c.y < 2 ^ 64
+  /-- low operand of `x` holds `x % 2 ^ 32` -/
+  halo : alo.eval fst.frame = BitVec.ofNat 32 (x % 2 ^ 32)
+  /-- high operand of `x` holds `x / 2 ^ 32` -/
+  hahi : ahi.eval fst.frame = BitVec.ofNat 32 (x / 2 ^ 32)
+  /-- low operand of `y` holds `y % 2 ^ 32` -/
+  hblo : blo.eval fst.frame = BitVec.ofNat 32 (y % 2 ^ 32)
+  /-- high operand of `y` holds `y / 2 ^ 32` -/
+  hbhi : bhi.eval fst.frame = BitVec.ofNat 32 (y / 2 ^ 32)
+  /-- `alo` reads only slots below `r` -/
+  aloB : ∀ m ∈ operandSlots alo, m < r
+  /-- `ahi` reads only slots below `r` -/
+  ahiB : ∀ m ∈ operandSlots ahi, m < r
+  /-- `blo` reads only slots below `r` -/
+  bloB : ∀ m ∈ operandSlots blo, m < r
+  /-- `bhi` reads only slots below `r` -/
+  bhiB : ∀ m ∈ operandSlots bhi, m < r
+  /-- `x` fits in `u64` -/
+  lhsLt : x < 2 ^ 64
+  /-- `y` fits in `u64` -/
+  rhsLt : y < 2 ^ 64
 
 /-- A pure wide checked statement writing only slots `≥ c.r` establishes `Reaches` and `Computed`. -/
-private theorem ComputeWideCtx.ofPure {c : ComputeWideCtx} {code : Flat.Stmt}
-    (hPure : isPure code = true) (hWrites : ∀ d ∈ pureWrites code, c.r ≤ d)
+private theorem ComputeWide.ofPure {c : ComputeWide} {code : Flat.Stmt} (hPure : isPure code = true)
+    (hWrites : ∀ d ∈ pureWrites code, c.r ≤ d)
     (hPost :
       (∃ n,
           ComputedOk .w32 (.wide c.r (c.r + 1)) (c.r + 2)
@@ -917,7 +910,7 @@ private theorem ComputeWideCtx.ofPure {c : ComputeWideCtx} {code : Flat.Stmt}
 
 /-- Evaluates checked 64-bit addition on a 32-bit target into slots `c.r`, `c.r + 1`, and
 `c.r + 2`. -/
-private theorem compute_add_wide {c : ComputeWideCtx} (ready : ComputeReadyWide c)
+private theorem compute_add_wide (c : ComputeWide)
     (h : CheckedOp.apply .w32 .add .u64 c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx
@@ -929,14 +922,14 @@ private theorem compute_add_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
               .bin (c.r + 2) .bor (.slot (c.r + 5)) (.slot (c.r + 6))])
           c.fst fst' ∧
         Computed .w32 c.r (c.r + 2) (.wide c.r (c.r + 1)) c.fst fst' c.res .u64 := by
-  have hx := ready.lhsLt
-  have hy := ready.rhsLt
+  have hx := c.lhsLt
+  have hy := c.rhsLt
   let a := BitVec.ofNat 64 c.x
   let b := BitVec.ofNat 64 c.y
-  have hAlo : c.alo.eval c.fst.frame = lo32 a := ready.halo.trans (lo32_ofNat _).symm
-  have hAhi : c.ahi.eval c.fst.frame = hi32 a := ready.hahi.trans (hi32_ofNat hx).symm
-  have hBlo : c.blo.eval c.fst.frame = lo32 b := ready.hblo.trans (lo32_ofNat _).symm
-  have hBhi : c.bhi.eval c.fst.frame = hi32 b := ready.hbhi.trans (hi32_ofNat hy).symm
+  have hAlo : c.alo.eval c.fst.frame = lo32 a := c.halo.trans (lo32_ofNat _).symm
+  have hAhi : c.ahi.eval c.fst.frame = hi32 a := c.hahi.trans (hi32_ofNat hx).symm
+  have hBlo : c.blo.eval c.fst.frame = lo32 b := c.hblo.trans (lo32_ofNat _).symm
+  have hBhi : c.bhi.eval c.fst.frame = hi32 b := c.hbhi.trans (hi32_ofNat hy).symm
   have hOv := add_overflow_iff a b
   simp only [a, b, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy] at hOv
   refine
@@ -953,28 +946,28 @@ private theorem compute_add_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
     refine .inl ⟨c.x + c.y, hRes, lt, ?_, ?_, ?_⟩
     · dsimp only [runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-        operand_eval_set_ge ready.aloB, operand_eval_set_ge ready.ahiB,
-        operand_eval_set_ge ready.bhiB, hAlo, hAhi, hBlo, hBhi]
+        operand_eval_set_ge c.aloB, operand_eval_set_ge c.ahiB, operand_eval_set_ge c.bhiB, hAlo,
+        hAhi, hBlo, hBhi]
       exact hOv.2 lt64
     · dsimp only [CheckedSlots.holds, runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, hAlo, hBlo]
       exact hLimbs.1
     · dsimp only [CheckedSlots.holds, runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-        operand_eval_set_ge ready.aloB, operand_eval_set_ge ready.ahiB,
-        operand_eval_set_ge ready.bhiB, hAlo, hAhi, hBlo, hBhi]
+        operand_eval_set_ge c.aloB, operand_eval_set_ge c.ahiB, operand_eval_set_ge c.bhiB, hAlo,
+        hAhi, hBlo, hBhi]
       exact hLimbs.2
   · simp only [Scalar.size] at ge
     refine .inr ⟨hRes, ?_⟩
     dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-      operand_eval_set_ge ready.aloB, operand_eval_set_ge ready.ahiB,
-      operand_eval_set_ge ready.bhiB, hAlo, hAhi, hBlo, hBhi]
+      operand_eval_set_ge c.aloB, operand_eval_set_ge c.ahiB, operand_eval_set_ge c.bhiB, hAlo,
+      hAhi, hBlo, hBhi]
     exact mt hOv.1 (by omega)
 
 /-- Evaluates checked 64-bit subtraction on a 32-bit target into slots `c.r`, `c.r + 1`, and
 `c.r + 2`. -/
-private theorem compute_sub_wide {c : ComputeWideCtx} (ready : ComputeReadyWide c)
+private theorem compute_sub_wide (c : ComputeWide)
     (h : CheckedOp.apply .w32 .sub .u64 c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx
@@ -987,14 +980,14 @@ private theorem compute_sub_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
               .bin (c.r + 2) .bor (.slot (c.r + 4)) (.slot (c.r + 6))])
           c.fst fst' ∧
         Computed .w32 c.r (c.r + 2) (.wide c.r (c.r + 1)) c.fst fst' c.res .u64 := by
-  have hx := ready.lhsLt
-  have hy := ready.rhsLt
+  have hx := c.lhsLt
+  have hy := c.rhsLt
   let a := BitVec.ofNat 64 c.x
   let b := BitVec.ofNat 64 c.y
-  have hAlo : c.alo.eval c.fst.frame = lo32 a := ready.halo.trans (lo32_ofNat _).symm
-  have hAhi : c.ahi.eval c.fst.frame = hi32 a := ready.hahi.trans (hi32_ofNat hx).symm
-  have hBlo : c.blo.eval c.fst.frame = lo32 b := ready.hblo.trans (lo32_ofNat _).symm
-  have hBhi : c.bhi.eval c.fst.frame = hi32 b := ready.hbhi.trans (hi32_ofNat hy).symm
+  have hAlo : c.alo.eval c.fst.frame = lo32 a := c.halo.trans (lo32_ofNat _).symm
+  have hAhi : c.ahi.eval c.fst.frame = hi32 a := c.hahi.trans (hi32_ofNat hx).symm
+  have hBlo : c.blo.eval c.fst.frame = lo32 b := c.hblo.trans (lo32_ofNat _).symm
+  have hBhi : c.bhi.eval c.fst.frame = hi32 b := c.hbhi.trans (hi32_ofNat hy).symm
   have hUn := sub_underflow_iff a b
   simp only [a, b, BitVec.toNat_ofNat, Nat.mod_eq_of_lt hx, Nat.mod_eq_of_lt hy] at hUn
   refine
@@ -1014,22 +1007,22 @@ private theorem compute_sub_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
     refine .inl ⟨c.x - c.y, hRes, lt, ?_, ?_, ?_⟩
     · dsimp only [runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-        operand_eval_set_ge ready.aloB, operand_eval_set_ge ready.ahiB,
-        operand_eval_set_ge ready.bloB, operand_eval_set_ge ready.bhiB, hAlo, hAhi, hBlo, hBhi]
+        operand_eval_set_ge c.aloB, operand_eval_set_ge c.ahiB, operand_eval_set_ge c.bloB,
+        operand_eval_set_ge c.bhiB, hAlo, hAhi, hBlo, hBhi]
       exact hUn.2 le
     · dsimp only [CheckedSlots.holds, runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte,
-        operand_eval_set_ge ready.aloB, operand_eval_set_ge ready.bloB, hAlo, hBlo]
+        operand_eval_set_ge c.aloB, operand_eval_set_ge c.bloB, hAlo, hBlo]
       exact hLimbs.1
     · dsimp only [CheckedSlots.holds, runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-        operand_eval_set_ge ready.ahiB, operand_eval_set_ge ready.bhiB, hAlo, hAhi, hBlo, hBhi]
+        operand_eval_set_ge c.ahiB, operand_eval_set_ge c.bhiB, hAlo, hAhi, hBlo, hBhi]
       exact hLimbs.2
   · refine .inr ⟨hRes, ?_⟩
     dsimp only [runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-      operand_eval_set_ge ready.aloB, operand_eval_set_ge ready.ahiB,
-      operand_eval_set_ge ready.bloB, operand_eval_set_ge ready.bhiB, hAlo, hAhi, hBlo, hBhi]
+      operand_eval_set_ge c.aloB, operand_eval_set_ge c.ahiB, operand_eval_set_ge c.bloB,
+      operand_eval_set_ge c.bhiB, hAlo, hAhi, hBlo, hBhi]
     exact mt hUn.1 (by omega)
 
 /-- Partial-product and middle-limb prefix of 64-bit checked multiplication (10 instructions). -/
@@ -1062,7 +1055,7 @@ private theorem runPure_seqs_append {w : Nat} (fr : Flat.Frame w) :
     exact runPure_seqs_append (runPure fr x) (x' :: xs) (y :: ys) (by simp) (by simp)
 
 /-- Intermediate slot values after running `mulWideArith` on `c.fst.frame`. -/
-private theorem mulWideArith_mid {c : ComputeWideCtx} (ready : ComputeReadyWide c) :
+private theorem mulWideArith_mid (c : ComputeWide) :
     let a := BitVec.ofNat 64 c.x
     let b := BitVec.ofNat 64 c.y
     let fr₁ := runPure c.fst.frame (seqs (mulWideArith c.r c.alo c.ahi c.blo c.bhi))
@@ -1078,21 +1071,21 @@ private theorem mulWideArith_mid {c : ComputeWideCtx} (ready : ComputeReadyWide 
         carry32 (Flat.BinOp.mulhu.eval (lo32 a) (lo32 b) + lo32 a * hi32 b) (hi32 a * lo32 b) := by
   let a := BitVec.ofNat 64 c.x
   let b := BitVec.ofNat 64 c.y
-  have hAlo : c.alo.eval c.fst.frame = lo32 a := ready.halo.trans (lo32_ofNat _).symm
-  have hAhi : c.ahi.eval c.fst.frame = hi32 a := ready.hahi.trans (hi32_ofNat ready.lhsLt).symm
-  have hBlo : c.blo.eval c.fst.frame = lo32 b := ready.hblo.trans (lo32_ofNat _).symm
-  have hBhi : c.bhi.eval c.fst.frame = hi32 b := ready.hbhi.trans (hi32_ofNat ready.rhsLt).symm
+  have hAlo : c.alo.eval c.fst.frame = lo32 a := c.halo.trans (lo32_ofNat _).symm
+  have hAhi : c.ahi.eval c.fst.frame = hi32 a := c.hahi.trans (hi32_ofNat c.lhsLt).symm
+  have hBlo : c.blo.eval c.fst.frame = lo32 b := c.hblo.trans (lo32_ofNat _).symm
+  have hBhi : c.bhi.eval c.fst.frame = hi32 b := c.hbhi.trans (hi32_ofNat c.rhsLt).symm
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   all_goals
     dsimp only [mulWideArith, runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-      operand_eval_set_ge ready.aloB, operand_eval_set_ge ready.ahiB,
-      operand_eval_set_ge ready.bloB, operand_eval_set_ge ready.bhiB, hAlo, hAhi, hBlo, hBhi]
+      operand_eval_set_ge c.aloB, operand_eval_set_ge c.ahiB, operand_eval_set_ge c.bloB,
+      operand_eval_set_ge c.bhiB, hAlo, hAhi, hBlo, hBhi]
     try rfl
 
 /-- Evaluates checked 64-bit multiplication on a 32-bit target into slots `c.r`, `c.r + 1`, and
 `c.r + 2`. -/
-private theorem compute_mul_wide {c : ComputeWideCtx} (ready : ComputeReadyWide c)
+private theorem compute_mul_wide (c : ComputeWide)
     (h : CheckedOp.apply .w32 .mul .u64 c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx (seqs (mulWideArith c.r c.alo c.ahi c.blo c.bhi ++ mulWideFlag c.r c.ahi c.bhi))
@@ -1101,8 +1094,7 @@ private theorem compute_mul_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
   let a := BitVec.ofNat 64 c.x
   let b := BitVec.ofNat 64 c.y
   have hOv := mul_overflow_iff a b
-  simp only [a, b, BitVec.toNat_ofNat, Nat.mod_eq_of_lt ready.lhsLt,
-    Nat.mod_eq_of_lt ready.rhsLt] at hOv
+  simp only [a, b, BitVec.toNat_ofNat, Nat.mod_eq_of_lt c.lhsLt, Nat.mod_eq_of_lt c.rhsLt] at hOv
   refine
     c.ofPure rfl
       (fun d hd => by
@@ -1113,7 +1105,7 @@ private theorem compute_mul_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
   dsimp only [Width.w32]
   rw [runPure_seqs_append c.fst.frame (mulWideArith c.r c.alo c.ahi c.blo c.bhi)
       (mulWideFlag c.r c.ahi c.bhi) (by simp [mulWideArith]) (by simp [mulWideFlag])]
-  have hMid := mulWideArith_mid ready
+  have hMid := mulWideArith_mid c
   generalize runPure c.fst.frame (seqs (mulWideArith c.r c.alo c.ahi c.blo c.bhi)) = fr₁ at hMid ⊢
   obtain ⟨hAhi₁, hBhi₁, hMidR⟩ := hMid
   obtain ⟨hR0, hR1, hMidR2⟩ := hMidR
@@ -1125,7 +1117,7 @@ private theorem compute_mul_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
     refine .inl ⟨c.x * c.y, hRes, lt, ?_, ?_, ?_⟩
     · dsimp only [mulWideFlag, runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-        Operand.eval_imm, operand_eval_set_ge ready.bhiB, hAhi₁, hBhi₁, hR5, hR7, hR9, hR10]
+        Operand.eval_imm, operand_eval_set_ge c.bhiB, hAhi₁, hBhi₁, hR5, hR7, hR9, hR10]
       exact hOv.2 lt64
     · dsimp only [CheckedSlots.holds, mulWideFlag, runPure, seqs]
       simp (disch := omega) only [Frame.set_slots, ite_eq_right, hR0]
@@ -1137,7 +1129,7 @@ private theorem compute_mul_wide {c : ComputeWideCtx} (ready : ComputeReadyWide 
     refine .inr ⟨hRes, ?_⟩
     dsimp only [mulWideFlag, runPure, seqs]
     simp (disch := omega) only [Frame.set_slots, ite_eq_right, ↓reduceIte, Operand.eval_slot,
-      Operand.eval_imm, operand_eval_set_ge ready.bhiB, hAhi₁, hBhi₁, hR5, hR7, hR9, hR10]
+      Operand.eval_imm, operand_eval_set_ge c.bhiB, hAhi₁, hBhi₁, hR5, hR7, hR9, hR10]
     exact mt hOv.1 (by omega)
 
 /-! ## Shared lowering helpers and `checked_sim` -/
@@ -1172,8 +1164,9 @@ private theorem checked_slot_grow {m₂ : Alloc} {d : Nat} :
     Alloc.Grows m₂ { m₂ with nextSlot := m₂.nextSlot + d } :=
   ⟨Nat.le_add_right _ _, Nat.le_refl _, Nat.le_refl _, id, Nat.le_refl _, Nat.le_refl _⟩
 
-/-- Shared data for simulating `.checked op ty lhs rhs`. This is data. -/
-private structure CheckedSimCtx (width : Width) where
+/-- Shared data and proof obligations for simulating `.checked op ty lhs rhs`. This is a mix of
+data and proof obligations. -/
+private structure CheckedSim (width : Width) where
   /-- shared expression simulation context -/
   base : ExpSimCtx width
   /-- checked arithmetic operator -/
@@ -1190,22 +1183,16 @@ private structure CheckedSimCtx (width : Width) where
   rhsVal : Nat
   /-- expected Core `Result` value -/
   res : Val
-
-/-- Shared proof obligations for simulating `.checked op ty lhs rhs`. This is proof-only
-evidence. -/
-private structure CheckedSimOk {width : Width} (c : CheckedSimCtx width) : Prop where
   /-- pre-state invariant for the checked expression -/
-  before :
-    Before c.base.run c.base.low c.base.chk (.checked c.op c.ty c.lhs c.rhs) c.base.state
-      c.base.flatState
-  /-- checked type is `Result () c.ty` -/
-  chkTy : c.base.chk.ty = some (.result .unit (.scalar c.ty))
-  /-- left atom evaluates to `c.lhsVal` -/
-  lhsEval : c.lhs.evalScalar width c.base.state.cells c.ty = some c.lhsVal
-  /-- right atom evaluates to `c.rhsVal` -/
-  rhsEval : c.rhs.evalScalar width c.base.state.cells c.ty = some c.rhsVal
-  /-- Core checked operator yields `c.res` -/
-  applied : c.op.apply width c.ty c.lhsVal c.rhsVal = some c.res
+  before : Before base.run base.low base.chk (.checked op ty lhs rhs) base.state base.flatState
+  /-- checked type is `Result () ty` -/
+  chkTy : base.chk.ty = some (.result .unit (.scalar ty))
+  /-- left atom evaluates to `lhsVal` -/
+  lhsEval : lhs.evalScalar width base.state.cells ty = some lhsVal
+  /-- right atom evaluates to `rhsVal` -/
+  rhsEval : rhs.evalScalar width base.state.cells ty = some rhsVal
+  /-- Core checked operator yields `res` -/
+  applied : op.apply width ty lhsVal rhsVal = some res
 
 /-- Statement computing a wide 64-bit checked arithmetic operation into `(r, r + 1, r + 2)`. -/
 private def wideCompStmt (op : CheckedOp) (r : Nat) (alo ahi blo bhi : Flat.Operand) : Flat.Stmt :=
@@ -1225,15 +1212,15 @@ private def wideCompStmt (op : CheckedOp) (r : Nat) (alo ahi blo bhi : Flat.Oper
   | .mul => seqs (mulWideArith r alo ahi blo bhi ++ mulWideFlag r ahi bhi)
 
 /-- Dispatches a wide checked arithmetic operator into `Reaches` and `Computed`. -/
-private theorem compute_checked_wide {c : ComputeWideCtx} {op : CheckedOp}
-    (ready : ComputeReadyWide c) (h : CheckedOp.apply .w32 op .u64 c.x c.y = some c.res) :
+private theorem compute_checked_wide (c : ComputeWide) {op : CheckedOp}
+    (h : CheckedOp.apply .w32 op .u64 c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx (wideCompStmt op c.r c.alo c.ahi c.blo c.bhi) c.fst fst' ∧
         Computed .w32 c.r (c.r + 2) (.wide c.r (c.r + 1)) c.fst fst' c.res .u64 := by
   cases op with
-  | add => exact compute_add_wide ready h
-  | sub => exact compute_sub_wide ready h
-  | mul => exact compute_mul_wide ready h
+  | add => exact compute_add_wide c h
+  | sub => exact compute_sub_wide c h
+  | mul => exact compute_mul_wide c h
 
 /-- Canonical `Flat.Width` determined by a scalar or word byte count. -/
 private def flatWidthOfBytes : Nat → Flat.Width
@@ -1247,19 +1234,19 @@ private theorem flatWidth_eq_of_bytes {w : Flat.Width} {n : Nat} (h : w.bytes = 
     w = flatWidthOfBytes n := by cases w <;> simp [Flat.Width.bytes] at h <;> subst h <;> rfl
 
 /-- Advances the pre-state invariant past the expression's entry tick. -/
-private theorem CheckedSimOk.start {width : Width} {c : CheckedSimCtx width} (h : CheckedSimOk c) :
+private theorem CheckedSim.start {width : Width} (c : CheckedSim width) :
     TermStart c.base.run c.base.low.scope c.base.low.before c.base.low.after c.base.state.tick
       { c.base.flatState with cost := c.base.flatState.cost + 1 } (.result .unit (.scalar c.ty))
       c.base.low.dest :=
   Before.start (c :=
     ⟨c.base.run, c.base.low, c.base.chk, .checked c.op c.ty c.lhs c.rhs, c.base.state,
       c.base.flatState⟩)
-    h.before h.chkTy
+    c.before c.chkTy
 
 /-- Unpacks the wide `lowerChecked` memory continuation into the emitted code and allocator
 growth. -/
-private theorem lowerChecked_wide_mem_ok {c : CheckedSimCtx .w32} {p : WideAtomPair}
-    (h : CheckedSimOk c) (hTy : c.ty = .u64)
+private theorem lowerChecked_wide_mem_ok {c : CheckedSim .w32} {p : WideAtomPair}
+    (hTy : c.ty = .u64)
     (hLhs :
       atomWide c.base.low.scope c.lhs c.base.low.before =
         .ok ((p.lhsCode, p.alo, p.ahi), p.afterLhs))
@@ -1283,8 +1270,8 @@ private theorem lowerChecked_wide_mem_ok {c : CheckedSimCtx .w32} {p : WideAtomP
   | pair _
   | wide _ _ => trivial
   | mem addr off =>
-    have lowered := h.before.lowered
-    simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hTy,
+    have lowered := c.before.lowered
+    simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hTy,
       show Width.w32.bytes < Scalar.bytes .w32 .u64 by decide, ↓reduceIte, hDest] at lowered
     obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
     have h1 := Except.ok.inj (step1.first.symm.trans hLhs)
@@ -1319,14 +1306,14 @@ private theorem lowerChecked_wide_mem_ok {c : CheckedSimCtx .w32} {p : WideAtomP
             checked_slot_grow (m₂ := p.afterRhs)⟩
 
 /-- Unpacks the wide `lowerChecked` memory branch and finishes via `EvalCommit.Ready.toMem`. -/
-private theorem checked_sim_wide_mem {c : CheckedSimCtx .w32} {addr off : Nat} (h : CheckedSimOk c)
-    (hTy : c.ty = .u64) (hDest : c.base.low.dest = .mem addr off) :
+private theorem checked_sim_wide_mem {c : CheckedSim .w32} {addr off : Nat} (hTy : c.ty = .u64)
+    (hDest : c.base.low.dest = .mem addr off) :
     ∃ fuel,
       Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
         c.base.flatState ⟨.normal c.res, c.base.state.tick⟩
         (Flat.exec c.base.run.flat fuel c.base.low.code c.base.flatState) := by
-  have lowered := h.before.lowered
-  simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hTy,
+  have lowered := c.before.lowered
+  simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hTy,
     show Width.w32.bytes < Scalar.bytes .w32 .u64 by decide, ↓reduceIte, hDest] at lowered
   obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
   obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
@@ -1337,19 +1324,18 @@ private theorem checked_sim_wide_mem {c : CheckedSimCtx .w32} {addr off : Nat} (
     evalWidePair (c :=
       ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
         { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
-      (p := p) h.start.inv
-      ⟨step1.first, step2.first, by simpa [p, hTy, State.tick] using h.lhsEval, by
-        simpa [p, hTy, State.tick] using h.rhsEval, .inl rfl⟩
-  have hMem := lowerChecked_wide_mem_ok (p := p) h hTy step1.first step2.first
+      (p := p) c.start.inv
+      ⟨step1.first, step2.first, by simpa [p, hTy, State.tick] using c.lhsEval, by
+        simpa [p, hTy, State.tick] using c.rhsEval, .inl rfl⟩
+  have hMem := lowerChecked_wide_mem_ok (c := c) (p := p) hTy step1.first step2.first
   rw [hDest] at hMem
   obtain ⟨hCodeEq, hGrowsAfter⟩ := hMem
   obtain ⟨fst₃, compReach, computed⟩ :=
-    compute_checked_wide (c :=
+    compute_checked_wide
       ⟨c.base.run.flat, fst₂, p.alo, p.ahi, p.blo, p.bhi, c.lhsVal, c.rhsVal, p.afterRhs.nextSlot,
-        c.res⟩)
-      ⟨ops.lhsLo, ops.lhsHi, ops.rhsLo, ops.rhsHi, ops.aloBelow, ops.ahiBelow, ops.bloBelow,
+        c.res, ops.lhsLo, ops.lhsHi, ops.rhsLo, ops.rhsHi, ops.aloBelow, ops.ahiBelow, ops.bloBelow,
         ops.bhiBelow, ops.lhsLt64, ops.rhsLt64⟩
-      (by simpa [hTy] using h.applied)
+      (by simpa [hTy] using c.applied)
   let compStmt := wideCompStmt c.op p.afterRhs.nextSlot p.alo p.ahi p.blo p.bhi
   let tail : CheckedTail .w32 :=
     ⟨c.base.run.flat, fst₃, homeIn c.base.run c.base.low.scope, .u64, c.res,
@@ -1361,7 +1347,7 @@ private theorem checked_sim_wide_mem {c : CheckedSimCtx .w32} {addr off : Nat} (
       ⟨c.base, .checked c.op c.ty c.lhs c.rhs, fst₂, p.afterRhs, .result .unit .u64, c.res,
         .seq compStmt tail.code, .seq p.lhsCode (.seq p.rhsCode (.seq compStmt tail.code))⟩)
       (m := ⟨fst₃, addr, off, compStmt, tail.code⟩)
-      ⟨h.before, by simpa [hTy] using h.chkTy, ops.fresh, ops.growsLhs.trans ops.growsRhs,
+      ⟨c.before, by simpa [hTy] using c.chkTy, ops.fresh, ops.growsLhs.trans ops.growsRhs,
         hGrowsAfter, fun _ hr => ops.reach _ _ hr⟩
       ⟨hDest, rfl, by simp [result_size_wide], by simpa [compStmt, Width.w32] using compReach,
         computed.frame, fun hSpan =>
@@ -1369,7 +1355,7 @@ private theorem checked_sim_wide_mem {c : CheckedSimCtx .w32} {addr off : Nat} (
           computed.outcome⟩
 
 /-- Handles the 64-bit on 32-bit target branch of `checked_sim`. -/
-private theorem checked_sim_wide {c : CheckedSimCtx .w32} (h : CheckedSimOk c) (hTy : c.ty = .u64) :
+private theorem checked_sim_wide (c : CheckedSim .w32) (hTy : c.ty = .u64) :
     ∃ fuel,
       Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
         c.base.flatState ⟨.normal c.res, c.base.state.tick⟩
@@ -1377,35 +1363,30 @@ private theorem checked_sim_wide {c : CheckedSimCtx .w32} (h : CheckedSimOk c) (
   cases hd : c.base.low.dest with
   | mem addr off =>
     rw [← hd]
-    exact checked_sim_wide_mem h hTy hd
+    exact checked_sim_wide_mem (c := c) hTy hd
   | none =>
-    have lowered := h.before.lowered
-    simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hTy,
+    have lowered := c.before.lowered
+    simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hTy,
       show Width.w32.bytes < Scalar.bytes .w32 .u64 by decide, ↓reduceIte, hd] at lowered
     obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
     obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
     let p : WideAtomPair :=
       ⟨c.lhs, c.rhs, .u64, c.lhsVal, c.rhsVal, r1.val.1, r1.val.2.1, r1.val.2.2, r1.mid, r2.val.1,
         r2.val.2.1, r2.val.2.2, r2.mid⟩
-    have hStart :=
-      Before.start (c :=
-        ⟨c.base.run, c.base.low, c.base.chk, .checked c.op c.ty c.lhs c.rhs, c.base.state,
-          c.base.flatState⟩)
-        h.before h.chkTy
     obtain ⟨fst₂, ops⟩ :=
       evalWidePair (c :=
         ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
           { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
-        (p := p) hStart.inv
-        ⟨step1.first, step2.first, by simpa [p, hTy, State.tick] using h.lhsEval, by
-          simpa [p, hTy, State.tick] using h.rhsEval, .inl rfl⟩
+        (p := p) c.start.inv
+        ⟨step1.first, step2.first, by simpa [p, hTy, State.tick] using c.lhsEval, by
+          simpa [p, hTy, State.tick] using c.rhsEval, .inl rfl⟩
     obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 step2.next
     rw [← hd, ← hCode]
     exact
       EvalCommit.Ready.toNone (c :=
         ⟨c.base, .checked c.op c.ty c.lhs c.rhs, fst₂, p.afterRhs, .result .unit .u64, c.res, .skip,
           .seq p.lhsCode p.rhsCode⟩)
-        ⟨h.before, by simpa [hTy] using h.chkTy, ops.fresh, ops.growsLhs.trans ops.growsRhs, by
+        ⟨c.before, by simpa [hTy] using c.chkTy, ops.fresh, ops.growsLhs.trans ops.growsRhs, by
           rw [← hAfter]
           exact .refl _, fun _ hr => by
           rw [hr.skip_inv]
@@ -1414,8 +1395,8 @@ private theorem checked_sim_wide {c : CheckedSimCtx .w32} (h : CheckedSimOk c) (
   | slot _
   | pair _
   | wide _ _ =>
-    have lowered := h.before.lowered
-    simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hTy,
+    have lowered := c.before.lowered
+    simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hTy,
       show Width.w32.bytes < Scalar.bytes .w32 .u64 by decide, ↓reduceIte, hd] at lowered
     obtain ⟨_, step1⟩ := BindStep.of_bind lowered
     obtain ⟨_, step2⟩ := BindStep.of_bind step1.next
@@ -1453,9 +1434,9 @@ private theorem copy_scalar_word_mem_ok {width : Width} {ty : Scalar} {valSlot a
     ⟨by rw [← hAfter, hAccA, hKA], rAcc.val, by simpa [hK, Ty.size, Ty.shape] using accBytes,
       hCode.symm⟩
 
-/-- Builds `ComputeReady` for the narrow memory-destination branch of `checked_sim`. -/
-private theorem narrow_computeReady {width : Width} {c : CheckedSimCtx width} {q : OperandsQuery}
-    {fst₂ : Flat.State width.bits} (h : CheckedSimOk c)
+/-- Builds `ComputeNarrow` for the narrow memory-destination branch of `checked_sim`. -/
+private abbrev narrow_compute {width : Width} (c : CheckedSim width) {q : OperandsQuery}
+    {fst₂ : Flat.State width.bits}
     (hOps :
       OperandsQueryOk
           ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
@@ -1464,49 +1445,43 @@ private theorem narrow_computeReady {width : Width} {c : CheckedSimCtx width} {q
         Operands c.base.low.before { c.base.flatState with cost := c.base.flatState.cost + 1 } fst₂
           q.op₁ q.op₂ c.ty c.lhsVal c.rhsVal ∧
         ¬(width.bytes < c.ty.bytes width)) :
-    ComputeReady
-      ⟨c.base.run.flat, fst₂, q.op₁, q.op₂, c.lhsVal, c.rhsVal, q.after.nextSlot, c.ty, c.res⟩ := by
-  have hStart :=
-    Before.start (c :=
-      ⟨c.base.run, c.base.low, c.base.chk, .checked c.op c.ty c.lhs c.rhs, c.base.state,
-        c.base.flatState⟩)
-      h.before h.chkTy
-  have inv := hStart.inv
+    ComputeNarrow width :=
+  have inv := c.start.inv
   have g₁ :=
     grows_atomOperand c.base.low.scope q.lhs c.base.low.before (q.code₁, q.op₁) q.mid
       hOps.1.lowered₁
   have g₂ := grows_atomOperand c.base.low.scope q.rhs q.mid (q.code₂, q.op₂) q.after hOps.1.lowered₂
-  have hc := CheckedOp.hasChecked_of_apply h.applied
+  have hc := CheckedOp.hasChecked_of_apply c.applied
   have notI32 : c.ty ≠ .i32 := fun hEq => by simp [hEq, Scalar.hasChecked] at hc
   have hNotWide := hOps.2.2
   have hSize : c.ty.size width = 2 ^ width.bits ∨ c.ty.size width ≤ 256 := by
     rcases width.valid with hw | hw <;> cases width <;> simp at hw <;> subst hw <;>
       cases hTy : c.ty <;>
       simp_all [Scalar.hasChecked, Scalar.size, Scalar.bytes, Width.bytes]
-  exact
-    ⟨by simpa [Scalar.word_of_ne width notI32] using hOps.2.1.first, by
-      simpa [Scalar.word_of_ne width notI32] using hOps.2.1.second, fun m hm =>
-      Nat.lt_of_lt_of_le
-        (opSlot_below (q :=
-          ⟨⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
-              { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩,
-            q.mid, q.lhs, q.code₁, q.op₁, q.scalar, q.val₁⟩)
-          inv hOps.1.lowered₁ m hm)
-        g₂.slots,
-      opSlot_below (q :=
-        ⟨⟨c.base.run, c.base.low.scope, q.mid, c.base.state.tick,
+  ⟨c.base.run.flat, fst₂, q.op₁, q.op₂, c.lhsVal, c.rhsVal, q.after.nextSlot, c.ty, c.res, by
+    simpa [Scalar.word_of_ne width notI32] using hOps.2.1.first, by
+    simpa [Scalar.word_of_ne width notI32] using hOps.2.1.second, fun m hm =>
+    Nat.lt_of_lt_of_le
+      (opSlot_below (q :=
+        ⟨⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
             { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩,
-          q.after, q.rhs, q.code₂, q.op₂, q.scalar, q.val₂⟩)
-        (inv.realloc (inv.allocated.grow g₁)) hOps.1.lowered₂,
-      Inv.atom_lt (c :=
-        ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
-          { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
-        (q := ⟨c.lhs, c.ty, c.lhsVal⟩) inv (Atom.evalScalar_eval h.lhsEval),
-      Inv.atom_lt (c :=
-        ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
-          { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
-        (q := ⟨c.rhs, c.ty, c.rhsVal⟩) inv (Atom.evalScalar_eval h.rhsEval),
-      hSize⟩
+          q.mid, q.lhs, q.code₁, q.op₁, q.scalar, q.val₁⟩)
+        inv hOps.1.lowered₁ m hm)
+      g₂.slots,
+    opSlot_below (q :=
+      ⟨⟨c.base.run, c.base.low.scope, q.mid, c.base.state.tick,
+          { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩,
+        q.after, q.rhs, q.code₂, q.op₂, q.scalar, q.val₂⟩)
+      (inv.realloc (inv.allocated.grow g₁)) hOps.1.lowered₂,
+    Inv.atom_lt (c :=
+      ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
+        { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
+      (q := ⟨c.lhs, c.ty, c.lhsVal⟩) inv (Atom.evalScalar_eval c.lhsEval),
+    Inv.atom_lt (c :=
+      ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
+        { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
+      (q := ⟨c.rhs, c.ty, c.rhsVal⟩) inv (Atom.evalScalar_eval c.rhsEval),
+    hSize⟩
 
 /-- Statement computing a narrow checked arithmetic operation into `(r, r + 1)`. -/
 private def narrowCompStmt (width : Width) (op : CheckedOp) (ty : Scalar) (r : Nat)
@@ -1526,15 +1501,15 @@ private def narrowCompStmt (width : Width) (op : CheckedOp) (ty : Scalar) (r : N
     else seqs [.bin r .mul a b, .bin (r + 1) .ult (.imm (ty.size width - 1)) (.slot r)]
 
 /-- Dispatches a narrow checked arithmetic operator into `Reaches` and `Computed`. -/
-private theorem compute_checked_narrow {width : Width} {c : ComputeCtx width} {op : CheckedOp}
-    (ready : ComputeReady c) (h : CheckedOp.apply width op c.ty c.x c.y = some c.res) :
+private theorem compute_checked_narrow {width : Width} (c : ComputeNarrow width) {op : CheckedOp}
+    (h : CheckedOp.apply width op c.ty c.x c.y = some c.res) :
     ∃ fst',
       Reaches c.ctx (narrowCompStmt width op c.ty c.r c.a c.b) c.fst fst' ∧
         Computed width c.r (c.r + 1) (.narrow c.r) c.fst fst' c.res c.ty := by
   cases op with
-  | add => exact compute_add ready h
-  | sub => exact compute_sub ready h
-  | mul => exact compute_mul ready h
+  | add => exact compute_add c h
+  | sub => exact compute_sub c h
+  | mul => exact compute_mul c h
 
 /-- Byte width of `flatWidthOfBytes width.bytes` matches `width.bytes`. -/
 private theorem flatWidthOfBytes_word_bytes (width : Width) :
@@ -1551,8 +1526,8 @@ private theorem flatWidthOfBytes_scalar_bytes (width : Width) (ty : Scalar)
 
 /-- Unpacks the narrow `lowerChecked` memory continuation into the emitted code and allocator
 growth. -/
-private theorem lowerChecked_narrow_mem_ok {width : Width} {c : CheckedSimCtx width}
-    {q : OperandsQuery} (h : CheckedSimOk c) (hNotWide : ¬(width.bytes < c.ty.bytes width))
+private theorem lowerChecked_narrow_mem_ok {width : Width} {c : CheckedSim width}
+    {q : OperandsQuery} (hNotWide : ¬(width.bytes < c.ty.bytes width))
     (hOps :
       OperandsQueryOk
         ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
@@ -1577,8 +1552,8 @@ private theorem lowerChecked_narrow_mem_ok {width : Width} {c : CheckedSimCtx wi
   | pair _
   | wide _ _ => trivial
   | mem addr off =>
-    have lowered := h.before.lowered
-    simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hNotWide, ↓reduceIte,
+    have lowered := c.before.lowered
+    simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hNotWide, ↓reduceIte,
       hDest] at lowered
     obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
     have h1 := Except.ok.inj (step1.first.symm.trans hOps.lowered₁)
@@ -1621,15 +1596,14 @@ private theorem lowerChecked_narrow_mem_ok {width : Width} {c : CheckedSimCtx wi
             checked_slot_grow (m₂ := q.after)⟩
 
 /-- Unpacks the narrow `lowerChecked` memory branch and finishes via `EvalCommit.Ready.toMem`. -/
-private theorem checked_sim_narrow_mem {width : Width} {c : CheckedSimCtx width} {addr off : Nat}
-    (h : CheckedSimOk c) (hNotWide : ¬(width.bytes < c.ty.bytes width))
-    (hDest : c.base.low.dest = .mem addr off) :
+private theorem checked_sim_narrow_mem {width : Width} {c : CheckedSim width} {addr off : Nat}
+    (hNotWide : ¬(width.bytes < c.ty.bytes width)) (hDest : c.base.low.dest = .mem addr off) :
     ∃ fuel,
       Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
         c.base.flatState ⟨.normal c.res, c.base.state.tick⟩
         (Flat.exec c.base.run.flat fuel c.base.low.code c.base.flatState) := by
-  have lowered := h.before.lowered
-  simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hNotWide, ↓reduceIte,
+  have lowered := c.before.lowered
+  simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hNotWide, ↓reduceIte,
     hDest] at lowered
   obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
   obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
@@ -1640,18 +1614,17 @@ private theorem checked_sim_narrow_mem {width : Width} {c : CheckedSimCtx width}
       ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
         { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩
       q :=
-    ⟨step1.first, step2.first, h.lhsEval, h.rhsEval⟩
+    ⟨step1.first, step2.first, c.lhsEval, c.rhsEval⟩
   obtain ⟨fst₂, hOps⟩ :=
     operands_reach (c :=
       ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
         { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
-      h.start.inv (q := q) hQOk
-  have hMem := lowerChecked_narrow_mem_ok (q := q) h hNotWide hQOk
+      c.start.inv (q := q) hQOk
+  have hMem := lowerChecked_narrow_mem_ok (c := c) (q := q) hNotWide hQOk
   rw [hDest] at hMem
   obtain ⟨hCodeEq, hGrowsAfter⟩ := hMem
   obtain ⟨fst₃, compReach, computed⟩ :=
-    compute_checked_narrow (narrow_computeReady (q := q) h ⟨hQOk, hOps.operands, hNotWide⟩)
-      h.applied
+    compute_checked_narrow (narrow_compute c (q := q) ⟨hQOk, hOps.operands, hNotWide⟩) c.applied
   let compStmt := narrowCompStmt width c.op c.ty r2.mid.nextSlot r1.val.2 r2.val.2
   let tail : CheckedTail width :=
     ⟨c.base.run.flat, fst₃, homeIn c.base.run c.base.low.scope, c.ty, c.res, r2.mid.nextSlot + 1,
@@ -1663,7 +1636,7 @@ private theorem checked_sim_narrow_mem {width : Width} {c : CheckedSimCtx width}
       ⟨c.base, .checked c.op c.ty c.lhs c.rhs, fst₂, r2.mid, .result .unit (.scalar c.ty), c.res,
         .seq compStmt tail.code, .seq r1.val.1 (.seq r2.val.1 (.seq compStmt tail.code))⟩)
       (m := ⟨fst₃, addr, off, compStmt, tail.code⟩)
-      ⟨h.before, h.chkTy, hOps.operands.fresh,
+      ⟨c.before, c.chkTy, hOps.operands.fresh,
         (grows_atomOperand c.base.low.scope c.lhs c.base.low.before r1.val r1.mid step1.first).trans
           (grows_atomOperand c.base.low.scope c.rhs r1.mid r2.val r2.mid step2.first),
         hGrowsAfter, fun _ hr => hOps.seqCont _ _ hr⟩
@@ -1674,12 +1647,12 @@ private theorem checked_sim_narrow_mem {width : Width} {c : CheckedSimCtx width}
         checked_tail_narrow (t := tail)
           ⟨rfl, rfl, flatWidthOfBytes_word_bytes width,
             flatWidthOfBytes_scalar_bytes width c.ty hNotWide,
-            CheckedOp.hasChecked_of_apply h.applied, hNotWide, by
+            CheckedOp.hasChecked_of_apply c.applied, hNotWide, by
             simpa [result_size width c.ty hNotWide] using hSpan⟩
           computed.outcome⟩
 
 /-- Handles the word-or-smaller branch of `checked_sim`. -/
-private theorem checked_sim_narrow {width : Width} {c : CheckedSimCtx width} (h : CheckedSimOk c)
+private theorem checked_sim_narrow {width : Width} (c : CheckedSim width)
     (hNotWide : ¬(width.bytes < c.ty.bytes width)) :
     ∃ fuel,
       Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
@@ -1688,33 +1661,28 @@ private theorem checked_sim_narrow {width : Width} {c : CheckedSimCtx width} (h 
   cases hd : c.base.low.dest with
   | mem addr off =>
     rw [← hd]
-    exact checked_sim_narrow_mem h hNotWide hd
+    exact checked_sim_narrow_mem (c := c) hNotWide hd
   | none =>
-    have lowered := h.before.lowered
-    simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hNotWide, ↓reduceIte,
+    have lowered := c.before.lowered
+    simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hNotWide, ↓reduceIte,
       hd] at lowered
     obtain ⟨r1, step1⟩ := BindStep.of_bind lowered
     obtain ⟨r2, step2⟩ := BindStep.of_bind step1.next
-    have hStart :=
-      Before.start (c :=
-        ⟨c.base.run, c.base.low, c.base.chk, .checked c.op c.ty c.lhs c.rhs, c.base.state,
-          c.base.flatState⟩)
-        h.before h.chkTy
     obtain ⟨fst₂, hOps⟩ :=
       operands_reach (c :=
         ⟨c.base.run, c.base.low.scope, c.base.low.before, c.base.state.tick,
           { c.base.flatState with cost := c.base.flatState.cost + 1 }⟩)
-        hStart.inv (q :=
+        c.start.inv (q :=
         ⟨r1.mid, r2.mid, c.ty, c.lhs, c.rhs, r1.val.1, r2.val.1, r1.val.2, r2.val.2, c.lhsVal,
           c.rhsVal⟩)
-        ⟨step1.first, step2.first, h.lhsEval, h.rhsEval⟩
+        ⟨step1.first, step2.first, c.lhsEval, c.rhsEval⟩
     obtain ⟨hCode, hAfter⟩ := M.pure_ok.1 step2.next
     rw [← hd, ← hCode]
     exact
       EvalCommit.Ready.toNone (c :=
         ⟨c.base, .checked c.op c.ty c.lhs c.rhs, fst₂, r2.mid, .result .unit (.scalar c.ty), c.res,
           .skip, .seq r1.val.1 r2.val.1⟩)
-        ⟨h.before, h.chkTy, hOps.operands.fresh,
+        ⟨c.before, c.chkTy, hOps.operands.fresh,
           (grows_atomOperand c.base.low.scope c.lhs c.base.low.before r1.val r1.mid
                 step1.first).trans
             (grows_atomOperand c.base.low.scope c.rhs r1.mid r2.val r2.mid step2.first),
@@ -1727,8 +1695,8 @@ private theorem checked_sim_narrow {width : Width} {c : CheckedSimCtx width} (h 
   | slot _
   | pair _
   | wide _ _ =>
-    have lowered := h.before.lowered
-    simp only [lowerExp_checked, lowerChecked, h.before.inv.scopeWidth, hNotWide, ↓reduceIte,
+    have lowered := c.before.lowered
+    simp only [lowerExp_checked, lowerChecked, c.before.inv.scopeWidth, hNotWide, ↓reduceIte,
       hd] at lowered
     obtain ⟨_, step1⟩ := BindStep.of_bind lowered
     obtain ⟨_, step2⟩ := BindStep.of_bind step1.next
@@ -1751,15 +1719,16 @@ public theorem checked_sim (width : Width) (op : CheckedOp) (ty : Scalar) (lhs r
   obtain ⟨x, y, hScalar⟩ := evalScalar_both ⟨width, ty, st.cells, lhs, rhs⟩ eval
   obtain ⟨res, applied, rfl⟩ := Option.map_eq_some_iff.1 hScalar.applied
   have hc := CheckedOp.hasChecked_of_apply applied
-  let c : CheckedSimCtx width := ⟨⟨run, low, chk, st, fst⟩, op, ty, lhs, rhs, x, y, res⟩
-  have hOk : CheckedSimOk c := ⟨before, chkTy, hScalar.lhs, hScalar.rhs, applied⟩
+  let c : CheckedSim width :=
+    ⟨⟨run, low, chk, st, fst⟩, op, ty, lhs, rhs, x, y, res, before, chkTy, hScalar.lhs, hScalar.rhs,
+      applied⟩
   by_cases hWide : width.bytes < ty.bytes width
   · rcases width with ⟨wb, hw⟩
     rcases hw with rfl | rfl
     · have hTy64 : ty = .u64 := by
         cases ty <;> simp_all [Scalar.hasChecked, Scalar.bytes, Width.bytes]
-      exact checked_sim_wide (c := c) hOk hTy64
+      exact checked_sim_wide c hTy64
     · cases ty <;> simp [Scalar.bytes, Width.bytes] at hWide
-  · exact checked_sim_narrow hOk hWide
+  · exact checked_sim_narrow c hWide
 
 end Millipede.Lower.Sim
