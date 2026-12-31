@@ -287,7 +287,7 @@ public def Peer.Inv (p : Peer) : Prop :=
 public def IfaceFrame (iface iface' : Iface) : Prop :=
   iface'.recvs = iface.recvs ∧ iface'.routes = iface.routes ∧ iface'.peers = iface.peers
 
-/-- One-peer monitor step: `peer'` preserves `Peer.Inv`, the peer monitor `peerMon slot`
+/-- One-peer monitor step stating that `peer'` preserves `Peer.Inv`, the peer monitor `peerMon slot`
 transitions from `peer.mon.phase` to `peer'.mon.phase` over `events`, and `marks.stamp` is
 preserved. -/
 @[expose]
@@ -297,37 +297,51 @@ public def PeerMonStep (iface : Iface) (rx : Rx) (slot : Nat) (peer peer' : Peer
     (peerMon slot (ctxOf iface rx)).run peer.mon.phase events = some peer'.mon.phase ∧
     peer'.marks.stamp = peer.marks.stamp
 
-/-- One-peer monitor step independent of `rx`: preserves `Peer.Inv`, advances `peerMon slot c`
-for every context `c` with `c.recvs = iface.recvs`, emits no TUN writes, and preserves
-`marks.stamp`. -/
-@[expose]
-public def PeerMonNoRxStep (iface : Iface) (slot : Nat) (peer peer' : Peer) (events : List Event) :
-    Prop :=
-  peer'.Inv ∧
-    (∀ c,
+/-- One-peer monitor step independent of `rx`, preserving `Peer.Inv`, advancing `peerMon slot c`
+for every context `c` with `c.recvs = iface.recvs`, emitting no TUN writes, and preserving
+`marks.stamp`. This is proof-only evidence. -/
+public structure PeerMonNoRxStep (iface : Iface) (slot : Nat) (peer peer' : Peer)
+    (events : List Event) : Prop where
+  /-- the updated peer satisfies `Peer.Inv` -/
+  inv : peer'.Inv
+  /-- `peerMon slot c` advances from `peer.mon.phase` to `peer'.mon.phase` for any matching `c` -/
+  run :
+    ∀ c,
       c.recvs = iface.recvs.toNat →
-        (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase) ∧
-    (∀ e ∈ events, NoTunWrite e) ∧ peer'.marks.stamp = peer.marks.stamp
+        (peerMon slot c).run peer.mon.phase events = some peer'.mon.phase
+  /-- no event in `events` writes to the TUN device -/
+  noTun : ∀ e ∈ events, NoTunWrite e
+  /-- the peer's latest handshake timestamp is unchanged -/
+  stampEq : peer'.marks.stamp = peer.marks.stamp
 
-/-- `Exact` for a subsingleton return type (such as `Unit`) with no mutable outputs. -/
+/-- An empty event list with an unchanged peer satisfies `PeerMonNoRxStep` whenever `peer.Inv`
+holds. Proved by unfolding `Trace.Monitor.run_nil`. -/
+public theorem PeerMonNoRxStep.nil {iface : Iface} {slot : Nat} {peer : Peer} (hinv : peer.Inv) :
+    PeerMonNoRxStep iface slot peer peer [] :=
+  ⟨hinv, fun _ _ => rfl, fun _ h => absurd h (List.not_mem_nil), rfl⟩
+
+/-- `Exact` for a `Unit` return type with no mutable outputs. Proved by `Subsingleton.elim`. -/
 public theorem exact_unit {f : Unit → Core.Val × List Core.Val} : Effect.Exact f := fun a b _ =>
   Subsingleton.elim a b
 
-/-- `Exact` for a single `Data`-encoded return value with no mutable outputs. -/
+/-- `Exact` for a single `Data`-encoded return value with no mutable outputs. Proved by
+injectivity of `Data.toVal`. -/
 public theorem exact_nil {α : Type} [Data α] [Data.Inj α] :
     Effect.Exact (fun b : α => (Data.toVal b, ([] : List Core.Val))) := by
   intro a b h
   simp only [Prod.mk.injEq, and_true, Data.toVal_inj] at h
   exact h
 
-/-- `Exact` for one return value and one mutable output. -/
+/-- `Exact` for one return value and one mutable output. Proved by `Prod.ext` and injectivity of
+`Data.toVal`. -/
 public theorem exact_1 {α β : Type} [Data α] [Data.Inj α] [Data β] [Data.Inj β] :
     Effect.Exact (fun b : α × β => (Data.toVal b.1, [Data.toVal b.2])) := by
   intro a b h
   simp only [Prod.mk.injEq, List.cons.injEq, and_true, Data.toVal_inj] at h
   exact Prod.ext h.1 h.2
 
-/-- Inductive step for `Exact`: prepending one `Data`-encoded mutable output preserves `Exact`. -/
+/-- Prepending one `Data`-encoded mutable output preserves `Exact`. Proved by applying `hf` to the
+tail and `Data.toVal_inj` to the head. -/
 public theorem exact_pair {α β γ : Type} [Data β] [Data.Inj β]
     {f : α × γ → Core.Val × List Core.Val} (hf : Effect.Exact f) :
     Effect.Exact
@@ -337,7 +351,7 @@ public theorem exact_pair {α β γ : Type} [Data β] [Data.Inj β]
   have hfg : (a.1, a.2.2) = (b.1, b.2.2) := hf (a.1, a.2.2) (b.1, b.2.2) (Prod.ext h.1 h.2.2)
   exact Prod.ext (Prod.mk.inj hfg).1 (Prod.ext h.2.1 (Prod.mk.inj hfg).2)
 
-/-- A peer's session slots (`cur`, `prev`, `next`) and monitor state are unchanged. -/
+/-- A peer's current, previous, and next session slots and monitor state are unchanged. -/
 @[expose]
 public def PeerSessionsUnchanged (peer' peer : Peer) : Prop :=
   peer'.cur = peer.cur ∧ peer'.prev = peer.prev ∧ peer'.next = peer.next ∧ peer'.mon = peer.mon
@@ -369,13 +383,11 @@ public mp def le32At (d : &Arr UInt8 2048) (pos : usize) requires pos + 4 ≤ 20
 mp prove le32At by
   mp_vcgen
   all_goals
-    (try
-        simp only [le32At.Pre, le32At.Post, UInt64.reduceToNat, Scalar.toNat_u64,
-          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+    try
+      simp only [le32At.Pre, le32At.Post, UInt64.reduceToNat, Scalar.toNat_u64, Scalar.toNat_usize,
+        Scalar.bound_usize, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- The little-endian number of the eight bytes at `pos` of `d`.
 set_option mp.autoProve false in
@@ -385,13 +397,11 @@ public mp def le64At (d : &Arr UInt8 2048) (pos : usize) requires pos + 8 ≤ 20
 mp prove le64At by
   mp_vcgen
   all_goals
-    (try
-        simp only [le64At.Pre, le64At.Post, le32At.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
-          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+    try
+      simp only [le64At.Pre, le64At.Post, le32At.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
+        Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- The little-endian number of the eight bytes at `pos` of `d`.
 set_option mp.autoProve false in
@@ -406,13 +416,11 @@ mp def le64At16 (d : &Arr UInt8 16) (pos : usize) requires pos + 8 ≤ 16 : UInt
 mp prove le64At16 by
   mp_vcgen
   all_goals
-    (try
-        simp only [le64At16.Pre, le64At16.Post, UInt64.reduceToNat, Scalar.toNat_u64,
-          Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+    try
+      simp only [le64At16.Pre, le64At16.Post, UInt64.reduceToNat, Scalar.toNat_u64,
+        Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- The TAI64N timestamp of the `timespec` `tsp`, its seconds and nanoseconds as little-endian
 -- words: the seconds plus `2^62 + 10` in eight big-endian bytes, then the nanoseconds in four.
@@ -429,13 +437,11 @@ public mp def tai64n (tsp : &Arr UInt8 16) (ts : &mut Arr UInt8 12) : Unit := do
 mp prove tai64n by
   mp_vcgen
   all_goals
-    (try
-        simp only [tai64n.Pre, tai64n.Post, le64At16.Pre, lowByte.Pre, UInt64.reduceToNat,
-          Scalar.toNat_u64] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+    try
+      simp only [tai64n.Pre, tai64n.Post, le64At16.Pre, lowByte.Pre, UInt64.reduceToNat,
+        Scalar.toNat_u64] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 /-! ## The clock and randomness -/
 
@@ -491,13 +497,11 @@ mp prove decimal by
   mp_vcgen
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
-    (try
-        simp only [decimal.Pre, decimal.Post, lowByte.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
-          Scalar.toNat_usize, Nat.not_le] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+    try
+      simp only [decimal.Pre, decimal.Post, lowByte.Pre, UInt64.reduceToNat, Scalar.toNat_u64,
+        Scalar.toNat_usize, Nat.not_le] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- Write `lead`, the number `v` and a newline to the descriptor `fd`.
 set_option mp.autoProve false in
@@ -526,15 +530,13 @@ mp prove report by
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
     mp_split_hyps
-    (try
-        simp only [report.Pre, report.Post, decimal.Post, Slice.len, length_range_usize,
-          Scalar.toNat_usize, Scalar.bound_usize, sizeMax, List.length_append, List.length_cons,
-          List.length_nil] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    | grind
+    try
+      simp only [report.Pre, report.Post, decimal.Post, Slice.len, length_range_usize,
+        Scalar.toNat_usize, Scalar.bound_usize, sizeMax, List.length_append, List.length_cons,
+        List.length_nil] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind
 
 -- Print `wg: ` followed by `what` on standard error and exit with `status`.
 set_option mp.autoProve false in
@@ -558,14 +560,12 @@ mp prove fail by
   all_goals try exact fun _ _ _ => True
   all_goals
     mp_split_hyps
-    (try simp only [fail.Pre, fail.Post, Slice.len, Scalar.toNat_usize] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    |
-      grind [Quiet, NoTunWrite, startsSession, Trace.always_append, Trace.always_cons,
-        Trace.always_nil]
+    try simp only [fail.Pre, fail.Post, Slice.len, Scalar.toNat_usize] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    grind [Quiet, NoTunWrite, startsSession, Trace.always_append, Trace.always_cons,
+      Trace.always_nil]
 
 /-! ## Zeroization -/
 
@@ -578,10 +578,10 @@ public mp def zeroizeKeyPair (kp : &mut KeyPair) ensures
 
 mp prove zeroizeKeyPair by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    | (simp only [zeroizeKeyPair.Post, zeroizeKey.Post] at *; simp_all)
+    simp only [zeroizeKeyPair.Post, zeroizeKey.Post] at *
+    simp_all
 
 -- Zeroize a session and mark it invalid.
 set_option mp.autoProve false in
@@ -592,10 +592,10 @@ public mp def zeroizeSession (s : &mut Session) (kp : &mut KeyPair) ensures
 
 mp prove zeroizeSession by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    | (simp only [zeroizeSession.Post, zeroizeKeyPair.Post] at *; simp_all)
+    simp only [zeroizeSession.Post, zeroizeKeyPair.Post] at *
+    simp_all
 
 -- Zeroize a handshake in progress and mark it inactive.
 set_option mp.autoProve false in
@@ -608,10 +608,10 @@ public mp def zeroizeHandshake (hs : &mut Handshake) (eph ck : &mut Arr (Secret 
 
 mp prove zeroizeHandshake by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    | (simp only [zeroizeHandshake.Post, zeroizeKey.Post] at *; simp_all)
+    simp only [zeroizeHandshake.Post, zeroizeKey.Post] at *
+    simp_all
 
 -- Zeroize all secret keys of one peer.
 set_option mp.autoProve false in
@@ -629,10 +629,10 @@ public mp def zeroizePeerKeys (pkeys : &mut (Secret PeerKeys)) ensures PeerKeysZ
 
 mp prove zeroizePeerKeys by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    | (simp only [zeroizePeerKeys.Post, PeerKeysZeroed, zeroizeKey.Post] at *; simp_all)
+    simp only [zeroizePeerKeys.Post, PeerKeysZeroed, zeroizeKey.Post] at *
+    simp_all
 
 end Millipede.Examples.Wg
 

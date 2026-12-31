@@ -47,9 +47,14 @@ mp prove lowByte by
   mp_vcgen
   -- a word masked to its low byte is below 256, and is the word modulo 256
   all_goals
-    first
-    | (exfalso; rename_i h; exact h (toNat_and_255_lt _))
-    | (simp [lowByte.Post]; exact (Nat.and_two_pow_sub_one_eq_mod _ 8).trans (Nat.mod_mod _ _))
+    try (
+        exfalso
+        rename_i h
+        exact h (toNat_and_255_lt _))
+  all_goals
+    try (
+        simp [lowByte.Post]
+        exact (Nat.and_two_pow_sub_one_eq_mod _ 8).trans (Nat.mod_mod _ _))
 
 -- Overwrite a 32-byte secret key with zeros.
 set_option mp.autoProve false in
@@ -66,29 +71,27 @@ mp prove zeroizeKey by
     simp only [List.length_nil] at *
     omega
   mp_case loop_step =>
-    first
-    | ( obtain ⟨heq, hlt⟩ := Range.split_eq hsplit
-        simp only [Scalar.toNat, id, Nat.zero_add] at heq hlt
-        omega)
-    | ( obtain ⟨heq, hlt⟩ := Range.split_eq hsplit
-        simp only [Scalar.toNat, id, Nat.zero_add] at heq hlt
-        intro j hj hjp
-        simp only [List.length_append, List.length_singleton] at hjp
-        rw [Vector.getElem_set]
-        split
-        · rfl
-        · exact hinv j hj (by omega))
+    obtain ⟨heq, hlt⟩ := Range.split_eq hsplit
+    simp only [Scalar.toNat, id, Nat.zero_add] at heq hlt
+    all_goals try omega
+    all_goals
+      intro j hj hjp
+      simp only [List.length_append, List.length_singleton] at hjp
+      rw [Vector.getElem_set]
+      split
+      · rfl
+      · exact hinv j hj (by omega)
   mp_case loop_exit =>
     simp only [zeroizeKey.Post]
     intro j hj
     exact hinv j hj (by simp [Range.toList, Counter.ofNat, hj])
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    | ( obtain ⟨heq, hlt⟩ := Range.split_eq hsplit
+    try (
+        obtain ⟨heq, hlt⟩ := Range.split_eq hsplit
         simp only [Scalar.toNat, id, Nat.zero_add] at heq hlt
         omega)
-    | omega
+  all_goals try omega
 
 private theorem vector_toList_8 {α : Type} (v : Vector α 8) :
     v.toList = [v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]] := by
@@ -133,7 +136,8 @@ mp prove aeadKey by
     simp only [List.length_append, List.length_singleton] at hl
     rw [Vector.getElem_set]
     split
-    · subst_vars; simp
+    · subst_vars
+      simp
     · exact hinv j hj (by omega)
   mp_case loop_exit =>
     simp only [aeadKey.Post, length_range_usize] at *
@@ -186,10 +190,8 @@ mp prove nonceOf by
       ⟨h_lowByte, h_lowByte_2.trans (by omega), h_lowByte_3.trans (by omega),
         h_lowByte_4.trans (by omega), h_lowByte_5.trans (by omega), h_lowByte_6.trans (by omega),
         h_lowByte_7.trans (by omega), h_lowByte_8.trans (by omega)⟩
-  all_goals
-    first
-    | exact True.intro
-    | simp_all
+  all_goals try exact True.intro
+  all_goals try simp_all
 
 -- Seal `pt` with the additional data `aad` under `key` and the counter `c` into the front of
 -- `out`, the plaintext's length and 16 bytes of tag: false when `out` has no room.
@@ -216,24 +218,27 @@ public mp def sealMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8
 
 mp prove sealMsg by
   mp_vcgen
+  all_goals try have := aad.bounded
+  all_goals try have := pt.bounded
+  all_goals try have := out.bounded
   all_goals
-    (try have := aad.bounded)
-    (try have := pt.bounded)
-    (try have := out.bounded)
-    (try
-        simp only [sealMsg.Pre, sealMsg.Post, aeadKey.Post, nonceOf.Post, aeadSeal.Post, Slice.len,
-          Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, List.drop_zero,
-          Nat.sub_zero, Nat.add_zero, Nat.zero_add, and_self, ite_true, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    | (simp_all; done)
-    | (intro h; simp at h)
-    | ( intro _
+    try
+      simp only [sealMsg.Pre, sealMsg.Post, aeadKey.Post, nonceOf.Post, aeadSeal.Post, Slice.len,
+        Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, List.drop_zero,
+        Nat.sub_zero, Nat.add_zero, Nat.zero_add, and_self, ite_true, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        intro h
+        simp at h)
+  all_goals
+    try (
+        intro _
         obtain ⟨hn, hseal⟩ := h_aeadSeal _ ‹_ = ok _›
         rw [h_aeadKey, h_nonceOf] at hseal
         simp_all [List.map_take])
+  all_goals try simp_all
 
 -- Open `ct` with the tag `tag` and the additional data `aad` under `key` and the counter `c` into
 -- the front of `out`: false, with `out` as it was, when the tag does not hold or a length is
@@ -267,27 +272,31 @@ public mp def openMsg (key : &Arr (Secret UInt8) 32) (c : UInt64) (aad : &[UInt8
 
 mp prove openMsg by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    |
-      (have := aad.bounded; have := ct.bounded; have := tag.bounded; have := out.bounded;
-       simp only [sizeMax] at *; omega)
-    | {
-      simp_all [openMsg.Pre, openMsg.Post, aeadKey.Post, nonceOf.Post, Aead.aeadOpen.Post,
-        Slice.len]
-      try omega
-      try {
+    try (
+        have := aad.bounded
+        have := ct.bounded
+        have := tag.bounded
+        have := out.bounded
+        simp only [sizeMax] at *
+        omega)
+  all_goals
+    simp_all [openMsg.Pre, openMsg.Post, aeadKey.Post, nonceOf.Post, Aead.aeadOpen.Post, Slice.len]
+  all_goals try omega
+  all_goals
+    try (
         refine ⟨_, rfl, ?_⟩
-        simp_all [List.map_take]
-      }
-      try {
-        rcases h_aeadOpen.1 with h | h | h | h <;>
-          first
-          | (exfalso; omega)
-          | exact h
-      }
-    }
+        simp_all [List.map_take])
+  all_goals
+    rcases h_aeadOpen.1 with h | h | h | h
+    · exfalso
+      omega
+    · exfalso
+      omega
+    · exfalso
+      omega
+    · exact h
 
 /-! ## The handshake -/
 
@@ -328,33 +337,37 @@ public mp def chainStart (peer : &Arr UInt8 32) (ck : &mut Arr UInt8 32)
 mp prove chainStart by
   mp_vcgen
   mp_case loop_entry =>
-    exfalso; (try simp only [List.length_nil] at *); omega
+    exfalso
+    try simp only [List.length_nil] at *
+    omega
   mp_case loop_step =>
     have := Range.split_usize hsplit
     intro j hj hl
-    (try simp only [List.length_append, List.length_singleton] at hl)
+    try simp only [List.length_append, List.length_singleton] at hl
     rw [Vector.getElem_set]
     split
-    · subst_vars; rfl
+    · subst_vars
+      rfl
     · exact hinv j hj (by omega)
-  mp_case loop_exit =>
-    first
-    | (simp only [sizeMax]; omega)
-    | ( (try
-            simp only [chainStart.Post, chainStartCkSpec, chainStartHSpec, length_range_usize] at *)
-        have hvec : _ = _ := Vector.ext fun j hj => hinv j hj hj
-        simp_all [Blake2s.hash.Post, Blake2s.mixHash.Post])
+  mp_case
+    loop_exit =>
+    all_goals
+      try (
+          simp only [sizeMax]
+          omega)
+    all_goals
+      try simp only [chainStart.Post, chainStartCkSpec, chainStartHSpec, length_range_usize] at *
+      have hvec : _ = _ := Vector.ext fun j hj => hinv j hj hj
+      simp_all [Blake2s.hash.Post, Blake2s.mixHash.Post]
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
-    (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
-    (try
-        simp only [chainStart.Pre, Blake2s.hash.Pre, Blake2s.mixHash.Pre, Slice.len, Nat.zero_add,
-          Nat.sub_zero, List.drop_zero, and_self, ite_true, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | decide
-    | omega
-    | simp_all [Vector.length_toList]
+    try
+      simp only [chainStart.Pre, Blake2s.hash.Pre, Blake2s.mixHash.Pre, Slice.len, Nat.zero_add,
+        Nat.sub_zero, List.drop_zero, and_self, ite_true, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try decide
+  all_goals try omega
+  all_goals try simp_all [Vector.length_toList]
 
 /-- The pure specification of `labelKey`: BLAKE2s of `label ++ pub`. -/
 @[expose]
@@ -377,76 +390,91 @@ public mp def labelKey (label : &Arr UInt8 8) (pub : &Arr UInt8 32)
     buf[8 + i] := pub[i]
   Blake2s.hash (&buf[0...<40]) (&mut out)
 
+/-- A 40-byte buffer holding `label` in bytes `0..8` and `pub` in bytes `8..40` maps to the
+concatenation of their byte values. Proved by `List.ext_getElem` splitting on `j < 8`. -/
+private theorem labelKey_buf_eq {label : Vector UInt8 8} {pub : Vector UInt8 32}
+    {buf : Vector UInt8 40} (h1 : ∀ j (h : j < 8), buf[j].toNat = label[j].toNat)
+    (h2 : ∀ j (h : j < 32), buf[8 + j].toNat = pub[j].toNat) :
+    buf.toList.map UInt8.toNat = label.toList.map UInt8.toNat ++ pub.toList.map UInt8.toNat := by
+  apply List.ext_getElem
+  · simp
+  · intro j hj1 _
+    simp only [List.length_map, Vector.length_toList] at hj1
+    simp only [List.getElem_map, Vector.getElem_toList]
+    by_cases hj8 : j < 8
+    · rw [List.getElem_append_left
+          (by
+            simp
+            omega),
+        List.getElem_map]
+      exact h1 j hj8
+    · rw [List.getElem_append_right
+          (by
+            simp
+            omega),
+        List.getElem_map]
+      simpa [show 8 + (j - 8) = j by omega] using h2 (j - 8) (by omega)
+
 mp prove labelKey by
   mp_vcgen
-  mp_case loop_entry =>
-    first
-    | (simp_all; done)
-    | ( try simp only [length_range_usize, List.length_nil] at *
-        exact ⟨fun j hj => hinv j hj (by omega), fun j _ hj => by omega⟩)
+  mp_case
+    loop_entry =>
+    all_goals
+      try (
+          simp_all
+          done)
+    all_goals
+      try simp only [length_range_usize, List.length_nil] at *
+      exact ⟨fun j hj => hinv j hj (by omega), fun j _ hj => by omega⟩
   mp_case loop_step =>
-    first
-    | ( intro j hj hl
-        obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [List.length_append, List.length_singleton] at hl
-        rw [Vector.getElem_set]
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    simp only [List.length_append, List.length_singleton] at *
+    all_goals
+      try (
+          intro j hj hl
+          rw [Vector.getElem_set]
+          split
+          · subst_vars
+            rfl
+          · exact hinv j hj (by omega))
+    all_goals
+      refine ⟨fun j hj => ?_, fun j hj hl => ?_⟩
+      · rw [Vector.getElem_set]
         split
-        · subst_vars; rfl
-        · exact hinv j hj (by omega))
-    | ( obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [List.length_append, List.length_singleton] at *
-        refine ⟨fun j hj => ?_, fun j hj hl => ?_⟩
-        · rw [Vector.getElem_set]
-          split
-          · omega
-          · exact hinv.1 j hj
-        · rw [Vector.getElem_set]
-          split
-          · have : j = pref.length := by omega
-            subst this; rfl
-          · exact hinv.2 j hj (by omega))
-  mp_case loop_exit =>
-    first
-    | (simp only [sizeMax]; omega)
-    | ( simp only [labelKey.Post, labelKeySpec, length_range_usize, Blake2s.hash.Post] at *
-        obtain ⟨h1, h2⟩ := hinv
-        rw [h_hash]
-        congr 1
-        rw [if_pos (by decide)] at *
-        rw [‹x.toList = buf'.toList›]
-        apply
-          List.ext_getElem
-            (by simp only [List.length_map, List.length_append, Vector.length_toList])
-        intro j hj1 _
-        try simp only [List.length_map, Vector.length_toList] at hj1
-        try simp only [List.getElem_map, Vector.getElem_toList]
-        by_cases hj8 : j < 8
-        · rw [List.getElem_append_left
-              (by
-                simp only [List.length_map, Vector.length_toList]; omega),
-            List.getElem_map]
-          exact h1 j hj8
-        · rw [List.getElem_append_right
-              (by
-                simp only [List.length_map, Vector.length_toList]; omega),
-            List.getElem_map]
-          have hj32 : j - 8 < 32 := by omega
-          simpa [show 8 + (j - 8) = j by omega] using h2 (j - 8) hj32 (by omega))
-  all_goals
-    first
-    | omega
-    | {
-      simp only [Blake2s.hash.Pre, Slice.len] at *
+        · omega
+        · exact hinv.1 j hj
+      · rw [Vector.getElem_set]
+        split
+        · have : j = pref.length := by omega
+          subst this
+          rfl
+        · exact hinv.2 j hj (by omega)
+  mp_case
+    loop_exit =>
+    all_goals
+      try (
+          simp only [sizeMax]
+          omega)
+    all_goals
+      simp only [labelKey.Post, labelKeySpec, length_range_usize, Blake2s.hash.Post] at *
+      obtain ⟨h1, h2⟩ := hinv
+      rw [h_hash]
+      congr 1
       rw [if_pos (by decide)] at *
       rw [‹x.toList = buf'.toList›]
-      simp only [Vector.length_toList]
-      omega
-    }
-    | {
-      have := Range.split_usize ‹_ = _ ++ _ :: _›
-      try simp only [Scalar.toNat, Scalar.bound, id, sizeMax] at *
-      omega
-    }
+      exact labelKey_buf_eq h1 fun j hj => h2 j hj hj
+  all_goals try omega
+  all_goals
+    try (
+        simp only [Blake2s.hash.Pre, Slice.len] at *
+        rw [if_pos (by decide)] at *
+        rw [‹x.toList = buf'.toList›]
+        simp only [Vector.length_toList]
+        omega)
+  all_goals
+    have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try simp only [Scalar.toNat, Scalar.bound, id, sizeMax] at *
+    omega
 
 /-- The pure specification of `mac1Key`: BLAKE2s of `"mac1----" ++ pub`. -/
 @[expose]
@@ -468,12 +496,11 @@ mp def mac1Key (pub : &Arr UInt8 32) (out : &mut Arr UInt8 32) ensures
 
 mp prove mac1Key by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    | ( simp only [mac1Key.Post, mac1KeySpec, labelKeySpec, labelKey.Post] at *
-        rw [h_labelKey]
-        congr 2)
+    simp only [mac1Key.Post, mac1KeySpec, labelKeySpec, labelKey.Post] at *
+    rw [h_labelKey]
+    congr 2
 
 -- The first MAC of the handshake message `msg` to the peer whose public key is `pub`.
 set_option mp.autoProve false in
@@ -486,15 +513,15 @@ public mp def mac1 (pub : &Arr UInt8 32) (msg : &[UInt8]) (out : &mut Arr UInt8 
 
 mp prove mac1 by
   mp_vcgen
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | exact True.intro
-    | omega
-    |
-      (simp_all [mac1.Pre, mac1.Post, mac1Spec, mac1Key.Post, Blake2s.mac.Pre, Blake2s.mac.Post,
-         Slice.len, sizeMax];
-       all_goals omega)
+    simp_all [mac1.Pre, mac1.Post, mac1Spec, mac1Key.Post, Blake2s.mac.Pre, Blake2s.mac.Post,
+      Slice.len, sizeMax]
+  all_goals omega
 
+/-- If every byte of a 32-byte key is zero, `isZeroBytes` returns `true`. Proved by unfolding
+`List.all_eq_true` and indexing into `v`. -/
 public theorem isZero_bytes_true {v : Vector UInt8 32} (h : ∀ i (hi : i < 32), v[i] = 0) :
     isZeroBytes (v.toList.map UInt8.toNat) = true := by
   simp only [isZeroBytes, List.all_eq_true, List.mem_map, beq_iff_eq, forall_exists_index, and_imp,
@@ -503,6 +530,8 @@ public theorem isZero_bytes_true {v : Vector UInt8 32} (h : ∀ i (hi : i < 32),
   obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hx
   simp [Vector.getElem_toList, h i (by simpa using hi)]
 
+/-- If some byte of a 32-byte key is nonzero, `isZeroBytes` returns `false`. Proved by
+contradicting `List.all_eq_true` at the nonzero witness index. -/
 public theorem isZero_bytes_false {v : Vector UInt8 32} (h : ∃ i, ∃ (hi : i < 32), ¬v[i] = 0) :
     isZeroBytes (v.toList.map UInt8.toNat) = false := by
   simp only [isZeroBytes, List.all_eq_true, List.mem_map, beq_iff_eq, forall_exists_index, and_imp,
@@ -574,26 +603,30 @@ mp prove mixDh by
       mixDh_then_step h_x25519 fun i hi => by
         have h2 := (decide_eq_true_eq.mp (h_isZero.symm.trans h_then)) i hi
         rwa [getElem!_pos _ i hi] at h2
-  mp_case post.else =>
-    first
-    | (simp only [sizeMax]; omega)
-    | ( simp only [x25519.Post, isZero.Post, kdf2.Post, Nat.sub_zero] at *
-        refine mixDh_else_step h_x25519 ?_ ?_
-        · have h2 := decide_eq_false_iff_not.mp (h_isZero.symm.trans (Bool.eq_false_iff.mpr h_else))
-          exact
-            Classical.byContradiction fun h_none =>
-              h2 fun i hi => by
-                rw [getElem!_pos _ i hi]
-                exact Classical.byContradiction fun hne => h_none ⟨i, hi, hne⟩
-        · rw [‹x.toList = _›] at h_kdf2
-          exact h_kdf2)
+  mp_case
+    post.else =>
+    all_goals
+      try (
+          simp only [sizeMax]
+          omega)
+    all_goals
+      simp only [x25519.Post, isZero.Post, kdf2.Post, Nat.sub_zero] at *
+      refine mixDh_else_step h_x25519 ?_ ?_
+      · have h2 := decide_eq_false_iff_not.mp (h_isZero.symm.trans (Bool.eq_false_iff.mpr h_else))
+        exact
+          Classical.byContradiction fun h_none =>
+            h2 fun i hi => by
+              rw [getElem!_pos _ i hi]
+              exact Classical.byContradiction fun hne => h_none ⟨i, hi, hne⟩
+      · rw [‹x.toList = _›] at h_kdf2
+        exact h_kdf2
+  all_goals try simp only [mixDh.Pre, x25519.Pre, isZero.Pre, kdf2.Pre, Slice.len] at *
   all_goals
-    ( (try simp only [mixDh.Pre, x25519.Pre, isZero.Pre, kdf2.Pre, Slice.len] at *)
-      (try (rw [‹x.toList = _›]; simp))
-      first
-      | done
-      | exact True.intro
-      | omega)
+    try (
+        rw [‹x.toList = _›]
+        simp)
+  all_goals try exact True.intro
+  all_goals try omega
 
 /-! ## The lengths of the messages -/
 
@@ -611,11 +644,13 @@ public abbrev cookieReplyLen : Nat :=
 
 /-! ## Shared byte-length lemmas -/
 
+/-- Little-endian byte encoding produces `n` bytes. Proved by induction on `n`. -/
 public theorem length_leBytes (n x : Nat) : (Rfc8439.leBytes n x).length = n := by
   induction n generalizing x with
   | zero => rfl
   | succ k ih => simp [Rfc8439.leBytes, ih]
 
+/-- Serializing a list of 32-bit words yields four bytes per word. Proved by list induction. -/
 public theorem length_serialize (ws : List Nat) :
     (Rfc8439.serialize ws).length = 4 * ws.length := by
   induction ws with
@@ -626,9 +661,12 @@ public theorem length_serialize (ws : List Nat) :
       List.length_cons] at ih ⊢
     omega
 
+/-- One BLAKE2s compression step produces an 8-word state. Proved by unfolding `Rfc7693.compress`. -/
 public theorem length_compress {h m : List Nat} {t : Nat} {last : Bool} :
     (Rfc7693.compress h m t last).length = 8 := by simp [Rfc7693.compress]
 
+/-- Iterating BLAKE2s block compression preserves the 8-word state length. Proved by induction on
+the block count `n`. -/
 public theorem length_blocks {total n t : Nat} {d h : List Nat} (hh : h.length = 8) :
     (Rfc7693.blocks total n t d h).length = 8 := by
   induction n generalizing t d h with
@@ -637,21 +675,28 @@ public theorem length_blocks {total n t : Nat} {d h : List Nat} (hh : h.length =
     apply ih
     exact length_compress
 
+/-- The initial BLAKE2s chaining state has 8 words. Proved by unfolding `Rfc7693.initState`. -/
 public theorem length_initState (kk nn : Nat) : (Rfc7693.initState kk nn).length = 8 := by
   simp [Rfc7693.initState, Rfc7693.iv]
 
+/-- BLAKE2s outputs `outLen` bytes whenever `outLen ≤ 32`. Proved from the 32-byte serialized
+state length and `List.length_take`. -/
 public theorem length_blake2s (key input : List Nat) (outLen : Nat) (hout : outLen ≤ 32) :
     (Rfc7693.blake2s key input outLen).length = outLen := by
   simp only [Rfc7693.blake2s]
   rw [List.length_take, length_serialize, length_blocks (length_initState _ _)]
   omega
 
+/-- BLAKE2s-MAC produces a 16-byte tag. Proved by instantiating `length_blake2s` at `16`. -/
 public theorem length_mac (key input : List Nat) : (Rfc7693.mac key input).length = 16 :=
   length_blake2s key input 16 (by omega)
 
+/-- BLAKE2s-HMAC produces a 32-byte output. Proved by instantiating `length_blake2s` at `32`. -/
 public theorem length_hmac (key data : List Nat) : (Rfc7693.hmac key data).length = 32 :=
   length_blake2s _ _ 32 (by omega)
 
+/-- Each of the `n` outputs of `Rfc7693.kdf` has length 32 bytes. Proved by induction on the
+remaining output count in `Rfc7693.kdf.go`. -/
 public theorem length_kdf_get (ck input : List Nat) (n j : Nat) (hj : j < n) :
     ((Rfc7693.kdf ck input n)[j]!).length = 32 := by
   simp only [Rfc7693.kdf]
@@ -668,14 +713,16 @@ public theorem length_kdf_get (ck input : List Nat) (n j : Nat) (hj : j < n) :
     | zero => exact length_hmac _ _
     | succ idx' => exact ih (i + 1) _ idx' (by omega)
 
+/-- A WireGuard ChaCha20-Poly1305 nonce has length 12 bytes. Proved by simplifying `wgNonceSpec`. -/
 public theorem length_wgNonceSpec (n : Nat) : (wgNonceSpec n).length = 12 := by simp [wgNonceSpec]
 
 /-! ## Shared `SliceFrame` and `NoiseStep` abstractions -/
 
-/-- A negated boolean condition `¬(!b) = true` implies `b = true`. -/
+/-- A negated boolean condition `¬(!b) = true` implies `b = true`. Proved by case split on `b`. -/
 public theorem bool_not_bang {b : Bool} (h : ¬(!b) = true) : b = true := by cases b <;> simp_all
 
-/-- Normalizes a slice-borrow equality to `x = (l.drop lo).take n`. -/
+/-- Normalizes a slice-borrow equality to `x = (l.drop lo).take n`. Proved by case split on
+whether the slice spans all of `l`. -/
 public theorem slice_view_eq {α : Type} {lo n : Nat} {x l : List α} :
     (if lo = 0 ∧ n = l.length then x = l else x = List.take n (List.drop lo l)) ↔
       x = List.take n (List.drop lo l) := by
@@ -683,7 +730,8 @@ public theorem slice_view_eq {α : Type} {lo n : Nat} {x l : List α} :
   · simp [h]
   · simp [h]
 
-/-- Normalizes a zero-offset slice-borrow equality to `x = l.take n`. -/
+/-- Normalizes a zero-offset slice-borrow equality to `x = l.take n`. Proved by case split on
+whether the slice spans all of `l`. -/
 public theorem slice_view_zero {α : Type} {n : Nat} {x l : List α} :
     (if n = l.length then x = l else x = List.take n l) ↔ x = List.take n l := by
   by_cases h : n = l.length
@@ -703,7 +751,7 @@ public structure SliceFrame {α : Type} {m : Nat} (out a : Vector α m) (lo : Na
   suffixEq : a.toList.drop (lo + bv.length) = out.toList.drop (lo + bv.length)
 
 /-- Derives `SliceFrame` from the conditional write-back equality produced by mutable slice
-borrowing. -/
+borrowing. Proved by splitting on full-buffer overwrite versus prefix-window-suffix splicing. -/
 public theorem slice_write_frame {α : Type} {m lo n : Nat} {out a : Vector α m} {bv : List α}
     (hb : lo + n ≤ m ∧ bv.length = n)
     (ha :
@@ -729,7 +777,7 @@ public theorem slice_write_frame {α : Type} {m lo n : Nat} {out a : Vector α m
       simp [htake, hbv]
 
 /-- A byte vector whose elements were copied from `src[off + j]!` for `j < n` has `toList` equal
-to `(src.drop off).take n`. -/
+to `(src.drop off).take n`. Proved by `List.ext_getElem` using `getElem!_pos`. -/
 public theorem vec_toList_of_copy {n off : Nat} {v : Vector UInt8 n} {src : List UInt8}
     (hlen : off + n ≤ src.length) (hcopy : ∀ j (hj : j < n), v[j] = src[off + j]!) :
     v.toList = (src.drop off).take n := by
@@ -742,7 +790,7 @@ public theorem vec_toList_of_copy {n off : Nat} {v : Vector UInt8 n} {src : List
     rw [getElem!_pos src (off + j) (by omega)] at h1
     simpa [Vector.getElem_toList, List.getElem_take, List.getElem_drop] using h1
 
-/-- Mapping `UInt8.toNat` over two byte lists is injective. -/
+/-- Mapping `UInt8.toNat` over two byte lists is injective. Proved by list induction. -/
 public theorem map_toNat_eq_iff (a b : List UInt8) :
     a.map UInt8.toNat = b.map UInt8.toNat ↔ a = b := by
   induction a generalizing b with
@@ -752,8 +800,9 @@ public theorem map_toNat_eq_iff (a b : List UInt8) :
     | nil => simp
     | cons y ys => simp [UInt8.toNat_inj, ih]
 
-/-- Bitwise OR with a shifted upper part equals addition when the low part fits in `k` bits. -/
-public theorem nat_or_mul_pow2 {x y k : Nat} (hx : x < 2 ^ k) :
+/-- Bitwise OR with a shifted upper part equals addition when the low part fits in `k` bits.
+Proved by extensionality on `Nat.testBit`. -/
+private theorem nat_or_mul_pow2 {x y k : Nat} (hx : x < 2 ^ k) :
     x ||| y * 2 ^ k = x + y * 2 ^ k := by
   apply Nat.eq_of_testBit_eq
   intro i

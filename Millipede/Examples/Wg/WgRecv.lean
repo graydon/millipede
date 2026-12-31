@@ -149,23 +149,25 @@ public def PeerMonMove (iface : Iface) (rx : Rx) (slot : Nat) (peer peer' : Peer
     (events : List Event) : Prop :=
   peer'.Inv ∧ (peerMon slot (ctxOf iface rx)).run peer.mon.phase events = some peer'.mon.phase
 
+/-- Sentinel length returned when a transport message is rejected. -/
+private abbrev rejectLen : Nat :=
+  4096
+
 /-- A current session's validity and send counter are preserved. -/
-@[expose]
-public def CurFrame (cur cur' : Session) : Prop :=
+private def CurFrame (cur cur' : Session) : Prop :=
   cur'.valid = cur.valid ∧ cur'.sendNext = cur.sendNext
 
-/-- All three session slots (`cur`, `prev`, `next`) are unchanged. -/
-@[expose]
-public def SessionsUnchanged (cur cur' prev prev' next next' : Session) : Prop :=
+/-- All three session slots `cur`, `prev`, and `next` are unchanged. -/
+private def SessionsUnchanged (cur cur' prev prev' next next' : Session) : Prop :=
   cur' = cur ∧ prev' = prev ∧ next' = next
 
-/-- Transport rejection frame: returning 4096 (or receiving a non-type-4 or short datagram) leaves
-peer sessions and monitor state untouched and emits no events. -/
-@[expose]
-public def TransportRejectFrame (rx : Rx) (n result : Nat) (peer peer' : Peer)
+/-- Returning `rejectLen`, or receiving a non-type-4 or short datagram, leaves peer sessions and
+monitor state untouched and emits no events. -/
+private def TransportRejectFrame (rx : Rx) (n result : Nat) (peer peer' : Peer)
     (events : List Event) : Prop :=
-  (result = 4096 → PeerSessionsUnchanged peer' peer ∧ events = []) ∧
-    ((rx.datagram[0] ≠ 4 ∨ n < 32) → result = 4096 ∧ PeerSessionsUnchanged peer' peer ∧ events = [])
+  (result = rejectLen → PeerSessionsUnchanged peer' peer ∧ events = []) ∧
+    ((rx.datagram[0] ≠ 4 ∨ n < 32) →
+      result = rejectLen ∧ PeerSessionsUnchanged peer' peer ∧ events = [])
 
 /-- Any TUN-write event emitted by `onTransport` carries a source IP whose longest-prefix route
 in `routes` belongs to `slot`. -/
@@ -247,6 +249,29 @@ public mp def onResponse (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
   install (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&bufs)
   let _ := sendData (&iface) slot (&mut peer) (&pkeys) (&mut bufs) 0
 
+/-- Interface, datagram buffer, and peer slot bundled for single-peer monitor composition helpers.
+This is data. -/
+private structure PeerStepCtx where
+  /-- interface state -/
+  iface : Iface
+  /-- received datagram buffer -/
+  rx : Rx
+  /-- peer slot index -/
+  slot : Nat
+
+/-- Combines a `PeerMonStep` from `install` with a `PeerMonNoRxStep` from `sendData` to close the
+success branch of `onResponse`. Proved by `Trace.Monitor.run_append` and `ctxOf`. -/
+private theorem onResponse_step {c : PeerStepCtx} {p0 p1 p2 : Peer} {e1 e2 : List Event}
+    (h1 : PeerMonStep c.iface c.rx c.slot p0 p1 e1) (h1nt : ∀ e ∈ e1, NoTunWrite e)
+    (h2 : PeerMonNoRxStep c.iface c.slot p1 p2 e2) :
+    PeerMonStep c.iface c.rx c.slot p0 p2 (e1 ++ e2) ∧ ∀ e ∈ e1 ++ e2, NoTunWrite e := by
+  refine ⟨⟨h2.inv, ?_, h2.stampEq.trans h1.2.2⟩, fun e he => ?_⟩
+  · rw [Trace.Monitor.run_append, h1.2.1, Option.bind_some]
+    exact h2.run (ctxOf c.iface c.rx) rfl
+  · rcases List.mem_append.mp he with he1 | he2
+    · exact h1nt e he1
+    · exact h2.noTun e he2
+
 mp prove onResponse by
   intro ctx meets world
   have h_install := fun iface slot peer pkeys rx bufs w =>
@@ -271,14 +296,26 @@ mp prove onResponse by
         Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
         Millipede.Data.toVal_usize, onResponse.sig, install.sig, sendData.sig] at *
     try
-      simp only [onResponse.Pre, onResponse.Post, install.Pre, install.Post, PeerMonStep,
-        PeerMonNoRxStep, sendData.Pre, sendData.Post, le32At.Pre, consumeResp.Pre,
-        UInt64.le_iff_toNat_le, Peer.Inv] at *
+      simp only [onResponse.Pre, onResponse.Post, install.Pre, install.Post, sendData.Pre,
+        sendData.Post, le32At.Pre, consumeResp.Pre, UInt64.le_iff_toNat_le] at *
     try mp_split_hyps
+    try simp only [true_and, and_true]
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-  all_goals grind [Peer.Inv, ctxOf, List.append_nil, List.append_assoc]
+  all_goals
+    try (
+        refine ⟨[], (List.append_nil world).symm, ?_⟩
+        simp_all [PeerMonStep, Peer.Inv]
+        done)
+  all_goals
+    try (
+        obtain ⟨hmon, hnt⟩ :=
+          onResponse_step (c := ⟨iface, rx, slot.toNat⟩) (by assumption) (by assumption)
+            (by assumption)
+        refine ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›, hmon, hnt, fun h => ?_⟩
+        simp_all [getElem_zero_eq]
+        done)
+  all_goals grind [PeerMonStep, Peer.Inv, ctxOf, List.append_nil, List.append_assoc]
 
 /-! ## Initiations -/
 
@@ -313,21 +350,34 @@ public mp def initMacOk (pub : &Arr UInt8 32) (d : &Arr UInt8 2048) ensures
 mp prove initMacOk by
   mp_vcgen
   all_goals
-    (try
-        simp only [initMacOk.Pre, initMacOk.Post, mac1Ok.Pre, mac1Ok.Post, initMacOkSpec, Slice.len,
-          sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( mp_split_hyps
-        have hlen : x.toList = List.take 148 d.toList := by simp_all
-        rw [‹(_ = true) = _›, hlen, List.length_take, Vector.length_toList]
-        simp [List.take_take, List.drop_take])
+    try
+      simp only [initMacOk.Pre, initMacOk.Post, mac1Ok.Pre, mac1Ok.Post, initMacOkSpec,
+        initiationLen, Slice.len, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    mp_split_hyps
+    have hlen : x.toList = List.take initiationLen d.toList := by simp_all
+    rw [‹(_ = true) = _›, hlen, List.length_take, Vector.length_toList]
+    simp [initiationLen, List.take_take, List.drop_take]
 
-private theorem run_cookie {c : Ctx} {p : PeerPhase} {e : Event}
-    (h : e.call.name = sendName ∧ kindOf e = 3 ∧ tagOf e = 0 ∧ c.last = 1) :
-    (peerMon 0 c).run p [e] = some p := by simp [peerMon, h.1, h.2.1, h.2.2.1, sendStep, h.2.2.2]
+/-- An outbound event sending a type-3 cookie reply for slot 0 after receiving an initiation. This
+is proof-only evidence. -/
+private structure SendCookieEvent (c : Ctx) (e : Event) : Prop where
+  /-- the event is a UDP send -/
+  isSend : e.call.name = sendName
+  /-- the WireGuard message type byte is 3 -/
+  isType3 : kindOf e = 3
+  /-- the peer slot tag is 0 -/
+  slotZero : tagOf e = 0
+  /-- the last received datagram had type 1 -/
+  lastInit : c.last = 1
+
+/-- Sending a type-3 cookie reply after an initiation keeps peer 0's monitor phase unchanged. Proved
+by unfolding `peerMon` and `sendStep`. -/
+private theorem run_cookie {c : Ctx} {p : PeerPhase} {e : Event} (h : SendCookieEvent c e) :
+    (peerMon 0 c).run p [e] = some p := by
+  simp [peerMon, h.isSend, h.isType3, h.slotZero, sendStep, h.lastInit]
 
 -- Send a 64-byte type-3 cookie reply for an initiation that failed `mac2` under load.
 set_option mp.autoProve false in
@@ -394,8 +444,8 @@ mp prove sendCookieReply by
   all_goals try omega
   all_goals try exact ⟨[], (List.append_nil world).symm, by simp, fun _ => rfl⟩
   all_goals
-    grind [Trace.Monitor.run_append, run_quiet, run_cookie, ctxOf, noTunWrite_of_ne, Trace.Always,
-      List.append_nil, List.append_assoc]
+    grind [Trace.Monitor.run_append, run_quiet, run_cookie, SendCookieEvent.mk, ctxOf,
+      noTunWrite_of_ne, Trace.Always, List.append_nil, List.append_assoc]
 
 -- Rotate the responder cookie secret if 120s have elapsed.
 set_option mp.autoProve false in
@@ -505,8 +555,8 @@ mp prove checkInitiationLoad by
     try
       simp only [checkInitiationLoad.Pre, checkInitiationLoad.Post, IfaceFrame, QuietStep,
         initMacOk.Pre, initMacOk.Post, rotateCookieSecret.Pre, rotateCookieSecret.Post,
-        makeCookie.Pre, mac2OkSecret.Pre, sendCookieReply.Pre, sendCookieReply.Post, sizeMax,
-        vec_headD_zero, Scalar.toNat_u64, UInt64.reduceToNat, true_and] at *
+        makeCookie.Pre, mac2OkSecret.Pre, sendCookieReply.Pre, sendCookieReply.Post, initiationLen,
+        sizeMax, vec_headD_zero, Scalar.toNat_u64, UInt64.reduceToNat, true_and] at *
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
@@ -528,12 +578,9 @@ public mp def takeInit (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32) (d 
 
 mp prove takeInit by
   mp_vcgen
-  all_goals
-    (try simp only [takeInit.Pre, takeInit.Post, consumeInit.Pre, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+  all_goals try simp only [takeInit.Pre, takeInit.Post, consumeInit.Pre, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- Make the response to the initiation in `bufs.init` with a new ephemeral key and the index
 -- `index`, read from `bufs.rnd`, into `bufs.hs`, and its keys into `bufs.keys`: false when a
@@ -548,19 +595,27 @@ mp def makeResponse (psk : &Arr (Secret UInt8) 32) (bufs : &mut Bufs) (index : U
 
 mp prove makeResponse by
   mp_vcgen
-  all_goals
-    (try simp only [makeResponse.Pre, makeResponse.Post, takeEph.Pre, respond.Pre] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+  all_goals try simp only [makeResponse.Pre, makeResponse.Post, takeEph.Pre, respond.Pre] at *
+  all_goals try exact True.intro
+  all_goals omega
 
-/-- The monitor of a peer takes a response sent to it, after an initiation received, by noting
-it. -/
-theorem run_resp {i : Nat} {c : Ctx} {p : PeerPhase} {e : Event}
-    (h : e.call.name = sendName ∧ kindOf e = 2 ∧ tagOf e = i ∧ c.last = 1) :
+/-- An outbound event sending a type-2 response to slot `i` after receiving an initiation. This is
+proof-only evidence. -/
+private structure SendRespEvent (i : Nat) (c : Ctx) (e : Event) : Prop where
+  /-- the event is a UDP send -/
+  isSend : e.call.name = sendName
+  /-- the WireGuard message type byte is 2 -/
+  isType2 : kindOf e = 2
+  /-- the peer slot tag matches `i` -/
+  slotEq : tagOf e = i
+  /-- the last received datagram had type 1 -/
+  lastInit : c.last = 1
+
+/-- The monitor of a peer takes a response sent to it, after an initiation received, by noting it.
+Proved by unfolding `peerMon` and `sendStep`. -/
+private theorem run_resp {i : Nat} {c : Ctx} {p : PeerPhase} {e : Event} (h : SendRespEvent i c e) :
     (peerMon i c).run p [e] = some { p with responded := true } := by
-  simp [peerMon, h.1, h.2.1, h.2.2.1, sendStep, h.2.2.2]
+  simp [peerMon, h.isSend, h.isType2, h.slotEq, sendStep, h.lastInit]
 
 -- Send the response in `bufs.hs` to the peer in slot `slot` at `addr`, note it in `mon`, and keep
 -- its session, with this peer's index `index`, in `next`.
@@ -603,7 +658,7 @@ mp prove sendResponse by
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
-  all_goals grind [Mon.phase, ctxOf, run_resp, noTunWrite_of_ne]
+  all_goals grind [Mon.phase, ctxOf, run_resp, SendRespEvent.mk, noTunWrite_of_ne]
 
 -- Answer the initiation from the peer in slot `slot` in `bufs.init`, received from `rx.src`, when
 -- its timestamp is later than the peer's last: send the response there, which becomes the peer's
@@ -665,7 +720,11 @@ mp prove answerInit by
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
+  all_goals
+    try (
+        refine ⟨[], (List.append_nil world).symm, ?_⟩
+        simp_all
+        done)
   all_goals grind [Peer.Inv, Session.Covers, Trace.Always, List.append_nil, List.append_assoc]
 
 -- Answer the initiation of `n` bytes in `rx`, checked and kept in `bufs.init`, when it is from the
@@ -710,12 +769,23 @@ mp prove onInit by
     try simp only [true_and, and_true]
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try (simp_all; done)
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
   all_goals
-    refine
-        ⟨_, ‹_ = world ++ _›, ?_, ?_, ?_, ‹_›, fun h => by rcases h with h1 | h2 <;> simp_all⟩ <;>
-      simp_all
+    try (
+        simp_all
+        done)
+  all_goals
+    try (
+        refine ⟨[], (List.append_nil world).symm, ?_⟩
+        simp_all
+        done)
+  all_goals
+    refine ⟨_, ‹_ = world ++ _›, ?_, ?_, ?_, ‹_›, fun h => ?_⟩
+    · simp_all
+    · simp_all
+    · simp_all
+    · rcases h with h1 | h2
+      · simp_all
+      · simp_all
 
 /-! ## Cookie replies -/
 
@@ -733,89 +803,96 @@ public mp def onCookie (now : UInt64) (pc : &PeerConf) (marks : &mut Marks) (d :
 
 mp prove onCookie by
   mp_vcgen
-  all_goals
-    (try simp only [onCookie.Pre, onCookie.Post, cookieKey.Pre, openCookie.Pre, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    | rfl
+  all_goals try simp only [onCookie.Pre, onCookie.Post, cookieKey.Pre, openCookie.Pre, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try rfl
+  all_goals omega
 
 /-! ## Transport messages -/
 
 -- Open the transport message of `n` bytes in `d` with the counter `c` under `key` into `pkt`.
 set_option mp.autoProve false in
 mp def openPacket (key : &Arr (Secret UInt8) 32) (c : UInt64) (d : &Arr UInt8 2048) (n : usize)
-  (pkt : &mut Arr UInt8 2048) requires n ≤ 2048 ensures result ≤ 2016 ∨ result = 4096 : usize := do
+  (pkt : &mut Arr UInt8 2048) requires n ≤ 2048 ensures result ≤ maxPacket ∨ result = rejectLen :
+  usize := do
   return openData (&key) c (&d[0...<n]) (&mut pkt)
 
 mp prove openPacket by
   mp_vcgen
   all_goals
-    (try simp only [openPacket.Pre, openPacket.Post, openData.Pre, openData.Post, sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+    try simp only [openPacket.Pre, openPacket.Post, openData.Pre, openData.Post, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- Open the transport message of `n` bytes in `d` in the session `s` into `pkt` when its counter
--- is fresh and the session young enough, and record the counter: the packet's length, or 4096
--- when it is refused.
+-- is fresh and the session young enough, and record the counter: the packet's length, or
+-- `rejectLen` when it is refused.
 set_option mp.autoProve false in
 mp def receiveOn (now : UInt64) (s : &mut Session) (recvKey : &Arr (Secret UInt8) 32)
   (d : &Arr UInt8 2048) (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048 ensures
   SessionFrame s s' ∧
-    (result ≤ 2016 ∨ result = 4096) ∧
-    (result = 4096 → s' = s) ∧
-    (result ≠ 4096 →
+    (result ≤ maxPacket ∨ result = rejectLen) ∧
+    (result = rejectLen → s' = s) ∧
+    (result ≠ rejectLen →
       ∃ c : Nat,
         ¬s.window.Blocked c ∧
           s'.window.Blocked c ∧ ∀ d', s.window.Blocked d' → s'.window.Blocked d') :
   usize := do
   let c := le64At (&d) 8
   if c ≥ 0xFFFFFFFFFFFFDFFF || now -% s.born ≥ 180000 then
-    return 4096
+    return rejectLen
   if !fresh (&s.window) c then
-    return 4096
+    return rejectLen
   let got := openPacket (&recvKey) c (&d) n (&mut pkt)
-  if got == 4096 then
-    return 4096
+  if got == rejectLen then
+    return rejectLen
   mark (&mut s.window) c
   return got
 
 mp prove receiveOn by
   mp_vcgen
   all_goals
-    (try
-        simp only [receiveOn.Pre, receiveOn.Post, SessionFrame, le64At.Pre, fresh.Pre, fresh.Post,
-          openPacket.Pre, openPacket.Post, mark.Pre, mark.Post, UInt64.le_iff_toNat_le,
-          UInt64.reduceToNat, decide_eq_true_eq, Bool.not_eq_true'] at *)
-    (try mp_split_hyps)
-    first
-    | done
-    | exact True.intro
-    | contradiction
-    | assumption
-    | omega
-    | (simp_all; done)
-    |
-      (refine ⟨⟨?_, ?_, ?_⟩, ?_, ?_, ?_⟩ <;>
-          first
-          | rfl
-          | (left; omega)
-          | (right; rfl)
-          | (intro _; cases s; rfl)
-          | (intro h; exact absurd h (by omega))
-          | (intro h; exact absurd rfl h)
-          | (intro _; exact ⟨_, ‹¬Window.Blocked _ _›, ‹Window.Blocked _ _›, ‹∀ d : Nat, _›⟩)
-          | (simp_all; try exact ⟨_, ‹¬Window.Blocked _ _›, ‹Window.Blocked _ _›⟩))
-    |
-      (simp only [true_and];
-       first
-       | done
-       | exact True.intro
-       | assumption
-       | omega)
+    try
+      simp only [receiveOn.Pre, receiveOn.Post, SessionFrame, maxPacket, rejectLen, le64At.Pre,
+        fresh.Pre, fresh.Post, openPacket.Pre, openPacket.Post, mark.Pre, mark.Post,
+        UInt64.le_iff_toNat_le, UInt64.reduceToNat, decide_eq_true_eq, Bool.not_eq_true'] at *
+    try mp_split_hyps
+    try simp only [true_and, and_true]
+  all_goals try exact True.intro
+  all_goals try contradiction
+  all_goals try assumption
+  all_goals try omega
+  all_goals
+    try (
+        simp_all
+        done)
+  all_goals try refine ⟨⟨rfl, rfl, rfl⟩, ?_, ?_, ?_⟩
+  all_goals
+    try (
+        left
+        omega)
+  all_goals
+    try (
+        right
+        rfl)
+  all_goals
+    try (
+        intro h
+        exact absurd h (by omega))
+  all_goals
+    try (
+        intro h
+        exact absurd rfl h)
+  all_goals
+    try (
+        intro _
+        exact ⟨_, ‹¬Window.Blocked _ _›, ‹Window.Blocked _ _›, ‹∀ d : Nat, _›⟩)
+  all_goals
+    try (
+        intro _
+        cases s
+        rfl)
+  all_goals grind
 
 -- Make the session in `next`, for which a response was sent, current, after writing
 -- `session PP r N`, and keep the current one for receiving.
@@ -879,50 +956,33 @@ mp def noteReceived (now : UInt64) (limits : &Limits) (timers : &mut Timers) (bo
 
 mp prove noteReceived by
   mp_vcgen
-  all_goals
-    (try simp only [noteReceived.Pre, noteReceived.Post] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+  all_goals try simp only [noteReceived.Pre, noteReceived.Post] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- Open the transport message of `n` bytes in `d` in the current session `s` into `pkt`, and note
--- a packet received in `timers`: the packet's length, or 4096 when it is refused.
+-- a packet received in `timers`: the packet's length, or `rejectLen` when it is refused.
 set_option mp.autoProve false in
 mp def onCurrent (now : UInt64) (limits : &Limits) (s : &mut Session)
   (recvKey : &Arr (Secret UInt8) 32) (timers : &mut Timers) (d : &Arr UInt8 2048)
   (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048 ensures
-  CurFrame s s' ∧ (result ≤ 2016 ∨ result = 4096) ∧ (result = 4096 → s' = s) : usize := do
+  CurFrame s s' ∧ (result ≤ maxPacket ∨ result = rejectLen) ∧ (result = rejectLen → s' = s) :
+  usize := do
   let got := receiveOn now (&mut s) (&recvKey) (&d) (&mut pkt) n
-  if got != 4096 then
+  if got != rejectLen then
     noteReceived now (&limits) (&mut timers) s.born got
   return got
 
 mp prove onCurrent by
   mp_vcgen
   all_goals
-    (try
-        simp only [onCurrent.Pre, onCurrent.Post, CurFrame, SessionFrame, receiveOn.Pre,
-          receiveOn.Post, noteReceived.Pre] at *)
-    (try mp_split_hyps)
-    first
-    | done
-    | exact True.intro
-    | contradiction
-    | assumption
-    | omega
-    |
-      (refine ⟨⟨?_, ?_⟩, ?_, ?_⟩ <;>
-          first
-          | assumption
-          | (simp_all; done)
-          | (left; omega)
-          | (right; simp_all)
-          |
-            (intro h;
-             first
-             | exact ‹_ = 4096 → _› h
-             | exact False.elim (by omega)))
+    try
+      simp only [onCurrent.Pre, onCurrent.Post, CurFrame, SessionFrame, receiveOn.Pre,
+        receiveOn.Post, noteReceived.Pre] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind
 
 -- Whether the transport message in `d` is for the session waiting in `next`: its index is that
 -- session's and neither that of `cur` nor that of `prev`.
@@ -935,29 +995,26 @@ mp def forNext (cur : &Session) (prev : &Session) (next : &Session) (d : &Arr UI
 
 mp prove forNext by
   mp_vcgen
-  all_goals
-    (try simp only [forNext.Pre, forNext.Post, le32At.Pre] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+  all_goals try simp only [forNext.Pre, forNext.Post, le32At.Pre] at *
+  all_goals try exact True.intro
+  all_goals omega
 
 -- Open the transport message of `n` bytes in `rx` in the session whose index it carries, the
--- current `cur`, the previous `prev` or the waiting `next`: the packet's length, or 4096 when it is
--- refused. It takes the sessions and the timers rather than the peer, whose many `Bool` fields the
--- check of its caller's safety would split on.
+-- current `cur`, the previous `prev` or the waiting `next`: the packet's length, or `rejectLen`
+-- when it is refused. It takes the sessions and the timers rather than the peer, whose many `Bool`
+-- fields the check of its caller's safety would split on.
 set_option mp.autoProve false in
 mp def takeTransport (now : UInt64) (limits : &Limits) (cur : &mut Session) (prev : &mut Session)
   (next : &mut Session) (pkeys : &(Secret PeerKeys)) (timers : &mut Timers) (rx : &Rx)
   (pkt : &mut Arr UInt8 2048) (n : usize) requires n ≤ 2048 ensures
   CurFrame cur cur' ∧
-    (result ≤ 2016 ∨ result = 4096) ∧
-    (result = 4096 → SessionsUnchanged cur cur' prev prev' next next') ∧
+    (result ≤ maxPacket ∨ result = rejectLen) ∧
+    (result = rejectLen → SessionsUnchanged cur cur' prev prev' next next') ∧
     ((rx.datagram[0] ≠ 4 ∨ n < 32) →
-      result = 4096 ∧ SessionsUnchanged cur cur' prev prev' next next') :
+      result = rejectLen ∧ SessionsUnchanged cur cur' prev prev' next next') :
   usize := do
   if n < 32 || rx.datagram[0] != 4 then
-    return 4096
+    return rejectLen
   let idx := le32At (&rx.datagram) 4
   if cur.valid && idx == cur.index then
     return onCurrent now (&limits) (&mut cur) (&pkeys.curRecv) (&mut timers) (&rx.datagram)
@@ -966,47 +1023,29 @@ mp def takeTransport (now : UInt64) (limits : &Limits) (cur : &mut Session) (pre
     return receiveOn now (&mut prev) (&pkeys.prevRecv) (&rx.datagram) (&mut pkt) n
   if next.valid && idx == next.index then
     return receiveOn now (&mut next) (&pkeys.nextRecv) (&rx.datagram) (&mut pkt) n
-  return 4096
+  return rejectLen
 
 mp prove takeTransport by
   mp_vcgen
   all_goals
-    (try
-        simp only [takeTransport.Pre, takeTransport.Post, CurFrame, SessionFrame, SessionsUnchanged,
-          le32At.Pre, onCurrent.Pre, onCurrent.Post, receiveOn.Pre, receiveOn.Post, true_and,
-          and_true, or_true, imp_true_iff] at *)
-    (try mp_split_hyps)
-    first
-    | done
-    | exact True.intro
-    | contradiction
-    | assumption
-    | omega
-    | (simp_all; done)
-    |
-      (repeat'
-          (first
-            | apply And.intro
-            | rfl
-            | assumption
-            | (left; assumption)
-            | (right; assumption)
-            | (left; omega)
-            | (right; rfl)
-            |
-              (intro h;
-               first
-               | (simp_all; done)
-               | (rcases h with h1 | h2 <;> simp_all <;> omega))))
+    try
+      simp only [takeTransport.Pre, takeTransport.Post, CurFrame, SessionFrame, SessionsUnchanged,
+        le32At.Pre, onCurrent.Pre, onCurrent.Post, receiveOn.Pre, receiveOn.Post, true_and,
+        and_true, or_true, imp_true_iff] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind
 
 -- Open the transport message of `n` bytes in `rx` as `takeTransport` does, and make the waiting
--- session current when its first message holds: the packet's length, or 4096 when it is refused.
+-- session current when its first message holds: the packet's length, or `rejectLen` when it is
+-- refused.
 set_option mp.autoProve false in
 mp def receiveTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
   (pkeys : &mut (Secret PeerKeys)) (rx : &Rx) (pkt : &mut Arr UInt8 2048) (n : usize) requires
   n ≤ 2048 ∧ slot < 16 ∧ peer.Inv ensures
   PeerMonStep iface rx slot peer peer' events ∧
-    (result ≤ 2016 ∨ result = 4096) ∧
+    (result ≤ maxPacket ∨ result = rejectLen) ∧
     TransportRejectFrame rx n result peer peer' events ∧
     (∀ e ∈ events, e.call.name = .syscall 1 → startsSession e = true) :
   usize := do
@@ -1014,7 +1053,7 @@ mp def receiveTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
   let got :=
     takeTransport iface.now (&iface.limits) (&mut peer.cur) (&mut peer.prev) (&mut peer.next)
       (&pkeys) (&mut peer.timers) (&rx) (&mut pkt) n
-  if rx.datagram[0] != 4 || got == 4096 || !waiting || !peer.mon.responded then
+  if rx.datagram[0] != 4 || got == rejectLen || !waiting || !peer.mon.responded then
     return got
   confirm (&iface) slot (&mut peer) (&mut pkeys) (&rx)
   return got
@@ -1031,37 +1070,37 @@ mp prove receiveTransport by
   all_goals try clear h_confirm meets
   all_goals
     mp_admitted_args
-    (try mp_split_hyps)
-    (try
-        simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-          Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-          Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, receiveTransport.sig, confirm.sig] at *)
-    (try
-        simp only [receiveTransport.Pre, receiveTransport.Post, PeerMonStep, TransportRejectFrame,
-          PeerSessionsUnchanged, CurFrame, SessionsUnchanged, forNext.Pre, takeTransport.Pre,
-          takeTransport.Post, confirm.Pre, confirm.Post, Peer.Inv, Session.Covers,
-          Bool.not_eq_true'] at *)
-    (try mp_split_hyps)
-    (try simp only [true_and, and_true])
-    first
-    | done
-    | exact True.intro
-    | omega
-    | (simp_all; done)
-    | (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all [Peer.Inv, Session.Covers])
-    |
-      (refine ⟨_, ‹_ = world ++ _›, ⟨?_, ?_, ?_⟩, ?_, ⟨?_, ?_⟩, ?_⟩ <;>
-          first
-          | assumption
-          | simp_all [Peer.Inv, Session.Covers]
-          | (intro h; simp_all)
-          | (intro h; rcases h with h1 | h2 <;> simp_all <;> omega))
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Bool.and_eq_true, receiveTransport.sig, confirm.sig] at *
+    try
+      simp only [receiveTransport.Pre, receiveTransport.Post, PeerMonStep, TransportRejectFrame,
+        PeerSessionsUnchanged, CurFrame, SessionsUnchanged, forNext.Pre, takeTransport.Pre,
+        takeTransport.Post, confirm.Pre, confirm.Post, Peer.Inv, Session.Covers,
+        Bool.not_eq_true'] at *
+    try mp_split_hyps
+    try simp only [true_and, and_true]
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        refine ⟨[], (List.append_nil world).symm, ?_⟩
+        simp_all [Peer.Inv, Session.Covers]
+        done)
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_⟩
+        grind [Peer.Inv, Session.Covers]
+        done)
+  all_goals grind [Peer.Inv, Session.Covers]
 
 -- The length of the IPv4 or IPv6 packet of at most `got` bytes in `pkt` from its header, or 0 when
 -- it is neither or longer than `got`.
 set_option mp.autoProve false in
-mp def packetLen (pkt : &Arr UInt8 2048) (got : usize) requires got ≤ 2016 ensures result ≤ got :
-  usize := do
+mp def packetLen (pkt : &Arr UInt8 2048) (got : usize) requires got ≤ maxPacket ensures
+  result ≤ got : usize := do
   if got < 20 || pkt[0] < 64 || pkt[0] > 111 || (pkt[0] > 79 && pkt[0] < 96) then
     return 0
   let mut len : usize := pkt[2].toUsize * 256 + pkt[3].toUsize
@@ -1074,21 +1113,19 @@ mp def packetLen (pkt : &Arr UInt8 2048) (got : usize) requires got ≤ 2016 ens
 mp prove packetLen by
   mp_vcgen
   all_goals
-    (try
-        simp only [packetLen.Pre, packetLen.Post, Scalar.toNat_usize, Scalar.bound_usize,
-          sizeMax] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    | grind only [UInt8.toNat_lt]
+    try
+      simp only [packetLen.Pre, packetLen.Post, Scalar.toNat_usize, Scalar.bound_usize,
+        sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind only [UInt8.toNat_lt]
 
 -- Write the packet of `got` bytes in `pkt` to the device `fd` when it is an IPv4 or IPv6 packet,
 -- trimmed to the length its header gives, whose source the routing table `routes` gives to the
 -- peer in slot `slot`.
 set_option mp.autoProve false in
 mp def deliver (fd : UInt64) (routes : &Routes) (slot : UInt64) (pkt : &Arr UInt8 2048)
-  (got : usize) requires got ≤ 2016 ∧ slot < 16 ensures
+  (got : usize) requires got ≤ maxPacket ∧ slot < 16 ensures
   Trace.Always Quiet events ∧
     (∀ e ∈ events,
       e.call.name = .syscall 1 ∧
@@ -1120,38 +1157,35 @@ mp prove deliver by
   all_goals try clear h_write meets
   all_goals
     mp_admitted_args
-    (try mp_split_hyps)
+    try mp_split_hyps
     have := Millipede.Effect.pow_bits_ge ctx.width
-    (try
-        simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-          Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-          Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
-          Bool.and_eq_true, Millipede.Data.toVal_usize, deliver.sig, writeDev.sig] at *)
-    (try
-        simp only [deliver.Pre, deliver.Post, packetLen.Pre, packetLen.Post, srcKey.Pre,
-          srcKey.Post, lookup.Pre, lookup.Post, writeDev.Pre, writeDev.Post, UInt8.le_iff_toNat_le,
-          UInt8.lt_iff_toNat_lt, beq_iff_eq] at *)
-    (try mp_split_hyps)
-    (try simp only [true_and, and_true])
     try
-      first
-      | done
-      | exact True.intro
-      | omega
-      | (simp_all; done)
-      | ( apply Exists.intro
-          apply And.intro
-          { exact (List.append_nil world).symm
-          }
-          apply And.intro
-          { simp_all [Trace.always_nil]
-          }
-          { intro _ h; cases h
-          })
-  · exact
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+        Millipede.Data.toVal_usize, deliver.sig, writeDev.sig] at *
+    try
+      simp only [deliver.Pre, deliver.Post, packetLen.Pre, packetLen.Post, srcKey.Pre, srcKey.Post,
+        lookup.Pre, lookup.Post, writeDev.Pre, writeDev.Post, UInt8.le_iff_toNat_le,
+        UInt8.lt_iff_toNat_lt, beq_iff_eq] at *
+    try mp_split_hyps
+    try simp only [true_and, and_true]
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        simp_all
+        done)
+  all_goals
+    try (
+        refine ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil], fun _ h => nomatch h⟩
+        done)
+  · refine
       ⟨⟨by omega, by omega, by
-          simp only [decide_eq_true_eq] at *; omega, by omega⟩,
-        decide_eq_true (Nat.lt_of_lt_of_le (by omega) ‹4294967296 ≤ 2 ^ ctx.width.bits›)⟩
+          simp only [decide_eq_true_eq] at *
+          omega, by omega⟩,
+        ?_⟩
+    exact decide_eq_true (Nat.lt_of_lt_of_le (by omega) ‹4294967296 ≤ 2 ^ ctx.width.bits›)
   · refine ⟨_, ‹_ = world ++ _›, ‹Trace.Always Quiet _›, fun e he => ?_⟩
     obtain ⟨hname, hss, hbytes⟩ := ‹∀ e ∈ _, _› e he
     refine ⟨hname, hss, ?_⟩
@@ -1161,7 +1195,8 @@ mp prove deliver by
       ‹_ = true → addrKeySpec 12 8 (Vector.toList pkt) _ = some _› (by simpa using ‹¬(!_) = true›)
     have hr : r = slot := by simpa using ‹¬(r != slot) = true›
     rcases ‹(_ ∧ _) ∨ ∃ i hi, Longest routes.toList _ i ∧ _› with ⟨hnp, _⟩ | ⟨i, hi, hlong, hpeer⟩
-    · simp [hr] at hnp; omega
+    · simp [hr] at hnp
+      omega
     · refine ⟨_, ⟨i, hi⟩, hk, by simpa using hlong, ?_⟩
       simp_all
 
@@ -1173,12 +1208,32 @@ mp def roam (rx : &Rx) (endpoint : &mut Arr UInt8 16) : Unit := do
 
 mp prove roam by
   mp_vcgen
-  all_goals
-    (try simp only [roam.Pre, roam.Post] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+  all_goals try simp only [roam.Pre, roam.Post] at *
+  all_goals try exact True.intro
+  all_goals omega
+
+/-- Combines `receiveTransport` and `deliver` events to advance `PeerMonStep` and `DeliverRouteOk`
+in `onTransport`. Proved by `Trace.Monitor.run_append` and `run_quiet`. -/
+private theorem onTransport_deliver_step {c : PeerStepCtx} {p0 p1 : Peer} {e1 e2 : List Event}
+    (h1 : PeerMonStep c.iface c.rx c.slot p0 p1 e1)
+    (h1s : ∀ e ∈ e1, e.call.name = .syscall 1 → startsSession e = true)
+    (h2 :
+      Trace.Always Quiet e2 ∧
+        ∀ e ∈ e2,
+          e.call.name = .syscall 1 ∧
+            startsSession e = false ∧
+            ∃ k,
+              ∃ i : Fin c.iface.routes.toList.length,
+                addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some k ∧
+                  Longest c.iface.routes.toList k i ∧ (c.iface.routes.toList.get i).peer = c.slot) :
+    PeerMonStep c.iface c.rx c.slot p0 p1 (e1 ++ e2) ∧
+      ∀ e ∈ e1 ++ e2, DeliverRouteOk c.iface.routes c.slot e := by
+  refine ⟨⟨h1.1, ?_, h1.2.2⟩, fun e he ⟨hname, hss⟩ => ?_⟩
+  · rw [Trace.Monitor.run_append, h1.2.1, Option.bind_some]
+    exact run_quiet h2.1
+  · rcases List.mem_append.mp he with he1 | he2
+    · exact absurd (h1s e he1 hname) (by simp [hss])
+    · exact (h2.2 e he2).2.2
 
 -- Take the datagram of `n` bytes in `rx` as a transport message for the peer in slot `slot`, take
 -- the address it came from as the peer's endpoint when it holds, and deliver the packet it
@@ -1192,7 +1247,7 @@ public mp def onTransport (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
     ((rx.datagram.toList.headD 0 ≠ 4 ∨ n < 32) → PeerSessionsUnchanged peer' peer ∧ events = []) :
   Unit := do
   let got := receiveTransport (&iface) slot (&mut peer) (&mut pkeys) (&rx) (&mut bufs.pkt) n
-  if got == 4096 then
+  if got == rejectLen then
     return
   roam (&rx) (&mut peer.conf.endpoint)
   if got == 0 then
@@ -1224,42 +1279,36 @@ mp prove onTransport by
         Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
         Millipede.Data.toVal_usize, onTransport.sig, receiveTransport.sig, deliver.sig] at *
     try
-      simp only [onTransport.Pre, onTransport.Post, PeerMonStep, DeliverRouteOk,
-        TransportRejectFrame, PeerSessionsUnchanged, receiveTransport.Pre, receiveTransport.Post,
+      simp only [onTransport.Pre, onTransport.Post, DeliverRouteOk, TransportRejectFrame,
+        PeerSessionsUnchanged, maxPacket, rejectLen, receiveTransport.Pre, receiveTransport.Post,
         roam.Pre, deliver.Pre, deliver.Post, Peer.Inv, beq_iff_eq, vec_headD_zero] at *
     try mp_split_hyps
     try simp only [true_and, and_true]
   all_goals try exact True.intro
   all_goals try rfl
   all_goals try omega
-  all_goals try (simp_all; done)
+  all_goals
+    try (
+        simp_all
+        done)
   all_goals
     try
       exact
         ⟨⟨by omega, ⟨by omega, by omega⟩⟩,
           decide_eq_true (Nat.lt_of_lt_of_le (by omega) ‹4294967296 ≤ 2 ^ ctx.width.bits›)⟩
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
   all_goals
-    try
-      refine ⟨_, ‹_ = world ++ _›, ⟨?_, ?_, ?_⟩, ?_, ?_⟩ <;>
-        first
-        | (simp_all; done)
-        | (intro _e he ⟨h1, h2⟩; exfalso; simp_all)
-        | (intro hbad; simp_all)
+    try (
+        refine ⟨_, ‹_ = world ++ _›, by assumption, fun _ he ⟨h1, h2⟩ => ?_, fun _ => ?_⟩
+        · exfalso
+          simp_all
+        · simp_all
+        done)
   all_goals
-    refine ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›, ⟨?_, ?_, ?_⟩, ?_, ?_⟩
-    · simp_all
-    · rw [Trace.Monitor.run_append, ‹(peerMon _ _).run _ _ = some _›, Option.bind_some]
-      exact run_quiet ‹Trace.Always Quiet _›
-    · simp_all
-    · intro e he ⟨h1, h2⟩
-      rcases List.mem_append.mp he with he1 | he2
-      · exfalso; simp_all
-      · obtain ⟨_, _, h_ok⟩ :=
-          ‹∀ (e : Event), e ∈ _ → e.call.name = ExternName.syscall 1 ∧ startsSession e = false ∧ _›
-            e he2
-        exact h_ok
-    · intro hbad; simp_all
+    obtain ⟨hmon, hdel⟩ :=
+      onTransport_deliver_step (c := ⟨iface, rx, slot.toNat⟩) (by assumption) (by assumption)
+        ⟨by assumption, by assumption⟩
+    refine ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›, hmon, hdel, fun _ => ?_⟩
+    simp_all
 
 end Millipede.Examples.Wg
 

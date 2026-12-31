@@ -228,9 +228,24 @@ private theorem hi_eq_of_div_split {a b c d m : Nat}
     rw [Nat.add_mul, Nat.one_mul] at hle
     omega
 
-/-- Exact CIDR prefix matching for 128-bit IPv6 addresses split into `(hi, lo)`. -/
+/-- Range bounds on the two 64-bit halves of an IPv6 route and lookup address and the prefix length.
+This is proof-only evidence. -/
+private structure Cidr6Bounds (hi lo khi klo bits : Nat) : Prop where
+  /-- upper 64 bits of the route address fit in `UInt64` -/
+  hiLt : hi < 2 ^ 64
+  /-- lower 64 bits of the route address fit in `UInt64` -/
+  loLt : lo < 2 ^ 64
+  /-- upper 64 bits of the lookup address fit in `UInt64` -/
+  khiLt : khi < 2 ^ 64
+  /-- lower 64 bits of the lookup address fit in `UInt64` -/
+  kloLt : klo < 2 ^ 64
+  /-- IPv6 prefix length is at most 128 -/
+  bitsLe : bits ≤ 128
+
+/-- Exact CIDR prefix matching for 128-bit IPv6 addresses split into `(hi, lo)`. Proved by
+splitting on `bits < 64` and reducing each 64-bit half with `and_topMask_eq_iff`. -/
 private theorem cidr6_matches_iff (hi lo khi klo bits : Nat)
-    (hbounds : hi < 2 ^ 64 ∧ lo < 2 ^ 64 ∧ khi < 2 ^ 64 ∧ klo < 2 ^ 64 ∧ bits ≤ 128) :
+    (hbounds : Cidr6Bounds hi lo khi klo bits) :
     (if bits < 64 then
         (khi &&& (if bits = 0 then 0 else 2 ^ 64 - 2 ^ (64 - bits))) =
           (hi &&& (if bits = 0 then 0 else 2 ^ 64 - 2 ^ (64 - bits))) ∧
@@ -240,11 +255,11 @@ private theorem cidr6_matches_iff (hi lo khi klo bits : Nat)
         (klo &&& (if bits - 64 = 0 then 0 else 2 ^ 64 - 2 ^ (64 - (bits - 64)))) =
           (lo &&& (if bits - 64 = 0 then 0 else 2 ^ 64 - 2 ^ (64 - (bits - 64))))) ↔
       prefixMatches 128 (hi * 2 ^ 64 + lo) (khi * 2 ^ 64 + klo) bits := by
-  have hhi := hbounds.1
-  have hlo := hbounds.2.1
-  have hkhi := hbounds.2.2.1
-  have hklo := hbounds.2.2.2.1
-  have hb := hbounds.2.2.2.2
+  have hhi := hbounds.hiLt
+  have hlo := hbounds.loLt
+  have hkhi := hbounds.khiLt
+  have hklo := hbounds.kloLt
+  have hb := hbounds.bitsLe
   simp only [prefixMatches, Nat.mod_eq_of_lt (lt_two_pow_128 hkhi hklo),
     Nat.mod_eq_of_lt (lt_two_pow_128 hhi hlo)]
   by_cases hlt : bits < 64
@@ -508,16 +523,25 @@ private structure ScanState where
 theorem scanned_zero (t : Routes) (k : Key) : Scanned t k 0 false 255 0 :=
   ⟨fun _ => ⟨rfl, fun _ _ h => absurd h (Nat.not_lt_zero _)⟩, fun h => absurd h (by simp)⟩
 
+/-- Evidence that the route at `st.idx` is active, matches `st.key`, and improves the best prefix
+found so far. This is proof-only evidence. -/
+private structure TakeRouteStep (st : ScanState) (hn : st.idx < 64) : Prop where
+  /-- the entry index is below the active route count -/
+  inUse : st.idx < st.routes.count.toNat
+  /-- the entry matches the lookup key -/
+  matchesKey : (st.routes.entry ⟨st.idx, hn⟩).Matches st.key
+  /-- either no route was found yet or this entry has a strictly longer prefix -/
+  longer : st.found = false ∨ st.bestBits.toNat < (st.routes.entry ⟨st.idx, hn⟩).bits
+
 /-- An entry in use that holds `k` with a longer prefix than the best so far, or the first that
-holds it, becomes the best. -/
+holds it, becomes the best. Proved by splitting on `st.found` and comparing prefix lengths. -/
 private theorem scanned_take (st : ScanState) (hn : st.idx < 64)
     (inv : Scanned st.routes st.key st.idx st.found st.best st.bestBits)
-    (hstep : st.idx < st.routes.count.toNat ∧ (st.routes.entry ⟨st.idx, hn⟩).Matches st.key ∧
-      (st.found = false ∨ st.bestBits.toNat < (st.routes.entry ⟨st.idx, hn⟩).bits)) :
+    (hstep : TakeRouteStep st hn) :
     Scanned st.routes st.key (st.idx + 1) true st.routes.peer[st.idx] st.routes.bits[st.idx] := by
-  have inUse := hstep.1
-  have holds := hstep.2.1
-  have longer := hstep.2.2
+  have inUse := hstep.inUse
+  have holds := hstep.matchesKey
+  have longer := hstep.longer
   have hlen : st.idx < st.routes.toList.length := by
     simp
     omega
@@ -629,7 +653,9 @@ mp prove lookup by
   mp_case loop_step.i.then.then.then.then.then.then loop_step.i.then.then.then.then.else.then =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton]
-    refine scanned_take ⟨t, k, pref.length, found', best', bestBits'⟩ (by dsimp only; omega) hinv ⟨?_, ?_, ?_⟩
+    refine scanned_take ⟨t, k, pref.length, found', best', bestBits'⟩ (by
+      dsimp only
+      omega) hinv ⟨?_, ?_, ?_⟩
     · dsimp only
       simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat'] at h_then
       omega
@@ -642,21 +668,30 @@ mp prove lookup by
     obtain ⟨rfl, hlen⟩ := Range.split_usize hsplit
     clear hsplit
     simp only [List.length_append, List.length_singleton]
-    first
-      | (exfalso; simp only [not_true_eq_false, Bool.false_eq_true] at *; done)
-      | (exfalso; omega)
-      | refine scanned_skip ⟨t, k, pref.length, found', best', bestBits'⟩ (by dsimp only; omega) hinv fun inUse holds => ?_
-        simp only [Route.Matches, Routes.entry, Fin.getElem_fin] at holds ⊢
-        simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', beq_iff_eq,
-          Bool.not_eq_true', Bool.not_eq_false] at *
-        first
-          | omega
-          | exact ⟨by assumption, by omega⟩
-          | simp_all
+    all_goals try (
+      exfalso
+      simp only [not_true_eq_false, Bool.false_eq_true] at *
+      done)
+    all_goals try (
+      exfalso
+      omega)
+    all_goals
+      refine scanned_skip ⟨t, k, pref.length, found', best', bestBits'⟩ (by
+        dsimp only
+        omega) hinv fun inUse holds => ?_
+      simp only [Route.Matches, Routes.entry, Fin.getElem_fin] at holds ⊢
+      simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', beq_iff_eq,
+        Bool.not_eq_true', Bool.not_eq_false] at *
+    all_goals try omega
+    all_goals try exact ⟨by assumption, by omega⟩
+    all_goals try simp_all
   mp_case loop_exit =>
     simp only [lookup.Post, length_range_usize] at *
     exact lookup_of_scanned hinv
-  all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; simp only [sizeMax] at *; omega)
+  all_goals
+    have := Range.split_usize ‹_ = _ ++ _ :: _›
+    simp only [sizeMax] at *
+    omega
 
 /-! ## The addresses of a packet -/
 

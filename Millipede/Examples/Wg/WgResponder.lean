@@ -187,156 +187,318 @@ mp def openReleased (k : &Arr (Secret UInt8) 32) (h : &Arr UInt8 32) (sealed : &
       out[i] := declassify plain2[i]
   return true
 
+/-- Extends the release-copy loop invariant when `i < n` and `out[i] := plain2[i]`. Proved by
+`Vector.getElem_set`. -/
+private theorem openReleased_step_then {n k : Nat} {out out' plain2 : Vector UInt8 32} (hk : k < 32)
+    (hkn : k < n)
+    (hinv :
+      ∀ (j : Nat) (_ : j < 32),
+        (j < k ∧ j < n → out'[j] = plain2[j]) ∧ (¬(j < k ∧ j < n) → out'[j] = out[j])) :
+    ∀ (j : Nat) (_ : j < 32),
+      (j < k + 1 ∧ j < n → (out'.set k plain2[k])[j] = plain2[j]) ∧
+        (¬(j < k + 1 ∧ j < n) → (out'.set k plain2[k])[j] = out[j]) := by
+  intro j hj
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · rw [Vector.getElem_set]
+    split
+    · subst_vars
+      rfl
+    · exact (hinv j hj).1 ⟨by omega, h.2⟩
+  · rw [Vector.getElem_set]
+    split
+    · exfalso
+      omega
+    · exact (hinv j hj).2 fun h' => h ⟨by omega, h'.2⟩
+
+/-- Extends the release-copy loop invariant when `¬(i < n)` and `out'` is unchanged. Proved by
+splitting `j < k + 1` into `j = k` and `j < k`. -/
+private theorem openReleased_step_else {n k : Nat} {out out' plain2 : Vector UInt8 32}
+    (hge : ¬(k < n))
+    (hinv :
+      ∀ (j : Nat) (_ : j < 32),
+        (j < k ∧ j < n → out'[j] = plain2[j]) ∧ (¬(j < k ∧ j < n) → out'[j] = out[j])) :
+    ∀ (j : Nat) (_ : j < 32),
+      (j < k + 1 ∧ j < n → out'[j] = plain2[j]) ∧ (¬(j < k + 1 ∧ j < n) → out'[j] = out[j]) := by
+  intro j hj
+  refine ⟨fun ⟨h1, h2⟩ => ?_, fun h => (hinv j hj).2 fun h' => h ⟨by omega, h'.2⟩⟩
+  rcases (by omega : j = k ∨ j < k) with rfl | hjlt
+  · exfalso
+    omega
+  · exact (hinv j hj).1 ⟨hjlt, h2⟩
+
+/-- Slice and open-result facts for the success branch of `openReleased`. This is a mix of data
+and proofs. -/
+private structure OpenReleasedOkCtx where
+  /-- AEAD key -/
+  k : Vector UInt8 32
+  /-- transcript hash AAD -/
+  h : Vector UInt8 32
+  /-- ciphertext-plus-tag slice -/
+  sealed : Slice UInt8
+  /-- expected plaintext length -/
+  n : Nat
+  /-- prior output vector -/
+  out : Vector UInt8 32
+  /-- released output vector -/
+  out' : Vector UInt8 32
+  /-- secret buffer written by `openMsg` -/
+  plain : Vector UInt8 32
+  /-- AAD slice borrowed from `h` -/
+  xH : Slice UInt8
+  /-- ciphertext slice borrowed from `sealed` -/
+  xCt : Slice UInt8
+  /-- tag slice borrowed from `sealed` -/
+  xTag : Slice UInt8
+  /-- output slice borrowed from `plain` -/
+  xOut : Slice UInt8
+  /-- vector written back into `plain` -/
+  bOut : Vector UInt8 xOut.len
+  /-- `n` fits in 32 bytes -/
+  nLe : n ≤ 32
+  /-- `sealed` has length `n + 16` -/
+  sealedLen : sealed.toList.length = n + 16
+  /-- `xH` equals `h` -/
+  hEq : xH.toList = h.toList
+  /-- `xCt` slice equality -/
+  ctIf :
+    if True ∧ n = sealed.toList.length then xCt.toList = sealed.toList
+    else xCt.toList = List.take n sealed.toList
+  /-- `xTag` slice equality -/
+  tagIf :
+    if n = 0 ∧ 16 = sealed.toList.length then xTag.toList = sealed.toList
+    else xTag.toList = List.take 16 (List.drop n sealed.toList)
+  /-- `xOut` slice equality -/
+  outIf :
+    if True ∧ n = 32 then xOut.toList = (Vector.replicate 32 (0 : UInt8)).toList
+    else xOut.toList = List.take n (Vector.replicate 32 (0 : UInt8)).toList
+  /-- `plain` write-back equality -/
+  writeEq :
+    if True ∧ n = 32 then plain.toList = bOut.toList
+    else
+      plain.toList =
+        List.take 0 (Vector.replicate 32 (0 : UInt8)).toList ++ bOut.toList ++
+          List.drop n (Vector.replicate 32 (0 : UInt8)).toList
+  /-- release copy loop preserved the first `n` bytes of `plain` in `out'` -/
+  copyInv :
+    ∀ (j : Nat) (_ : j < 32),
+      (j < 32 ∧ j < n → out'[j] = plain[j]) ∧ (¬(j < 32 ∧ j < n) → out'[j] = out[j])
+
+/-- Closes the success branch of `openReleased` given a passing `openMsg` postcondition. Proved by
+normalizing each borrowed slice and rewriting `openMsg.Post`. -/
+private theorem openReleased_ok_post (c : OpenReleasedOkCtx)
+    (hopen :
+      (Rfc8439.aeadOpen (c.k.toList.map UInt8.toNat) (wgNonceSpec (0 : UInt64).toNat)
+              (c.xH.toList.map UInt8.toNat) (c.xCt.toList.map UInt8.toNat)
+              (c.xTag.toList.map UInt8.toNat)).isSome =
+          true ∧
+        ∃ pt,
+          Rfc8439.aeadOpen (c.k.toList.map UInt8.toNat) (wgNonceSpec (0 : UInt64).toNat)
+                (c.xH.toList.map UInt8.toNat) (c.xCt.toList.map UInt8.toNat)
+                (c.xTag.toList.map UInt8.toNat) =
+              some pt ∧
+            (c.bOut.toList.take c.xCt.toList.length).map UInt8.toNat = pt) :
+    openReleased.Post c.k c.h c.sealed c.n c.out true c.out' := by
+  have hlen_n := c.nLe
+  have h_len_sealed := c.sealedLen
+  have ha4 : c.xCt.toList = List.take c.n c.sealed.toList := by
+    have hif := c.ctIf
+    simp only [true_and, show c.n ≠ c.sealed.toList.length by omega, ite_false] at hif
+    exact hif
+  have hx1 : c.xTag.toList = List.take 16 (List.drop c.n c.sealed.toList) := by
+    have hif := c.tagIf
+    by_cases hn0 : c.n = 0
+    · simp only [hn0, true_and, show 16 = c.sealed.toList.length by omega, ite_true] at hif
+      simpa [hn0, List.drop_zero,
+        List.take_of_length_le (by omega : c.sealed.toList.length ≤ 16)] using hif
+    · simp only [hn0, false_and, ite_false] at hif
+      exact hif
+  have hx_len : c.xOut.toList.length = c.n := by
+    have hif := c.outIf
+    by_cases hn32 : c.n = 32
+    · simp only [hn32, and_self, ite_true] at hif
+      rw [hif, Vector.length_toList, hn32]
+    · simp only [true_and, hn32, ite_false] at hif
+      rw [hif, List.length_take, Vector.length_toList, Nat.min_eq_left hlen_n]
+  have ha_take : List.take c.n c.plain.toList = c.bOut.toList := by
+    have hw := c.writeEq
+    by_cases hn32 : c.n = 32
+    · simp only [hn32, and_self, ite_true] at hw
+      rw [List.take_of_length_le (by simp [Vector.length_toList, hn32]), hw]
+    · simp only [true_and, hn32, ite_false, List.take_zero, List.nil_append] at hw
+      rw [hw, List.take_left' (by rw [Vector.length_toList, Slice.len, hx_len])]
+  have hout_take : List.take c.n c.out'.toList = List.take c.n c.plain.toList :=
+    List.ext_getElem (by simp) fun j hj _ => by
+      have hj_n : j < c.n := by
+        simp only [List.length_take, Vector.length_toList] at hj
+        omega
+      simpa [List.getElem_take, Vector.getElem_toList] using
+        (c.copyInv j (by omega)).1 ⟨by omega, hj_n⟩
+  have ha4_len : c.xCt.toList.length = c.n := by
+    rw [ha4, List.length_take, h_len_sealed]
+    omega
+  obtain ⟨h_some, hrest⟩ := hopen
+  obtain ⟨pt, hpt_eq, hpt_take⟩ := hrest
+  have h_u64 : (0 : UInt64).toNat = 0 := rfl
+  refine
+    ⟨⟨fun _ => ⟨h_len_sealed, ?_⟩, fun _ => rfl⟩, fun _ => ⟨pt, ?_, ?_⟩, fun h =>
+      absurd h (by decide)⟩
+  · rw [← c.hEq, ← ha4, ← hx1, ← h_u64]
+    exact h_some
+  · rw [← c.hEq, ← ha4, ← hx1, ← h_u64]
+    exact hpt_eq
+  · rw [hout_take, ha_take]
+    rw [ha4_len,
+      List.take_of_length_le
+        (Nat.le_of_eq (by rw [Vector.length_toList, Slice.len, hx_len]))] at hpt_take
+    exact hpt_take
+
+/-- Closes the `openMsg`-failure branch of `openReleased`. Proved by contradicting `hiff` after
+normalizing the ciphertext and tag slice views. -/
+private theorem openReleased_fail_post {k h out : Vector UInt8 32} {sealed xCt xTag : Slice UInt8}
+    {n : Nat}
+    (hslice :
+      xCt.toList = List.take n sealed.toList ∧
+        (if n = 0 ∧ 16 = sealed.toList.length then xTag.toList = sealed.toList
+        else xTag.toList = List.take 16 (List.drop n sealed.toList)))
+    (hiff :
+      false = true ↔
+        (Rfc8439.aeadOpen (k.toList.map UInt8.toNat) (wgNonceSpec 0) (h.toList.map UInt8.toNat)
+              (xCt.toList.map UInt8.toNat) (xTag.toList.map UInt8.toNat)).isSome =
+          true) :
+    openReleased.Post k h sealed n out false out := by
+  refine
+    ⟨⟨fun h => absurd h (by decide), fun ⟨h_eq, h2⟩ => ?_⟩, fun h => absurd h (by decide), fun _ =>
+      rfl⟩
+  exfalso
+  simp only [Slice.len] at h_eq
+  have hxtag : xTag.toList = List.take 16 (List.drop n sealed.toList) := by
+    have ht := hslice.2
+    by_cases hn0 : n = 0
+    · simp only [hn0, true_and, show 16 = sealed.toList.length by omega, ite_true] at ht
+      simpa [hn0, List.drop_zero,
+        List.take_of_length_le (by omega : sealed.toList.length ≤ 16)] using ht
+    · simp only [hn0, false_and, ite_false] at ht
+      exact ht
+  rw [hslice.1, hxtag] at hiff
+  exact Bool.noConfusion (hiff.mpr h2)
+
+/-- Proves the `openMsg.Pre` slice-length obligations for `openReleased`. Proved by case
+splitting on `n = 0` and `n = 32`. -/
+private theorem openReleased_pre_openMsg {n : Nat} {sealed xH xCt xTag xOut : Slice UInt8}
+    (hb : n ≤ 32 ∧ sealed.toList.length = n + 16)
+    (hs :
+      xH.toList.length = 32 ∧
+        xCt.toList = List.take n sealed.toList ∧
+        (if n = 0 ∧ 16 = sealed.toList.length then xTag.toList = sealed.toList
+        else xTag.toList = List.take 16 (List.drop n sealed.toList)) ∧
+        (if True ∧ n = 32 then xOut.toList = (Vector.replicate 32 (0 : UInt8)).toList
+        else xOut.toList = List.take n (Vector.replicate 32 (0 : UInt8)).toList)) :
+    xH.toList.length ≤ Aead.maxLen ∧
+      xCt.toList.length ≤ Aead.maxLen ∧
+      xTag.toList.length = 16 ∧ xCt.toList.length ≤ xOut.toList.length := by
+  have h1 := hb.1
+  have h2 := hb.2
+  obtain ⟨hh, hctEq, hrest⟩ := hs
+  obtain ⟨ht, ho⟩ := hrest
+  have hct : xCt.toList.length = n := by
+    rw [hctEq, List.length_take, h2]
+    omega
+  have htag : xTag.toList.length = 16 := by
+    by_cases hn0 : n = 0
+    · simp only [hn0, true_and, show 16 = sealed.toList.length by omega, ite_true] at ht
+      rw [ht, h2]
+      omega
+    · simp only [hn0, false_and, ite_false] at ht
+      rw [ht, List.length_take, List.length_drop, h2]
+      omega
+  have hout : xOut.toList.length = n := by
+    by_cases hn32 : n = 32
+    · simp only [hn32, and_self, ite_true] at ho
+      rw [ho, Vector.length_toList, hn32]
+    · simp only [true_and, hn32, ite_false] at ho
+      rw [ho, List.length_take, Vector.length_toList]
+      omega
+  simp only [Aead.maxLen]
+  exact ⟨by omega, by omega, htag, by omega⟩
+
+/-- Closes the length-rejection branch of `openReleased`. Proved by unfolding `openReleased.Post`. -/
+private theorem openReleased_len_fail {k h : Vector UInt8 32} {sealed : Slice UInt8} {n : Nat}
+    {out : Vector UInt8 32} (hneq : (sealed.len != n + 16) = true) :
+    openReleased.Post k h sealed n out false out := by
+  simp only [openReleased.Post, Slice.len] at *
+  exact
+    ⟨⟨fun h => absurd h (by decide), fun h => by simp [h.1] at hneq⟩, fun h => absurd h (by decide),
+      fun _ => trivial⟩
+
+/-- Establishes the slice-length precondition of `openReleased` for the `n`-byte output buffer.
+Proved by case split on `n = 32`. -/
+private theorem openReleased_out_bound {n : Nat} {x : Slice UInt8} {v : Vector UInt8 32}
+    (hx : if True ∧ n = 32 then x.toList = v.toList else x.toList = List.take n v.toList)
+    (hn : n ≤ 32) : n ≤ 32 ∧ x.toList.length = n := by
+  refine ⟨hn, ?_⟩
+  by_cases hn32 : n = 32
+  · simp_all
+  · simp_all [List.length_take]
+
 mp prove openReleased by
   mp_vcgen
   mp_norm
   mp_case loop_entry.i.else.else => exact ⟨fun h => absurd h (by simp), fun _ => rfl⟩
-  mp_case
-    loop_step.i.else.else.then =>
+  mp_case loop_step.i.else.else.then =>
+    obtain ⟨rfl, _⟩ := Range.split_usize hsplit
     all_goals
       try
-        have := Range.bounds_of_split hsplit
-        simp only [Scalar.toNat_usize, Scalar.bound_usize, sizeMax_eq] at *
-        omega
-    all_goals
-      obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-      simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *
-      intro j hj
-      refine ⟨fun h => ?_, fun h => ?_⟩
-      · rw [Vector.getElem_set]
-        split
-        · subst_vars; rfl
-        · exact (hinv j hj).1 ⟨by omega, h.2⟩
-      · rw [Vector.getElem_set]
-        split
-        · exfalso; omega
-        · exact (hinv j hj).2 (fun h' => h ⟨by omega, h'.2⟩)
+        simp only [List.length_append, List.length_singleton, decide_eq_true_eq, Scalar.toNat_usize,
+          Scalar.bound_usize, sizeMax_eq] at *
+      try exact openReleased_step_then (by omega) (by omega) hinv
+      try omega
   mp_case loop_step.i.else.else.else =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-    simp only [List.length_append, List.length_singleton, decide_eq_true_eq, Bool.not_eq_true'] at *
-    intro j hj
-    refine ⟨fun ⟨h1, h2⟩ => ?_, fun h => (hinv j hj).2 (fun h' => h ⟨by omega, h'.2⟩)⟩
-    rcases (by omega : j = pref.length ∨ j < pref.length) with rfl | hjlt
-    · exfalso; try simp only [Scalar.toNat, id] at *; omega
-    · exact (hinv j hj).1 ⟨hjlt, h2⟩
+    simp only [List.length_append, List.length_singleton, decide_eq_true_eq, Bool.not_eq_true',
+      Scalar.toNat, id] at *
+    exact openReleased_step_else (by omega) hinv
   mp_case
     loop_exit.i.else.else =>
-    simp only [openReleased.Post, openMsg.Post, Slice.len, Slice.toList_toVector,
-      Slice.toList_ofVector, Vector.length_toList, length_range_usize, Nat.zero_add, Nat.sub_zero,
-      Nat.add_sub_cancel_left, List.drop_zero, ite_true, and_self] at *
-    have h_t : _ = true := bool_not_bang h_else_2
-    have hlen_n : n ≤ 32 := by omega
-    have h_len_sealed : sealed.toList.length = n + 16 :=
-      Nat.eq_of_beq_eq_true (bool_not_bang h_else)
-    rename_i h_bnd1 h_bnd2 h_n x2 a4 x1 a3 x0 hx2 ha4_if hx1_if hx_if hwrite
-    have ha4 : a4.toList = List.take n sealed.toList := by
-      simp only [true_and, show n ≠ sealed.toList.length by omega, ite_false] at ha4_if
-      exact ha4_if
-    have hx1 : x1.toList = List.take 16 (List.drop n sealed.toList) := by
-      by_cases hn0 : n = 0
-      · subst hn0
-        simp only [true_and, show 16 = sealed.toList.length by omega, ite_true] at hx1_if
-        simpa [List.drop_zero, List.take_of_length_le (by omega : sealed.toList.length ≤ 16)] using
-          hx1_if
-      · simp only [hn0, false_and, ite_false] at hx1_if; exact hx1_if
-    have hx_len : x.toList.length = n := by
-      by_cases hn32 : n = 32
-      · subst hn32; simp only [and_self, ite_true] at hx_if; rw [hx_if, Vector.length_toList]
-      · simp only [true_and, hn32, ite_false] at hx_if
-        rw [hx_if, List.length_take, Vector.length_toList, Nat.min_eq_left hlen_n]
-    have ha_take : List.take n a.toList = x0.toList := by
-      by_cases hn32 : n = 32
-      · subst hn32; simp only [and_self, ite_true] at hwrite
-        rw [List.take_of_length_le (by simp [Vector.length_toList]), hwrite]
-      · simp only [true_and, hn32, ite_false, List.take_zero, List.nil_append] at hwrite
-        rw [hwrite, List.take_left' (by rw [Vector.length_toList, hx_len])]
-    have hout_take : List.take n out'.toList = List.take n a.toList :=
-      List.ext_getElem (by simp) fun j hj _ => by
-        have hj_n : j < n := by
-          simp only [List.length_take, Vector.length_toList] at hj; omega
-        simpa [List.getElem_take, Vector.getElem_toList] using
-          (hinv j (by omega)).1 ⟨by omega, hj_n⟩
-    have ha4_len : a4.toList.length = n := by
-      rw [ha4, List.length_take, h_len_sealed]; omega
-    rcases h_openMsg with ⟨h_iff, h_pt, -⟩
-    obtain ⟨pt, hpt_eq, hpt_take⟩ := h_pt h_t
-    have h_u64 : (0 : UInt64).toNat = 0 := rfl
-    refine
-      ⟨⟨fun _ => ⟨h_len_sealed, ?_⟩, fun _ => by trivial⟩, fun _ => ⟨pt, ?_, ?_⟩, fun h =>
-        absurd h (by decide)⟩
-    · rw [← hx2, ← ha4, ← hx1, ← h_u64]; exact h_iff.mp h_t
-    · rw [← hx2, ← ha4, ← hx1, ← h_u64]; exact hpt_eq
-    · rw [hout_take, ha_take]
-      rw [ha4_len,
-        List.take_of_length_le
-          (by
-            rw [Vector.length_toList]; omega)] at hpt_take
-      exact hpt_take
-  mp_case
-    pre.Millipede.Examples.Wg.openMsg.else =>
-    have h_sl : sealed.toList.length = n + 16 := Nat.eq_of_beq_eq_true (bool_not_bang h_else)
-    have h_ne1 : ¬(True ∧ n = sealed.toList.length) := by omega
-    simp only [openReleased.Pre, openMsg.Pre, Slice.len, Slice.toList_toVector, Nat.zero_add,
-      Nat.sub_zero, h_ne1, ↓reduceIte] at *
-    by_cases hn0 : n = 0
-    · subst hn0; simp_all [Vector.length_toList]; try omega
-    · have h_ne2 : ¬(n = 0 ∧ n + 16 - n = sealed.toList.length) := by omega
-      simp only [h_ne2, ↓reduceIte] at *
-      by_cases hn32 : n = 32 <;>
-        (subst_vars; simp_all [List.length_take, Vector.length_toList]; try omega)
+    simp only [openMsg.Post, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
+      Vector.length_toList, length_range_usize, Nat.zero_add, Nat.sub_zero, Nat.add_sub_cancel_left,
+      List.drop_zero, ite_true, and_self] at *
+    have h_t := bool_not_bang h_else_2
+    rename_i hxH hctIf htagIf houtIf hwrite
+    exact
+      openReleased_ok_post
+        ⟨k, h, sealed, n, out, out', a, _, _, _, _, _, by omega,
+          Nat.eq_of_beq_eq_true (bool_not_bang h_else), hxH, hctIf, htagIf, houtIf, hwrite, hinv⟩
+        ⟨h_openMsg.1.mp h_t, h_openMsg.2.1 h_t⟩
   mp_case
     post.else.then =>
-    simp only [openReleased.Post, Slice.len, Slice.toList_toVector, Nat.sub_zero, Nat.zero_add] at *
-    refine
-      ⟨⟨fun h => absurd h (by decide), fun h => ?_⟩, fun h => absurd h (by decide), fun _ => by
-        trivial⟩
-    exfalso
-    simp only [Bool.not_eq_true'] at h_then
-    rcases h_openMsg with ⟨h_iff, -, -⟩
-    rw [h_then] at h_iff
-    have h_eq : sealed.toList.length = n + 16 := h.1
-    have h_ne1 : ¬(True ∧ n = sealed.toList.length) := by omega
-    have h2 := h.2
-    simp only [UInt64.toNat_zero] at h_iff
-    by_cases hn0 : n = 0
-    · subst hn0
-      have _h_ne0 : ¬(True ∧ 0 = sealed.toList.length) := by omega
-      have _h_t16 : List.take 16 (List.drop 0 sealed.toList) = sealed.toList :=
-        List.take_of_length_le
-          (by
-            rw [List.length_drop, Nat.sub_zero]; omega)
-      have _h_mt :
-        List.take 16 (List.map UInt8.toNat sealed.toList) = List.map UInt8.toNat sealed.toList :=
-        List.take_of_length_le (by simp [h_eq])
-      simp_all
-    · have _h_ne2 : ¬(n = 0 ∧ 16 = sealed.toList.length) := by omega
-      simp_all [List.map_take, List.map_drop]
-  mp_case post.then =>
-    simp only [openReleased.Post, Slice.len] at *
-    refine
-      ⟨⟨fun h => absurd h (by decide), fun h => ?_⟩, fun h => absurd h (by decide), fun _ => by
-        trivial⟩
-    have h_eq : sealed.toList.length = n + 16 := h.1
-    simp [h_eq] at h_then
-  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals try have := sealed.bounded
-  all_goals try have := bool_not_bang ‹¬(_ != _) = true›
+    simp only [openMsg.Post, Slice.len, Slice.toList_toVector, Nat.sub_zero, Nat.zero_add,
+      Nat.add_sub_cancel_left, List.drop_zero, ite_true, and_self, Bool.not_eq_true',
+      UInt64.toNat_zero] at *
+    have h_sl := Nat.eq_of_beq_eq_true (bool_not_bang h_else)
+    simp only [show ¬(True ∧ n = sealed.toList.length) by omega, ite_false] at *
+    rw [h_then, ‹Slice.toList _ = h.toList›] at h_openMsg
+    exact openReleased_fail_post ⟨by assumption, by assumption⟩ h_openMsg.1
+  mp_case post.then => exact openReleased_len_fail h_then
+  all_goals
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try have := sealed.bounded
+    try have := bool_not_bang ‹¬(_ != _) = true›
+    try
+      simp only [openReleased.Pre, openMsg.Pre, Scalar.bound_usize, sizeMax_eq, Scalar.toNat, id,
+        bne_iff_ne, ne_eq, Nat.zero_add, Nat.sub_zero, Nat.add_sub_cancel_left, List.drop_zero,
+        Slice.len, Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, and_self,
+        ite_true] at *
+    try exact True.intro
+    try exact fun _ _ _ => True
+    try omega
+    try exact absurd (by assumption : ¬True) (by decide)
   all_goals
     try
-      simp only [openReleased.Pre, Scalar.bound_usize, sizeMax_eq, Scalar.toNat, id, bne_iff_ne,
-        ne_eq, Nat.sub_zero, and_self, ite_true] at *
-  all_goals try exact True.intro
-  all_goals try exact fun _ _ _ => True
-  all_goals try omega
-  all_goals try (exfalso; simp only [not_true_eq_false] at *; assumption)
-  all_goals
-    try
-      refine ⟨by omega, ?_⟩
-      simp only [Slice.toList_ofVector]
-      rw [Vector.length_toList]
-      by_cases hn32 : n = 32 <;> (subst_vars; simp_all [Slice.len, List.length_take]; try omega)
-  all_goals (exfalso; simp_all)
+      have h_sl : sealed.toList.length = n + 16 := by omega
+      simp only [show ¬(True ∧ n = sealed.toList.length) by omega, ite_false] at *
+      exact openReleased_pre_openMsg ⟨by omega, h_sl⟩ ⟨by simp_all, ‹_›, ‹_›, ‹_›⟩
+  all_goals exact openReleased_out_bound (by assumption) (by omega)
 
 -- The start of an initiation `msg` to the responder whose public key is `pub`: the initiator's
 -- ephemeral key into `epub`, and the chaining key and hash after it into `ck` and `h`.
@@ -358,66 +520,76 @@ mp def initStart (pub : &Arr UInt8 32) (msg : &[UInt8]) (epub : &mut Arr UInt8 3
   kdf1 (&start) (&epub[0...<32]) (&mut ck)
   Blake2s.mixHash (&mut h) (&epub[0...<32])
 
+/-- Extends the ephemeral-key copy invariant in `initStart` by one byte. Proved by
+`Vector.getElem_set` and `getElem!_pos`. -/
+private theorem initStart_loop_step {msg : Slice UInt8} {epub : Vector UInt8 32} {pref : List Nat}
+    {i : Nat} (hi : i = pref.length ∧ i < 32 ∧ msg.len = 148)
+    (hinv : ∀ (j : Nat) (_ : j < 32), j < pref.length → epub[j] = msg.toList[8 + j]!) :
+    ∀ (j : Nat) (_ : j < 32),
+      j < (pref ++ [i]).length →
+        (epub.set i msg.toVector[0 + (8 + i)] hi.2.1)[j] = msg.toList[8 + j]! := by
+  intro j hj hlt
+  simp only [List.length_append, List.length_singleton] at hlt
+  rw [Vector.getElem_set]
+  split
+  · subst_vars
+    have hlen : msg.toList.length = 148 := by simpa [Slice.len] using hi.2.2
+    rw [getElem!_pos msg.toList (8 + j) (by omega)]
+    simp only [Nat.zero_add, ← Slice.toList_toVector, Vector.getElem_toList]
+  · exact hinv j hj (by omega)
+
 mp prove initStart by
   mp_vcgen
   mp_norm
+  mp_case loop_entry =>
+    simp only [List.length_nil] at *
+    omega
+  mp_case loop_step =>
+    obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+    all_goals
+      try (
+          simp only [initStart.Pre, Slice.len, Scalar.toNat, Scalar.bound, id, sizeMax_eq] at *
+          omega)
+    all_goals exact initStart_loop_step ⟨rfl, by omega, h_pre⟩ hinv
+  mp_case
+    loop_exit =>
+    all_goals
+      try (
+          simp only [sizeMax_eq] at *
+          omega)
+    all_goals
+      simp only [initStart.Pre, initStart.Post, Slice.len, chainStart.Post, kdf1.Post, mixHash.Post,
+        length_range_usize, Nat.sub_zero, and_self, ite_true] at *
+      have h_epub : epub'.toList = (msg.toList.drop 8).take 32 :=
+        vec_toList_of_copy (by omega) fun j hj => hinv j hj (by omega)
+      refine ⟨h_epub, ?_, ?_⟩
+      · have h_k1 := congrArg (·[0]!) h_kdf1
+        simp only [List.getElem!_cons_zero] at h_k1
+        rw [h_k1, h_chainStart.1]
+        exact
+          congrArg (fun l => (Rfc7693.kdf chainStartCkSpec (List.map UInt8.toNat l) 1)[0]!)
+            (by assumption)
+      · rw [h_mixHash]
+        simp only [mixHashSpec, List.map_append, h_chainStart.2]
+        exact
+          congrArg
+            (fun l =>
+              Rfc7693.hash
+                (chainStartHSpec (List.map UInt8.toNat pub.toList) ++ List.map UInt8.toNat l))
+            (by assumption)
+  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try have h_sb : Scalar.bound Nat = 4294967296 := rfl
   all_goals
-    (try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
-    (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
-    (try have h_sb : Scalar.bound Nat = 4294967296 := rfl)
-    (try
-        simp only [initStart.Pre, initStart.Post, Slice.len, chainStart.Pre, chainStart.Post,
-          kdf1.Pre, kdf1.Post, mixHash.Pre, mixHash.Post, sizeMax_eq, Scalar.toNat, id, h_sb,
-          length_range_usize, Nat.sub_zero, List.length_nil, and_self, ite_true] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( have hx : x.toList = epub'.toList := by assumption
-        rw [hx, Vector.length_toList]; decide)
-    | ( intro j hj hlt
-        simp only [List.length_append, List.length_singleton] at *
-        rw [Vector.getElem_set]
-        split
-        · rw [getElem!_pos msg.toList (8 + j) (by omega)]
-          have h_eq : i = j := by omega
-          simp only [h_eq, Nat.zero_add]
-          have h_len : msg.len = msg.toList.length := by
-            rw [← Slice.toList_toVector, Vector.length_toList]
-          have h1 :
-            msg.toVector[8 + j]'(by omega) =
-              msg.toVector.toList[8 + j]'(by
-                  rw [Vector.length_toList]; omega) :=
-            (Vector.getElem_toList _).symm
-          rw [h1, ←
-            getElem!_pos msg.toVector.toList (8 + j)
-              (by
-                rw [Vector.length_toList]; omega),
-            Slice.toList_toVector, getElem!_pos msg.toList (8 + j) (by omega)]
-        · obtain ⟨hi, -⟩ : i = pref.length ∧ pref.length + suff.length + 1 = 32 := by assumption
-          exact
-            hinv j hj
-              (by
-                cases Nat.lt_or_eq_of_le (Nat.lt_succ_iff.mp hlt) with
-                | inl h => exact h
-                | inr h => exact absurd (hi.trans h.symm) (by assumption)))
-    | ( have h_epub : epub'.toList = (msg.toList.drop 8).take 32 :=
-          vec_toList_of_copy (by omega) fun j hj => hinv j hj (by omega)
-        refine ⟨h_epub, ?_, ?_⟩
-        · have h_k1 := congrArg (·[0]!) h_kdf1
-          simp only [List.getElem!_cons_zero] at h_k1
-          rw [h_k1, h_chainStart.1]
-          exact
-            congrArg (fun l => (Rfc7693.kdf chainStartCkSpec (List.map UInt8.toNat l) 1)[0]!)
-              (by assumption)
-        · rw [h_mixHash]
-          simp only [mixHashSpec, List.map_append, h_chainStart.2]
-          exact
-            congrArg
-              (fun l =>
-                Rfc7693.hash
-                  (chainStartHSpec (List.map UInt8.toNat pub.toList) ++ List.map UInt8.toNat l))
-              (by assumption))
+    try
+      simp only [initStart.Pre, Slice.len, chainStart.Pre, kdf1.Pre, mixHash.Pre, sizeMax_eq,
+        Scalar.toNat, id, h_sb, Nat.sub_zero, and_self, ite_true] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    have hx : x.toList = epub'.toList := by assumption
+    rw [hx, Vector.length_toList]
+    decide
 
 /-- Inputs and step-1 evidence for `openPartSpec`. This is proof-only data. -/
 private structure OpenPartStep where
@@ -492,33 +664,33 @@ mp def initOpen (priv : &Arr (Secret UInt8) 32) (msg : &[UInt8]) (epub : &Arr UI
   Blake2s.mixHash (&mut h) (&msg[88...<116])
   return true
 
-private theorem initOpen_step1_unique {s : OpenPartStep} {peer1 ck2 h2 : List Nat}
-    (hstep :
-      s.sealed.length = s.n + 16 ∧
-        isZeroBytes (Rfc7748.x25519 s.priv s.peer) = false ∧
-        Rfc8439.aeadOpen ((Rfc7693.kdf s.ck (Rfc7748.x25519 s.priv s.peer) 2)[1]!) (wgNonceSpec 0)
-            s.h (s.sealed.take s.n) (s.sealed.drop s.n) =
-          some s.pt)
-    (h1 : openPartSpec Rfc7748.x25519 s.priv s.peer s.sealed s.ck s.h s.n = some (peer1, ck2, h2)) :
-    peer1 = s.pt ∧
-      ck2 = (Rfc7693.kdf s.ck (Rfc7748.x25519 s.priv s.peer) 2)[0]! ∧
-      h2 = mixHashSpec s.h s.sealed := by
-  rw [openPartSpec_eq_some hstep.1 hstep.2.1 hstep.2.2] at h1
-  cases h1
-  exact ⟨rfl, rfl, rfl⟩
+/-- Hypotheses for one `openPartSpec` derivation step inside `initOpen`. This is proof-only
+evidence. -/
+private structure InitOpenPartCtx (priv epub ck h ck' k' : Vector UInt8 32) (msg : List UInt8)
+    (x : Slice UInt8) (off m : Nat) (pt : List Nat) : Prop where
+  /-- AEAD opening of slice `x` recovers `pt` -/
+  openEq :
+    Rfc8439.aeadOpen (k'.toList.map UInt8.toNat) (wgNonceSpec 0) (h.toList.map UInt8.toNat)
+        ((x.toList.take m).map UInt8.toNat) (((x.toList.drop m).take 16).map UInt8.toNat) =
+      some pt
+  /-- KDF2 produced `(ck', k')` from `(ck, dh)` -/
+  kdfEq :
+    [ck'.toList.map UInt8.toNat, k'.toList.map UInt8.toNat] =
+      Rfc7693.kdf (ck.toList.map UInt8.toNat)
+        (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)) 2
+  /-- DH shared secret is non-zero -/
+  dhNz :
+    isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)) = false
+  /-- slice window lies inside `msg` -/
+  bounds : off + (m + 16) ≤ msg.length
+  /-- slice `x` matches `(msg.drop off).take (m + 16)` -/
+  sliceEq : x.toList = (msg.drop off).take (m + 16)
 
+/-- Rewrites one `openPartSpec` call in `initOpen` to `some (pt, ck', mixHash h slice)`. Proved by
+`aeadOpenSlice_val` and `openPartSpec_eq_some`. -/
 private theorem initOpen_part_spec {priv epub ck h ck' k' : Vector UInt8 32} {msg : List UInt8}
     {x : Slice UInt8} {off m : Nat} {pt : List Nat}
-    (hstep :
-      Rfc8439.aeadOpen (k'.toList.map UInt8.toNat) (wgNonceSpec 0) (h.toList.map UInt8.toNat)
-            ((x.toList.take m).map UInt8.toNat) (((x.toList.drop m).take 16).map UInt8.toNat) =
-          some pt ∧
-        [ck'.toList.map UInt8.toNat, k'.toList.map UInt8.toNat] =
-          Rfc7693.kdf (ck.toList.map UInt8.toNat)
-            (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)) 2 ∧
-        isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)) =
-          false ∧
-        off + (m + 16) ≤ msg.length ∧ x.toList = (msg.drop off).take (m + 16)) :
+    (hstep : InitOpenPartCtx priv epub ck h ck' k' msg x off m pt) :
     openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)
         (((msg.drop off).take (m + 16)).map UInt8.toNat) (ck.toList.map UInt8.toNat)
         (h.toList.map UInt8.toNat) m =
@@ -526,10 +698,10 @@ private theorem initOpen_part_spec {priv epub ck h ck' k' : Vector UInt8 32} {ms
         (pt, ck'.toList.map UInt8.toNat,
           mixHashSpec (h.toList.map UInt8.toNat)
             (((msg.drop off).take (m + 16)).map UInt8.toNat)) := by
-  have ⟨hck, hk⟩ := pair_eq_get01 hstep.2.1
+  have ⟨hck, hk⟩ := pair_eq_get01 hstep.kdfEq
   have hpt :=
-    (aeadOpenSlice_val (msg := msg) (off := off) (m := m) hstep.2.2.2.1 hstep.2.2.2.2).symm.trans
-      hstep.1
+    (aeadOpenSlice_val (msg := msg) (off := off) (m := m) hstep.bounds hstep.sliceEq).symm.trans
+      hstep.openEq
   rw [hk] at hpt
   have hop :=
     openPartSpec_eq_some (s :=
@@ -537,168 +709,361 @@ private theorem initOpen_part_spec {priv epub ck h ck' k' : Vector UInt8 32} {ms
         ((msg.drop off).take (m + 16)).map UInt8.toNat, ck.toList.map UInt8.toNat,
         h.toList.map UInt8.toNat, m, pt⟩)
       (by
+        have := hstep.bounds
         simp only [List.length_map, List.length_take, List.length_drop]
         omega)
-      hstep.2.2.1 hpt
+      hstep.dhNz hpt
   simpa only [← hck] using hop
+
+/-- Closes the first-`openReleased`-failure branch of `initOpen`. Proved by contradicting
+`openReleased.Post` against the `some` branch of `openPartSpec`. -/
+private theorem initOpen_fail_open1 {priv epub ck h ck' k' peer stamp : Vector UInt8 32}
+    {msg x : Slice UInt8} {ok : Bool}
+    (hlen : msg.toList.length = 148 ∧ x.toList = List.take 48 (List.drop 40 msg.toList))
+    (hstep :
+      isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)) =
+          false ∧
+        [ck'.toList.map UInt8.toNat, k'.toList.map UInt8.toNat] =
+          Rfc7693.kdf (ck.toList.map UInt8.toNat)
+            (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)) 2)
+    (hopen :
+      (ok = true ↔
+          x.toList.length = 48 ∧
+            (Rfc8439.aeadOpen (k'.toList.map UInt8.toNat) (wgNonceSpec 0) (h.toList.map UInt8.toNat)
+                  ((x.toList.take 32).map UInt8.toNat)
+                  (((x.toList.drop 32).take 16).map UInt8.toNat)).isSome =
+              true) ∧
+        (!ok) = true) :
+    initOpen.Post priv msg epub ck h peer stamp false ck' h peer stamp := by
+  simp only [initOpen.Post, openPartSpec]
+  refine ⟨⟨fun h => by simp at h, fun ⟨_, _, _, h1, _⟩ => ?_⟩, fun h => by simp at h⟩
+  have hlen48 : (((msg.toList.drop 40).take 48).map UInt8.toNat).length = 48 := by simp [hlen.1]
+  simp only [hlen48, ne_eq, not_true_eq_false, ite_false, hstep.1, Bool.false_eq_true] at h1
+  have hk_eq := (pair_eq_get01 hstep.2).2
+  split at h1
+  · simp at h1
+  · next pt
+      hdec =>
+      have hok : ok = true :=
+        hopen.1.mpr
+          ⟨by simp [hlen.2, hlen.1], by
+            rw [aeadOpenSlice_val (msg := msg.toList) (off := 40) (m := 32) (by omega) hlen.2,
+              hk_eq, hdec]
+            rfl⟩
+      have hnot := hopen.2
+      simp [hok] at hnot
+
+/-- Closes the second-DH-failure branch of `initOpen`. Proved by rewriting the first
+`openPartSpec` and observing the second DH shared secret is zero. -/
+private theorem initOpen_fail_dh2 {priv epub ck h ck1 ckOut h1 peer0 peer stamp : Vector UInt8 32}
+    {msg : Slice UInt8} {b2 : Bool}
+    (hop1 :
+      openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)
+          (((msg.toList.drop 40).take 48).map UInt8.toNat) (ck.toList.map UInt8.toNat)
+          (h.toList.map UInt8.toNat) 32 =
+        some
+          (peer.toList.map UInt8.toNat, ck1.toList.map UInt8.toNat,
+            mixHashSpec (h.toList.map UInt8.toNat)
+              (((msg.toList.drop 40).take 48).map UInt8.toNat)))
+    (hdh2 :
+      (b2 = true ↔
+          isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (peer.toList.map UInt8.toNat)) =
+            false) ∧
+        (!b2) = true) :
+    initOpen.Post priv msg epub ck h peer0 stamp false ckOut h1 peer stamp := by
+  simp only [initOpen.Post]
+  refine ⟨⟨fun h => by simp at h, fun ⟨_, _, _, h1s, h2s⟩ => ?_⟩, fun h => by simp at h⟩
+  with_reducible rw [hop1] at h1s
+  cases h1s
+  simp only [openPartSpec, isZeroBytes_of_false hdh2.1 hdh2.2, ite_true, ite_self,
+    Option.isSome_none, Bool.false_eq_true] at h2s
+
+/-- Closes the second-`openReleased`-failure branch of `initOpen`. Proved by rewriting the first
+`openPartSpec` and contradicting the second `openReleased.Post`. -/
+private theorem initOpen_fail_open2
+    {priv epub ck h ck1 ck2 k2 peer0 h1 peer stamp stamp' : Vector UInt8 32} {msg x : Slice UInt8}
+    {ok : Bool}
+    (hpre1 :
+      msg.toList.length = 148 ∧
+        x.toList = List.take 28 (List.drop 88 msg.toList) ∧
+        openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)
+            (((msg.toList.drop 40).take 48).map UInt8.toNat) (ck.toList.map UInt8.toNat)
+            (h.toList.map UInt8.toNat) 32 =
+          some
+            (peer.toList.map UInt8.toNat, ck1.toList.map UInt8.toNat,
+              mixHashSpec (h.toList.map UInt8.toNat)
+                (((msg.toList.drop 40).take 48).map UInt8.toNat)))
+    (hstep2 :
+      isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (peer.toList.map UInt8.toNat)) =
+          false ∧
+        [ck2.toList.map UInt8.toNat, k2.toList.map UInt8.toNat] =
+          Rfc7693.kdf (ck1.toList.map UInt8.toNat)
+            (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (peer.toList.map UInt8.toNat)) 2)
+    (hopen2 :
+      (ok = true ↔
+          x.toList.length = 28 ∧
+            (Rfc8439.aeadOpen (k2.toList.map UInt8.toNat) (wgNonceSpec 0)
+                  (mixHashSpec (h.toList.map UInt8.toNat)
+                    (((msg.toList.drop 40).take 48).map UInt8.toNat))
+                  ((x.toList.take 12).map UInt8.toNat)
+                  (((x.toList.drop 12).take 16).map UInt8.toNat)).isSome =
+              true) ∧
+        (!ok) = true) :
+    initOpen.Post priv msg epub ck h peer0 stamp false ck2 h1 peer stamp' := by
+  simp only [initOpen.Post]
+  refine ⟨⟨fun h => by simp at h, fun ⟨_, _, _, h1, h2s⟩ => ?_⟩, fun h => by simp at h⟩
+  with_reducible rw [hpre1.2.2] at h1
+  cases h1
+  have hlen28 : (((msg.toList.drop 88).take 28).map UInt8.toNat).length = 28 := by simp [hpre1.1]
+  simp only [openPartSpec, hlen28, ne_eq, not_true_eq_false, ite_false, hstep2.1,
+    Bool.false_eq_true] at h2s
+  have hk2_eq := (pair_eq_get01 hstep2.2).2
+  split at h2s
+  · simp at h2s
+  · next pt2
+      hdec2 =>
+      have hok : ok = true :=
+        hopen2.1.mpr
+          ⟨by simp [hpre1.2.1, hpre1.1], by
+            rw [aeadOpenSlice_val (msg := msg.toList) (off := 88) (m := 12) (by omega) hpre1.2.1,
+              hk2_eq, hdec2]
+            rfl⟩
+      have hnot := hopen2.2
+      simp [hok] at hnot
+
+/-- Rewrites a `mixHash.Post` equality along a slice-view equality `s.toList = (msg.drop off).take len`.
+Proved by rewriting `hs` and `List.map_append`. -/
+private theorem initOpen_mix_apply {msg : List UInt8} {s : Slice UInt8} {h0 h1 : Vector UInt8 32}
+    {off len : Nat}
+    (hmix : h1.toList.map UInt8.toNat = Rfc7693.hash ((h0.toList ++ s.toList).map UInt8.toNat))
+    (hs : s.toList = List.take len (List.drop off msg)) :
+    h1.toList.map UInt8.toNat =
+      mixHashSpec (h0.toList.map UInt8.toNat) (((msg.drop off).take len).map UInt8.toNat) := by
+  rw [hmix, hs, List.map_append]
+  rfl
+
+/-- Closes the success branch of `initOpen` from the two `openPartSpec` equalities and final hash
+equality. Proved directly by instantiating the existential witnesses. -/
+private theorem initOpen_ok_post
+    {priv epub ck h ck1 ck2 h2 peer0 peer stamp0 stamp : Vector UInt8 32} {msg : Slice UInt8}
+    {pt1 pt2 : List Nat}
+    (hop1 :
+      openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)
+          (((msg.toList.drop 40).take 48).map UInt8.toNat) (ck.toList.map UInt8.toNat)
+          (h.toList.map UInt8.toNat) 32 =
+        some
+          (pt1, ck1.toList.map UInt8.toNat,
+            mixHashSpec (h.toList.map UInt8.toNat)
+              (((msg.toList.drop 40).take 48).map UInt8.toNat)))
+    (hop2 :
+      openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) pt1
+          (((msg.toList.drop 88).take 28).map UInt8.toNat) (ck1.toList.map UInt8.toNat)
+          (mixHashSpec (h.toList.map UInt8.toNat) (((msg.toList.drop 40).take 48).map UInt8.toNat))
+          12 =
+        some
+          (pt2, ck2.toList.map UInt8.toNat,
+            mixHashSpec
+              (mixHashSpec (h.toList.map UInt8.toNat)
+                (((msg.toList.drop 40).take 48).map UInt8.toNat))
+              (((msg.toList.drop 88).take 28).map UInt8.toNat)))
+    (hout :
+      peer.toList.map UInt8.toNat = pt1 ∧
+        (stamp.toList.take 12).map UInt8.toNat = pt2 ∧
+        h2.toList.map UInt8.toNat =
+          mixHashSpec
+            (mixHashSpec (h.toList.map UInt8.toNat)
+              (((msg.toList.drop 40).take 48).map UInt8.toNat))
+            (((msg.toList.drop 88).take 28).map UInt8.toNat)) :
+    initOpen.Post priv msg epub ck h peer0 stamp0 true ck2 h2 peer stamp := by
+  simp only [initOpen.Post]
+  refine
+    ⟨⟨fun _ =>
+        ⟨pt1, _, _, hop1, by
+          rw [hop2]
+          exact Option.isSome_some⟩,
+        fun _ => trivial⟩,
+      fun _ => ⟨pt1, _, _, pt2, _, _, hop1, hop2, hout.1, hout.2.1, rfl, hout.2.2⟩⟩
+
+/-- Slice length bound for `initOpen` sub-slices passed to `mixHash`. Proved by
+`List.length_take_le`. -/
+private theorem initOpen_slice_le {msg : List UInt8} {s : Slice UInt8} {n m : Nat}
+    (hs : s.toList = List.take n (List.drop m msg)) (hn : n ≤ 65536) : s.toList.length ≤ 65536 := by
+  rw [hs]
+  exact Nat.le_trans (List.length_take_le n _) hn
+
+/-- Non-zero slice offsets never equal the full-buffer identity guard. Proved by `Nat.ne_of_gt`. -/
+private theorem initOpen_slice_ne {off len tot : Nat} (h : 0 < off) : ¬(off = 0 ∧ len = tot) :=
+  fun hc => absurd hc.1 (Nat.ne_of_gt h)
+
+/-- Closes the first DH-failure branch of `initOpen`. Proved by `isZeroBytes_of_false`. -/
+private theorem initOpen_dh1_fail
+    {priv epub ck h peer0 stamp0 peer' ckOut hOut stamp' : Vector UInt8 32} {msg : Slice UInt8}
+    {g : Bool}
+    (hdh :
+      g = true ↔
+        isZeroBytes (Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)) =
+          false)
+    (hfalse : (!g) = true) :
+    initOpen.Post priv msg epub ck h peer0 stamp0 false ckOut hOut peer' stamp' := by
+  simp only [initOpen.Post, openPartSpec]
+  refine ⟨⟨fun hb => by simp at hb, fun ⟨_, _, _, h1, _⟩ => ?_⟩, fun hb => by simp at hb⟩
+  simp [isZeroBytes_of_false hdh hfalse] at h1
+
+/-- Bundled static inputs for closing the final success branch of `initOpen`. This is data. -/
+private structure InitOpenStep2Ctx where
+  /-- responder static private key -/
+  priv : Vector UInt8 32
+  /-- initiator ephemeral public key -/
+  epub : Vector UInt8 32
+  /-- initiation message slice -/
+  msg : Slice UInt8
+  /-- initial chaining key -/
+  ck : Vector UInt8 32
+  /-- initial transcript hash -/
+  h : Vector UInt8 32
+  /-- initial peer static key buffer -/
+  peer0 : Vector UInt8 32
+  /-- initial timestamp buffer -/
+  stamp0 : Vector UInt8 32
+
+/-- Bundled second-stage DH, AEAD open, and `mixHash` evidence for `initOpen`. This is proof-only
+evidence. -/
+private structure InitOpenStep2Ev (c : InitOpenStep2Ctx)
+    (ck1 h1 peer' ck2 k2 h2 stamp' : Vector UInt8 32) (x2 xh2 : Slice UInt8) (g3 g4 : Bool) :
+    Prop where
+  /-- initiation message length is 148 bytes -/
+  lenOk : c.msg.toList.length = 148
+  /-- first-stage transcript hash after mixing encrypted static key -/
+  h1Eq :
+    h1.toList.map UInt8.toNat =
+      mixHashSpec (c.h.toList.map UInt8.toNat) (((c.msg.toList.drop 40).take 48).map UInt8.toNat)
+  /-- second `mixDh` non-zero check and KDF2 output -/
+  dh :
+    ((g3 = true ↔
+          isZeroBytes
+              (Rfc7748.x25519 (c.priv.toList.map UInt8.toNat) (peer'.toList.map UInt8.toNat)) =
+            false) ∧
+        (g3 = true →
+          [ck2.toList.map UInt8.toNat, k2.toList.map UInt8.toNat] =
+            Rfc7693.kdf (ck1.toList.map UInt8.toNat)
+              (Rfc7748.x25519 (c.priv.toList.map UInt8.toNat) (peer'.toList.map UInt8.toNat)) 2)) ∧
+      (!g3) ≠ true
+  /-- second `openReleased` plaintext output and success flag -/
+  open2 :
+    (g4 = true →
+        ∃ pt,
+          Rfc8439.aeadOpen (k2.toList.map UInt8.toNat) (wgNonceSpec 0) (h1.toList.map UInt8.toNat)
+                ((x2.toList.take 12).map UInt8.toNat)
+                (((x2.toList.drop 12).take 16).map UInt8.toNat) =
+              some pt ∧
+            (stamp'.toList.take 12).map UInt8.toNat = pt) ∧
+      (!g4) ≠ true
+  /-- ciphertext slice matches bytes `[88, 116)` of `msg` -/
+  x2Eq : x2.toList = (c.msg.toList.drop 88).take 28
+  /-- second `mixHash` output and matching slice -/
+  mix2 :
+    h2.toList.map UInt8.toNat = Rfc7693.hash ((h1.toList ++ xh2.toList).map UInt8.toNat) ∧
+      xh2.toList = (c.msg.toList.drop 88).take 28
+
+/-- Closes the final success branch of `initOpen` from the first-stage proof and the second DH,
+AEAD open, and `mixHash` postconditions. Proved by `initOpen_part_spec` and `initOpen_ok_post`. -/
+private theorem initOpen_step2_ok {c : InitOpenStep2Ctx}
+    {ck1 h1 peer' ck2 k2 h2 stamp' : Vector UInt8 32} {x2 xh2 : Slice UInt8} {g3 g4 : Bool}
+    (hop1 :
+      openPartSpec Rfc7748.x25519 (c.priv.toList.map UInt8.toNat) (c.epub.toList.map UInt8.toNat)
+          ((c.msg.toList.drop 40).take 48 |>.map UInt8.toNat) (c.ck.toList.map UInt8.toNat)
+          (c.h.toList.map UInt8.toNat) 32 =
+        some
+          (peer'.toList.map UInt8.toNat, ck1.toList.map UInt8.toNat,
+            mixHashSpec (c.h.toList.map UInt8.toNat)
+              (((c.msg.toList.drop 40).take 48).map UInt8.toNat)))
+    (hmid : InitOpenStep2Ev c ck1 h1 peer' ck2 k2 h2 stamp' x2 xh2 g3 g4) :
+    initOpen.Post c.priv c.msg c.epub c.ck c.h c.peer0 c.stamp0 true ck2 h2 peer' stamp' := by
+  have hlen := hmid.lenOk
+  have ⟨pt2, hpt2_eq, hpt2_take⟩ := hmid.open2.1 (bool_not_bang hmid.open2.2)
+  have hop2 :=
+    initOpen_part_spec (msg := c.msg.toList) (off := 88) (m := 12)
+      ⟨hpt2_eq, hmid.dh.1.2 (bool_not_bang hmid.dh.2), hmid.dh.1.1.mp (bool_not_bang hmid.dh.2), by
+        omega, hmid.x2Eq⟩
+  have hmix2 := initOpen_mix_apply (off := 88) (len := 28) hmid.mix2.1 hmid.mix2.2
+  rw [hmid.h1Eq] at hop2 hmix2
+  exact initOpen_ok_post hop1 hop2 ⟨rfl, hpt2_take, hmix2⟩
 
 set_option mp.proofHeartbeats 800000 in
 set_option maxRecDepth 2048 in
 mp prove initOpen by
   mp_vcgen
   mp_norm
-  mp_case post.then =>
-    simp only [initOpen.Post, openPartSpec, mixDh.Post] at *
-    refine ⟨⟨fun h => by simp at h, fun ⟨_, _, _, h1, _⟩ => ?_⟩, fun h => by simp at h⟩
-    simp [isZeroBytes_of_false h_mixDh.1 h_then] at h1
+  mp_case post.then => exact initOpen_dh1_fail h_mixDh.1 h_then
   mp_case
     post.else.then =>
-    simp only [initOpen.Pre, initOpen.Post, openPartSpec, mixDh.Post, openReleased.Post, Slice.len,
-      Slice.toList_toVector, Nat.zero_add] at *
-    refine ⟨⟨fun h => by simp at h, fun ⟨_, _, _, h1, _⟩ => ?_⟩, fun h => by simp at h⟩
-    have hdh := h_mixDh.1.mp (bool_not_bang h_else)
-    have hkdf := h_mixDh.2.1 (bool_not_bang h_else)
-    have hlen48 : (((msg.toList.drop 40).take 48).map UInt8.toNat).length = 48 := by
-      simp; omega
-    simp only [hlen48, ne_eq, not_true_eq_false, ite_false, hdh, Bool.false_eq_true] at h1
-    have hk_eq := congrArg (·[1]!) hkdf
-    split at h1
-    · simp at h1
-    · have h_op :=
-        h_openReleased.1.mpr
-          (by
-            clear h_mixDh hkdf h1 hdh hlen48 h_else h_then
-            exact
-              ⟨by simp_all, by
-                simp_all [List.map_take, List.map_drop, List.drop_take, List.take_take]⟩)
-      rw [h_op] at h_then; simp at h_then
+    simp only [initOpen.Pre, mixDh.Post, openReleased.Post, Slice.len, Slice.toList_toVector,
+      Nat.zero_add, show 88 - 40 = 48 from rfl, initOpen_slice_ne (by decide : 0 < 40),
+      ite_false] at *
+    exact
+      initOpen_fail_open1 ⟨h_pre, by with_reducible assumption⟩
+        ⟨h_mixDh.1.mp (bool_not_bang h_else), h_mixDh.2.1 (bool_not_bang h_else)⟩
+        ⟨h_openReleased.1, h_then⟩
   mp_case
-    post.else.else.then =>
-    have hne40 : ¬(40 = 0 ∧ 48 = msg.toList.length) := fun h => absurd h.1 (by decide)
-    have hsub48 : 88 - 40 = 48 := rfl
-    simp only [initOpen.Pre, initOpen.Post, mixDh.Post, openReleased.Post, mixHash.Post, Slice.len,
-      Slice.toList_toVector, Nat.zero_add, hsub48, hne40, ite_false] at *
-    refine ⟨⟨fun h => by simp at h, fun ⟨_, _, _, h1, h2s⟩ => ?_⟩, fun h => by simp at h⟩
-    have ⟨pt1, hpt1_eq, hpt1_take⟩ := h_openReleased.2.1 (bool_not_bang h_else_2)
-    rw [List.take_of_length_le (by simp)] at hpt1_take
-    have hop1 :=
-      initOpen_part_spec (msg := msg.toList) (off := 40) (m := 32)
-        ⟨hpt1_eq, h_mixDh.2.1 (bool_not_bang h_else), h_mixDh.1.mp (bool_not_bang h_else), by omega,
-          by with_reducible assumption⟩
-    with_reducible rw [hop1] at h1
-    cases h1
-    have h_m2 := h_mixDh_2; rw [hpt1_take] at h_m2
-    simp only [openPartSpec, isZeroBytes_of_false h_m2.1 h_then, ite_true, ite_self,
-      Option.isSome_none, Bool.false_eq_true] at h2s
-  mp_case
-    post.else.else.else.then =>
-    have hne40 : ¬(40 = 0 ∧ 48 = msg.toList.length) := fun h => absurd h.1 (by decide)
-    have hne88 : ¬(88 = 0 ∧ 28 = msg.toList.length) := fun h => absurd h.1 (by decide)
-    have hsub48 : 88 - 40 = 48 := rfl; have hsub28 : 116 - 88 = 28 := rfl
-    simp only [initOpen.Pre, initOpen.Post, mixDh.Post, openReleased.Post, mixHash.Post, Slice.len,
-      Slice.toList_toVector, Nat.zero_add, hsub48, hsub28, hne40, hne88, ite_false] at *
-    refine ⟨⟨fun h => by simp at h, fun ⟨_, _, _, h1, h2s⟩ => ?_⟩, fun h => by simp at h⟩
-    have ⟨pt1, hpt1_eq, hpt1_take⟩ := h_openReleased.2.1 (bool_not_bang h_else_2)
-    rw [List.take_of_length_le (by simp)] at hpt1_take
-    have hop1 :=
-      initOpen_part_spec (msg := msg.toList) (off := 40) (m := 32)
-        ⟨hpt1_eq, h_mixDh.2.1 (bool_not_bang h_else), h_mixDh.1.mp (bool_not_bang h_else), by omega,
-          by with_reducible assumption⟩
-    with_reducible rw [hop1] at h1
-    cases h1
-    have h_m2 := h_mixDh_2; rw [hpt1_take] at h_m2
-    have hdh2 := h_m2.1.mp (bool_not_bang h_else_3)
-    have hk2_eq := (pair_eq_get01 (h_m2.2.1 (bool_not_bang h_else_3))).2
-    have hh2_eq :=
-      h_mixHash.trans
-        (congrArg (fun l => Rfc7693.hash (List.map UInt8.toNat (h.toList ++ l))) (by assumption))
-    simp only [List.map_append] at hh2_eq
-    have hlen28 : (((msg.toList.drop 88).take 28).map UInt8.toNat).length = 28 := by simp [h_pre]
-    simp only [openPartSpec, hlen28, ne_eq, not_true_eq_false, ite_false, hdh2,
-      Bool.false_eq_true] at h2s
-    split at h2s
-    · simp at h2s
-    · next pt2 hopen2 =>
-        try dsimp only at hopen2
-        have h_op2 :=
-          h_openReleased_2.1.mpr
-            (by
-              clear h_mixDh h_openReleased h_mixHash h_mixDh_2 h_m2 h_openReleased_2 hdh2 hpt1_take
-                hlen28 h2s hop1
-              have hx28 : x.toList = (msg.toList.drop 88).take 28 := by assumption
-              refine
-                ⟨by
-                  rw [hx28, List.length_take, List.length_drop]; omega, ?_⟩
-              rw [aeadOpenSlice_val (msg := msg.toList) (off := 88) (m := 12) (by omega) hx28,
-                hk2_eq, hh2_eq]
-              simp only [mixHashSpec] at hopen2 ⊢
-              rw [hopen2]
-              trivial)
-        rw [h_op2] at h_then; simp at h_then
-  mp_case
-    post.else.else.else.else =>
-    have hne40 : ¬(40 = 0 ∧ 48 = msg.toList.length) := fun h => absurd h.1 (by decide)
-    have hne88 : ¬(88 = 0 ∧ 28 = msg.toList.length) := fun h => absurd h.1 (by decide)
-    have hsub48 : 88 - 40 = 48 := rfl; have hsub28 : 116 - 88 = 28 := rfl
-    simp only [initOpen.Pre, mixDh.Post, openReleased.Post, mixHash.Post, Slice.len,
-      Slice.toList_toVector, Nat.zero_add, hsub48, hsub28, hne40, hne88, ite_false] at *
-    all_goals try (simp only [sizeMax_eq] at *; omega)
+    post.else.else =>
     all_goals
-      have ⟨pt1, hpt1_eq, hpt1_take⟩ := h_openReleased.2.1 (bool_not_bang h_else_2)
-      rw [List.take_of_length_le (by simp)] at hpt1_take
-      have h_m2 := h_mixDh_2; rw [hpt1_take] at h_m2
-      have ⟨pt2, hpt2_eq, hpt2_take⟩ := h_openReleased_2.2.1 (bool_not_bang h_else_4)
-      have hop1 :=
-        initOpen_part_spec (msg := msg.toList) (off := 40) (m := 32)
-          ⟨hpt1_eq, h_mixDh.2.1 (bool_not_bang h_else), h_mixDh.1.mp (bool_not_bang h_else), by
-            omega, by with_reducible assumption⟩
-      have hop2 :=
-        initOpen_part_spec (msg := msg.toList) (off := 88) (m := 12)
-          ⟨hpt2_eq, h_mixDh_2.2.1 (bool_not_bang h_else_3), h_mixDh_2.1.mp (bool_not_bang h_else_3),
-            by omega, by with_reducible assumption⟩
-      with_reducible rw [hpt1_take] at hop2
-      have h_mix_apply :
-        ∀ {s : Slice UInt8} {h0 : Vector UInt8 32} {off len : Nat},
-          s.toList = List.take len (List.drop off msg.toList) →
-            Rfc7693.hash (List.map UInt8.toNat (h0.toList ++ s.toList)) =
-              mixHashSpec (h0.toList.map UInt8.toNat)
-                (((msg.toList.drop off).take len).map UInt8.toNat) :=
-        fun hs => by
-        rw [hs, List.map_append]; rfl
-      have hmix1 :=
-        h_mixHash.trans (h_mix_apply (off := 40) (len := 48) (by with_reducible assumption))
-      have hmix2 :=
-        h_mixHash_2.trans (h_mix_apply (off := 88) (len := 28) (by with_reducible assumption))
-      clear h_mixDh h_openReleased h_mixDh_2 h_m2 h_openReleased_2 h_mixHash h_mixHash_2
-      rw [hmix1] at hop2 hmix2
-      simp only [initOpen.Post]
-      with_reducible
+      try (
+          simp only [sizeMax_eq] at *
+          omega)
+    all_goals
+      try
+        simp only [initOpen.Pre, mixDh.Post, openReleased.Post, mixHash.Post, Slice.len,
+          Slice.toList_toVector, Nat.zero_add, show 88 - 40 = 48 from rfl,
+          show 116 - 88 = 28 from rfl, initOpen_slice_ne (by decide : 0 < 40),
+          initOpen_slice_ne (by decide : 0 < 88), ite_false] at *
+        have ⟨pt1, hpt1_eq, hpt1_take⟩ := h_openReleased.2.1 (bool_not_bang h_else_2)
+        rw [List.take_of_length_le (by simp)] at hpt1_take
+        have hop1 :=
+          initOpen_part_spec (msg := msg.toList) (off := 40) (m := 32)
+            ⟨hpt1_eq, h_mixDh.2.1 (bool_not_bang h_else), h_mixDh.1.mp (bool_not_bang h_else), by
+              omega, by with_reducible assumption⟩
+        have hmix1 :=
+          initOpen_mix_apply (off := 40) (len := 48) h_mixHash (by with_reducible assumption)
+        rw [← hpt1_take] at hop1
+    all_goals try exact initOpen_fail_dh2 hop1 ⟨h_mixDh_2.1, h_then⟩
+    all_goals
+      try
+        rw [hmix1] at h_openReleased_2
         exact
-          ⟨⟨fun _ =>
-              ⟨pt1, _, _, hop1, by
-                rw [hop2]; exact Option.isSome_some⟩,
-              fun _ => trivial⟩,
-            fun _ => ⟨pt1, _, _, pt2, _, _, hop1, hop2, hpt1_take, hpt2_take, rfl, hmix2⟩⟩
-  all_goals try clear h_mixDh h_openReleased h_mixHash h_mixDh_2 h_openReleased_2 h_mixHash_2
+          initOpen_fail_open2 ⟨h_pre, by assumption, hop1⟩
+            ⟨h_mixDh_2.1.mp (bool_not_bang h_else_3), h_mixDh_2.2.1 (bool_not_bang h_else_3)⟩
+            ⟨h_openReleased_2.1, h_then⟩
+    all_goals
+      try
+        exact
+          initOpen_step2_ok (c := ⟨priv, epub, msg, ck, h, peer, stamp⟩) hop1
+            ⟨h_pre, hmix1, ⟨⟨h_mixDh_2.1, h_mixDh_2.2.1⟩, h_else_3⟩,
+              ⟨h_openReleased_2.2.1, h_else_4⟩, by with_reducible assumption,
+              ⟨h_mixHash_2, by with_reducible assumption⟩⟩
   all_goals
-    have hne40 : ¬(40 = 0 ∧ 48 = msg.toList.length) := fun h => absurd h.1 (by decide)
-    have hne88 : ¬(88 = 0 ∧ 28 = msg.toList.length) := fun h => absurd h.1 (by decide)
-    have hsub48 : 88 - 40 = 48 := rfl; have hsub28 : 116 - 88 = 28 := rfl
+    try clear h_mixDh h_openReleased h_mixHash h_mixDh_2 h_openReleased_2 h_mixHash_2
     try
       simp only [initOpen.Pre, mixDh.Pre, openReleased.Pre, mixHash.Pre, Slice.len,
-        Slice.toList_toVector, Nat.zero_add, sizeMax_eq, hsub48, hsub28, hne40, hne88, ite_false,
-        List.length_take] at *
-  all_goals try exact True.intro
-  all_goals try omega
-  all_goals
-    have hlen_sub :
-      ∀ (s : Slice UInt8) (n m : Nat),
-        s.toList = List.take n (List.drop m msg.toList) → n ≤ 65536 → s.toList.length ≤ 65536 :=
-      fun s n m hs hn => by
-      rw [hs]; exact Nat.le_trans (List.length_take_le n _) hn
-    first
-    | (refine hlen_sub _ 48 40 ?_ (by omega) <;> assumption)
-    | (refine hlen_sub _ 28 88 ?_ (by omega) <;> assumption)
+        Slice.toList_toVector, Nat.zero_add, sizeMax_eq, show 88 - 40 = 48 from rfl,
+        show 116 - 88 = 28 from rfl, initOpen_slice_ne (by decide : 0 < 40),
+        initOpen_slice_ne (by decide : 0 < 88), ite_false, List.length_take] at *
+    try exact True.intro
+    try omega
+  all_goals try exact initOpen_slice_le (n := 48) (m := 40) (by assumption) (by omega)
+  all_goals exact initOpen_slice_le (n := 28) (m := 88) (by assumption) (by omega)
+
+/-- Loop invariant for copying the 12-byte TAI64N timestamp in `consumeInit`. This is proof-only
+evidence. -/
+private structure ConsumeInitInv (init init' : Init) (stamp : Vector UInt8 32) (n : Nat) :
+    Prop where
+  /-- peer static public key is unchanged -/
+  peerEq : init'.peer = init.peer
+  /-- transcript hash is unchanged -/
+  hEq : init'.h = init.h
+  /-- initiator ephemeral public key is unchanged -/
+  epubEq : init'.epub = init.epub
+  /-- first `n` timestamp bytes match `stamp` -/
+  stampEq : ∀ (j : Nat) (_ : j < 12), j < n → init'.stamp[j] = stamp[j]
 
 -- Open the initiation `msg` of 148 bytes, whose MACs are already checked, to the responder whose
 -- private and public keys are `priv` and `pub`, and keep what the response needs in `init`: false
@@ -724,11 +1089,7 @@ public mp def consumeInit (priv : &Arr (Secret UInt8) 32) (pub : &Arr UInt8 32) 
   if !initOpen (&priv) msg (&init.epub) (&mut ck) (&mut init.h) (&mut init.peer) (&mut stamp) then
     return false
   for i in 0...<12
-      invariant pref _ =>
-      init'.peer = init.peer ∧
-        init'.h = init.h ∧
-        init'.epub = init.epub ∧
-        ∀ (j : Nat) (_ : j < 12), j < pref.length → init'.stamp[j] = stamp[j] do
+      invariant pref _ => ConsumeInitInv init init' stamp pref.length do
     init.stamp[i] := stamp[i]
   init.ck := ck
   init.sender :=
@@ -757,101 +1118,179 @@ private theorem decodeLE4_at4 {msg : Slice UInt8} (hlen : msg.len = 148) :
     hg 2 (by omega), hg 3 (by omega)]
   rfl
 
+/-- Verified length and `initStart` outputs for `consumeInit`. This is proof-only evidence. -/
+private structure ConsumeInitStart (pub epub ck0 h1 : Vector UInt8 32) (msg : Slice UInt8) :
+    Prop where
+  /-- initiation message has length `initiationLen` -/
+  lenOk : msg.toList.length = initiationLen
+  /-- `epub` matches bytes `[8, 40)` of `msg` -/
+  epubEq : epub.toList = (msg.toList.drop 8).take 32
+  /-- `ck0` matches the KDF1 output after mixing `epub` -/
+  ck0Eq :
+    ck0.toList.map UInt8.toNat = (Rfc7693.kdf chainStartCkSpec (epub.toList.map UInt8.toNat) 1)[0]!
+  /-- `h1` matches the transcript hash after mixing `epub` -/
+  h1Eq :
+    h1.toList.map UInt8.toNat =
+      mixHashSpec (chainStartHSpec (pub.toList.map UInt8.toNat)) (epub.toList.map UInt8.toNat)
+
+/-- Closes the `initOpen`-failure branch of `consumeInit`. Proved by unfolding `consumeInitSpec`
+and contradicting `hopen` when both `openPartSpec` steps succeed. -/
+private theorem consumeInit_fail_post {priv pub epub ck0 h1 : Vector UInt8 32} {msg : Slice UInt8}
+    {init init' : Init} {ok : Bool} (hstart : ConsumeInitStart pub epub ck0 h1 msg)
+    (hopen :
+      (ok = true ↔
+          ∃ peer1 ck2 h2,
+            openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)
+                  (((msg.toList.drop 40).take 48).map UInt8.toNat) (ck0.toList.map UInt8.toNat)
+                  (h1.toList.map UInt8.toNat) 32 =
+                some (peer1, ck2, h2) ∧
+              (openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) peer1
+                    (((msg.toList.drop 88).take 28).map UInt8.toNat) ck2 h2 12).isSome =
+                true) ∧
+        (!ok) = true) :
+    consumeInit.Post priv pub msg init false init' := by
+  have hlen_nat : (msg.toList.map UInt8.toNat).length = initiationLen := by
+    simp only [List.length_map, hstart.lenOk]
+  refine ⟨⟨fun h => by simp at h, fun h => ?_⟩, fun h => by simp at h⟩
+  simp only [consumeInitSpec, hlen_nat, ne_eq, not_true_eq_false, ite_false] at h
+  rw [← List.map_drop, ← List.map_take, ← hstart.epubEq, ← hstart.ck0Eq, ← hstart.h1Eq] at h
+  split at h
+  · simp at h
+  · next peer1 ck2 h2 heq1 =>
+      split at h
+      · simp at h
+      · next stamp1 ck3 h3
+          heq2 =>
+          have h_op : ok = true :=
+            hopen.1.mpr
+              ⟨peer1, ck2, h2, by simpa [← List.map_drop, ← List.map_take] using heq1,
+                Option.isSome_iff_exists.mpr
+                  ⟨(stamp1, ck3, h3), by simpa [← List.map_drop, ← List.map_take] using heq2⟩⟩
+          have hnot := hopen.2
+          simp [h_op] at hnot
+
+/-- Proves `k < msg.len` for any byte offset `k < initiationLen` in an initiation slice. Proved by
+rewriting `Slice.len`. -/
+private theorem init_idx_lt {msg : Slice UInt8} {k : Nat} (h : msg.toList.length = initiationLen)
+    (hk : k < initiationLen) : k < msg.len := by simpa [Slice.len, h] using hk
+
+/-- Closes the success branch of `consumeInit`. Proved by unfolding `consumeInitSpec`, matching
+the two `openPartSpec` calls, and decoding the 4-byte sender index via `decodeLE4_at4`. -/
+private theorem consumeInit_ok_post {priv pub epub ck0 h1 ck' h' peer stamp : Vector UInt8 32}
+    {msg : Slice UInt8} {init0 initMid init' : Init} (hstart : ConsumeInitStart pub epub ck0 h1 msg)
+    (hinv :
+      ConsumeInitInv initMid init' stamp 12 ∧
+        initMid.peer = peer ∧ initMid.h = h' ∧ initMid.epub = epub)
+    (hopen :
+      ∃ peer1 ck2 h2 stamp1 ck3 h3,
+        openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) (epub.toList.map UInt8.toNat)
+              (((msg.toList.drop 40).take 48).map UInt8.toNat) (ck0.toList.map UInt8.toNat)
+              (h1.toList.map UInt8.toNat) 32 =
+            some (peer1, ck2, h2) ∧
+          openPartSpec Rfc7748.x25519 (priv.toList.map UInt8.toNat) peer1
+              (((msg.toList.drop 88).take 28).map UInt8.toNat) ck2 h2 12 =
+            some (stamp1, ck3, h3) ∧
+          peer.toList.map UInt8.toNat = peer1 ∧
+          (stamp.toList.take 12).map UInt8.toNat = stamp1 ∧
+          ck'.toList.map UInt8.toNat = ck3 ∧ h'.toList.map UInt8.toNat = h3) :
+    consumeInit.Post priv pub msg init0 true
+      { init' with
+        ck := ck',
+        sender :=
+          (msg.toVector[4]'(init_idx_lt hstart.lenOk (by decide))).toUInt64 |||
+            ((msg.toVector[5]'(init_idx_lt hstart.lenOk (by decide))).toUInt64 <<< 8) |||
+            ((msg.toVector[6]'(init_idx_lt hstart.lenOk (by decide))).toUInt64 <<< 16) |||
+            ((msg.toVector[7]'(init_idx_lt hstart.lenOk (by decide))).toUInt64 <<< 24) } := by
+  have hlen := hstart.lenOk
+  have hlen_nat : (msg.toList.map UInt8.toNat).length = initiationLen := by
+    simp only [List.length_map, hlen]
+  obtain ⟨peer1, ck2, hrest0⟩ := hopen
+  obtain ⟨h2, stamp1, hrest1⟩ := hrest0
+  obtain ⟨ck3, h3, hrest2⟩ := hrest1
+  obtain ⟨hop1, hop2, hrest3⟩ := hrest2
+  obtain ⟨hpeer, hstamp, hrest4⟩ := hrest3
+  obtain ⟨hck, hh⟩ := hrest4
+  have hstamp_eq : List.map UInt8.toNat init'.stamp.toList = stamp1 := by
+    rw [← hstamp]
+    congr 1
+    apply List.ext_getElem (by simp)
+    intro j hj1 _
+    have hj12 : j < 12 := by
+      simp only [Vector.length_toList] at hj1
+      omega
+    simpa [Vector.getElem_toList] using hinv.1.stampEq j hj12 hj12
+  have hsender := decodeLE4_at4 (by simpa [Slice.len, initiationLen] using hlen)
+  have hspec :
+    consumeInitSpec Rfc7748.x25519 (List.map UInt8.toNat priv.toList)
+        (List.map UInt8.toNat pub.toList) (List.map UInt8.toNat msg.toList) =
+      some
+        (InitSpec.mk peer1 stamp1 ck3 h3 (List.map UInt8.toNat ((msg.toList.drop 8).take 32))
+          (decodeLE4Spec (List.take 4 (List.drop 4 (List.map UInt8.toNat msg.toList))))) := by
+    simp only [consumeInitSpec, hlen_nat, ne_eq, not_true_eq_false, ite_false]
+    rw [← List.map_drop, ← List.map_take, ← hstart.epubEq, ← hstart.ck0Eq, ← hstart.h1Eq]
+    simp_all [← List.map_drop, ← List.map_take]
+  refine ⟨⟨fun _ => by simp only [hspec, Option.isSome_some], fun _ => rfl⟩, fun _ => ?_⟩
+  rw [hspec]
+  congr 1
+  simp_all [Init.toSpec, hinv.1.peerEq, hinv.1.hEq, hinv.1.epubEq, hstart.epubEq, List.map_drop,
+    List.map_take]
+
 mp prove consumeInit by
   mp_vcgen
   mp_case post.then =>
-    try simp only [consumeInit.Post, consumeInitSpec, bne_iff_ne, ne_eq] at *
+    simp only [consumeInit.Post, consumeInitSpec, bne_iff_ne, ne_eq] at *
     have hne : (msg.toList.map UInt8.toNat).length ≠ initiationLen := by
       simpa [initiationLen] using h_then
-    try simp only [hne, Bool.false_eq_true, false_implies]
+    simp only [hne, Bool.false_eq_true, false_implies]
   mp_case
     post.else.then =>
-    try
-      simp only [consumeInit.Post, consumeInitSpec, initStart.Post, initOpen.Post, bne_iff_ne,
-        ne_eq, Slice.toList_toVector, true_and, ite_true] at *
-    have hlen : msg.toList.length = initiationLen := by
-      simpa [initiationLen] using Decidable.not_not.mp h_else
-    have hlen_nat : (msg.toList.map UInt8.toNat).length = initiationLen := by
-      simp only [List.length_map, hlen]
-    have hs1 : _ = List.take 32 (List.drop 8 msg.toList) :=
-      h_initStart.1.trans
-        (by
-          congr 2; try clear h_initStart h_initOpen h_then h_else hlen hlen_nat; assumption)
-    refine ⟨⟨fun h => by simp_all, fun h => ?_⟩, fun h => by simp_all⟩
-    try simp only [hlen_nat, not_true_eq_false, ite_false] at h
-    rw [← List.map_drop, ← List.map_take, ← hs1, ← h_initStart.2.1, ← h_initStart.2.2] at h
-    split at h
-    · simp at h
-    · next peer1 ck2 h2 heq1 =>
-        split at h
-        · simp at h
-        · have h_op : _ = true :=
-            h_initOpen.1.mpr
-              ⟨peer1, ck2, h2, by simp_all [← List.map_drop, ← List.map_take], by
-                simp_all [← List.map_drop, ← List.map_take]⟩
-          rw [h_op] at h_then; simp at h_then
+    simp only [initStart.Post, initOpen.Post, bne_iff_ne, ne_eq, Slice.toList_toVector, true_and,
+      ite_true] at *
+    rename_i hx1 hx2
+    rw [hx1] at h_initStart
+    rw [hx2] at h_initOpen
+    exact
+      consumeInit_fail_post
+        ⟨by simpa [initiationLen] using Decidable.not_not.mp h_else, h_initStart.1, h_initStart.2.1,
+          h_initStart.2.2⟩
+        ⟨h_initOpen.1, h_then⟩
   mp_case
     loop_entry =>
     all_goals try exact ⟨rfl, rfl, rfl, fun _ _ h => absurd h (Nat.not_lt_zero _)⟩
-    all_goals try (simp at *; try omega)
-  mp_case loop_step =>
-    all_goals try (simp only [sizeMax]; omega)
+    all_goals try simp at *
+    all_goals omega
+  mp_case
+    loop_step =>
+    all_goals
+      try (
+          simp only [sizeMax] at *
+          omega)
     all_goals
       obtain ⟨rfl, -⟩ := Range.split_usize hsplit
       simp only [List.length_append, List.length_singleton] at *
-      exact ⟨hinv.1, hinv.2.1, hinv.2.2.1, copy_loop_step (by omega) hinv.2.2.2⟩
+      exact ⟨hinv.peerEq, hinv.hEq, hinv.epubEq, copy_loop_step (by omega) hinv.stampEq⟩
   mp_case
     loop_exit =>
-    try
-      simp only [consumeInit.Post, initStart.Post, initOpen.Post, Init.toSpec, length_range_usize,
-        Slice.toList_toVector, true_and, ite_true] at *
-    have hlen : msg.toList.length = initiationLen := by
-      simpa [initiationLen] using bool_not_bang h_else
-    have hlen_nat : (msg.toList.map UInt8.toNat).length = initiationLen := by
-      simp only [List.length_map, hlen]
-    have hs1 : _ = List.take 32 (List.drop 8 msg.toList) :=
-      h_initStart.1.trans
-        (by
-          congr 2; try clear h_initStart h_initOpen h_then h_else hlen hlen_nat hinv; assumption)
-    have ⟨peer1, ck2, h2, stamp1, ck3, h3, hop1, hop2, hpeer, hstamp, hck, hh⟩ :=
-      h_initOpen.2 (bool_not_bang ‹¬(!_) = true›)
-    have hstamp_eq : List.map UInt8.toNat (Vector.toList init'.stamp) = stamp1 := by
-      rw [← hstamp]; congr 1
-      apply
-        List.ext_getElem
-          (by
-            simp only [List.length_take, Vector.length_toList]; omega)
-      intro j hj1 _
-      have hj12 : j < 12 := by
-        simp only [Vector.length_toList] at hj1; omega
-      simpa [Vector.getElem_toList] using hinv.2.2.2 j hj12 hj12
-    have hsender := decodeLE4_at4 (by simpa [Slice.len, initiationLen] using hlen)
-    have hspec :
-      consumeInitSpec Rfc7748.x25519 (List.map UInt8.toNat priv.toList)
-          (List.map UInt8.toNat pub.toList) (List.map UInt8.toNat msg.toList) =
-        some
-          (InitSpec.mk peer1 stamp1 ck3 h3 (List.map UInt8.toNat ((msg.toList.drop 8).take 32))
-            (decodeLE4Spec (List.take 4 (List.drop 4 (List.map UInt8.toNat msg.toList))))) := by
-      simp only [consumeInitSpec, hlen_nat, ne_eq, not_true_eq_false, ite_false]
-      rw [← List.map_drop, ← List.map_take, ← hs1, ← h_initStart.2.1, ← h_initStart.2.2]
-      simp_all [← List.map_drop, ← List.map_take]
-    refine ⟨⟨fun _ => by simp only [hspec, Option.isSome_some], fun _ => True.intro⟩, fun _ => ?_⟩
-    rw [hspec]; congr 1
-    simp_all [hinv.1, hinv.2.1, hinv.2.2.1, List.map_drop, List.map_take]
-  all_goals try exact fun _ _ _ => True
-  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals try have := msg.bounded
+    simp only [initStart.Post, initOpen.Post, length_range_usize, Slice.toList_toVector, true_and,
+      ite_true] at *
+    rename_i hx1 hx2
+    rw [hx1] at h_initStart
+    rw [hx2] at h_initOpen
+    exact
+      consumeInit_ok_post
+        ⟨by simpa [initiationLen] using bool_not_bang h_else, h_initStart.1, h_initStart.2.1,
+          h_initStart.2.2⟩
+        ⟨hinv, rfl, rfl, rfl⟩ (h_initOpen.2 (bool_not_bang ‹¬(!_) = true›))
   all_goals
-    try
-      have h_st :
-        ({ start := 0, len := msg.toList.length, bounded := ‹_› } : Slice UInt8).start = 0 := rfl
+    try exact fun _ _ _ => True
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try have := msg.bounded
     try
       simp_all [consumeInit.Pre, initStart.Pre, initOpen.Pre, bne_iff_ne, ne_eq, UInt64.reduceToNat,
-        Scalar.toNat_u64, Scalar.toNat_usize, Slice.len, sizeMax_eq]
+        Scalar.toNat_u64, Scalar.toNat_usize, Slice.len, sizeMax_eq, initiationLen]
   all_goals try exact True.intro
-  all_goals try omega
-  all_goals (exfalso; simp_all [initiationLen]; omega)
+  all_goals omega
 
 /-- `a` is strictly later than `b` in 12-byte big-endian (TAI64N) order. -/
 @[expose]
@@ -957,9 +1396,15 @@ mp prove stampAfter by
       rw [← getElem!_pos a pref.length hlt, ← getElem!_pos b pref.length hlt] at *
       refine ⟨pref.length, by omega, hpre, by simpa [bne_iff_ne] using h_then_2, ?_⟩
       simp [gt_iff_lt, UInt8.lt_iff_toNat_lt]
-  mp_case loop_step.i.else.then =>
-    all_goals try (exfalso; cases ‹false = true›)
-    all_goals (obtain ⟨rfl, -⟩ := Range.split_usize ‹_ = _ ++ _ :: _›; omega)
+  mp_case
+    loop_step.i.else.then =>
+    all_goals
+      try (
+          exfalso
+          cases ‹false = true›)
+    all_goals
+      obtain ⟨rfl, -⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+      omega
   mp_case loop_step =>
     obtain ⟨rfl, -⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
     have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
@@ -971,13 +1416,18 @@ mp prove stampAfter by
       · have hpre := hinv.1 (by cases decided' <;> simp_all)
         refine ⟨fun j hj => ?_, hpre.2⟩
         rcases (by omega : j = pref.length ∨ j < pref.length) with rfl | hjlt
-        · first
-          | (exfalso; simp_all; done)
-          | ( rw [getElem!_pos a pref.length hlt12, getElem!_pos b pref.length hlt12]
-              simp only [bne_iff_ne, ne_eq, Decidable.not_not] at *; assumption)
+        · all_goals
+            try (
+                exfalso
+                simp_all
+                done)
+          all_goals
+            rw [getElem!_pos a pref.length hlt12, getElem!_pos b pref.length hlt12]
+            simp only [bne_iff_ne, ne_eq, Decidable.not_not] at *
+            assumption
         · exact hpre.1 j hjlt
-      · rcases hinv.2 (by cases decided' <;> simp_all) with ⟨k, hk, hpre, hne, hiff⟩
-        exact ⟨k, by omega, hpre, hne, hiff⟩
+      · obtain ⟨k, hk, hrest⟩ := hinv.2 (by cases decided' <;> simp_all)
+        exact ⟨k, by omega, hrest⟩
   mp_case loop_exit =>
     simp only [stampAfter.Post, length_range_usize] at *
     exact stampAfter_loop_exit_helper hinv
@@ -1013,52 +1463,68 @@ mp def sealEmpty (h : &Arr UInt8 32) (tau : &Arr (Secret UInt8) 32) (k : &Arr (S
   let none : Arr UInt8 1 := #v[0]
   return sealMsg (&k) 0 (&aad[0...<32]) (&none[0...<0]) tag
 
+/-- Derives the mapped AAD bytes `mixHashSpec h tau` from the two copy loops and `Blake2s.mixHash`
+postcondition in `sealEmpty`. Proved by `Vector.ext` and `Blake2s.mixHash.Post`. -/
+private theorem sealEmpty_aad_map {h tau mixed' aad' mixedOut : Vector UInt8 32} {x : Slice UInt8}
+    (hm : ∀ j (hj : j < 32), j < 32 → mixed'[j] = h[j])
+    (ha : ∀ j (hj : j < 32), j < 32 → aad'[j] = mixedOut[j]) (htau : x.toList = tau.toList)
+    (hmix : Blake2s.mixHash.Post mixed' x () mixedOut) :
+    aad'.toList.map UInt8.toNat =
+      mixHashSpec (h.toList.map UInt8.toNat) (tau.toList.map UInt8.toNat) := by
+  have hm_eq : mixed'.toList = h.toList :=
+    congrArg Vector.toList (Vector.ext fun j hj => hm j hj hj)
+  have ha_eq : aad' = mixedOut := Vector.ext fun j hj => ha j hj hj
+  simp only [Blake2s.mixHash.Post] at hmix
+  rw [ha_eq, hmix, hm_eq, htau, List.map_append]
+  rfl
+
 mp prove sealEmpty by
   mp_vcgen
   mp_norm
   mp_case
     loop_entry =>
     all_goals try exact ⟨rfl, rfl, rfl, fun _ _ h => absurd h (Nat.not_lt_zero _)⟩
-    all_goals try (simp at *; try omega)
-  mp_case loop_step =>
-    all_goals try (simp only [sizeMax]; omega)
+    all_goals simp at *
+    all_goals omega
+  mp_case
+    loop_step =>
+    all_goals
+      try (
+          simp only [sizeMax] at *
+          omega)
     all_goals
       obtain ⟨rfl, -⟩ := Range.split_usize hsplit
       simpa [List.length_append, List.length_singleton] using copy_loop_step (by omega) hinv
-  mp_case loop_exit =>
-    all_goals try (have := tag.bounded; simp only [sizeMax] at *; omega)
+  mp_case
+    loop_exit =>
+    all_goals
+      try (
+          have := tag.bounded
+          simp only [sizeMax] at *
+          omega)
     all_goals
       simp only [sealMsg.Post, length_range_usize, Nat.zero_add, Nat.sub_zero, Slice.len,
         Slice.toList_ofVector, Slice.toList_toVector, ite_true, and_self] at *
     all_goals
       try
-        exact
-          ⟨Nat.le_refl _, by
-            rw [Vector.length_toList]; exact congrArg List.length (by with_reducible assumption)⟩
+        refine ⟨Nat.le_refl _, ?_⟩
+        rw [Vector.length_toList]
+        exact congrArg List.length (by with_reducible assumption)
     all_goals
-      rename_i htau _ _ _ _
+      rename_i htau hx1 hx2 hx3 hx4
       intro h_res
       have h_seal' := h_sealMsg h_res
-      have hm_eq : Vector.toList mixed' = h.toList :=
-        congrArg Vector.toList
-          (Vector.ext fun j hj => ‹∀ (j : Nat) (_ : j < 32), j < 32 → mixed'[j] = h[j]› j hj hj)
-      have haad_eq : aad' = _ := Vector.ext fun j hj => hinv j hj hj
-      have haad_map :
-        List.map UInt8.toNat aad'.toList =
-          mixHashSpec (h.toList.map UInt8.toNat) (tau.toList.map UInt8.toNat) := by
-        simp only [Blake2s.mixHash.Post] at h_mixHash
-        rw [haad_eq, h_mixHash, hm_eq, htau, List.map_append]
-        rfl
-      clear haad_eq hm_eq
+      have haad_map :=
+        sealEmpty_aad_map ‹∀ j (hj : j < 32), j < 32 → mixed'[j] = h[j]› hinv htau h_mixHash
       have hne0' : ¬(True ∧ 0 = 1) := fun h => absurd h.2 (by decide)
       simp only [hne0', ↓reduceIte, List.drop_zero, List.take_zero] at *
       simp only [*] at h_seal'
       simpa [*] using h_seal'
-  all_goals try exact fun _ _ _ => True
-  all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
-  all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals try have := tag.bounded
   all_goals
+    try exact fun _ _ _ => True
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try have := tag.bounded
     try
       simp_all [sealEmpty.Pre, Blake2s.mixHash.Pre, sealMsg.Pre, Slice.len, Slice.toList_toVector,
         Vector.length_toList, Scalar.toNat_usize, sizeMax_eq]
@@ -1100,100 +1566,118 @@ mp def respHead (eph : &Arr (Secret UInt8) 32) (init : &Init) (index : UInt64)
   let start : Arr (Secret UInt8) 32 := init.ck
   kdf1 (&start) (&epub[0...<32]) (&mut ck)
 
+/-- Establishes the 12-byte response header prefix at loop entry of `respHead`. Proved by
+splitting `take 12` at offsets 8 and 4 and applying the two `putLE4.Post` equalities. -/
+private theorem respHead_entry_helper {msg m1 m2 : Vector UInt8 256} {index sender : UInt64}
+    (hp1 : putLE4.Post ((((msg.set 0 2).set 1 0).set 2 0).set 3 0) 4 index () m1)
+    (hp2 : putLE4.Post m1 8 sender () m2) :
+    (m2.toList.take 12).map UInt8.toNat =
+      [2, 0, 0, 0] ++ le4Spec index.toNat ++ le4Spec sender.toNat := by
+  simp only [putLE4.Post] at hp1 hp2
+  rcases hp1 with ⟨h_p1, h_t1, -⟩
+  rcases hp2 with ⟨h_p2, h_t2, -⟩
+  rw [show 12 = 8 + 4 by rfl, List.take_add, List.map_append, h_p2]
+  congr 1
+  rw [h_t2, show 8 = 4 + 4 by rfl, List.take_add, List.map_append, h_p1]
+  congr 1
+  rw [h_t1]
+  apply List.ext_getElem (by simp)
+  intro k hk1 _
+  have hk4 : k < 4 := by
+    simp at hk1
+    exact hk1
+  rcases (by omega : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3) with rfl | rfl | rfl | rfl <;>
+    simp [Vector.getElem_toList]
+
+/-- Assembles the 44-byte response header slice at loop exit of `respHead`. Proved by splitting
+`take 44` into the 12-byte prefix and the 32-byte copied ephemeral public key. -/
+private theorem respHead_m44_helper {msg' : Vector UInt8 256} {epub eph : Vector UInt8 32}
+    {index sender : UInt64}
+    (h12 :
+      (msg'.toList.take 12).map UInt8.toNat =
+        [2, 0, 0, 0] ++ le4Spec index.toNat ++ le4Spec sender.toNat)
+    (hcopy : ∀ (j : Nat) (_ : j < 32), msg'[12 + j] = epub[j])
+    (hpk :
+      epub.toList.map UInt8.toNat = Rfc7748.x25519 (eph.toList.map UInt8.toNat) Rfc7748.basePoint) :
+    (msg'.toList.take 44).map UInt8.toNat =
+      [2, 0, 0, 0] ++ le4Spec index.toNat ++ le4Spec sender.toNat ++
+        pkOf Rfc7748.x25519 (eph.toList.map UInt8.toNat) := by
+  have h_app :
+    (msg'.toList.take 44).map UInt8.toNat =
+      (msg'.toList.take 12).map UInt8.toNat ++ ((msg'.toList.drop 12).take 32).map UInt8.toNat := by
+    rw [show 44 = 12 + 32 by rfl, List.take_add, List.map_append]
+  have h_32 :
+    ((msg'.toList.drop 12).take 32).map UInt8.toNat =
+      pkOf Rfc7748.x25519 (eph.toList.map UInt8.toNat) := by
+    simp only [pkOf]
+    rw [← hpk]
+    with_reducible congr 1
+    apply List.ext_getElem (by simp)
+    intro j hj1 _
+    have hj32 : j < 32 := by
+      simp at hj1
+      exact hj1
+    simpa [Vector.getElem_toList] using hcopy j hj32
+  rw [h_app, h12, h_32]
+
 mp prove respHead by
   mp_vcgen
   mp_norm
   mp_case loop_entry =>
-    refine ⟨?_, fun j _ hj => by simp at hj⟩
-    simp only [putLE4.Post] at h_putLE4 h_putLE4_2
-    rcases h_putLE4 with ⟨h_p1, h_t1, -⟩
-    rcases h_putLE4_2 with ⟨h_p2, h_t2, -⟩
-    rw [show 12 = 8 + 4 by rfl, List.take_add, List.map_append, h_p2]
-    congr 1
-    rw [h_t2, show 8 = 4 + 4 by rfl, List.take_add, List.map_append, h_p1]
-    congr 1
-    rw [h_t1]
-    apply List.ext_getElem
-    · simp
-    · intro k hk1 _
-      have hk4 : k < 4 := by
-        simp at hk1; exact hk1
-      rcases (by omega : k = 0 ∨ k = 1 ∨ k = 2 ∨ k = 3) with rfl | rfl | rfl | rfl <;>
-        simp [Vector.getElem_toList]
+    exact ⟨respHead_entry_helper h_putLE4 h_putLE4_2, fun _ _ hj => by simp at hj⟩
   mp_case loop_step =>
-    first
-    | ( (try obtain ⟨rfl, -⟩ := Range.split_usize ‹_ = _ ++ _ :: _›)
-        (try simp only [Scalar.bound_usize, Scalar.toNat_usize, sizeMax_eq] at *)
-        first
-        | omega
-        | (exfalso; omega))
-    | ( obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [List.length_append, List.length_singleton, Scalar.toNat_usize,
-          Scalar.bound_usize, sizeMax_eq] at *
-        refine ⟨?_, fun j hj hlt => ?_⟩
-        · rw [← hinv.1]
-          with_reducible congr 1
-          rw [Vector.toList_set, List.take_set_of_le (by omega)]
-        · rw [Vector.getElem_set]
-          split
-          · have : pref.length = j := by omega
-            subst this; rfl
-          · exact hinv.2 j hj (by omega)
-        done)
-  mp_case loop_exit =>
-    first
-    | (simp only [sizeMax]; omega)
-    | ( simp only [publicKey.Post, Blake2s.mixHash.Post, kdf1.Post, length_range_usize,
-          Nat.sub_zero, and_self, ite_true] at *
-        have h_m44 :
-          (msg'.toList.take 44).map UInt8.toNat =
-            [2, 0, 0, 0] ++ le4Spec index.toNat ++ le4Spec init.sender.toNat ++
-              pkOf Rfc7748.x25519 (List.map UInt8.toNat eph.toList) := by
-          have h_app :
-            (msg'.toList.take 44).map UInt8.toNat =
-              (msg'.toList.take 12).map UInt8.toNat ++
-                ((msg'.toList.drop 12).take 32).map UInt8.toNat := by
-            rw [show 44 = 12 + 32 by rfl, List.take_add, List.map_append]
-          have h_32 :
-            ((msg'.toList.drop 12).take 32).map UInt8.toNat =
-              pkOf Rfc7748.x25519 (List.map UInt8.toNat eph.toList) := by
-            simp only [pkOf]
-            rw [← h_publicKey]
-            with_reducible congr 1
-            apply List.ext_getElem
-            · simp
-            · intro j hj1 hj2
-              have hj32 : j < 32 := by
-                simp at hj1; exact hj1
-              have := hinv.2 j hj32 hj32
-              simpa [Vector.getElem_toList] using this
-          rw [h_app, hinv.1, h_32]
-        refine ⟨h_m44, ?_, ?_⟩
-        · simp only [mixHashSpec, h_mixHash, ← h_publicKey, pkOf]
-          congr 2
-          rw [List.map_append]
-          with_reducible congr 1
-          exact congrArg (List.map UInt8.toNat) (by assumption)
-        · have h_k1 := congrArg (·[0]!) h_kdf1
-          simp only [List.getElem!_cons_zero] at h_k1
-          rw [h_k1]
-          simp only [← h_publicKey, pkOf]
-          congr 2
-          exact congrArg (List.map UInt8.toNat) (by assumption))
+    obtain ⟨rfl, -⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+    all_goals
+      try (
+          simp only [Scalar.bound_usize, Scalar.toNat_usize, sizeMax_eq] at *
+          omega)
+    all_goals
+      simp only [List.length_append, List.length_singleton] at *
+      refine ⟨?_, fun j hj hlt => ?_⟩
+      · rw [← hinv.1]
+        with_reducible congr 1
+        rw [Vector.toList_set, List.take_set_of_le (by omega)]
+      · rw [Vector.getElem_set]
+        split
+        · have : pref.length = j := by omega
+          subst this
+          rfl
+        · exact hinv.2 j hj (by omega)
+  mp_case
+    loop_exit =>
+    all_goals
+      try (
+          simp only [sizeMax]
+          omega)
+    all_goals
+      simp only [respHead.Post, publicKey.Post, Blake2s.mixHash.Post, kdf1.Post, length_range_usize,
+        Nat.sub_zero, and_self, ite_true] at *
+      refine ⟨respHead_m44_helper hinv.1 (fun j hj => hinv.2 j hj hj) h_publicKey, ?_, ?_⟩
+      · rw [mixHashSpec, h_mixHash, pkOf, ← h_publicKey]
+        congr 2
+        rw [List.map_append]
+        with_reducible congr 1
+        exact congrArg (List.map UInt8.toNat) (by assumption)
+      · have h_k1 := congrArg (·[0]!) h_kdf1
+        simp only [List.getElem!_cons_zero] at h_k1
+        rw [h_k1, pkOf, ← h_publicKey]
+        congr 2
+        exact congrArg (List.map UInt8.toNat) (by assumption)
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
   all_goals
-    (try
-        simp_all only [respHead.Pre, publicKey.Pre, putLE4.Pre, Blake2s.mixHash.Pre, kdf1.Pre,
-          Nat.sub_zero, and_self, ite_true, Slice.len, Vector.length_toList, Scalar.toNat_usize,
-          Scalar.bound_usize, sizeMax])
-    (try have := congrArg List.length ‹Slice.toList _ = Vector.toList _›)
-    (try simp only [Vector.length_toList] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
+    try
+      simp only [respHead.Pre, publicKey.Pre, putLE4.Pre, Blake2s.mixHash.Pre, kdf1.Pre,
+        Nat.sub_zero, and_self, ite_true, Slice.len, Vector.length_toList, Scalar.toNat_usize,
+        Scalar.bound_usize, sizeMax_eq] at *
+  all_goals
+    try
+      have hlen := congrArg List.length ‹Slice.toList _ = Vector.toList _›
+      simp only [Vector.length_toList] at hlen
+      omega
+  all_goals try exact True.intro
+  all_goals omega
 
 -- Mix the two shared secrets of `eph` with the initiator's ephemeral and static keys, and the
 -- pre-shared key `psk`, into the chaining key `ck`, and seal the empty message into bytes 44 to 60
@@ -1231,30 +1715,59 @@ mp def respMix (eph psk : &Arr (Secret UInt8) 32) (init : &Init) (h : &Arr UInt8
   kdf3 (&last) (&psk[0...<32]) (&mut ck) (&mut tau) (&mut k)
   return sealEmpty (&h) (&tau) (&k) (&mut msg[44...<60])
 
+/-- Slice write-back evidence for sealing bytes `[44, 60)` of `msg` in `respMix`. This is
+proof-only evidence. -/
+private structure RespMixSlice (msg msg' : Vector UInt8 256) (xMsg : Slice UInt8)
+    (b : Vector UInt8 xMsg.len) : Prop where
+  /-- `xMsg` views bytes `[44, 60)` of `msg` -/
+  viewEq : xMsg.toList = List.take (60 - 44) (List.drop 44 msg.toList)
+  /-- `msg'` splices `b` back into `[44, 60)` of `msg` -/
+  writeEq :
+    msg'.toList = List.take 44 msg.toList ++ b.toList ++ List.drop (44 + (60 - 44)) msg.toList
+
+/-- KDF3 key equalities and empty-ciphertext seal equation for `respMix`. This is proof-only
+evidence. -/
+private structure RespMixKeys {n : Nat} (b : Vector UInt8 n) (h ck' tau k ck's taus ks : List Nat) :
+    Prop where
+  /-- chaining key matches `ck's` -/
+  ckEq : ck' = ck's
+  /-- PSK mix input matches `taus` -/
+  tauEq : tau = taus
+  /-- AEAD key matches `ks` -/
+  kEq : k = ks
+  /-- sealed 16-byte tag matches `b` -/
+  sealEq :
+    (b.toList.take 16).map UInt8.toNat = Rfc8439.aeadSeal k (wgNonceSpec 0) (mixHashSpec h tau) []
+
+/-- Framed output bundle for the `respMix` postcondition. This is proof-only evidence. -/
+private structure RespMixPost (msg msg' : Vector UInt8 256) (h ck' ck's taus ks : List Nat) :
+    Prop where
+  /-- chaining key equals `ck's` -/
+  ckEq : ck' = ck's
+  /-- header bytes `[0, 44)` are preserved -/
+  headEq : msg'.toList.take 44 = msg.toList.take 44
+  /-- bytes `[44, 60)` hold the sealed empty-message tag -/
+  tagEq :
+    ((msg'.toList.drop 44).take 16).map UInt8.toNat =
+      Rfc8439.aeadSeal ks (wgNonceSpec 0) (mixHashSpec h taus) []
+
+/-- Combines slice write-back framing with the sealed empty tag for `respMix`. Proved using
+`slice_write_frame`. -/
 private theorem respMix_post_step {msg msg' : Vector UInt8 256} {xMsg : Slice UInt8}
     {b : Vector UInt8 xMsg.len} {h ck' tau k ck's taus ks : List Nat}
-    (hslice :
-      xMsg.toList = List.take (60 - 44) (List.drop 44 msg.toList) ∧
-        msg'.toList = List.take 44 msg.toList ++ b.toList ++ List.drop (44 + (60 - 44)) msg.toList)
-    (hkeys :
-      (ck' = ck's ∧ tau = taus ∧ k = ks) ∧
-        (b.toList.take 16).map UInt8.toNat =
-          Rfc8439.aeadSeal k (wgNonceSpec 0) (mixHashSpec h tau) []) :
-    ck' = ck's ∧
-      msg'.toList.take 44 = msg.toList.take 44 ∧
-      ((msg'.toList.drop 44).take 16).map UInt8.toNat =
-        Rfc8439.aeadSeal ks (wgNonceSpec 0) (mixHashSpec h taus) [] := by
+    (hslice : RespMixSlice msg msg' xMsg b) (hkeys : RespMixKeys b h ck' tau k ck's taus ks) :
+    RespMixPost msg msg' h ck' ck's taus ks := by
   have hb : b.toList.length = 16 := by
-    rw [Vector.length_toList, Slice.len, hslice.1, List.length_take, List.length_drop,
+    rw [Vector.length_toList, Slice.len, hslice.viewEq, List.length_take, List.length_drop,
       Vector.length_toList]
     omega
   have hframe :=
     slice_write_frame (out := msg) (a := msg') (lo := 44) (n := 16) ⟨by omega, hb⟩
-      (by simpa using hslice.2)
-  refine ⟨hkeys.1.1, hframe.prefixEq, ?_⟩
+      (by simpa using hslice.writeEq)
+  refine ⟨hkeys.ckEq, hframe.prefixEq, ?_⟩
   have hwin : (msg'.toList.drop 44).take 16 = b.toList := by simpa [hb] using hframe.windowEq
-  rw [hwin, ← hkeys.1.2.1, ← hkeys.1.2.2]
-  have hs := hkeys.2
+  rw [hwin, ← hkeys.tauEq, ← hkeys.kEq]
+  have hs := hkeys.sealEq
   rwa [List.take_of_length_le (by omega : b.toList.length ≤ 16)] at hs
 
 mp prove respMix by
@@ -1267,49 +1780,53 @@ mp prove respMix by
     simp only [respMix.Post] at *
     intro h
     simp at h
-  mp_case post.else.else =>
-    first
-    | (simp only [sizeMax]; omega)
-    | ( refine ⟨by omega, ?_⟩
-        simp only [Nat.reduceEqDiff, false_and, ite_false] at *
-        have h_x_eq : x.toList = List.take (60 - 44) (List.drop 44 msg.toList) := by assumption
-        have h_len := congrArg List.length h_x_eq
-        rw [List.length_take, List.length_drop, Vector.length_toList] at h_len
-        rw [Slice.toList_ofVector, Vector.length_toList, Slice.len, h_len]
-        try omega)
-    | ( intro h_res
-        simp only [mixDh1.Post, kdf3.Post, sealEmpty.Post] at h_mixDh1 h_mixDh1_2 h_kdf3 h_sealEmpty
-        simp only [Slice.toList_ofVector, Nat.sub_zero, and_self, ite_true, Nat.reduceEqDiff,
-          false_and, ite_false] at *
-        have hnz1 := h_mixDh1.1.mp (bool_not_bang h_else)
-        have hck1 := h_mixDh1.2.1 (bool_not_bang h_else)
-        have hnz2 := h_mixDh1_2.1.mp (bool_not_bang h_else_2)
-        have hck2 := h_mixDh1_2.2.1 (bool_not_bang h_else_2)
-        have h_head0 : ∀ (l : List (List Nat)), l.head! = l[0]! := fun l => by cases l <;> rfl
-        rw [h_head0] at hck1 hck2
-        have hck' := congrArg (·[0]!) h_kdf3
-        have htau := congrArg (·[1]!) h_kdf3
-        have hk := congrArg (·[2]!) h_kdf3
-        simp only [List.getElem!_cons_zero] at hck'
-        simp only [List.getElem!_cons_succ, List.getElem!_cons_zero] at htau hk
-        rename_i hpsk hxmsg hmsg'
-        have hpsk_m := congrArg (List.map UInt8.toNat) hpsk
-        rw [hpsk_m, hck2, hck1] at hck' htau hk
-        with_reducible
-          exact
-            ⟨hnz1, hnz2, respMix_post_step ⟨hxmsg, hmsg'⟩ ⟨⟨hck', htau, hk⟩, h_sealEmpty h_res⟩⟩)
+  mp_case
+    post.else.else =>
+    all_goals
+      try (
+          simp only [sizeMax]
+          omega)
+    all_goals
+      try (
+          refine ⟨by omega, ?_⟩
+          simp only [Nat.reduceEqDiff, false_and, ite_false] at *
+          have h_x_eq : x.toList = List.take (60 - 44) (List.drop 44 msg.toList) := by assumption
+          have h_len := congrArg List.length h_x_eq
+          rw [List.length_take, List.length_drop, Vector.length_toList] at h_len
+          rw [Slice.toList_ofVector, Vector.length_toList, Slice.len, h_len]
+          omega)
+    all_goals
+      intro h_res
+      simp only [mixDh1.Post, kdf3.Post, sealEmpty.Post] at h_mixDh1 h_mixDh1_2 h_kdf3 h_sealEmpty
+      simp only [Slice.toList_ofVector, Nat.sub_zero, and_self, ite_true, Nat.reduceEqDiff,
+        false_and, ite_false] at *
+      have hnz1 := h_mixDh1.1.mp (bool_not_bang h_else)
+      have hck1 := h_mixDh1.2.1 (bool_not_bang h_else)
+      have hnz2 := h_mixDh1_2.1.mp (bool_not_bang h_else_2)
+      have hck2 := h_mixDh1_2.2.1 (bool_not_bang h_else_2)
+      have h_head0 : ∀ (l : List (List Nat)), l.head! = l[0]! := fun l => by cases l <;> rfl
+      rw [h_head0] at hck1 hck2
+      have hck' := congrArg (·[0]!) h_kdf3
+      have htau := congrArg (·[1]!) h_kdf3
+      have hk := congrArg (·[2]!) h_kdf3
+      simp only [List.getElem!_cons_zero] at hck'
+      simp only [List.getElem!_cons_succ, List.getElem!_cons_zero] at htau hk
+      rename_i hpsk hxmsg hmsg'
+      have hpsk_m := congrArg (List.map UInt8.toNat) hpsk
+      rw [hpsk_m, hck2, hck1] at hck' htau hk
+      have hpost := respMix_post_step ⟨hxmsg, hmsg'⟩ ⟨hck', htau, hk, h_sealEmpty h_res⟩
+      with_reducible exact ⟨hnz1, hnz2, hpost.ckEq, hpost.headEq, hpost.tagEq⟩
   all_goals
-    (try
-        simp only [respMix.Pre, mixDh1.Pre, kdf3.Pre, sealEmpty.Pre, Slice.len, Nat.sub_zero,
-          and_self, ite_true, Nat.reduceEqDiff, false_and, ite_false] at *)
-    (try rw [‹x.toList = psk.toList›, Vector.length_toList])
-    (try
-        rw [‹x.toList = List.take (60 - 44) (List.drop 44 msg.toList)›, List.length_take,
-          List.length_drop, Vector.length_toList])
-    first
-    | done
-    | exact True.intro
-    | (try omega)
+    try
+      simp only [respMix.Pre, mixDh1.Pre, kdf3.Pre, sealEmpty.Pre, Slice.len, Nat.sub_zero,
+        and_self, ite_true, Nat.reduceEqDiff, false_and, ite_false] at *
+  all_goals try rw [‹x.toList = psk.toList›, Vector.length_toList]
+  all_goals
+    try
+      rw [‹x.toList = List.take (60 - 44) (List.drop 44 msg.toList)›, List.length_take,
+        List.length_drop, Vector.length_toList]
+  all_goals try exact True.intro
+  all_goals omega
 
 -- Write the response to `init` of 92 bytes into `msg`, with the responder's index `index`, its
 -- ephemeral private key `eph` and the pre-shared key `psk`, and derive the keys of the transport,
@@ -1361,53 +1878,203 @@ private structure RespondSlices (msgMix msg' : Vector UInt8 256) (m : Vector UIn
   /-- bytes `[76, 92)` are zero -/
   zero16 : ((msg'.toList.drop 76).take 16).map UInt8.toNat = List.replicate 16 0
 
+/-- Loop-exit invariant of the MAC1 and zero-tail copy loop in `respond`. This is proof-only
+evidence. -/
+private structure RespondMacInv (msgMix msg' : Vector UInt8 256) (m : Vector UInt8 16) : Prop where
+  /-- bytes `[0, 60)` match `msgMix` -/
+  headEq : ∀ (j : Nat) (_ : j < 60), msg'[j] = msgMix[j]
+  /-- bytes `[60, 76)` hold `m` and bytes `[76, 92)` are zero -/
+  tailEq : ∀ (j : Nat) (_ : j < 16), j < 16 → msg'[60 + j] = m[j] ∧ msg'[76 + j] = 0
+
+/-- Derives `RespondSlices` from the completed MAC1/zero copy loop invariant. Proved by
+`List.ext_getElem` on each slice window. -/
 private theorem respond_loop_exit_slices {msg_mix msg' : Vector UInt8 256} {m : Vector UInt8 16}
-    (hinv :
-      (∀ (j : Nat) (_ : j < 60), msg'[j] = msg_mix[j]) ∧
-        ∀ (j : Nat) (_ : j < 16), j < 16 → msg'[60 + j] = m[j] ∧ msg'[76 + j] = 0) :
-    RespondSlices msg_mix msg' m := by
+    (hinv : RespondMacInv msg_mix msg' m) : RespondSlices msg_mix msg' m := by
   refine ⟨List.ext_getElem (by simp) fun j hj1 _ => ?_, ?_, ?_, ?_⟩
   · have hj60 : j < 60 := by
       simp at hj1
       exact hj1
-    simpa [Vector.getElem_toList] using hinv.1 j hj60
+    simpa [Vector.getElem_toList] using hinv.headEq j hj60
   · apply congrArg (List.map UInt8.toNat)
     apply List.ext_getElem (by simp) fun j hj1 _ => ?_
     have hj60 : 44 + j < 60 := by
       simp at hj1
       omega
-    simpa [Vector.getElem_toList] using hinv.1 (44 + j) hj60
+    simpa [Vector.getElem_toList] using hinv.headEq (44 + j) hj60
   · with_reducible congr 1
     apply List.ext_getElem (by simp) fun j hj1 _ => ?_
     have hj16 : j < 16 := by
       simp at hj1
       exact hj1
-    simpa [Vector.getElem_toList] using (hinv.2 j hj16 hj16).1
+    simpa [Vector.getElem_toList] using (hinv.tailEq j hj16 hj16).1
   · apply List.ext_getElem (by simp) fun j hj1 _ => ?_
     have hj16 : j < 16 := by
       simp at hj1
       exact hj1
-    have hz := (hinv.2 j hj16 hj16).2
+    have hz := (hinv.tailEq j hj16 hj16).2
     simp only [List.getElem_map, List.getElem_take, List.getElem_drop, Vector.getElem_toList,
       List.getElem_replicate]
     rw [hz]
     rfl
 
+/-- Pure response KDF3 output triple after mixing `eph`, `init.epub`, `init.peer`, and `psk`. -/
+private abbrev respKdf3Out (dh pk : List Nat → List Nat → List Nat) (pkF : List Nat → List Nat)
+    (psk eph : List Nat) (init : InitSpec) : List (List Nat) :=
+  let _ := pk
+  let ck1 := (Rfc7693.kdf init.ck (pkF eph) 1)[0]!
+  let ck2 := (Rfc7693.kdf ck1 (dh eph init.epub) 1)[0]!
+  let ck3 := (Rfc7693.kdf ck2 (dh eph init.peer) 1)[0]!
+  Rfc7693.kdf ck3 psk 3
+
+/-- Pure 60-byte pre-MAC1 response body for `respMsgSpec`. -/
+private abbrev respBody60Spec (dh : List Nat → List Nat → List Nat) (pk : List Nat → List Nat)
+    (psk eph : List Nat) (init : InitSpec) (index : Nat) : List Nat :=
+  let ks3 := respKdf3Out dh dh pk psk eph init
+  ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec init.sender ++ pk eph) ++
+    Rfc8439.aeadSeal ks3[2]! (wgNonceSpec 0) (mixHashSpec (mixHashSpec init.h (pk eph)) ks3[1]!) []
+
+/-- Unfolds `respMsgSpec` when both ephemeral DH shared secrets are non-zero. Proved by simplifying
+`respMsgSpec` with the two non-zero hypotheses. -/
 private theorem respMsgSpec_eq {dh : List Nat → List Nat → List Nat} {pk : List Nat → List Nat}
     {psk eph : List Nat} {init : InitSpec} {index : Nat}
     (hnz : isZeroBytes (dh eph init.epub) = false ∧ isZeroBytes (dh eph init.peer) = false) :
-    let epr := pk eph
-    let ck1 := (Rfc7693.kdf init.ck epr 1)[0]!
-    let ck2 := (Rfc7693.kdf ck1 (dh eph init.epub) 1)[0]!
-    let ck3 := (Rfc7693.kdf ck2 (dh eph init.peer) 1)[0]!
-    let ks3 := Rfc7693.kdf ck3 psk 3
-    let body60 :=
-      ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec init.sender ++ epr) ++
-        Rfc8439.aeadSeal ks3[2]! (wgNonceSpec 0) (mixHashSpec (mixHashSpec init.h epr) ks3[1]!) []
-    let ks2 := Rfc7693.kdf ks3[0]! [] 2
     respMsgSpec dh pk psk eph init index =
-      some (body60 ++ mac1NatSpec init.peer body60 ++ List.replicate 16 0, ks2[1]!, ks2[0]!) := by
-  simp only [respMsgSpec, hnz.1, hnz.2, Bool.false_eq_true, ↓reduceIte]
+      some
+        (respBody60Spec dh pk psk eph init index ++
+            mac1NatSpec init.peer (respBody60Spec dh pk psk eph init index) ++
+            List.replicate 16 0,
+          (Rfc7693.kdf (respKdf3Out dh dh pk psk eph init)[0]! [] 2)[1]!,
+          (Rfc7693.kdf (respKdf3Out dh dh pk psk eph init)[0]! [] 2)[0]!) := by
+  simp only [respMsgSpec, respBody60Spec, respKdf3Out, hnz.1, hnz.2, Bool.false_eq_true, ↓reduceIte]
+
+/-- One step of the MAC1/zero-tail copy loop in `respond`. Proved by `Vector.getElem_set`. -/
+private theorem respond_mac_step {msg msg' : Vector UInt8 256} {m : Vector UInt8 16} {k : Nat}
+    (hk : k < 16)
+    (hinv :
+      (∀ (j : Nat) (_ : j < 60), msg'[j] = msg[j]) ∧
+        ∀ (j : Nat) (_ : j < 16), j < k → msg'[60 + j] = m[j] ∧ msg'[76 + j] = 0) :
+    (∀ (j : Nat) (_ : j < 60), ((msg'.set (60 + k) m[k]).set (76 + k) 0)[j] = msg[j]) ∧
+      ∀ (j : Nat) (_ : j < 16),
+        j < k + 1 →
+          ((msg'.set (60 + k) m[k]).set (76 + k) 0)[60 + j] = m[j] ∧
+            ((msg'.set (60 + k) m[k]).set (76 + k) 0)[76 + j] = 0 := by
+  refine ⟨fun j hj => ?_, fun j hj hlt => ?_⟩
+  · rw [Vector.getElem_set_ne _ _ (by omega), Vector.getElem_set_ne _ _ (by omega)]
+    exact hinv.1 j hj
+  · rw [Vector.getElem_set_ne _ _ (by omega), Vector.getElem_set]
+    split
+    · refine
+        ⟨by
+          congr 1
+          omega, ?_⟩
+      rw [Vector.getElem_set]
+      split
+      · rfl
+      · omega
+    · rw [Vector.getElem_set_ne _ _ (by omega), Vector.getElem_set_ne _ _ (by omega)]
+      exact hinv.2 j hj (by omega)
+
+/-- Bundles the post-call evidence needed to assemble `respond.Post` at loop exit. This is a mix of
+data and proofs. -/
+private structure RespondExitCtx where
+  /-- pre-shared key -/
+  psk : Vector UInt8 32
+  /-- responder ephemeral private key -/
+  eph : Vector UInt8 32
+  /-- decoded initiation state -/
+  init : Init
+  /-- responder sender index -/
+  index : UInt64
+  /-- initial buffer input to `respond` -/
+  msg0 : Vector UInt8 256
+  /-- buffer after `respHead` -/
+  msgHead : Vector UInt8 256
+  /-- buffer after `respMix` -/
+  msgMix : Vector UInt8 256
+  /-- final buffer after MAC1/zero loop -/
+  msg' : Vector UInt8 256
+  /-- initial send-key input -/
+  send0 : Vector UInt8 32
+  /-- initial recv-key input -/
+  recv0 : Vector UInt8 32
+  /-- hash after `respHead` -/
+  h1 : Vector UInt8 32
+  /-- chaining key after `respHead` -/
+  ck1 : Vector UInt8 32
+  /-- chaining key after `respMix` -/
+  ck2 : Vector UInt8 32
+  /-- derived recv key `t1` -/
+  t1 : Vector UInt8 32
+  /-- derived send key `t2` -/
+  t2 : Vector UInt8 32
+  /-- computed 16-byte MAC1 -/
+  mac : Vector UInt8 16
+  /-- `respHead` postcondition -/
+  headPost : respHead.Post eph init index msg0 h1 ck1 () msgHead h1 ck1
+  /-- `respMix` postcondition -/
+  mixPost : respMix.Post eph psk init h1 msgHead ck1 true msgMix ck2
+  /-- `mac` equals `mac1Spec` of the first 60 bytes of `msgMix` -/
+  macEq : mac.toList.map UInt8.toNat = mac1Spec init.peer.toList (List.take 60 msgMix.toList)
+  /-- final KDF2 produced `[t1, t2]` -/
+  kdf2Eq :
+    [t1.toList.map UInt8.toNat, t2.toList.map UInt8.toNat] =
+      Rfc7693.kdf (ck2.toList.map UInt8.toNat) [] 2
+  /-- MAC1/zero copy loop invariant -/
+  inv : RespondMacInv msgMix msg' mac
+
+/-- Closes the success branch of `respond`. Proved by combining `respond_loop_exit_slices`,
+`respHead.Post`, `respMix.Post`, and `respMsgSpec_eq`. -/
+private theorem respond_exit_helper (c : RespondExitCtx) :
+    respond.Post c.psk c.eph c.init c.index c.msg0 c.send0 c.recv0 true c.msg' c.t2 c.t1 := by
+  intro _
+  obtain ⟨hdh1, hdh2, hrest⟩ := c.mixPost rfl
+  obtain ⟨hck, hm44, htag⟩ := hrest
+  have hsl := respond_loop_exit_slices c.inv
+  have h_mac1' :
+    c.mac.toList.map UInt8.toNat =
+      mac1NatSpec (c.init.peer.toList.map UInt8.toNat)
+        ((List.take 60 c.msgMix.toList).map UInt8.toNat) :=
+    c.macEq
+  have hk_send := congrArg (·[1]!) c.kdf2Eq
+  simp only [List.getElem!_cons_succ, List.getElem!_cons_zero] at hk_send
+  have hk_recv := congrArg (·[0]!) c.kdf2Eq
+  simp only [List.getElem!_cons_zero] at hk_recv
+  have hhead := c.headPost
+  simp only [respHead.Post] at hhead
+  have h_take44 :
+    (c.msg'.toList.take 44).map UInt8.toNat =
+      [2, 0, 0, 0] ++ le4Spec c.index.toNat ++ le4Spec c.init.sender.toNat ++
+        pkOf Rfc7748.x25519 (c.eph.toList.map UInt8.toNat) := by
+    have h1 := congrArg (List.take 44) hsl.take60
+    simp only [List.take_take, Nat.min_eq_left (by omega : 44 ≤ 60)] at h1
+    rw [h1, hm44]
+    exact hhead.1
+  have h60 : (60 : Nat) = 44 + 16 := rfl
+  have h76 : (76 : Nat) = 60 + 16 := rfl
+  have h92 : (92 : Nat) = 76 + 16 := rfl
+  with_reducible rw [hhead.2.1, hhead.2.2] at htag
+  with_reducible rw [hhead.2.2] at hck
+  have hm60 :
+    (c.msg'.toList.take 60).map UInt8.toNat =
+      ([2, 0, 0, 0] ++ le4Spec c.index.toNat ++ le4Spec c.init.sender.toNat ++
+          pkOf Rfc7748.x25519 (c.eph.toList.map UInt8.toNat)) ++
+        ((c.msg'.toList.drop 44).take 16).map UInt8.toNat := by
+    rw [h60, List.take_add, List.map_append, h_take44]
+  with_reducible rw [hsl.tag16, htag] at hm60
+  have hspec :=
+    respMsgSpec_eq (dh := Rfc7748.x25519) (pk := pkOf Rfc7748.x25519) (psk :=
+      c.psk.toList.map UInt8.toNat) (eph := c.eph.toList.map UInt8.toNat) (init := c.init.toSpec)
+      (index := c.index.toNat) ⟨hdh1, hdh2⟩
+  dsimp only [respBody60Spec, respKdf3Out] at hspec
+  with_reducible refine ⟨_, _, _, hspec, ?_, ?_, ?_⟩
+  · dsimp only [Init.toSpec]
+    with_reducible
+      rw [h92, List.take_add, h76, List.take_add, List.map_append, List.map_append, hsl.mac16,
+        h_mac1', ← hsl.take60, hsl.zero16, hm60]
+  · dsimp only [Init.toSpec]
+    with_reducible rw [hk_send, hck]
+  · dsimp only [Init.toSpec]
+    with_reducible rw [hk_recv, hck]
 
 mp prove respond by
   mp_vcgen
@@ -1415,108 +2082,60 @@ mp prove respond by
     simp only [respond.Post] at *
     intro h
     simp at h
-  mp_case loop_entry => exact ⟨fun j _ => rfl, fun j _ hj => by simp at hj⟩
-  mp_case loop_step =>
-    first
-    | (simp only [sizeMax]; omega)
-    | ( exfalso
-        simp only [Scalar.toNat, id] at *
-        have _h_sb : Scalar.bound Nat = 4294967296 := rfl
-        omega)
-    | ( obtain ⟨rfl, -⟩ := Range.split_usize hsplit
-        simp only [List.length_append, List.length_singleton] at *
-        refine ⟨fun j hj => ?_, fun j hj hlt => ?_⟩
-        · rw [Vector.getElem_set_ne _ _ (by omega), Vector.getElem_set_ne _ _ (by omega)]
-          exact hinv.1 j hj
-        · rw [Vector.getElem_set_ne _ _ (by omega), Vector.getElem_set]
-          split
-          · refine
-              ⟨by
-                congr 1; omega, ?_⟩
-            rw [Vector.getElem_set]
-            split <;>
-              first
-              | rfl
-              | (exfalso; omega)
-          · rw [Vector.getElem_set_ne _ _ (by omega), Vector.getElem_set_ne _ _ (by omega)]
-            exact hinv.2 j hj (by omega))
-  mp_case loop_exit =>
-    first
-    | (simp only [sizeMax]; omega)
-    | ( simp only [respond.Post, respHead.Post, respMix.Post, mac1.Post, kdf2.Post,
-          length_range_usize, Nat.sub_zero, List.drop_zero, true_and, Nat.reduceEqDiff, ite_false,
-          List.take_zero] at *
-        intro _
-        rcases h_respMix (bool_not_bang h_else) with ⟨hdh1, hdh2, hck, hm44, htag⟩
-        have hsl := respond_loop_exit_slices hinv
-        have h_mac1_apply :
-          ∀ {s : Slice UInt8} {v : Vector UInt8 256},
-            s.toList = List.take 60 v.toList →
-              mac1Spec init.peer.toList s.toList =
-                mac1NatSpec (init.peer.toList.map UInt8.toNat)
-                  ((List.take 60 v.toList).map UInt8.toNat) :=
-          fun h => by
-          rw [h]
-          rfl
-        have h_mac1' := h_mac1.trans (h_mac1_apply (by with_reducible assumption))
-        have hx0 : x.toList = [] := by with_reducible assumption
-        rw [hx0, List.map_nil] at h_kdf2
-        have hk_send := congrArg (·[1]!) h_kdf2
-        simp only [List.getElem!_cons_succ, List.getElem!_cons_zero] at hk_send
-        have hk_recv := congrArg (·[0]!) h_kdf2
-        simp only [List.getElem!_cons_zero] at hk_recv
-        have h_take44 :
-          (msg'.toList.take 44).map UInt8.toNat =
-            [2, 0, 0, 0] ++ le4Spec index.toNat ++ le4Spec init.sender.toNat ++
-              pkOf Rfc7748.x25519 (eph.toList.map UInt8.toNat) := by
-          have h1 := congrArg (List.take 44) hsl.take60
-          simp only [List.take_take, Nat.min_eq_left (by omega : 44 ≤ 60)] at h1
-          rw [h1, hm44]
-          exact h_respHead.1
-        have h60 : (60 : Nat) = 44 + 16 := rfl
-        have h76 : (76 : Nat) = 60 + 16 := rfl
-        have h92 : (92 : Nat) = 76 + 16 := rfl
-        with_reducible rw [h_respHead.2.1, h_respHead.2.2] at htag
-        with_reducible rw [h_respHead.2.2] at hck
-        have hm60 :
-          (msg'.toList.take 60).map UInt8.toNat =
-            ([2, 0, 0, 0] ++ le4Spec index.toNat ++ le4Spec init.sender.toNat ++
-                pkOf Rfc7748.x25519 (eph.toList.map UInt8.toNat)) ++
-              ((msg'.toList.drop 44).take 16).map UInt8.toNat := by
-          rw [h60, List.take_add, List.map_append, h_take44]
-        with_reducible rw [hsl.tag16, htag] at hm60
-        have hspec :=
-          respMsgSpec_eq (dh := Rfc7748.x25519) (pk := pkOf Rfc7748.x25519) (psk :=
-            psk.toList.map UInt8.toNat) (eph := eph.toList.map UInt8.toNat) (init := init.toSpec)
-            (index := index.toNat) ⟨hdh1, hdh2⟩
-        dsimp only at hspec
-        with_reducible refine ⟨_, _, _, hspec, ?_, ?_, ?_⟩
-        · dsimp only [Init.toSpec]
-          with_reducible
-            rw [h92, List.take_add, h76, List.take_add, List.map_append, List.map_append, hsl.mac16,
-              h_mac1', ← hsl.take60, hsl.zero16, hm60]
-        · dsimp only [Init.toSpec]
-          with_reducible rw [hk_send, hck]
-        · dsimp only [Init.toSpec]
-          with_reducible rw [hk_recv, hck])
+  mp_case loop_entry => exact ⟨fun _ _ => rfl, fun _ _ hj => by simp at hj⟩
+  mp_case
+    loop_step =>
+    all_goals
+      try (
+          simp only [sizeMax]
+          omega)
+    all_goals
+      try (
+          exfalso
+          simp only [Scalar.toNat, id] at *
+          have _h_sb : Scalar.bound Nat = 4294967296 := rfl
+          omega)
+    all_goals
+      obtain ⟨rfl, -⟩ := Range.split_usize hsplit
+      simp only [List.length_append, List.length_singleton] at *
+      exact respond_mac_step (by omega) hinv
+  mp_case
+    loop_exit =>
+    all_goals
+      try (
+          simp only [sizeMax]
+          omega)
+    all_goals
+      simp only [mac1.Post, kdf2.Post, length_range_usize, Nat.sub_zero, List.drop_zero, true_and,
+        Nat.reduceEqDiff, ite_false, List.take_zero] at *
+      rename_i hx60 hx0
+      rw [hx60] at h_mac1
+      rw [hx0, List.map_nil] at h_kdf2
+      exact
+        respond_exit_helper
+          { psk := psk, eph := eph, init := init, index := index, msg0 := msg, msgHead := _,
+            msgMix := _, msg' := msg', send0 := send, recv0 := recv, h1 := _, ck1 := _, ck2 := _,
+            t1 := _, t2 := _, mac := _, headPost := h_respHead,
+            mixPost := fun _ => h_respMix (bool_not_bang h_else),
+            macEq := by simpa [mac1Spec, mac1NatSpec, mac1KeySpec, labelKeySpec] using h_mac1,
+            kdf2Eq := h_kdf2, inv := ⟨hinv.1, hinv.2⟩ }
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try clear h_respHead h_respMix h_mac1 h_kdf2
   all_goals
-    (try clear h_respHead h_respMix h_mac1 h_kdf2)
-    (try
-        simp only [respond.Pre, respHead.Pre, respMix.Pre, mac1.Pre, kdf2.Pre, Slice.len,
-          Nat.zero_add, Nat.sub_zero, true_and, Nat.reduceEqDiff, ite_false, Scalar.toNat_usize,
-          sizeMax] at *)
-    (try rw [‹x.toList = []›, List.length_nil])
-    (try
-        rw [‹x.toList = List.take 60 (List.drop 0 _)›, List.length_take, List.length_drop,
-          Vector.length_toList])
-    (try have _h_sb : Scalar.bound Nat = 4294967296 := rfl)
-    first
-    | done
-    | exact True.intro
-    | (try omega)
+    try
+      simp only [respond.Pre, respHead.Pre, respMix.Pre, mac1.Pre, kdf2.Pre, Slice.len,
+        Nat.zero_add, Nat.sub_zero, true_and, Nat.reduceEqDiff, ite_false, Scalar.toNat_usize,
+        sizeMax] at *
+  all_goals try rw [‹x.toList = []›, List.length_nil]
+  all_goals
+    try
+      rw [‹x.toList = List.take 60 (List.drop 0 _)›, List.length_take, List.length_drop,
+        Vector.length_toList]
+  all_goals try have _h_sb : Scalar.bound Nat = 4294967296 := rfl
+  all_goals try exact True.intro
+  all_goals omega
 
 private theorem length_le4Spec (n : Nat) : (le4Spec n).length = 4 := by simp [le4Spec]
 
@@ -1528,7 +2147,7 @@ private theorem list_drop_take_prefix {α : Type} (a b : List α) : (a ++ b).tak
   rw [List.take_left' rfl]
 
 /-- Abstract Diffie-Hellman function together with its public-key length and commutativity laws.
-This is a mix: `dh` is data and `pkLen` and `comm` are proofs. -/
+This is a mix of data (`dh`) and proofs (`pkLen` and `comm`). -/
 public structure NoiseDhSpec where
   /-- the Diffie-Hellman function on 32-byte key lists -/
   dh : List Nat → List Nat → List Nat
@@ -1537,7 +2156,7 @@ public structure NoiseDhSpec where
   /-- DH commutes across static/ephemeral public-key derivation -/
   comm : ∀ a b, a.length = 32 → b.length = 32 → dh a (pkOf dh b) = dh b (pkOf dh a)
 
-/-- Inputs for a two-party `Noise_IKpsk2` handshake roundtrip. This is proof-only data. -/
+/-- Inputs for a two-party `Noise_IKpsk2` handshake roundtrip. This is data. -/
 public structure NoiseHandshakeInputs where
   /-- initiator static private key -/
   s_i : List Nat
@@ -1579,8 +2198,8 @@ public structure NoiseHandshakeValid (dhSpec : NoiseDhSpec) (inp : NoiseHandshak
   /-- DH `(e_r, pk s_i)` is non-zero -/
   nz4 : isZeroBytes (dhSpec.dh inp.e_r (pkOf dhSpec.dh inp.s_i)) = false
 
-/-- Outcome of the initiation half of `Noise_IKpsk2`: responder's decoded `InitSpec`,
-initiation message, and spec proofs. This is proof-only evidence. -/
+/-- Outcome of the initiation half of `Noise_IKpsk2`, carrying the responder's decoded `InitSpec`,
+the initiation message, and the matching specification proofs. This is proof-only evidence. -/
 private structure NoiseInitHalf (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInputs)
     (init : InitSpec) (msg1 : List Nat) : Prop where
   /-- responder recovered the initiator's static public key -/
@@ -1597,25 +2216,50 @@ private structure NoiseInitHalf (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInpu
   /-- `consumeInitSpec` recovers `init` -/
   consumeEq : consumeInitSpec dhSpec.dh inp.s_r (pkOf dhSpec.dh inp.s_r) msg1 = some init
 
-/-- End-to-end `Noise_IKpsk2` handshake roundtrip outcome: initiator and responder agree on
-complementary 32-byte transport keys `(kSend, kRecv)`. This is proof-only evidence. -/
+/-- Wire messages and intermediate handshake state of a `Noise_IKpsk2` roundtrip. This is data. -/
+public structure NoiseTranscriptData where
+  /-- 148-byte initiation message -/
+  msg1 : List Nat
+  /-- initiator chaining key after initiation -/
+  ckI : List Nat
+  /-- initiator transcript hash after initiation -/
+  hI : List Nat
+  /-- responder decoded initiation state -/
+  init : InitSpec
+  /-- 92-byte response message -/
+  msg2 : List Nat
+
+/-- Specification equations witnessing that a `NoiseTranscriptData` derives complementary transport
+keys `(kSend, kRecv)` for initiator and responder. This is proof-only evidence. -/
+public structure NoiseTranscriptValid (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInputs)
+    (kSend kRecv : List Nat) (tr : NoiseTranscriptData) : Prop where
+  /-- `initMsgSpec` produces `msg1`, `ckI`, and `hI` -/
+  initEq :
+    initMsgSpec dhSpec.dh (pkOf dhSpec.dh) (pkOf dhSpec.dh inp.s_r) (pkOf dhSpec.dh inp.s_i) inp.s_i
+        inp.e_i inp.sender inp.ts =
+      some (tr.msg1, tr.ckI, tr.hI)
+  /-- `consumeInitSpec` decodes `msg1` to `init` -/
+  consumeInitEq : consumeInitSpec dhSpec.dh inp.s_r (pkOf dhSpec.dh inp.s_r) tr.msg1 = some tr.init
+  /-- `respMsgSpec` produces `msg2` and responder keys `(kRecv, kSend)` -/
+  respEq :
+    respMsgSpec dhSpec.dh (pkOf dhSpec.dh) inp.psk inp.e_r tr.init inp.index =
+      some (tr.msg2, kRecv, kSend)
+  /-- `consumeRespSpec` derives initiator keys `(kSend, kRecv)` from `msg2` -/
+  consumeRespEq :
+    consumeRespSpec dhSpec.dh (pkOf dhSpec.dh inp.s_i) inp.s_i inp.psk inp.e_i tr.ckI tr.hI
+        tr.msg2 =
+      some (kSend, kRecv)
+
+/-- End-to-end `Noise_IKpsk2` handshake roundtrip outcome stating that initiator and responder agree
+on complementary 32-byte transport keys `(kSend, kRecv)`. This is proof-only evidence. -/
 public structure NoiseRoundtrip (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInputs)
     (kSend kRecv : List Nat) : Prop where
   /-- initiator's send key has 32 bytes -/
   kSendLen : kSend.length = 32
   /-- initiator's receive key has 32 bytes -/
   kRecvLen : kRecv.length = 32
-  /-- a valid initiation and response exist deriving complementary keys `(kSend, kRecv)` -/
-  transcript :
-    ∃ msg1 ck_i h_i init msg2,
-      initMsgSpec dhSpec.dh (pkOf dhSpec.dh) (pkOf dhSpec.dh inp.s_r) (pkOf dhSpec.dh inp.s_i)
-            inp.s_i inp.e_i inp.sender inp.ts =
-          some (msg1, ck_i, h_i) ∧
-        consumeInitSpec dhSpec.dh inp.s_r (pkOf dhSpec.dh inp.s_r) msg1 = some init ∧
-        respMsgSpec dhSpec.dh (pkOf dhSpec.dh) inp.psk inp.e_r init inp.index =
-          some (msg2, kRecv, kSend) ∧
-        consumeRespSpec dhSpec.dh (pkOf dhSpec.dh inp.s_i) inp.s_i inp.psk inp.e_i ck_i h_i msg2 =
-          some (kSend, kRecv)
+  /-- a valid initiation and response transcript exists deriving `(kSend, kRecv)` -/
+  hasTranscript : ∃ tr, NoiseTranscriptValid dhSpec inp kSend kRecv tr
 
 private theorem openPart_sealPart (dh : List Nat → List Nat → List Nat)
     (aPriv bPub aPub bPriv plain ck h : List Nat) (h_comm : dh aPriv bPub = dh bPriv aPub)
@@ -1648,76 +2292,105 @@ private theorem sealPartSpec_ct_len {dh : List Nat → List Nat → List Nat}
   exact
     length_aeadSeal h plain ⟨length_kdf_get ck (dh priv peer) 2 1 (by omega), length_wgNonceSpec 0⟩
 
+/-- Assembled 148-byte initiation wire message from its component slices. -/
+private abbrev initMsgList (sender : Nat) (epub encS encT mac1 : List Nat) : List Nat :=
+  [1, 0, 0, 0] ++ le4Spec sender ++ epub ++ encS ++ encT ++ mac1 ++ List.replicate 16 0
+
+/-- Slice projections of an assembled 148-byte initiation message. This is proof-only evidence. -/
+private structure InitMsgSlices (msg1 epub encS encT : List Nat) : Prop where
+  /-- total length equals `initiationLen` -/
+  lenOk : msg1.length = initiationLen
+  /-- bytes `[8, 40)` equal `epub` -/
+  epubEq : (msg1.drop 8).take 32 = epub
+  /-- bytes `[40, 88)` equal `encS` -/
+  encSEq : (msg1.drop 40).take 48 = encS
+  /-- bytes `[88, 116)` equal `encT` -/
+  encTEq : (msg1.drop 88).take 28 = encT
+
+/-- Extracts the length and field slices of `initMsgList`. Proved by `list_drop_take_mid` and list
+append associativity. -/
 private theorem initMsg_slices {sender : Nat} {epub encS encT mac1 : List Nat}
     (he : epub.length = 32) (hs : encS.length = 48) (ht : encT.length = 28)
     (hm : mac1.length = 16) :
-    let msg40 := [1, 0, 0, 0] ++ le4Spec sender ++ epub
-    let msg1 := msg40 ++ encS ++ encT ++ mac1 ++ List.replicate 16 0
-    msg1.length = initiationLen ∧
-      (msg1.drop 8).take 32 = epub ∧
-      (msg1.drop 40).take 48 = encS ∧ (msg1.drop 88).take 28 = encT := by
-  dsimp only
+    InitMsgSlices (initMsgList sender epub encS encT mac1) epub encS encT := by
   have hm40 : ([1, 0, 0, 0] ++ le4Spec sender ++ epub).length = 40 := by simp [length_le4Spec, he]
   refine ⟨?_, ?_, ?_, ?_⟩
-  · simp only [List.length_append, List.length_replicate, hm40, hs, ht, hm, initiationLen]
+  · simp only [initMsgList, List.length_append, List.length_replicate, hm40, hs, ht, hm,
+      initiationLen]
   · have hl : ([1, 0, 0, 0] ++ le4Spec sender).length = 8 := by simp [length_le4Spec]
     have heq :
-      [1, 0, 0, 0] ++ le4Spec sender ++ epub ++ encS ++ encT ++ mac1 ++ List.replicate 16 0 =
+      initMsgList sender epub encS encT mac1 =
         ([1, 0, 0, 0] ++ le4Spec sender) ++ epub ++
           (encS ++ encT ++ mac1 ++ List.replicate 16 0) := by
-      simp only [List.append_assoc]
+      simp only [initMsgList, List.append_assoc]
     rw [heq, ← hl, ← he, list_drop_take_mid]
   · have heq :
-      [1, 0, 0, 0] ++ le4Spec sender ++ epub ++ encS ++ encT ++ mac1 ++ List.replicate 16 0 =
+      initMsgList sender epub encS encT mac1 =
         ([1, 0, 0, 0] ++ le4Spec sender ++ epub) ++ encS ++
           (encT ++ mac1 ++ List.replicate 16 0) := by
-      simp only [List.append_assoc]
+      simp only [initMsgList, List.append_assoc]
     rw [heq, ← hm40, ← hs, list_drop_take_mid]
   · have hl : ([1, 0, 0, 0] ++ le4Spec sender ++ epub ++ encS).length = 88 := by
       simp [length_le4Spec, he, hs]
     have heq :
-      [1, 0, 0, 0] ++ le4Spec sender ++ epub ++ encS ++ encT ++ mac1 ++ List.replicate 16 0 =
+      initMsgList sender epub encS encT mac1 =
         ([1, 0, 0, 0] ++ le4Spec sender ++ epub ++ encS) ++ encT ++
           (mac1 ++ List.replicate 16 0) := by
-      simp only [List.append_assoc]
+      simp only [initMsgList, List.append_assoc]
     rw [heq, ← hl, ← ht, list_drop_take_mid]
 
+/-- Assembled 60-byte pre-MAC1 response body from its component slices. -/
+private abbrev respBodyList (index sender : Nat) (epr tag : List Nat) : List Nat :=
+  [2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr ++ tag
+
+/-- Assembled 92-byte response wire message from its component slices. -/
+private abbrev respMsgList (index sender : Nat) (epr tag mac1 : List Nat) : List Nat :=
+  respBodyList index sender epr tag ++ mac1 ++ List.replicate 16 0
+
+/-- Slice projections of an assembled 92-byte response message. This is proof-only evidence. -/
+private structure RespMsgSlices (msg2 body60 epr tag mac1 : List Nat) : Prop where
+  /-- total length equals `responseLen` -/
+  lenOk : msg2.length = responseLen
+  /-- bytes `[0, 60)` equal `body60` -/
+  bodyEq : msg2.take 60 = body60
+  /-- bytes `[60, 76)` equal `mac1` -/
+  macEq : (msg2.drop 60).take 16 = mac1
+  /-- bytes `[12, 44)` equal `epr` -/
+  eprEq : (msg2.drop 12).take 32 = epr
+  /-- bytes `[44, 60)` equal `tag` -/
+  tagEq : (msg2.drop 44).take 16 = tag
+
+/-- Extracts the length and field slices of `respMsgList`. Proved by `list_drop_take_prefix` and
+`list_drop_take_mid`. -/
 private theorem respMsg_slices {index sender : Nat} {epr tag mac1 : List Nat} (he : epr.length = 32)
     (ht : tag.length = 16) (hm : mac1.length = 16) :
-    let msg44 := [2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr
-    let body60 := msg44 ++ tag
-    let msg2 := body60 ++ mac1 ++ List.replicate 16 0
-    msg2.length = responseLen ∧
-      msg2.take 60 = body60 ∧
-      (msg2.drop 60).take 16 = mac1 ∧
-      (msg2.drop 12).take 32 = epr ∧ (msg2.drop 44).take 16 = tag := by
-  dsimp only
+    RespMsgSlices (respMsgList index sender epr tag mac1) (respBodyList index sender epr tag) epr
+      tag mac1 := by
   have hm44 : ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr).length = 44 := by
     simp [length_le4Spec, he]
-  have hb60 : ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr ++ tag).length = 60 := by
-    simp [length_le4Spec, he, ht]
+  have hb60 : (respBodyList index sender epr tag).length = 60 := by
+    simp [respBodyList, length_le4Spec, he, ht]
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
-  · simp only [List.length_append, List.length_replicate, hb60, hm, responseLen]
+  · simp only [respMsgList, List.length_append, List.length_replicate, hb60, hm, responseLen]
   · have heq :
-      [2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr ++ tag ++ mac1 ++ List.replicate 16 0 =
-        ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr ++ tag) ++
-          (mac1 ++ List.replicate 16 0) := by
-      simp only [List.append_assoc]
+      respMsgList index sender epr tag mac1 =
+        respBodyList index sender epr tag ++ (mac1 ++ List.replicate 16 0) := by
+      simp only [respMsgList, List.append_assoc]
     rw [heq, ← hb60, list_drop_take_prefix]
-  · rw [← hb60, ← hm, list_drop_take_mid]
+  · rw [respMsgList, ← hb60, ← hm, list_drop_take_mid]
   · have hl : ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender).length = 12 := by
       simp [length_le4Spec]
     have heq :
-      [2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr ++ tag ++ mac1 ++ List.replicate 16 0 =
+      respMsgList index sender epr tag mac1 =
         ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender) ++ epr ++
           (tag ++ mac1 ++ List.replicate 16 0) := by
-      simp only [List.append_assoc]
+      simp only [respMsgList, respBodyList, List.append_assoc]
     rw [heq, ← hl, ← he, list_drop_take_mid]
   · have heq :
-      [2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr ++ tag ++ mac1 ++ List.replicate 16 0 =
+      respMsgList index sender epr tag mac1 =
         ([2, 0, 0, 0] ++ le4Spec index ++ le4Spec sender ++ epr) ++ tag ++
           (mac1 ++ List.replicate 16 0) := by
-      simp only [List.append_assoc]
+      simp only [respMsgList, respBodyList, List.append_assoc]
     rw [heq, ← hm44, ← ht, list_drop_take_mid]
 
 private theorem noise_ikpsk2_init_half (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInputs)
@@ -1763,10 +2436,10 @@ private theorem noise_ikpsk2_init_half (dhSpec : NoiseDhSpec) (inp : NoiseHandsh
       · dsimp only [dh, ck1, h1, head] at h_seal1 h_seal2
         simp only [initMsgSpec, h_seal1, h_seal2]
         rfl
-      · dsimp only at hsl
-        dsimp only [msg1, body116, msg40, head]
-        simp only [consumeInitSpec, initHeadSpec, hsl.1, ne_eq, not_true_eq_false, ↓reduceIte]
-        rw [hsl.2.1, hsl.2.2.1, hsl.2.2.2]
+      · have hmsg1 : msg1 = initMsgList inp.sender (pkOf dh inp.e_i) encS encT mac1 := rfl
+        rw [hmsg1]
+        simp only [consumeInitSpec, hsl.lenOk, ne_eq, not_true_eq_false, ↓reduceIte]
+        rw [hsl.epubEq, hsl.encSEq, hsl.encTEq]
         have h_ck1 : (Rfc7693.kdf chainStartCkSpec (pkOf dh inp.e_i) 1)[0]! = ck1 := by
           simp [ck1, head, initHeadSpec, kdf_head_eq_get0]
         rw [h_ck1,
@@ -1794,9 +2467,9 @@ private theorem noise_ikpsk2_resp_half (dhSpec : NoiseDhSpec) (inp : NoiseHandsh
   let k_r := ks3[2]!
   let aad_r := mixHashSpec h1_r tau_r
   let tag_r := Rfc8439.aeadSeal k_r (wgNonceSpec 0) aad_r []
-  let body60 := [2, 0, 0, 0] ++ le4Spec inp.index ++ le4Spec init.sender ++ epr ++ tag_r
+  let body60 := respBodyList inp.index init.sender epr tag_r
   let m1_r := mac1NatSpec (pkOf dh inp.s_i) body60
-  let msg2_r := body60 ++ m1_r ++ List.replicate 16 0
+  let msg2_r := respMsgList inp.index init.sender epr tag_r m1_r
   let ks2 := Rfc7693.kdf ck4_r [] 2
   have h_kr_len : k_r.length = 32 := length_kdf_get ck3_r inp.psk 3 2 (by omega)
   have h_tag_len : tag_r.length = 16 := by
@@ -1811,23 +2484,22 @@ private theorem noise_ikpsk2_resp_half (dhSpec : NoiseDhSpec) (inp : NoiseHandsh
   refine
     ⟨ks2[0]!, ks2[1]!, length_kdf_get ck4_r [] 2 0 (by omega),
       length_kdf_get ck4_r [] 2 1 (by omega),
-      ⟨msg1, init.ck, init.h, init, msg2_r, half.initEq, half.consumeEq, ?_, ?_⟩⟩
+      ⟨⟨msg1, init.ck, init.h, init, msg2_r⟩, ⟨half.initEq, half.consumeEq, ?_, ?_⟩⟩⟩
   · simp only [respMsgSpec, half.peerEq, half.epubEq, valid.nz3, valid.nz4, Bool.false_eq_true,
       ↓reduceIte]
     rfl
-  · dsimp only at hsl
-    dsimp only [msg2_r, body60, epr]
-    simp only [consumeRespSpec, hsl.1, ne_eq, not_true_eq_false, ↓reduceIte]
-    rw [ite_eq_right_iff.mpr (fun hne => absurd (by rw [hsl.2.2.1, hsl.2.1]) hne)]
-    rw [hsl.2.2.2.1, hsl.2.2.2.2, kdf_head_eq_get0 init.ck (pkOf dh inp.e_r),
+  · simp only [consumeRespSpec, msg2_r, epr, hsl.lenOk, ne_eq, not_true_eq_false, ↓reduceIte]
+    rw [ite_eq_right_iff.mpr (fun hne => absurd (by rw [hsl.macEq, hsl.bodyEq]) hne)]
+    rw [hsl.eprEq, hsl.tagEq, kdf_head_eq_get0 init.ck (pkOf dh inp.e_r),
       dhSpec.comm inp.e_i inp.e_r valid.he_i valid.he_r, valid.nz3]
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [kdf_head_eq_get0, dhSpec.comm inp.s_i inp.e_r valid.hs_i valid.he_r, valid.nz4]
     simp only [Bool.false_eq_true, ↓reduceIte]
     rw [kdf_head_eq_get0, h_open_tag]
 
-/-- End-to-end `Noise_IKpsk2` key-agreement roundtrip: given DH commutativity and non-zero DH
-outputs, the initiator and responder derive complementary 32-byte transport keys. -/
+/-- Given DH commutativity and non-zero DH outputs, an initiator and responder executing
+`Noise_IKpsk2` derive complementary 32-byte transport keys. Proved by composing the initiation
+roundtrip (`noise_ikpsk2_init_half`) with the response roundtrip (`noise_ikpsk2_resp_half`). -/
 public theorem noise_ikpsk2_roundtrip (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInputs)
     (valid : NoiseHandshakeValid dhSpec inp) :
     ∃ kSend kRecv, NoiseRoundtrip dhSpec inp kSend kRecv := by

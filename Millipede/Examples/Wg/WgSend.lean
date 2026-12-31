@@ -67,24 +67,43 @@ private theorem take16_slice_if {n m : Nat} {x l : List UInt8}
     List.take 16 x = List.take 16 l := by
   split at h <;> simp [h, List.take_take, Nat.min_eq_left hle]
 
-private theorem logSession_bytes {xs : Vector UInt8 40} {pos n : Nat}
-    (hb : 13 ≤ pos ∧ pos < 40 ∧ 12 ≤ n) (bpos b0 b8 b9 b11 : UInt8) :
-    let v :=
-      ((((xs.set pos bpos hb.2.1).set 0 b0 (by omega)).set 8 b8 (by omega)).set 9 b9 (by omega)).set
-        11 b11 (by omega)
-    let l := v.toList.take n
-    l.headD 0 = b0 ∧ l.getD 8 0 = b8 ∧ l.getD 9 0 = b9 ∧ l.getD 11 0 = b11 := by
+/-- Bounds on the newline position and prefix length of a session log buffer. This is proof-only
+evidence. -/
+private structure LogSessionBounds (pos n : Nat) : Prop where
+  /-- newline position is past the 13-byte fixed header -/
+  posGe : 13 ≤ pos
+  /-- newline position lies within the 40-byte buffer -/
+  posLt : pos < 40
+  /-- written slice includes the first 12 bytes -/
+  nGe : 12 ≤ n
+
+/-- Updates the newline and fixed monitor-visible header bytes in a 40-byte session log buffer. -/
+private abbrev logSessionBuf (xs : Vector UInt8 40) (pos : Nat) (hlt : pos < 40)
+    (bpos b0 b8 b9 b11 : UInt8) : Vector UInt8 40 :=
+  ((((xs.set pos bpos hlt).set 0 b0 (by omega)).set 8 b8 (by omega)).set 9 b9 (by omega)).set 11 b11
+    (by omega)
+
+/-- Writing the fixed session-log header bytes into `logSessionBuf` fixes bytes `0`, `8`, `9`, and
+`11` of the `n`-byte written slice. Proved by `getD_take_lt` and `Vector.getElem_set`. -/
+private theorem logSession_bytes {xs : Vector UInt8 40} {pos n : Nat} (hb : LogSessionBounds pos n)
+    (bpos b0 b8 b9 b11 : UInt8) :
+    ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).headD 0 = b0 ∧
+      ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).getD 8 0 = b8 ∧
+      ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).getD 9 0 = b9 ∧
+      ((logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11).toList.take n).getD 11 0 = b11 := by
   have hhead : ∀ (ys : List UInt8), ys ≠ [] → ys.headD 0 = ys.getD 0 0 := by
     intro ys hys
     rcases ys with _ | ⟨y, _⟩ <;> simp_all
-  intro v l
+  let v := logSessionBuf xs pos hb.posLt bpos b0 b8 b9 b11
+  let l := v.toList.take n
   have hlne : l ≠ [] := by
     simp [l, v]
+    have := hb.nGe
     omega
   rw [hhead l hlne]
-  have hpos := hb.1
-  have hlt := hb.2.1
-  have hn := hb.2.2
+  have hpos := hb.posGe
+  have hlt := hb.posLt
+  have hn := hb.nGe
   simp only [l, getD_take_lt (by omega : 0 < n), getD_take_lt (by omega : 8 < n),
     getD_take_lt (by omega : 9 < n), getD_take_lt (by omega : 11 < n)]
   have hget : ∀ (k : Nat) (hk : k < 40), v.toList.getD k 0 = v[k] := by
@@ -93,10 +112,10 @@ private theorem logSession_bytes {xs : Vector UInt8 40} {pos n : Nat}
     simp [List.getD_eq_getElem?_getD, hvlen, hk]
   rw [hget 0 (by omega), hget 8 (by omega), hget 9 (by omega), hget 11 (by omega)]
   refine ⟨?_, ?_, ?_, ?_⟩
-  · simp [v, Vector.getElem_set_ne, Vector.getElem_set_self]
-  · simp [v, Vector.getElem_set_ne, Vector.getElem_set_self]
-  · simp [v, Vector.getElem_set_ne, Vector.getElem_set_self]
-  · simp [v, Vector.getElem_set_self]
+  · simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
+  · simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
+  · simp [v, logSessionBuf, Vector.getElem_set_ne, Vector.getElem_set_self]
+  · simp [v, logSessionBuf, Vector.getElem_set_self]
 
 /-- Event predicate for writing `session PP R N` to standard output. -/
 @[expose]
@@ -125,24 +144,20 @@ mp prove sendSlot by
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
   all_goals try have := pkt.bounded
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( mp_split_hyps
-        (try
-            simp only [sendSlot.Pre, sendSlot.Post, lowByte.Post, Slice.len, Scalar.toNat_usize,
-              sizeMax] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | ( simp_all only [ite_true, and_self, Slice.toList_toVector, List.drop_zero, Nat.sub_zero]
-            refine
-              ⟨[_], rfl, _, rfl, by simp_all [sendName], by
-                simp_all [List.take_append_of_le_length], by
-                grind only [tagOf, getLastD_append_17, Vector.getElem_set_self]⟩))
+    mp_split_hyps
+    try
+      simp only [sendSlot.Pre, sendSlot.Post, lowByte.Post, Slice.len, Scalar.toNat_usize,
+        sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    simp_all only [ite_true, and_self, Slice.toList_toVector, List.drop_zero, Nat.sub_zero]
+    refine
+      ⟨[_], rfl, _, rfl, by simp_all [sendName], by simp_all [List.take_append_of_le_length], by
+        grind only [tagOf, getLastD_append_17, Vector.getElem_set_self]⟩
 
 -- Write `session PP R N` to standard output, where `PP` is the slot `slot` in two digits, `R` the
 -- role `role` and `N` the count `count`: the event at which the monitor starts a session.
@@ -170,23 +185,20 @@ mp prove logSession by
   have h_fdWrite := fdWrite.triple ctx
   mp_vcgen [h_fdWrite]
   all_goals try clear h_fdWrite meets
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( try have := Range.split_usize ‹_ = _ ++ _ :: _›
-        mp_split_hyps
-        (try
-            simp only [logSession.Pre, logSession.Post, SessionLogEvent, lowByte.Post,
-              length_range_usize, UInt64.reduceToNat, Scalar.toNat_u64, Scalar.toNat_usize,
-              Scalar.bound_usize, sizeMax, List.length_append, List.length_cons, List.length_nil,
-              List.drop_zero, Nat.sub_zero] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | grind [logSession_bytes, startsSession, peerOfLine, roleOf, byteAt])
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    mp_split_hyps
+    try
+      simp only [logSession.Pre, logSession.Post, SessionLogEvent, lowByte.Post, length_range_usize,
+        UInt64.reduceToNat, Scalar.toNat_u64, Scalar.toNat_usize, Scalar.bound_usize, sizeMax,
+        List.length_append, List.length_cons, List.length_nil, List.drop_zero, Nat.sub_zero] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    have hbytes := @logSession_bytes
+    grind [LogSessionBounds.mk, startsSession, peerOfLine, roleOf, byteAt]
 
 /-! ## Transport messages -/
 
@@ -201,19 +213,15 @@ mp def pad (pkt : &mut Arr UInt8 2048) (len : usize) requires len ≤ 2000 ensur
 
 mp prove pad by
   mp_vcgen
+  all_goals try exact True.intro
+  all_goals try exact fun _ _ _ => True
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | exact fun _ _ _ => True
-    | omega
-    | ( try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
-        (try simp only [pad.Pre, pad.Post, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | simp_all)
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try simp only [pad.Pre, pad.Post, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals simp_all
 
 -- Whether the session `s` may still send: it holds keys that have sent fewer than
 -- `rejectAfterMessages` messages and are younger than 180 seconds.
@@ -225,10 +233,11 @@ mp prove canSend by
   mp_vcgen
   all_goals try exact True.intro
   all_goals
-    (try simp only [canSend.Pre, canSend.Post, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at *)
-    first
-    | exact True.intro
-    | (intro h; simp_all)
+    try simp only [canSend.Pre, canSend.Post, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat] at *
+  all_goals try exact True.intro
+  all_goals
+    intro h
+    simp_all
 
 -- Send the first `len` bytes of `bufs.pkt` as the next transport message of the current session of
 -- the peer in slot `slot`: false, after asking for a new handshake, when there is no session, or
@@ -268,31 +277,32 @@ mp prove sendData by
   dsimp only at h_sendSlot
   mp_vcgen [h_sendSlot]
   all_goals try clear h_sendSlot meets
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( mp_admitted_args
-        (try mp_split_hyps)
-        (try
-            simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-              ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
-              Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
-              and_true, sendData.sig, sendSlot.sig] at *)
-        (try
-            simp only [sendData.Pre, sendData.Post, PeerMonNoRxStep, canSend.Post, pad.Pre,
-              pad.Post, sealData.Post, sendSlot.Pre, sendSlot.Post, UInt64.reduceToNat,
-              Scalar.toNat_u64, sizeMax, Peer.Inv] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-        |
-          grind [Peer.Inv, Mon.phase, Session.Covers, kindOf, counterOf, decodeLE_header_u64,
-            sendStep, NoTunWrite])
+    mp_admitted_args
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+        Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, and_true,
+        sendData.sig, sendSlot.sig] at *
+    try
+      simp only [sendData.Pre, sendData.Post, canSend.Post, pad.Pre, pad.Post, sealData.Post,
+        sendSlot.Pre, sendSlot.Post, UInt64.reduceToNat, Scalar.toNat_u64, sizeMax, Peer.Inv] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        refine
+          ⟨[], (List.append_nil world).symm,
+            ⟨by assumption, fun _ _ => rfl, fun _ h => absurd h List.not_mem_nil, rfl⟩⟩
+        done)
+  all_goals try refine ⟨_, ‹_ = world ++ _›, ⟨?_, ?_, ?_, rfl⟩⟩
+  all_goals
+    grind [Peer.Inv, Mon.phase, Session.Covers, kindOf, counterOf, decodeLE_header_u64, sendStep,
+      NoTunWrite]
 
 /-! ## Initiations -/
 
@@ -303,19 +313,15 @@ public mp def takeEph (eph : &mut Arr (Secret UInt8) 32) (rnd : &Arr UInt8 64) :
 
 mp prove takeEph by
   mp_vcgen
+  all_goals try exact True.intro
+  all_goals try exact fun _ _ _ => True
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | exact fun _ _ _ => True
-    | omega
-    | ( try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
-        (try simp only [takeEph.Pre, Scalar.toNat_usize] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | simp_all)
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try simp only [takeEph.Pre, Scalar.toNat_usize] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals simp_all
 
 -- Make a new initiation to the peer of `pc` in `msg`, with a new ephemeral key and index in `hs`
 -- from the random bytes read into `rnd`: false, after the exit, when the random bytes or the clock
@@ -360,51 +366,39 @@ mp prove prepare by
   dsimp only at h_rand h_time h_fail
   mp_vcgen [h_rand, h_time, h_fail]
   all_goals try clear h_rand h_time h_fail meets
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
+    mp_admitted_args
+    try mp_split_hyps
     try
-      (first
-        | done
-        | exact True.intro
-        | omega)
-  all_goals
-    ( mp_admitted_args
-      (try mp_split_hyps)
-      (try
-          simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-            ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
-            Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits,
-            Millipede.Core.Scalar.size, Millipede.Data.toVal_usize, Bool.and_eq_true, true_and,
-            and_true, prepare.sig, readRandom.sig, readTimespec.sig, fail.sig] at *)
-      (try
-          simp only [prepare.Pre, prepare.Post, readRandom.Pre, readRandom.Post, readTimespec.Post,
-            fail.Pre, fail.Post, Slice.len, Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *))
-  all_goals
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+        Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits,
+        Millipede.Core.Scalar.size, Millipede.Data.toVal_usize, Bool.and_eq_true, true_and,
+        and_true, prepare.sig, readRandom.sig, readTimespec.sig, fail.sig] at *
     try
-      (first
-        | done
-        | exact True.intro
-        | omega
-        | (exact ⟨rfl, decide_eq_true (Millipede.Effect.lt_pow_bits ctx.width (by omega))⟩)
-        |
-          (exact
-              ⟨by omega, rfl, decide_eq_true (Millipede.Effect.lt_pow_bits ctx.width (by omega))⟩))
+      simp only [prepare.Pre, prepare.Post, readRandom.Pre, readRandom.Post, readTimespec.Post,
+        fail.Pre, fail.Post, Slice.len, Scalar.toNat_u64, UInt64.reduceToNat, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try exact ⟨rfl, decide_eq_true (Millipede.Effect.lt_pow_bits ctx.width (by omega))⟩
+  all_goals
+    try exact ⟨by omega, rfl, decide_eq_true (Millipede.Effect.lt_pow_bits ctx.width (by omega))⟩
   all_goals
     try (
-        (try refine ⟨rfl, ?_⟩)
-        refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_⟩
-        try simp only [Trace.always_append]
-        repeat'
-          first
-          | assumption
-          | apply And.intro)
+        try refine ⟨rfl, ?_⟩
+        refine
+          ⟨_, by
+            simp_all only [List.append_assoc]
+            rfl, ?_⟩
+        simp_all [Trace.always_append]
+        done)
   all_goals
     try
-      ((try
-           simp_all only [Vector.toList_mk, List.length_cons, List.length_nil, List.drop_zero,
-             Nat.sub_zero, ite_true, true_and]);
-       first
-       | done
-       | omega)
+      simp_all only [Vector.toList_mk, List.length_cons, List.length_nil, List.drop_zero,
+        Nat.sub_zero, ite_true, true_and]
+  all_goals omega
 
 public mp def sendKind (fd : UInt64) (msg : &mut Arr UInt8 256) (len : usize) (addr : &Arr UInt8 16)
   (slot : UInt64) (kind : UInt8) requires 16 ≤ len ∧ len ≤ 256 ∧ slot < 16 ensures
@@ -422,43 +416,49 @@ mp prove sendKind by
   dsimp only at h_sendSlot
   mp_vcgen [h_sendSlot]
   all_goals try clear h_sendSlot meets
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( mp_admitted_args
-        (try mp_split_hyps)
-        (try
-            simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-              ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
-              Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
-              and_true, sendKind.sig, sendSlot.sig] at *)
-        (try simp only [sendKind.Pre, sendKind.Post, sendSlot.Pre, sendSlot.Post, sizeMax] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | ( try simp only [Slice.len] at *
-            first
-            | ( rw [len_slice_if ‹if True ∧ _ - 0 = 256 then _ else _› Vector.length_toList
-                    (by omega)]
-                omega)
-            | {
-              obtain ⟨e, he, hn, htake, htag⟩ := ‹∃ e, _ = [_] ∧ _›
-              have hx16 := take16_slice_if ‹if True ∧ _ - 0 = 256 then _ else _› (by omega)
-              refine ⟨_, ‹_ = world ++ _›, e, he, hn, ?_, by omega⟩
-              rw [kindOf, htake, hx16, headD_take _ (by omega) (by omega), Vector.getElem_set_self]
-            }))
+    mp_admitted_args
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+        Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, and_true,
+        sendKind.sig, sendSlot.sig] at *
+    try
+      simp only [sendKind.Pre, sendKind.Post, sendSlot.Pre, sendSlot.Post, Slice.len, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        rw [len_slice_if ‹if True ∧ _ - 0 = 256 then _ else _› Vector.length_toList (by omega)]
+        omega)
+  all_goals
+    obtain ⟨e, he, hrest⟩ := ‹∃ e, _ = [_] ∧ _›
+    obtain ⟨hn, htake, htag⟩ := hrest
+    have hx16 := take16_slice_if ‹if True ∧ _ - 0 = 256 then _ else _› (by omega)
+    refine ⟨_, ‹_ = world ++ _›, e, he, hn, ?_, by omega⟩
+    rw [kindOf, htake, hx16, headD_take _ (by omega) (by omega), Vector.getElem_set_self]
 
-/-- The monitor of a peer takes an initiation sent to it by noting the datagrams received. -/
-theorem run_init {i : Nat} {c : Ctx} {p : PeerPhase} {e : Event}
-    (h : e.call.name = sendName ∧ kindOf e = 1 ∧ tagOf e = i) :
+/-- Evidence that an event sends a type-1 handshake initiation to peer slot `i`. This is proof-only
+evidence. -/
+private structure SendInitEvent (i : Nat) (e : Event) : Prop where
+  /-- event invokes `mp_send` -/
+  isSend : e.call.name = sendName
+  /-- leading wire message type byte is `1` -/
+  isType1 : kindOf e = 1
+  /-- target peer slot equals `i` -/
+  slotEq : tagOf e = i
+
+/-- The monitor of a peer takes an initiation sent to it by noting the datagrams received. Proved
+by unfolding `peerMon` and `sendStep`. -/
+private theorem run_init {i : Nat} {c : Ctx} {p : PeerPhase} {e : Event} (h : SendInitEvent i e) :
     (peerMon i c).run p [e] =
       some
         { p with
           pending := true, sentAt := c.recvs } := by
-  simp [peerMon, h.1, h.2.1, h.2.2, sendStep]
+  simp [peerMon, h.isSend, h.isType1, h.slotEq, sendStep]
 
 -- Keep the first MAC of the initiation in `msg` in `marks`, and give it the second MAC under the
 -- cookie in `marks` when one arrived less than 120 seconds before `now`.
@@ -476,21 +476,17 @@ mp def stampMacs (now : UInt64) (marks : &mut Marks) (msg : &mut Arr UInt8 256) 
 
 mp prove stampMacs by
   mp_vcgen
+  all_goals try exact True.intro
+  all_goals try exact fun _ _ _ => True
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | exact fun _ _ _ => True
-    | omega
-    | ( try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
-        (try
-            simp only [stampMacs.Pre, stampMacs.Post, Scalar.toNat_usize, Scalar.bound_usize,
-              sizeMax] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | simp_all)
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try
+      simp only [stampMacs.Pre, stampMacs.Post, Scalar.toNat_usize, Scalar.bound_usize,
+        sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals simp_all
 
 -- Send a new initiation to the peer in slot `slot`, when it has an endpoint to send it to.
 public mp def initiate (iface : &Iface) (slot : UInt64) (peer : &mut Peer)
@@ -526,35 +522,43 @@ mp prove initiate by
   dsimp only at h_prepare h_sendKind
   mp_vcgen [h_prepare, h_sendKind]
   all_goals try clear h_prepare h_sendKind meets
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( mp_admitted_args
-        (try mp_split_hyps)
-        (try
-            simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-              Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-              Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits, Millipede.Core.Scalar.size,
-              Millipede.Data.toVal_usize, Bool.and_eq_true, true_and, and_true, initiate.sig,
-              prepare.sig, sendKind.sig] at *)
-        (try
-            simp only [initiate.Pre, initiate.Post, PeerMonNoRxStep, prepare.Pre, prepare.Post,
-              stampMacs.Post, sendKind.Pre, sendKind.Post, Peer.Inv, Session.Covers] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        |
-          (exact
-              ⟨⟨by omega, by omega, by omega⟩, rfl,
-                decide_eq_true (Millipede.Effect.lt_pow_bits ctx.width (by omega))⟩)
-        | (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-        |
-          grind [Peer.Inv, Session.Covers, Mon.phase, run_init, noTunWrite_of_ne, Trace.Always,
-            List.append_nil, List.append_assoc])
+    mp_admitted_args
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Millipede.Data.toVal_usize,
+        Bool.and_eq_true, true_and, and_true, initiate.sig, prepare.sig, sendKind.sig] at *
+    try
+      simp only [initiate.Pre, initiate.Post, prepare.Pre, prepare.Post, stampMacs.Post,
+        sendKind.Pre, sendKind.Post, Peer.Inv, Session.Covers] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try
+      exact
+        ⟨⟨by omega, by omega, by omega⟩, rfl,
+          decide_eq_true (Millipede.Effect.lt_pow_bits ctx.width (by omega))⟩
+  all_goals
+    try (
+        refine ⟨[], (List.append_nil world).symm, PeerMonNoRxStep.nil ?_⟩
+        simp_all [Peer.Inv, Session.Covers])
+  all_goals
+    try
+      (refine ⟨_, ‹_ = world ++ _›, ⟨?_, ?_, ?_, rfl⟩⟩ <;>
+          grind [Peer.Inv, Session.Covers, Mon.phase, Trace.Always, noTunWrite_of_ne])
+  all_goals
+    have hri := @run_init
+    refine
+        ⟨_, by
+          simp_all only [List.append_assoc]
+          rfl, ⟨?_, ?_, ?_, by assumption⟩⟩ <;>
+      grind [Peer.Inv, Session.Covers, Mon.phase, SendInitEvent, noTunWrite_of_ne, Trace.Always,
+        List.append_nil, List.append_assoc]
 
 end Millipede.Examples.Wg
 

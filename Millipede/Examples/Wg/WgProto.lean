@@ -942,11 +942,24 @@ def WgEvent.ofEvent (e : Event) : Option WgEvent :=
           else none
       else if e.call.name = .syscall 7 then some .poll else none
 
+/-- Low-level fields guaranteed when an `Event` lifts to a `WgEvent.netSend` carrying a
+`transportData` message. This is proof-only evidence. -/
+public structure NetSendTransportData (e : Event) (slot counter : Nat) : Prop where
+  /-- the event invokes the network send function -/
+  isSend : e.call.name = sendName
+  /-- the wire message type byte is `4` -/
+  isType4 : kindOf e = 4
+  /-- the wire counter equals `counter` -/
+  counterEq : counterOf e = counter
+  /-- the event tag identifies `slot` -/
+  slotEq : tagOf e = slot
+
 /-- A `WgEvent.netSend` carrying a `transportData` message lifts from a `sendName` event with
-`kindOf e = 4` and `counterOf e = counter`. -/
+`kindOf e = 4` and `counterOf e = counter`. Proved by inverting `WgEvent.ofEvent` and applying
+`Wg.msgCodec_parse_transportData`. -/
 theorem WgEvent.ofEvent_netSend_transportData {e : Event} {slot receiver counter : Nat}
     (h : WgEvent.ofEvent e = some (.netSend slot (.transportData receiver counter))) :
-    e.call.name = sendName ∧ kindOf e = 4 ∧ counterOf e = counter ∧ tagOf e = slot := by
+    NetSendTransportData e slot counter := by
   simp only [WgEvent.ofEvent] at h
   split at h
   · rename_i hs
@@ -965,13 +978,20 @@ theorem WgEvent.ofEvent_netSend_transportData {e : Event} {slot receiver counter
     by_cases hsys : e.call.name = .syscall 1 <;> simp [hsys] at h
     by_cases hss : startsSession e = true <;> simp [hss] at h
 
+/-- Low-level fields guaranteed when an `Event` lifts to a `WgEvent.tunWrite` carrying source
+address `src`. This is proof-only evidence. -/
+public structure TunWriteEvent (e : Event) (src : IpAddr) : Prop where
+  /-- the event is a Linux `write` syscall -/
+  isWrite : e.call.name = .syscall 1
+  /-- the leading byte falls below the printable-ASCII log line range -/
+  isIpHeader : (e.call.bytesIn.headD 0).toNat < 112
+  /-- the packet's source IP key matches `src.toKey` -/
+  srcKeyEq : addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some src.toKey
+
 /-- A `WgEvent.tunWrite` event lifts from a TUN-device `syscall 1` write whose source IP key is
-`src.toKey`. -/
+`src.toKey`. Proved by inverting `WgEvent.ofEvent` and applying `IpPacket.parse_addrKeySpec`. -/
 theorem WgEvent.ofEvent_tunWrite {e : Event} {src dst : IpAddr} {payload : List UInt8}
-    (h : WgEvent.ofEvent e = some (.tunWrite src dst payload)) :
-    e.call.name = .syscall 1 ∧
-      (e.call.bytesIn.headD 0).toNat < 112 ∧
-      addrKeySpec 12 8 e.call.bytesIn e.call.bytesIn.length = some src.toKey := by
+    (h : WgEvent.ofEvent e = some (.tunWrite src dst payload)) : TunWriteEvent e src := by
   simp only [WgEvent.ofEvent] at h
   split at h
   · cases hp : Wg.msgCodec.parse e.call.bytesIn <;> simp [hp] at h

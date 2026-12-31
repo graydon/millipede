@@ -71,11 +71,12 @@ public def xaeadOpenSpec (key nonce aad ct tag : List UInt8) : Option (List Nat)
     (ct.map UInt8.toNat) (tag.map UInt8.toNat)
 
 /-- Opening a sealed XChaCha20-Poly1305 ciphertext with the same key, 24-byte nonce, and AAD
-recovers the plaintext. -/
+recovers the plaintext. Proved by applying `Rfc8439.aeadOpen_aeadSeal` to the 32-byte HChaCha20
+subkey and 12-byte derived nonce. -/
 public theorem xaeadOpen_xaeadSeal (key nonce aad pt : List UInt8) (hnonce : nonce.length = 24) :
-    let sealed := xaeadSealSpec key nonce aad pt
     Rfc8439.aeadOpen (hchacha20Spec key nonce) (xaeadNonce nonce) (aad.map UInt8.toNat)
-        (sealed.take pt.length) (sealed.drop pt.length) =
+        ((xaeadSealSpec key nonce aad pt).take pt.length)
+        ((xaeadSealSpec key nonce aad pt).drop pt.length) =
       some (pt.map UInt8.toNat) := by
   have hklen : (hchacha20Spec key nonce).length = 32 := by simp [hchacha20Spec]
   have hnlen : (xaeadNonce nonce).length = 12 := by simp [xaeadNonce, hnonce]
@@ -384,7 +385,8 @@ mp prove hchacha20 by
     obtain ⟨_hd_w, hd_eq⟩ :=
       h_doubleRounds
         (by
-          rw [h_chachaState]; exact Rfc8439.words_stateOf hkw_w hnw_w _)
+          rw [h_chachaState]
+          exact Rfc8439.words_stateOf hkw_w hnw_w _)
     have hfb_nf :
       Rfc8439.fieldBytes
           #v[⟨#v[nonce[4], nonce[5], nonce[6], nonce[7]]⟩,
@@ -402,11 +404,12 @@ mp prove hchacha20 by
     have h2 : nonce.toList[2]! = nonce[2] := by simp [getElem!_pos]
     have h3 : nonce.toList[3]! = nonce[3] := by simp [getElem!_pos]
     rw [h0, h1, h2, h3]
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | exact True.intro
-    | omega
-    | (exfalso; simp only [Scalar.toNat_u64, UInt64.reduceToNat] at *; omega)
+    exfalso
+    simp only [Scalar.toNat_u64, UInt64.reduceToNat] at *
+    omega
 
 mp prove xParams by
   mp_vcgen
@@ -414,192 +417,300 @@ mp prove xParams by
     simp only [xParams.Post, hchacha20.Post, aeadKey.Post, xaeadNonce] at *
     refine ⟨by rw [h_aeadKey, h_hchacha20], ?_⟩
     simp [Rfc8439.fieldBytes, vector_toList_24 nonce]
-  all_goals
-    first
-    | exact True.intro
-    | omega
+  all_goals try exact True.intro
+  all_goals try omega
 
 mp prove xaeadSeal by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    |
-      (have := aad.bounded; have := pt.bounded; have := out.bounded; simp only [sizeMax] at *;
-       omega)
-    | {
-      simp_all [xaeadSeal.Post, xParams.Post, Aead.aeadSeal.Post, xaeadSealSpec, Slice.len, sizeMax,
-        List.map_take]
-      try omega
-      try { rcases h_aeadSeal with ⟨rfl, h_eq⟩; exact h_eq
-      }
-    }
+    try (
+        have := aad.bounded
+        have := pt.bounded
+        have := out.bounded
+        simp only [sizeMax] at *
+        omega)
+  all_goals
+    simp_all [xaeadSeal.Post, xParams.Post, Aead.aeadSeal.Post, xaeadSealSpec, Slice.len, sizeMax,
+      List.map_take]
+  all_goals try omega
+  all_goals
+    rcases h_aeadSeal with ⟨rfl, h_eq⟩
+    exact h_eq
 
 mp prove xaeadOpen by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    |
-      (have := aad.bounded; have := ct.bounded; have := tag.bounded; have := out.bounded;
-       simp only [sizeMax] at *; omega)
-    | {
-      simp_all [xaeadOpen.Post, xParams.Post, Aead.aeadOpen.Post, xaeadOpenSpec, Slice.len]
-      try omega
-      try {
+    try (
+        have := aad.bounded
+        have := ct.bounded
+        have := tag.bounded
+        have := out.bounded
+        simp only [sizeMax] at *
+        omega)
+  all_goals simp_all [xaeadOpen.Post, xParams.Post, Aead.aeadOpen.Post, xaeadOpenSpec, Slice.len]
+  all_goals try omega
+  all_goals
+    try (
         refine ⟨⟨by omega, by omega, by omega, by omega⟩, ?_⟩
         refine ⟨_, rfl, ?_⟩
         simp_all [List.map_take]
-      }
-      try {
-        rcases h_aeadOpen.1 with h | h | h | h <;>
-          first
-          | (exfalso; omega)
-          | exact h
-      }
-    }
+        done)
+  all_goals
+    rcases h_aeadOpen.1 with h | h | h | h
+    · exfalso
+      omega
+    · exfalso
+      omega
+    · exfalso
+      omega
+    · exact h
 
 mp prove cookieKey by
   mp_vcgen
+  all_goals try exact True.intro
   all_goals
-    first
-    | exact True.intro
-    | ( simp only [cookieKey.Post, cookieKeySpec, labelKeySpec, labelKey.Post] at *
-        rw [h_labelKey]; congr 2)
+    simp only [cookieKey.Post, cookieKeySpec, labelKeySpec, labelKey.Post] at *
+    rw [h_labelKey]
+    congr 2
 
 mp prove makeCookie by
   mp_vcgen
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | exact True.intro
-    | omega
-    | (simp only [sizeMax]; omega)
-    | {
-      try rw [if_pos (by decide)] at *
-      simp_all [makeCookie.Post, makeCookieSpec, Blake2s.mac.Pre, Blake2s.mac.Post, Slice.len]
-    }
+    try (
+        simp only [sizeMax]
+        omega)
+  all_goals
+    try rw [if_pos (by decide)] at *
+    simp_all [makeCookie.Post, makeCookieSpec, Blake2s.mac.Pre, Blake2s.mac.Post, Slice.len]
 
 mp prove sealCookie by
   mp_vcgen
   all_goals try exact True.intro
-  all_goals try (simp only [sizeMax]; omega)
+  all_goals
+    try (
+        simp only [sizeMax]
+        omega)
   all_goals
     try rw [if_pos (by decide)] at *
     simp_all [sealCookie.Post, xaeadSeal.Post, xaeadSealSpec, Slice.len, List.take_of_length_le]
-    try omega
+  all_goals try omega
+
+/-- Context of a 64-byte cookie reply opening attempt after copying the 24-byte nonce.
+This is a mix: the keys, slices, and nonce are data, and the length and copy facts are proofs. -/
+private structure OpenCookieCtx where
+  /-- the responder cookie key -/
+  key : Vector UInt8 32
+  /-- the handshake MAC1 used as AAD -/
+  mac1 : Vector UInt8 16
+  /-- the incoming 64-byte cookie reply slice -/
+  reply : Slice UInt8
+  /-- the 24-byte nonce copied from bytes `[8, 32)` of `reply` -/
+  nonce : Vector UInt8 24
+  /-- the 16-byte output scratch slice -/
+  xOut : Slice UInt8
+  /-- the reply has the 64-byte cookie-reply wire length -/
+  lenOk : reply.toList.length = 64
+  /-- the nonce copy loop filled all 24 bytes from `reply[8..32)` -/
+  nonceCopy :
+    ∀ (j : Nat) (h : j < 24),
+      j < (Range.mk (0 : Nat) 24).toList.length → nonce[j] = reply.toList[8 + j]!
+  /-- the output scratch slice has length 16 -/
+  outLen : xOut.toList.length = 16
+
+/-- When `xaeadOpen` rejects a 64-byte cookie reply, `openCookie.Post` holds with `result = false`.
+Proved by contradicting the `xaeadOpen` iff with the length bounds and `isSome` assumption. -/
+private theorem openCookie_fail_step (ctx : OpenCookieCtx) {cookie : Vector UInt8 16} {ok : Bool}
+    (hopen :
+      ok = true ↔
+        ctx.mac1.toList.length ≤ Aead.maxLen ∧
+          (List.take (48 - 32) (List.drop 32 ctx.reply.toList)).length ≤ Aead.maxLen ∧
+          (List.take (64 - 48) (List.drop 48 ctx.reply.toList)).length = 16 ∧
+          (List.take (48 - 32) (List.drop 32 ctx.reply.toList)).length ≤ ctx.xOut.toList.length ∧
+          (xaeadOpenSpec ctx.key.toList ctx.nonce.toList ctx.mac1.toList
+                (List.take (48 - 32) (List.drop 32 ctx.reply.toList))
+                (List.take (64 - 48) (List.drop 48 ctx.reply.toList))).isSome =
+            true)
+    (hthen : (!ok) = true) : openCookie.Post ctx.key ctx.reply ctx.mac1 cookie false cookie := by
+  have hlen := ctx.lenOk
+  have hslen := ctx.outLen
+  have hnv : ctx.nonce.toList = List.take 24 (List.drop 8 ctx.reply.toList) :=
+    vec_toList_of_copy (by omega) fun j hj =>
+      ctx.nonceCopy j hj (by simp [Range.toList, Counter.ofNat, hj])
+  rw [hnv] at hopen
+  refine
+    ⟨⟨fun h => absurd h (by decide), fun ⟨_, hs⟩ => ?_⟩, fun _ => by trivial, fun h =>
+      absurd h (by decide)⟩
+  have hok :=
+    hopen.mpr
+      ⟨by simp [Aead.maxLen], by simp [hlen, Aead.maxLen], by simp [hlen], by simp [hlen, hslen], by
+        simpa using hs⟩
+  simp [hok] at hthen
+
+/-- When `xaeadOpen` accepts a 64-byte cookie reply and the 16-byte plaintext is copied to
+`cookie'`, `openCookie.Post` holds with `result = true`. Proved from the decrypted plaintext
+equality and `Option.isSome_iff_exists`. -/
+private theorem openCookie_ok_step (ctx : OpenCookieCtx) {cookie cookie' : Vector UInt8 16}
+    {plain : Vector UInt8 ctx.xOut.len} (hcopy : cookie'.toList = plain.toList)
+    (hdec :
+      ∃ pt,
+        xaeadOpenSpec ctx.key.toList ctx.nonce.toList ctx.mac1.toList
+              (List.take (48 - 32) (List.drop 32 ctx.reply.toList))
+              (List.take (64 - 48) (List.drop 48 ctx.reply.toList)) =
+            some pt ∧
+          List.map UInt8.toNat
+              (List.take (List.take (48 - 32) (List.drop 32 ctx.reply.toList)).length
+                plain.toList) =
+            pt) :
+    openCookie.Post ctx.key ctx.reply ctx.mac1 cookie true cookie' := by
+  have hlen := ctx.lenOk
+  have hslen := ctx.outLen
+  have hnv : ctx.nonce.toList = List.take 24 (List.drop 8 ctx.reply.toList) :=
+    vec_toList_of_copy (by omega) fun j hj =>
+      ctx.nonceCopy j hj (by simp [Range.toList, Counter.ofNat, hj])
+  rw [hnv] at hdec
+  obtain ⟨pt, hopen, hpt⟩ := hdec
+  have hsome :
+    (xaeadOpenSpec ctx.key.toList (List.take 24 (List.drop 8 ctx.reply.toList)) ctx.mac1.toList
+          (List.take 16 (List.drop 32 ctx.reply.toList))
+          (List.take 16 (List.drop 48 ctx.reply.toList))).isSome =
+      true := by
+    rw [hopen]
+    rfl
+  have hlen1 : (List.take (48 - 32) (List.drop 32 ctx.reply.toList)).length = 16 := by simp [hlen]
+  refine
+    ⟨⟨fun _ => ⟨hlen, hsome⟩, fun _ => by trivial⟩, fun h => absurd h (by decide), fun _ =>
+      ⟨pt, hopen, ?_⟩⟩
+  rw [hcopy]
+  rw [hlen1,
+    List.take_of_length_le
+      (by
+        simp [Slice.len] at hslen ⊢
+        omega)] at hpt
+  exact hpt
+
+/-- Extends a byte-copy loop invariant across one step of `openCookie`. Proved by
+`Vector.getElem_set` and `getElem!_pos`. -/
+private theorem openCookie_copy_step {n off i : Nat} {v : Vector UInt8 n} {src : Slice UInt8}
+    {pref : List Nat} (hi : i = pref.length ∧ i < n ∧ off + i < src.toList.length)
+    (hinv : ∀ j (hj : j < n), j < pref.length → v[j] = src.toList[off + j]!) :
+    ∀ j (hj : j < n),
+      j < (pref ++ [i]).length →
+        (v.set i
+              (src.toVector[0 + (off + i)]'(by
+                  simp only [Nat.zero_add, Slice.len]
+                  exact hi.2.2))
+              hi.2.1)[j] =
+          src.toList[off + j]! := by
+  intro j hj hjp
+  simp only [List.length_append, List.length_singleton] at hjp
+  rw [Vector.getElem_set]
+  split
+  · subst_vars
+    rw [getElem!_pos src.toList (off + j) hi.2.2]
+    simp only [Nat.zero_add, ← Slice.toList_toVector, Vector.getElem_toList]
+  · exact hinv j hj (by omega)
+
+/-- Closes the wrong-length rejection branch of `openCookie`. Proved by contradicting `hneq`. -/
+private theorem openCookie_len_fail {key : Vector UInt8 32} {reply : Slice UInt8}
+    {mac1 cookie : Vector UInt8 16} (hneq : reply.toList.length ≠ 64) :
+    openCookie.Post key reply mac1 cookie false cookie := by
+  simp only [openCookie.Post, Slice.len]
+  exact
+    ⟨⟨fun h => absurd h (by decide), fun ⟨hlen, _⟩ => absurd hlen hneq⟩, fun _ => trivial, fun h =>
+      absurd h (by decide)⟩
+
+/-- Extracts the 16-byte opened cookie list from the loop invariant and slice equality in
+`openCookie`. Proved by `Vector.ext`. -/
+private theorem openCookie_vec_eq {cookie' : Vector UInt8 16} {x : Slice UInt8}
+    {v : Vector UInt8 16} (hinv : ∀ j (hj : j < 16), j < 16 → cookie'[j] = v[j])
+    (haout : v.toList = x.toList) : cookie'.toList = x.toList :=
+  (congrArg Vector.toList (Vector.ext fun j hj => hinv j hj hj)).trans haout
 
 mp prove openCookie by
   mp_vcgen
   mp_case loop_entry =>
-    all_goals try simp_all
-    all_goals
-      intro j hj hjp
-      simp only [List.length_nil] at hjp
-      omega
+    all_goals try exact fun _ _ hjp => absurd hjp (by simp)
+    all_goals simp_all
   mp_case loop_step =>
     obtain ⟨hpref, hi_lt⟩ := range_split_eq hsplit
-    all_goals try (exfalso; omega)
+    all_goals try omega
+    all_goals try exact openCookie_copy_step ⟨hpref.symm, hi_lt, by omega⟩ hinv
     all_goals
-      intro j hj hjp
-      simp only [List.length_append, List.length_singleton] at hjp
-      rw [Vector.getElem_set]
-      split
-      · subst_vars
-        all_goals try rfl
-        all_goals
-          rw [getElem!_pos (h := by omega)]
-          simp only [Nat.zero_add, ← Slice.toList_toVector, Vector.getElem_toList]
-      · exact hinv j hj (by omega)
-  mp_case
-    loop_exit.i.else.then =>
-    simp only [openCookie.Post, xaeadOpen.Post, Slice.len, Vector.toList_mk, bne_iff_ne, ne_eq,
-      Decidable.not_not, Nat.zero_add, Slice.toList_toVector, slice_view_eq, Vector.length_toList,
-      ite_true, and_self] at *
-    rename_i h_xmac h_xct h_xtag h_xout h_aout
-    have hlen : reply.toList.length = 64 := ‹reply.toList.length = 64›
-    have hnv_eq : nonce'.toList = List.take 24 (List.drop 8 reply.toList) :=
-      vec_toList_of_copy (by omega) fun j hj =>
-        hinv j hj (by simp [Range.toList, Counter.ofNat, hj])
-    rw [hnv_eq, h_xmac, h_xct, h_xtag] at h_xaeadOpen
-    have hslen : x.toList.length = 16 := by
-      rw [h_xout]; decide
-    refine
-      ⟨⟨fun h => absurd h (by decide), fun ⟨_, hs⟩ => ?_⟩, fun _ => by trivial, fun h =>
-        absurd h (by decide)⟩
-    have hok :=
-      h_xaeadOpen.1.mpr
-        ⟨by simp, by simp [hlen], by simp [hlen], by simp [hlen, hslen], by simpa using hs⟩
-    simp [hok] at h_then
-  mp_case
+      subst hpref
+      simpa [List.length_append, List.length_singleton] using copy_loop_step hi_lt hinv
+  mp_case loop_exit.i.else.then
     loop_exit.i.else.else =>
-    simp only [openCookie.Post, xaeadOpen.Post, Slice.len, Vector.toList_mk, bne_iff_ne, ne_eq,
-      Decidable.not_not, Nat.zero_add, Slice.toList_toVector, slice_view_eq, Vector.length_toList,
-      ite_true, and_self] at *
+    simp only [xaeadOpen.Post, Slice.len, Vector.toList_mk, bne_iff_ne, ne_eq, Decidable.not_not,
+      Nat.zero_add, Slice.toList_toVector, slice_view_eq, Vector.length_toList, ite_true,
+      and_self] at *
     rename_i h_xmac h_xct h_xtag h_xout h_aout
-    have hlen : reply.toList.length = 64 := ‹reply.toList.length = 64›
-    have hnv_eq : nonce'.toList = List.take 24 (List.drop 8 reply.toList) :=
-      vec_toList_of_copy (by omega) fun j hj =>
-        ‹∀ (j : Nat) (h : j < 24),
-              j < (Range.mk (0 : Nat) 24).toList.length → nonce'[j] = reply.toList[8 + j]!›
-          j hj (by simp [Range.toList, Counter.ofNat, hj])
-    rw [hnv_eq, h_xmac, h_xct, h_xtag] at h_xaeadOpen
-    have hcv_eq : cookie' = _ :=
-      Vector.ext fun j hj => hinv j hj (by simp [Range.toList, Counter.ofNat, hj])
-    have hb_true : _ = true := bool_not_bang h_else_2
-    have hsome := (h_xaeadOpen.1.mp hb_true).2.2.2.2
-    obtain ⟨pt, hdec, hpt⟩ := h_xaeadOpen.2.2 hb_true
-    have hslen : x.toList.length = 16 := by
-      rw [h_xout]; decide
-    have hlen1 : (List.take (48 - 32) (List.drop 32 reply.toList)).length = 16 := by simp [hlen]
-    refine
-      ⟨⟨fun _ => ⟨hlen, hsome⟩, fun _ => by trivial⟩, fun h => absurd h (by decide), fun _ =>
-        ⟨pt, hdec, ?_⟩⟩
-    rw [hcv_eq, h_aout]
-    rw [hlen1, List.take_of_length_le (by simp [hslen])] at hpt
-    simpa [Slice.toList_ofVector] using hpt
-  mp_case
-    loop_exit.i.else =>
+    rw [h_xmac, h_xct, h_xtag] at h_xaeadOpen
+    have hout : x.toList.length = 16 := by simp [h_xout]
     all_goals
       try
-        (have := reply.bounded; simp only [sizeMax, bne_iff_ne, ne_eq, Decidable.not_not] at *;
-         omega)
-    all_goals try exact fun j hj _ => rfl
+        exact
+          openCookie_fail_step ⟨key, mac1, reply, nonce', x, ‹reply.toList.length = 64›, hinv, hout⟩
+            h_xaeadOpen.1 h_then
     all_goals
-      try rw [if_pos (by decide)] at *
-      simp_all [Slice.len, Slice.toList_ofVector, Vector.length_toList, Vector.toList_mk]
-  mp_case post.then =>
-    simp only [openCookie.Post, Slice.len, bne_iff_ne, ne_eq] at *
-    exact
-      ⟨⟨fun h => absurd h (by decide), fun ⟨hlen, _⟩ => absurd hlen ‹_›⟩, fun _ => by trivial,
-        fun h => absurd h (by decide)⟩
+      exact
+        openCookie_ok_step ⟨key, mac1, reply, nonce', x, ‹reply.toList.length = 64›, ‹_›, hout⟩
+          (openCookie_vec_eq (by simpa [Range.toList, Counter.ofNat] using hinv) h_aout)
+          (by simpa [Slice.toList_ofVector] using h_xaeadOpen.2.2 (bool_not_bang h_else_2))
+  mp_case loop_exit.i.else =>
+    all_goals try exact fun _ _ _ => rfl
+    all_goals try rw [if_pos (by decide)] at *
+    all_goals
+      try simp_all [Slice.len, Slice.toList_ofVector, Vector.length_toList, Vector.toList_mk]
+    all_goals
+      have := reply.bounded
+      simp only [sizeMax, bne_iff_ne, ne_eq, Decidable.not_not] at *
+      omega
+  mp_case post.then => exact openCookie_len_fail (by simpa [Slice.len, bne_iff_ne] using h_then)
   all_goals try exact True.intro
-  all_goals try (have := reply.bounded; simp only [sizeMax] at *; omega)
+  all_goals try have := reply.bounded
   all_goals
-    exfalso
     try
       simp only [Nat.not_lt, bne_iff_ne, ne_eq, Decidable.not_not, Scalar.toNat, Scalar.bound, id,
         sizeMax] at *
-    all_goals try omega
-    all_goals try (have hlt := (range_split_eq (n := 24) hsplit).2; omega)
-    all_goals (have hlt := (range_split_eq (n := 16) hsplit).2; omega)
+  all_goals try omega
+  all_goals try exact absurd (range_split_eq (n := 24) hsplit).2 (by omega)
+  all_goals exact absurd (range_split_eq (n := 16) hsplit).2 (by omega)
 
 mp prove mac2Of by
   mp_vcgen
   all_goals try exact True.intro
-  all_goals try (have := msg.bounded; simp only [sizeMax] at *; omega)
+  all_goals
+    try (
+        have := msg.bounded
+        simp only [sizeMax] at *
+        omega)
   all_goals
     try rw [if_pos (by decide)] at *
     simp_all [mac2Of.Post, mac2OfSpec, Blake2s.blake2s.Post, Slice.len]
-    try (intro hlen; omega)
+  all_goals
+    try (
+        intro hlen
+        omega)
 
 mp prove mac2OfSecret by
   mp_vcgen
   all_goals try exact True.intro
-  all_goals try (have := msg.bounded; simp only [sizeMax] at *; omega)
+  all_goals
+    try (
+        have := msg.bounded
+        simp only [sizeMax] at *
+        omega)
   all_goals
     try rw [if_pos (by decide)] at *
     simp_all [mac2OfSecret.Post, mac2OfSpec, Blake2s.blake2s.Post, Slice.len]
-    try (intro hlen; omega)
+  all_goals
+    try (
+        intro hlen
+        omega)
 
 mp prove sameAt by
   mp_vcgen
@@ -607,8 +718,13 @@ mp prove sameAt by
     have := msg.bounded
     simp only [sameAt.Pre, Slice.len, Scalar.toNat, Scalar.bound, id, sizeMax] at *
     omega
-  mp_case post =>
-    all_goals try (have := msg.bounded; simp only [sizeMax] at *; omega)
+  mp_case
+    post =>
+    all_goals
+      try (
+          have := msg.bounded
+          simp only [sizeMax] at *
+          omega)
     all_goals
       simp only [sameAt.Post, Codec.ctEqMask.Post, Nat.zero_add, Nat.add_sub_cancel_left, and_self,
         ↓reduceIte] at *
@@ -617,41 +733,53 @@ mp prove sameAt by
       by_cases hfull : pos = 0 ∧ 16 = msg.toList.length <;> simp_all [List.take_of_length_le]
   all_goals
     simp only [Nat.zero_add, Nat.add_sub_cancel_left, and_self, ↓reduceIte] at *
-    by_cases hfull : pos = 0 ∧ 16 = msg.toList.length <;>
-      (simp_all [Codec.ctEqMask.Pre, Slice.len]; omega)
+    by_cases hfull : pos = 0 ∧ 16 = msg.toList.length
+    · simp_all [Codec.ctEqMask.Pre, Slice.len]
+      omega
+    · simp_all [Codec.ctEqMask.Pre, Slice.len]
+      omega
 
 mp prove mac1Ok by
   mp_vcgen
   all_goals try exact True.intro
   all_goals
-    try (have := msg.bounded; simp only [decide_eq_true_eq, Nat.not_lt, sizeMax] at *; omega)
+    try (
+        have := msg.bounded
+        simp only [decide_eq_true_eq, Nat.not_lt, sizeMax] at *
+        omega)
   all_goals
     simp only [decide_eq_true_eq, Nat.not_lt, true_and, ↓reduceIte, mac1Ok.Post, mac1.Pre,
       mac1.Post, sameAt.Pre, sameAt.Post, Slice.len, Nat.zero_add, Nat.sub_zero,
       List.drop_zero] at *
     try rw [if_neg (by omega)] at *
     simp_all
-    all_goals try omega
-    all_goals try rw [← map_toNat_eq_iff, List.map_take, List.map_drop, h_mac1]
+  all_goals try omega
+  all_goals try rw [← map_toNat_eq_iff, List.map_take, List.map_drop, h_mac1]
 
 mp prove mac2Ok by
   mp_vcgen
   all_goals try exact True.intro
   all_goals
-    try (have := msg.bounded; simp only [decide_eq_true_eq, Nat.not_lt, sizeMax] at *; omega)
+    try (
+        have := msg.bounded
+        simp only [decide_eq_true_eq, Nat.not_lt, sizeMax] at *
+        omega)
   all_goals
     simp only [decide_eq_true_eq, Nat.not_lt, true_and, ↓reduceIte, mac2Ok.Post, mac2Of.Post,
       sameAt.Pre, sameAt.Post, Slice.len, Nat.zero_add, Nat.sub_zero, List.drop_zero] at *
     try rw [if_neg (by omega)] at *
     simp_all
-    all_goals try omega
-    all_goals try rw [← map_toNat_eq_iff, List.map_take, List.map_drop, h_mac2Of (by omega)]
+  all_goals try omega
+  all_goals try rw [← map_toNat_eq_iff, List.map_take, List.map_drop, h_mac2Of (by omega)]
 
 mp prove mac2OkSecret by
   mp_vcgen
   all_goals try exact True.intro
   all_goals
-    try (have := msg.bounded; simp only [decide_eq_true_eq, Nat.not_lt, sizeMax] at *; omega)
+    try (
+        have := msg.bounded
+        simp only [decide_eq_true_eq, Nat.not_lt, sizeMax] at *
+        omega)
   all_goals
     simp only [decide_eq_true_eq, Nat.not_lt, true_and, ↓reduceIte, mac2OkSecret.Post,
       mac2OfSecret.Post, Codec.ctEqMask.Pre, Codec.ctEqMask.Post, Slice.len, Nat.zero_add,
@@ -660,11 +788,11 @@ mp prove mac2OkSecret by
     try rw [if_neg (by omega)] at *
     try rw [show msg.toList.length - (msg.toList.length - 16) = 16 by omega] at *
     simp_all
-    all_goals try omega
-    all_goals
-      rw [← UInt64.toNat_inj, UInt64.toNat_one, h_ctEqMask, ite_eq_left_iff]
-      simp only [Nat.zero_ne_one, imp_false, Classical.not_not]
-      rw [← map_toNat_eq_iff, List.map_take, List.map_drop, h_mac2OfSecret (by omega)]
+  all_goals try omega
+  all_goals
+    rw [← UInt64.toNat_inj, UInt64.toNat_one, h_ctEqMask, ite_eq_left_iff]
+    simp only [Nat.zero_ne_one, imp_false, Classical.not_not]
+    rw [← map_toNat_eq_iff, List.map_take, List.map_drop, h_mac2OfSecret (by omega)]
 
 end Millipede.Examples.Wg
 

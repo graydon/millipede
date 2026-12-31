@@ -23,16 +23,16 @@ namespace Millipede.Examples.Wg
 open Millipede.Lib.Crypto Millipede.Lib.Crypto.Rfc8439
 open Millipede.Link Millipede.Sim
 
-/-- A reordering/dropping UDP medium between two peers: every `recvName` event on peer `B`
-whose received datagram `d` is delivered from peer `A` matches some `sendName` event in `A`'s
-trace (with no ordering constraint on type-4 transport datagrams). -/
+/-- A reordering and dropping UDP medium between two peers, where every `recvName` event on the
+receiver matches some `sendName` event in the sender's trace with identical payload bytes and no
+ordering constraint on type-4 transport datagrams. -/
 public def UdpDeliveredFrom (tSender tReceiver : List Event) : Prop :=
   ∀ er ∈ tReceiver,
     er.call.name = recvName →
       ∃ es ∈ tSender, es.call.name = sendName ∧ es.call.bytesIn = er.answer.bytesOut
 
 /-- Two independently compiled `wg` instances together with prefix traces coupled over a
-reordering/dropping UDP medium. This is mixed data and proof evidence. -/
+reordering and dropping UDP medium. This is a mix of data and proofs. -/
 public structure CoupledWgPair where
   /-- compiled initiator instance -/
   initPeer : CompiledWg
@@ -51,9 +51,9 @@ public structure CoupledWgPair where
   /-- UDP datagrams received by `initPeer` were sent by `respPeer` -/
   udpRI : UdpDeliveredFrom traceR traceI
 
-/-- Coupled `Noise_IKpsk2` + RFC 8439 transport outcome for a two-peer WireGuard session:
-complementary 32-byte keys with AEAD roundtrip and tag-authentication guarantees. This is
-proof-only evidence. -/
+/-- Coupled `Noise_IKpsk2` and RFC 8439 transport outcome for a two-peer WireGuard session
+providing complementary 32-byte keys with AEAD roundtrip and tag-authentication guarantees.
+This is proof-only evidence. -/
 public structure CoupledSessionKeys (dhSpec : NoiseDhSpec) (inp : NoiseHandshakeInputs)
     (kSend kRecv : List Nat) : Prop where
   /-- end-to-end `Noise_IKpsk2` key agreement -/
@@ -66,13 +66,20 @@ public structure CoupledSessionKeys (dhSpec : NoiseDhSpec) (inp : NoiseHandshake
           aeadOpen c (wgNonceSpec cnt) [] ((aeadSeal c (wgNonceSpec cnt) [] pt).take pt.length)
               ((aeadSeal c (wgNonceSpec cnt) [] pt).drop pt.length) =
             some pt
-  /-- any ciphertext authenticated under `kRecv` carries the exact Poly1305 tag and plaintext -/
-  openAuth :
+  /-- any ciphertext authenticated under `kRecv` carries the exact Poly1305 tag -/
+  openTag :
     ∀ c ct recvTag pt : List Nat,
       ∀ cnt : Nat,
         c = kRecv →
           aeadOpen c (wgNonceSpec cnt) [] ct recvTag = some pt →
-          tag c (wgNonceSpec cnt) [] ct = recvTag ∧ pt = encrypt c 1 (wgNonceSpec cnt) ct
+          tag c (wgNonceSpec cnt) [] ct = recvTag
+  /-- any ciphertext authenticated under `kRecv` decrypts to the ChaCha20 keystream plaintext -/
+  openPlain :
+    ∀ c ct recvTag pt : List Nat,
+      ∀ cnt : Nat,
+        c = kRecv →
+          aeadOpen c (wgNonceSpec cnt) [] ct recvTag = some pt →
+          pt = encrypt c 1 (wgNonceSpec cnt) ct
 
 /-- Full two-peer coupling outcome combining monitor acceptance, counter bounds, `AllowedIPs`
 routing, and `Noise_IKpsk2` + AEAD transport integrity. This is proof-only evidence. -/
@@ -93,10 +100,11 @@ public structure CoupledOutcome (pair : CoupledWgPair) (dhSpec : NoiseDhSpec)
   /-- complementary transport keys with AEAD roundtrip and authentication -/
   sessionKeys : ∃ kSend kRecv, CoupledSessionKeys dhSpec inp kSend kRecv
 
-/-- **C5 (Two-Peer WireGuard UDP Coupling):** Two independently compiled `wg` instances
-(`wg_initiator` and `wg_responder`) coupled over a reordering/dropping UDP medium preserve
-monitor acceptance, counter bounds, `AllowedIPs` longest-prefix routing, and `Noise_IKpsk2` +
-RFC 8439 AEAD transport integrity. -/
+/-- Two independently compiled `wg` instances coupled over a reordering and dropping UDP medium
+preserve monitor acceptance, counter bounds, `AllowedIPs` longest-prefix routing, and
+`Noise_IKpsk2` plus RFC 8439 AEAD transport integrity. Proved by combining the per-peer trace
+conformance theorems with `noise_ikpsk2_roundtrip` and the RFC 8439 AEAD roundtrip and
+authentication lemmas. -/
 public theorem wg_session_coupled (pair : CoupledWgPair) (dhSpec : NoiseDhSpec)
     (inp : NoiseHandshakeInputs) (valid : NoiseHandshakeValid dhSpec inp) :
     CoupledOutcome pair dhSpec inp := by
@@ -107,11 +115,14 @@ public theorem wg_session_coupled (pair : CoupledWgPair) (dhSpec : NoiseDhSpec)
       wg_routes_conforms pair.initPeer pair.prefixI, wg_routes_conforms pair.respPeer pair.prefixR,
       ?_⟩
   obtain ⟨kSend, kRecv, hrt⟩ := noise_ikpsk2_roundtrip dhSpec inp valid
-  refine ⟨kSend, kRecv, hrt, fun c pt cnt hc => ?_, fun c ct recvTag pt cnt hc hopen => ?_⟩
+  refine
+    ⟨kSend, kRecv, hrt, fun c pt cnt hc => ?_, fun c ct recvTag pt cnt hc hopen => ?_,
+      fun c ct recvTag pt cnt hc hopen => ?_⟩
   · have hlen : c.length = 32 := by
       rw [hc]
       exact hrt.kSendLen
     exact Rfc8439.aeadOpen_aeadSeal c (wgNonceSpec cnt) [] pt hlen (length_wgNonceSpec cnt)
-  · exact (Rfc8439.aeadOpen_some_iff c (wgNonceSpec cnt) [] ct recvTag pt).mp hopen
+  · exact ((Rfc8439.aeadOpen_some_iff c (wgNonceSpec cnt) [] ct recvTag pt).mp hopen).1
+  · exact ((Rfc8439.aeadOpen_some_iff c (wgNonceSpec cnt) [] ct recvTag pt).mp hopen).2
 
 end Millipede.Examples.Wg

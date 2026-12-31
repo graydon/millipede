@@ -41,7 +41,19 @@ mp prove expireSessions by
   mp_vcgen
   all_goals try simp only [expireSessions.Pre, expireSessions.Post, zeroizeKey.Pre] at *
   all_goals try exact True.intro
-  all_goals (intro h; simp_all)
+  all_goals
+    intro h
+    simp_all
+
+/-- Transfers a `PeerMonNoRxStep` across a peer whose monitor state and timestamp mark are unchanged.
+Proved by copying the fields of `h`. -/
+private theorem peerMonNoRxStep_cast {iface : Iface} {slot : Nat} {p0 p1 p2 : Peer}
+    {events : List Event} (h : PeerMonNoRxStep iface slot p1 p2 events)
+    (heq : p1.mon = p0.mon ∧ p1.marks.stamp = p0.marks.stamp) :
+    PeerMonNoRxStep iface slot p0 p2 events := by
+  refine ⟨h.inv, ?_, h.noTun, h.stampEq.trans heq.2⟩
+  rw [← heq.1]
+  exact h.run
 
 -- Resend the initiation when its response is late, or give the handshake up when it has been
 -- tried for `rekeyAttemptTime` or crossed one of the peer's.
@@ -76,13 +88,29 @@ mp prove resend by
         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
         Bool.and_eq_true, resend.sig, initiate.sig] at *
     try
-      simp only [resend.Pre, resend.Post, initiate.Pre, initiate.Post, PeerMonNoRxStep,
-        zeroizeHandshake.Pre, zeroizeHandshake.Post, Peer.Inv] at *
+      simp only [resend.Pre, resend.Post, initiate.Pre, initiate.Post, zeroizeHandshake.Pre,
+        zeroizeHandshake.Post, Peer.Inv] at *
     try mp_split_hyps
+    try simp only [true_and, and_true]
   all_goals try exact True.intro
+  all_goals try contradiction
+  all_goals try rfl
+  all_goals try assumption
   all_goals try omega
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-  all_goals grind [Peer.Inv]
+  all_goals
+    try (
+        refine
+          ⟨[], (List.append_nil world).symm,
+            ⟨?_, fun _ _ => rfl, fun _ h => absurd h List.not_mem_nil, rfl⟩⟩
+        simp_all [Peer.Inv]
+        done)
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_⟩
+        apply peerMonNoRxStep_cast
+        · assumption
+        · exact ⟨rfl, rfl⟩)
+  all_goals grind [Peer.Inv, sizeMax]
 
 -- Start a handshake that is asked for, when none is in progress.
 set_option mp.autoProve false in
@@ -111,14 +139,28 @@ mp prove startWanted by
       simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
         Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
         Bool.and_eq_true, startWanted.sig, initiate.sig] at *
-    try
-      simp only [startWanted.Pre, startWanted.Post, initiate.Pre, initiate.Post, PeerMonNoRxStep,
-        Peer.Inv] at *
+    try simp only [startWanted.Pre, startWanted.Post, initiate.Pre, initiate.Post, Peer.Inv] at *
     try mp_split_hyps
+    try simp only [true_and, and_true]
   all_goals try exact True.intro
+  all_goals try contradiction
+  all_goals try rfl
+  all_goals try assumption
   all_goals try omega
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-  all_goals grind [Peer.Inv]
+  all_goals
+    try (
+        refine
+          ⟨[], (List.append_nil world).symm,
+            ⟨?_, fun _ _ => rfl, fun _ h => absurd h List.not_mem_nil, rfl⟩⟩
+        simp_all [Peer.Inv]
+        done)
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_⟩
+        apply peerMonNoRxStep_cast
+        · assumption
+        · exact ⟨rfl, rfl⟩)
+  all_goals grind [Peer.Inv, sizeMax]
 
 -- Keep the packet of `len` bytes in `bufs.pkt` for the peer in slot `slot`, which no session of
 -- the peer can carry, in `bufs.held` in place of any kept before, to send once a session can, as
@@ -167,13 +209,29 @@ mp prove sendHeld by
         Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
         Millipede.Data.toVal_usize, sendHeld.sig, sendData.sig] at *
     try
-      simp only [sendHeld.Pre, sendHeld.Post, sendData.Pre, sendData.Post, PeerMonNoRxStep,
-        canSend.Pre, Peer.Inv] at *
+      simp only [sendHeld.Pre, sendHeld.Post, sendData.Pre, sendData.Post, canSend.Pre,
+        Peer.Inv] at *
     try mp_split_hyps
+    try simp only [true_and, and_true]
   all_goals try exact True.intro
+  all_goals try contradiction
+  all_goals try rfl
+  all_goals try assumption
   all_goals try omega
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-  all_goals grind [Peer.Inv]
+  all_goals
+    try (
+        refine
+          ⟨[], (List.append_nil world).symm,
+            ⟨?_, fun _ _ => rfl, fun _ h => absurd h List.not_mem_nil, rfl⟩⟩
+        simp_all [Peer.Inv]
+        done)
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_⟩
+        apply peerMonNoRxStep_cast
+        · assumption
+        · exact ⟨rfl, rfl⟩)
+  all_goals grind [Peer.Inv, sizeMax]
 
 -- Send the keepalive owed for a packet received.
 set_option mp.autoProve false in
@@ -205,12 +263,28 @@ mp prove passiveKeepalive by
         Millipede.Data.toVal_usize, passiveKeepalive.sig, sendData.sig] at *
     try
       simp only [passiveKeepalive.Pre, passiveKeepalive.Post, sendData.Pre, sendData.Post,
-        PeerMonNoRxStep, Peer.Inv] at *
+        Peer.Inv] at *
     try mp_split_hyps
+    try simp only [true_and, and_true]
   all_goals try exact True.intro
+  all_goals try contradiction
+  all_goals try rfl
+  all_goals try assumption
   all_goals try omega
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-  all_goals grind [Peer.Inv]
+  all_goals
+    try (
+        refine
+          ⟨[], (List.append_nil world).symm,
+            ⟨?_, fun _ _ => rfl, fun _ h => absurd h List.not_mem_nil, rfl⟩⟩
+        simp_all [Peer.Inv]
+        done)
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_⟩
+        apply peerMonNoRxStep_cast
+        · assumption
+        · exact ⟨rfl, rfl⟩)
+  all_goals grind [Peer.Inv, sizeMax]
 
 -- Send the persistent keepalive when nothing was sent for its interval.
 set_option mp.autoProve false in
@@ -244,12 +318,28 @@ mp prove persistentKeepalive by
         Millipede.Data.toVal_usize, persistentKeepalive.sig, sendData.sig] at *
     try
       simp only [persistentKeepalive.Pre, persistentKeepalive.Post, sendData.Pre, sendData.Post,
-        PeerMonNoRxStep, Peer.Inv] at *
+        Peer.Inv] at *
     try mp_split_hyps
+    try simp only [true_and, and_true]
   all_goals try exact True.intro
+  all_goals try contradiction
+  all_goals try rfl
+  all_goals try assumption
   all_goals try omega
-  all_goals try (refine ⟨[], (List.append_nil world).symm, ?_⟩; simp_all)
-  all_goals grind [Peer.Inv]
+  all_goals
+    try (
+        refine
+          ⟨[], (List.append_nil world).symm,
+            ⟨?_, fun _ _ => rfl, fun _ h => absurd h List.not_mem_nil, rfl⟩⟩
+        simp_all [Peer.Inv]
+        done)
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_⟩
+        apply peerMonNoRxStep_cast
+        · assumption
+        · exact ⟨rfl, rfl⟩)
+  all_goals grind [Peer.Inv, sizeMax]
 
 -- The milliseconds from `now` until `due`, or 0 when it has passed.
 set_option mp.autoProve false in

@@ -104,17 +104,11 @@ mp prove receive by
   mp_vcgen [h_recv]
   all_goals try clear h_recv meets
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( (try simp only [receive.Post, sizeMax] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | grind [getElem_zero_eq_2048, headD_layBytes])
+    try simp only [receive.Post, sizeMax] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind [getElem_zero_eq_2048, headD_layBytes]
 
 /-- The protocol counts a datagram received and keeps its first byte. -/
 theorem protocol_run_recv {g : Phase} {e : Event} (name : e.call.name = recvName) :
@@ -149,17 +143,11 @@ mp prove pollBoth by
   mp_vcgen [h_poll]
   all_goals try clear h_poll meets
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( (try simp only [pollBoth.Pre, pollBoth.Post, QuietStep, sizeMax] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | grind [NoTunWrite, noTunWrite_of_ne, Trace.always_cons, Trace.always_nil, quiet_poll])
+    try simp only [pollBoth.Pre, pollBoth.Post, QuietStep, sizeMax] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind [NoTunWrite, noTunWrite_of_ne, Trace.always_cons, Trace.always_nil, quiet_poll]
 
 -- Receive the next datagram into `rx` and count it: its length, or a negative number when none
 -- was waiting or every count is used.
@@ -185,34 +173,49 @@ mp prove receiveNext by
   dsimp only at h_recv
   mp_vcgen [h_recv]
   all_goals try clear h_recv meets
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( refine ⟨[], (List.append_nil world).symm, rfl, ?_, fun _ => rfl⟩
-        intro _ h; cases h)
-    | ( mp_admitted_args
-        (try
-            simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-              Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-              Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, receiveNext.sig, receive.sig] at *)
-        (try simp only [receiveNext.Pre, receiveNext.Post, receive.Pre, receive.Post] at *)
-        (try mp_split_hyps)
-        (try simp only [and_true, true_and])
-        first
-        | done
-        | exact True.intro
-        | exact PUnit.unit
-        | omega
-        | ( refine ⟨_, ‹_ = world ++ _›, ?_, ?_⟩
-            · intro _ h
-              simp only [‹_ = [_]›, List.mem_singleton] at h
-              subst h
-              exact noTunWrite_of_ne (by simp_all)
-            · intro peers
-              grind [protocol_run_recv, toNat_succ, view, viewCtx, ctxOf, lastOf])
-        | (exfalso; grind))
+    try
+      exact
+        ⟨[], (List.append_nil world).symm, rfl, fun _ h => absurd h List.not_mem_nil, fun _ => rfl⟩
+  all_goals
+    mp_admitted_args
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Bool.and_eq_true, receiveNext.sig, receive.sig] at *
+    try simp only [receiveNext.Pre, receiveNext.Post, receive.Pre, receive.Post] at *
+    try mp_split_hyps
+    try simp only [and_true, true_and]
+  all_goals try exact True.intro
+  all_goals try exact PUnit.unit
+  all_goals try omega
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_, ?_⟩
+        · intro _ h
+          simp only [‹_ = [_]›, List.mem_singleton] at h
+          subst h
+          exact noTunWrite_of_ne (by simp_all)
+        · intro peers
+          grind [protocol_run_recv, toNat_succ, view, viewCtx, ctxOf, lastOf]
+        done)
+  all_goals
+    exfalso
+    grind
+
+/-- Lifts `receiveNext.Post` into a `TableStep` with unchanged peers. Proved by
+`tunEvent_of_noTunWrite` and `allStampMono_refl`. -/
+private theorem tableStep_of_recv {iface iface' : Iface} {rx rx' : Rx} {peers : Vector Peer 16}
+    {e : List Event} (hinv : AllInv peers)
+    (hpost :
+      iface'.routes = iface.routes ∧
+        (∀ ev ∈ e, NoTunWrite ev) ∧
+        ∀ p, protocol.run (view iface rx p) e = some (view iface' rx' p)) :
+    TableStep iface iface' rx rx' peers peers e :=
+  ⟨hpost.1, hinv, hpost.2.2 peers, fun ev hev => tunEvent_of_noTunWrite (hpost.2.1 ev hev),
+    allStampMono_refl _⟩
 
 -- Receive one datagram and take it: false when none was waiting.
 set_option mp.autoProve false in
@@ -240,54 +243,43 @@ mp prove netOnce by
   mp_vcgen [h_rn, h_td]
   all_goals try clear h_rn h_td meets
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( (try mp_split_hyps)
-        (try
-            simp only [netOnce.Pre, netOnce.Post, receiveNext.Pre, receiveNext.Post,
-              takeDatagram.Pre, takeDatagram.Post, sizeMax] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | ( mp_admitted_args
-            have := Millipede.Effect.pow_bits_ge ctx.width
-            (try
-                simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-                  Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-                  Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits,
-                  Millipede.Core.Scalar.size, Bool.and_eq_true, Millipede.Data.toVal_usize,
-                  netOnce.sig, receiveNext.sig, takeDatagram.sig] at *)
-            (try simp only [and_true, true_and])
-            (try repeat' apply And.intro)
-            all_goals
-              first
-              | done
-              | exact True.intro
-              | exact PUnit.unit
-              | omega
-              | rfl
-              | (change _ ≤ _; grind)
-              | (change _ < _; grind)
-              |
-                (have _h_lt : _ < 2 ^ ctx.width.bits :=
-                   Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›;
-                 simp [_h_lt])
-              | assumption
-              | ( have h1 : TableStep iface _ rx _ peers peers _ :=
-                    ⟨‹_ = iface.routes›, ‹AllInv peers›, ‹∀ p, protocol.run _ _ = some _› peers,
-                      fun e he => tunEvent_of_noTunWrite (‹∀ e ∈ _, NoTunWrite e› e he),
-                      allStampMono_refl _⟩
-                  first
-                  | exact ⟨_, ‹_ = world ++ _›, h1⟩
-                  |
-                    exact
-                      ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-                        h1.trans ‹TableStep _ _ _ _ _ _ _›⟩)
-              | (grind)))
+    try mp_split_hyps
+    try
+      simp only [netOnce.Pre, netOnce.Post, receiveNext.Pre, receiveNext.Post, takeDatagram.Pre,
+        takeDatagram.Post, sizeMax] at *
+    try mp_split_hyps
+    mp_admitted_args
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+        Millipede.Data.toVal_usize, netOnce.sig, receiveNext.sig, takeDatagram.sig] at *
+    try simp only [and_true, true_and]
+    try repeat' apply And.intro
+  all_goals try exact True.intro
+  all_goals try exact PUnit.unit
+  all_goals try omega
+  all_goals try rfl
+  all_goals try assumption
+  all_goals
+    try (
+        have hlt : _ < 2 ^ ctx.width.bits :=
+          Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›
+        simp [hlt]
+        done)
+  all_goals
+    try
+      exact
+        ⟨_, ‹_ = world ++ _›,
+          tableStep_of_recv (by assumption) ⟨by assumption, by assumption, by assumption⟩⟩
+  all_goals
+    try
+      exact
+        ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
+          (tableStep_of_recv (by assumption) ⟨by assumption, by assumption, by assumption⟩).trans
+            (by assumption)⟩
+  all_goals grind
 
 -- Read one packet from the device and send it to the peer the routing table gives its destination
 -- to, or ask that peer for a handshake when no session can carry it: false when none was waiting.
@@ -324,52 +316,39 @@ mp prove devOnce by
   mp_vcgen [h_rd, h_sf]
   all_goals try clear h_rd h_sf meets
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( (try mp_split_hyps)
-        (try
-            simp only [devOnce.Pre, devOnce.Post, readDev.Pre, readDev.Post, dstKey.Pre,
-              sendFor.Pre, sendFor.Post, sizeMax] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | ( mp_admitted_args
-            have := Millipede.Effect.pow_bits_ge ctx.width
-            (try
-                simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-                  Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-                  Millipede.Core.Ty.admitsPassed, Millipede.Core.Ty.admits,
-                  Millipede.Core.Scalar.size, Bool.and_eq_true, Millipede.Data.toVal_usize,
-                  devOnce.sig, readDev.sig, sendFor.sig] at *)
-            (try simp only [and_true, true_and])
-            (try repeat' apply And.intro)
-            all_goals
-              first
-              | done
-              | exact True.intro
-              | exact PUnit.unit
-              | omega
-              | rfl
-              | (dsimp only; omega)
-              | (exact Nat.succ_le_of_lt (by omega))
-              |
-                (have _h_lt : _ < 2 ^ ctx.width.bits :=
-                   Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›;
-                 simp [_h_lt])
-              | assumption
-              |
-                (first
-                  | exact ⟨_, ‹_ = world ++ _›, TableNoTunStep.ofQuiet ‹AllInv _› ‹QuietStep _›⟩
-                  |
-                    exact
-                      ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-                        (TableNoTunStep.ofQuiet ‹AllInv _› ‹QuietStep _›).trans
-                          ‹TableNoTunStep _ _ _ _ _›⟩)
-              | (grind)))
+    try mp_split_hyps
+    try
+      simp only [devOnce.Pre, devOnce.Post, readDev.Pre, readDev.Post, dstKey.Pre, sendFor.Pre,
+        sendFor.Post, sizeMax] at *
+    try mp_split_hyps
+    mp_admitted_args
+    have := Millipede.Effect.pow_bits_ge ctx.width
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Millipede.Core.Ty.admits, Millipede.Core.Scalar.size, Bool.and_eq_true,
+        Millipede.Data.toVal_usize, devOnce.sig, readDev.sig, sendFor.sig] at *
+    try simp only [and_true, true_and]
+    try repeat' apply And.intro
+  all_goals try exact True.intro
+  all_goals try exact PUnit.unit
+  all_goals try omega
+  all_goals try rfl
+  all_goals try assumption
+  all_goals try exact Nat.succ_le_of_lt (by omega)
+  all_goals
+    try (
+        have hlt : _ < 2 ^ ctx.width.bits :=
+          Nat.lt_of_lt_of_le (by omega) ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›
+        simp [hlt]
+        done)
+  all_goals try exact ⟨_, ‹_ = world ++ _›, TableNoTunStep.ofQuiet (by assumption) (by assumption)⟩
+  all_goals
+    try
+      exact
+        ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
+          (TableNoTunStep.ofQuiet (by assumption) (by assumption)).trans (by assumption)⟩
+  all_goals grind
 
 -- Take up to 32 datagrams from the socket when `poll` found it readable.
 set_option mp.autoProve false in
@@ -401,8 +380,8 @@ mp prove drainNet by
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ⟨[], (List.append_nil world).symm, TableStep.refl ‹AllInv _›⟩
-  all_goals try exact ⟨_, ‹_ = world ++ _›, ‹TableStep _ _ _ _ _ _ _›⟩
+  all_goals try exact ⟨[], (List.append_nil world).symm, TableStep.refl (by assumption)⟩
+  all_goals try exact ⟨_, ‹_ = world ++ _›, by assumption⟩
   all_goals
     mp_admitted_args
     try
@@ -413,12 +392,16 @@ mp prove drainNet by
     try repeat' apply And.intro
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ‹TableStep _ _ _ _ _ _ _›.2.1
-  all_goals try (exfalso; simp only [sizeMax_eq] at *; omega)
+  all_goals try exact TableStep.inv (by assumption)
+  all_goals
+    try (
+        exfalso
+        simp only [sizeMax_eq] at *
+        omega)
   all_goals
     exact
       ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-        ‹TableStep _ _ _ _ _ _ _›.trans ‹TableStep _ _ _ _ _ _ _›⟩
+        TableStep.trans (by assumption) (by assumption)⟩
 
 -- Take up to 32 packets from the device when `poll` found it readable.
 set_option mp.autoProve false in
@@ -449,8 +432,8 @@ mp prove drainDev by
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ⟨[], (List.append_nil world).symm, TableNoTunStep.refl ‹AllInv _›⟩
-  all_goals try exact ⟨_, ‹_ = world ++ _›, ‹TableNoTunStep _ _ _ _ _›⟩
+  all_goals try exact ⟨[], (List.append_nil world).symm, TableNoTunStep.refl (by assumption)⟩
+  all_goals try exact ⟨_, ‹_ = world ++ _›, by assumption⟩
   all_goals
     mp_admitted_args
     try
@@ -460,12 +443,16 @@ mp prove drainDev by
     try repeat' apply And.intro
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ‹TableNoTunStep _ _ _ _ _›.1
-  all_goals try (exfalso; simp only [sizeMax_eq] at *; omega)
+  all_goals try exact TableNoTunStep.inv (by assumption)
+  all_goals
+    try (
+        exfalso
+        simp only [sizeMax_eq] at *
+        omega)
   all_goals
     exact
       ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-        ‹TableNoTunStep _ _ _ _ _›.trans ‹TableNoTunStep _ _ _ _ _›⟩
+        TableNoTunStep.trans (by assumption) (by assumption)⟩
 
 -- Run the timers of the peers of the configuration.
 set_option mp.autoProve false in
@@ -497,8 +484,8 @@ mp prove runTimers by
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ⟨[], (List.append_nil world).symm, TableNoTunStep.refl ‹AllInv _›⟩
-  all_goals try exact ⟨_, ‹_ = world ++ _›, ‹TableNoTunStep _ _ _ _ _›⟩
+  all_goals try exact ⟨[], (List.append_nil world).symm, TableNoTunStep.refl (by assumption)⟩
+  all_goals try exact ⟨_, ‹_ = world ++ _›, by assumption⟩
   all_goals
     mp_admitted_args
     have := Millipede.Effect.pow_bits_ge ctx.width
@@ -510,13 +497,20 @@ mp prove runTimers by
     try repeat' apply And.intro
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ‹TableNoTunStep _ _ _ _ _›.1
-  all_goals try (exfalso; simp only [sizeMax_eq] at *; omega)
-  all_goals try (change _ = _; grind)
+  all_goals try exact TableNoTunStep.inv (by assumption)
+  all_goals
+    try (
+        exfalso
+        simp only [sizeMax_eq] at *
+        omega)
+  all_goals
+    try (
+        change _ = _
+        grind)
   all_goals
     exact
       ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-        ‹TableNoTunStep _ _ _ _ _›.trans ‹TableNoTunStep _ _ _ _ _›⟩
+        TableNoTunStep.trans (by assumption) (by assumption)⟩
 
 -- Exit with 0 when `poll` reports in its record of the device that the device is closed.
 set_option mp.autoProve false in
@@ -535,30 +529,23 @@ mp prove exitIfClosed by
   mp_vcgen [h_fail]
   all_goals try clear h_fail meets
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( (try
-            simp only [exitIfClosed.Pre, exitIfClosed.Post, QuietStep, fail.Pre, fail.Post,
-              Slice.len, sizeMax] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | (refine ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil]⟩)
-        | ( mp_admitted_args
-            (try
-                simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-                  ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
-                  Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
-                  fail.sig] at *)
-            first
-            | done
-            | exact True.intro
-            | omega
-            | grind [Trace.always_append, Trace.always_nil]))
+    try
+      simp only [exitIfClosed.Pre, exitIfClosed.Post, QuietStep, fail.Pre, fail.Post, Slice.len,
+        sizeMax] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try exact ⟨[], (List.append_nil world).symm, by simp [Trace.always_nil]⟩
+  all_goals
+    mp_admitted_args
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+        Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
+        fail.sig] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind [Trace.always_append, Trace.always_nil]
 
 -- Wait for the socket, the device or the next timer of a peer of the configuration, at most 10
 -- seconds, exit when the device is closed, and read the clock. The timers are read here, not by a
@@ -599,32 +586,20 @@ mp prove wake by
   all_goals try clear h_poll h_exit h_clk meets
   all_goals try exact fun _ _ _ => True
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( (try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
-        (try mp_split_hyps)
-        (try
-            simp only [wake.Pre, wake.Post, QuietStep, pollBoth.Pre, pollBoth.Post,
-              exitIfClosed.Pre, exitIfClosed.Post, readClock.Pre, readClock.Post,
-              Scalar.toNat_usize] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | ( mp_admitted_args
-            (try
-                simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-                  Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-                  Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, wake.sig, pollBoth.sig,
-                  exitIfClosed.sig, readClock.sig] at *)
-            first
-            | done
-            | exact True.intro
-            | omega
-            | grind [NoTunWrite, noTunWrite_of_ne, Trace.always_append, List.append_assoc]))
+    mp_admitted_args
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try mp_split_hyps
+    try
+      simp only [wake.Pre, wake.Post, QuietStep, pollBoth.Pre, pollBoth.Post, exitIfClosed.Pre,
+        exitIfClosed.Post, readClock.Pre, readClock.Post, Scalar.toNat_usize] at *
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Bool.and_eq_true, wake.sig, pollBoth.sig, exitIfClosed.sig, readClock.sig] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind [NoTunWrite, noTunWrite_of_ne, Trace.always_append, List.append_assoc]
 
 -- Take what is waiting and run the timers.
 set_option mp.autoProve false in
@@ -672,13 +647,13 @@ mp prove serve by
     try simp only [and_true]
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ‹TableStep _ _ _ _ _ _ _›.2.1
-  all_goals try exact ‹TableNoTunStep _ _ _ _ _›.1
+  all_goals try exact TableStep.inv (by assumption)
+  all_goals try exact TableNoTunStep.inv (by assumption)
   all_goals
     exact
       ⟨_, eq_append_trans ‹_ = _ ++ _› (eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›),
-        (‹TableStep _ _ _ _ _ _ _›.trans (TableStep.ofNoTun ‹TableNoTunStep _ _ _ _ _›)).trans
-          (TableStep.ofNoTun ‹TableNoTunStep _ _ _ _ _›)⟩
+        (TableStep.trans (by assumption) (TableStep.ofNoTun (by assumption))).trans
+          (TableStep.ofNoTun (by assumption))⟩
 
 -- Wait for the socket, the device or the next timer, read the clock, take what is waiting and run
 -- the timers.
@@ -721,9 +696,8 @@ mp prove wgStep by
   all_goals
     exact
       ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-        (TableStep.ofQuiet
-              ⟨‹_ = r.iface.recvs›, ‹_ = r.iface.routes›, ‹AllInv _›, ‹QuietStep _›⟩).trans
-          ‹TableStep _ _ _ _ _ _ _›⟩
+        (TableStep.ofQuiet ⟨by assumption, by assumption, by assumption, by assumption⟩).trans
+          (by assumption)⟩
 
 -- Send the first initiation to every peer of the configuration with an endpoint.
 set_option mp.autoProve false in
@@ -755,8 +729,8 @@ mp prove initiateAll by
     try mp_split_hyps
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ⟨[], (List.append_nil world).symm, TableNoTunStep.refl ‹AllInv _›⟩
-  all_goals try exact ⟨_, ‹_ = world ++ _›, ‹TableNoTunStep _ _ _ _ _›⟩
+  all_goals try exact ⟨[], (List.append_nil world).symm, TableNoTunStep.refl (by assumption)⟩
+  all_goals try exact ⟨_, ‹_ = world ++ _›, by assumption⟩
   all_goals
     mp_admitted_args
     have := Millipede.Effect.pow_bits_ge ctx.width
@@ -768,19 +742,71 @@ mp prove initiateAll by
     try repeat' apply And.intro
   all_goals try exact True.intro
   all_goals try omega
-  all_goals try exact ‹TableNoTunStep _ _ _ _ _›.1
+  all_goals try exact TableNoTunStep.inv (by assumption)
   all_goals
     try
       exact
         decide_eq_true
           (Nat.lt_of_lt_of_le (Nat.lt_trans ‹_ < 16› (by decide : 16 < 2 ^ 32))
             ‹2 ^ 32 ≤ 2 ^ ctx.width.bits›)
-  all_goals try (exfalso; simp only [sizeMax_eq] at *; omega)
-  all_goals try (change _ = _; grind)
+  all_goals
+    try (
+        exfalso
+        simp only [sizeMax_eq] at *
+        omega)
+  all_goals
+    try (
+        change _ = _
+        grind)
   all_goals
     exact
       ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
-        ‹TableNoTunStep _ _ _ _ _›.trans ‹TableNoTunStep _ _ _ _ _›⟩
+        TableNoTunStep.trans (by assumption) (by assumption)⟩
+
+/-- Initialized interface and datagram buffer passed to `start` postcondition helpers. This is
+data. -/
+private structure StartTarget where
+  /-- initialized interface state -/
+  iface : Iface
+  /-- cleared datagram buffer -/
+  rx : Rx
+
+/-- Evidence that `start` reset `iface.recvs`, `rx.datagram[0]`, and every peer to idle. This is
+proof-only evidence. -/
+private structure StartIdle (t : StartTarget) (peers : Vector Peer 16) : Prop where
+  /-- received-datagram counter is zero -/
+  recvsZero : t.iface.recvs = 0
+  /-- first datagram byte is zero -/
+  firstZero : t.rx.datagram[0] = 0
+  /-- every peer satisfies `Peer.Inv` and starts in `.idle` -/
+  idle : ∀ j (hj : j < 16), peers[j].Inv ∧ peers[j].mon.phase = .idle
+
+/-- Closes the success branch of `start` after `setup` and `initiateAll`. Proved by rewriting
+`view_start` and composing with `protocol_run_append`. -/
+private theorem start_ok_post {t : StartTarget} {peers0 peers1 : Vector Peer 16}
+    {e1 e2 : List Event} (hidle : StartIdle t peers0) (hq : QuietStep e1)
+    (hinit : TableNoTunStep t.iface t.rx peers0 peers1 e2) :
+    AllInv peers1 ∧
+      protocol.run protocol.start (e1 ++ e2) = some (view t.iface t.rx peers1) ∧
+      ∀ e ∈ e1 ++ e2, NoTunWrite e := by
+  refine ⟨hinit.inv, ?_, fun e he => ?_⟩
+  · have hqrun : protocol.run protocol.start e1 = some (view t.iface t.rx peers0) := by
+      rw [← view_start hidle.recvsZero hidle.firstZero (fun j hj => (hidle.idle j hj).2)]
+      exact protocol_run_quiet hq.1
+    exact protocol_run_append hqrun hinit.run
+  · rcases List.mem_append.mp he with he1 | he2
+    · exact hq.2 e he1
+    · exact hinit.noTun e he2
+
+/-- Closes the early-return branch of `start` when `setup` fails. Proved by `view_start` and
+`protocol_run_quiet`. -/
+private theorem start_fail_post {t : StartTarget} {peers : Vector Peer 16} {e : List Event}
+    (hidle : StartIdle t peers) (hq : QuietStep e) :
+    AllInv peers ∧
+      protocol.run protocol.start e = some (view t.iface t.rx peers) ∧ ∀ ev ∈ e, NoTunWrite ev := by
+  refine ⟨fun j hj => (hidle.idle j hj).1, ?_, hq.2⟩
+  rw [← view_start hidle.recvsZero hidle.firstZero (fun j hj => (hidle.idle j hj).2)]
+  exact protocol_run_quiet hq.1
 
 -- Set the interface and the peers up, with nothing received, and send the first initiation to
 -- each peer with an endpoint. Each peer is set up here, not by a function given the table, for the
@@ -833,70 +859,41 @@ mp prove start by
   mp_vcgen [h_setup, h_ia]
   all_goals try clear h_setup h_ia meets
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( (try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›)
-        (try have := Range.split_usize ‹_ = _ ++ _ :: _›)
-        (try mp_split_hyps)
-        (try
-            simp only [start.Pre, start.Post, setup.Pre, setup.Post, QuietStep, initiateAll.Pre,
-              initiateAll.Post, TableNoTunStep, Scalar.toNat_usize] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | ( mp_admitted_args
-            (try
-                simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-                  Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-                  Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, start.sig, setup.sig,
-                  initiateAll.sig] at *)
-            (try simp only [and_true])
-            first
-            | done
-            | exact True.intro
-            | omega
-            |
-              (grind [AllInv, length_range_usize, List.length_nil, Peer.Inv, Session.Covers,
-                  Mon.phase, PeerPhase.idle, Vector.getElem_set])
-            |
-              (intro j hj;
-               grind [AllInv, length_range_usize, List.length_nil, Peer.Inv, Session.Covers,
-                 Mon.phase, PeerPhase.idle, Vector.getElem_set])
-            | ( refine ⟨_, ‹_ = world ++ _›, ?_, ?_, ?_⟩
-                · intro j hj
-                  grind [AllInv, length_range_usize]
-                · grind [protocol_run_quiet, view_start, Peer.Inv, Session.Covers, Mon.phase,
-                    PeerPhase.idle, Vector.getElem_set, length_range_usize, AllInv]
-                · intro e he
-                  exact ‹Trace.Always NoTunWrite _› e he)
-            | ( constructor
-                refine ⟨?_, ?_⟩
-                · apply eq_append_trans <;> assumption
-                · repeat' apply And.intro
-                  · assumption
-                  · have hq :
-                      ∀ i r ev,
-                        i.recvs = 0 →
-                          r.datagram[0] = 0 →
-                          Trace.Always Quiet ev →
-                          protocol.run protocol.start ev = some (view i r peers') :=
-                      fun i r ev hi hr hqev => by
-                      rw [←
-                        view_start hi hr
-                          (fun j hj => (hinv j hj (by grind [length_range_usize])).2)]
-                      exact protocol_run_quiet hqev
-                    exact
-                      protocol_run_append
-                        (hq _ _ _ rfl (Vector.getElem_set_self _) ‹Trace.Always Quiet _›)
-                        ‹protocol.run _ _ = some _›
-                  · intro e he
-                    rcases List.mem_append.mp he with he1 | he2
-                    · exact ‹Trace.Always NoTunWrite _› e he1
-                    · exact ‹∀ e ∈ _, NoTunWrite e› e he2)))
+    try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+    try have := Range.split_usize ‹_ = _ ++ _ :: _›
+    try mp_split_hyps
+    try
+      simp only [start.Pre, start.Post, setup.Pre, setup.Post, initiateAll.Pre, initiateAll.Post,
+        Scalar.toNat_usize] at *
+    try mp_split_hyps
+    mp_admitted_args
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Bool.and_eq_true, start.sig, setup.sig, initiateAll.sig] at *
+    try simp only [and_true]
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try
+      (exact
+          ⟨_, ‹_ = world ++ _›,
+            start_fail_post (t := ⟨_, _⟩)
+              ⟨rfl, Vector.getElem_set_self _, fun j hj =>
+                hinv j hj (by grind [length_range_usize])⟩
+              (by assumption)⟩)
+  all_goals
+    try
+      (exact
+          ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›,
+            start_ok_post (t := ⟨_, _⟩)
+              ⟨rfl, Vector.getElem_set_self _, fun j hj =>
+                hinv j hj (by grind [length_range_usize])⟩
+              (by assumption) (by assumption)⟩)
+  all_goals
+    try intro j hj
+    grind [AllInv, length_range_usize, List.length_nil, Peer.Inv, Session.Covers, Mon.phase,
+      PeerPhase.idle, Vector.getElem_set]
 
 -- Zeroize all secret keys on the interface and in the peer key table on exit.
 set_option mp.autoProve false in
@@ -914,14 +911,12 @@ mp prove wgZeroize by
   mp_vcgen
   all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
   all_goals
-    (try
-        simp only [wgZeroize.Pre, wgZeroize.Post, zeroizeKey.Pre, zeroizeKey.Post,
-          zeroizePeerKeys.Pre, Scalar.toNat_usize] at *)
-    first
-    | done
-    | exact True.intro
-    | omega
-    | simp_all
+    try
+      simp only [wgZeroize.Pre, wgZeroize.Post, zeroizeKey.Pre, zeroizeKey.Post,
+        zeroizePeerKeys.Pre, Scalar.toNat_usize] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals simp_all
 
 -- Set the peers up and send the first initiations.
 set_option mp.autoProve false in
@@ -943,22 +938,16 @@ mp prove wgInit by
   mp_vcgen [h_start]
   all_goals try clear h_start meets
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | ( mp_admitted_args
-        (try
-            simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-              Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-              Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, wgInit.sig, start.sig] at *)
-        (try simp only [wgInit.Pre, wgInit.Post, start.Pre, start.Post, phaseOf] at *)
-        (try mp_split_hyps)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | grind)
+    mp_admitted_args
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Bool.and_eq_true, wgInit.sig, start.sig] at *
+    try simp only [wgInit.Pre, wgInit.Post, start.Pre, start.Post, phaseOf] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals grind
 
 mp program wg units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Millipede.Lib.Bytes,
   Millipede.Lib.Writer, Millipede.Lib.Codec, Millipede.Lib.Crypto.CtA,
@@ -974,25 +963,25 @@ mp program wg units [Millipede.Lib.Sys, Millipede.Lib.Io, Millipede.Lib.Args, Mi
     protocol.Conforms phaseOf r t ∧ AllInv r.peers ∧ ∀ e ∈ t, TunEvent r.iface.routes e) invariant
   fun _ => True
 
-/-- The program's trace invariant holds: `wgInit` moves the monitor from its start and leaves the
-peer consistent with it, and each step moves it on and keeps the peer consistent. -/
+/-- The program's trace invariant holds, because `wgInit` moves the monitor from its start and
+leaves the peers consistent with it, and each `wgStep` preserves both `AllInv` and `TunEvent`. -/
 public theorem wg_traceObligations : wg.TraceObligations where
   establishes _ _ r' events _ _ post :=
     ⟨Trace.Monitor.Conforms.init post.2.1, post.1, fun e he =>
       tunEvent_of_noTunWrite (post.2.2 e he)⟩
   preserves _ r r' _ events inv _ _ post := by
-    refine ⟨inv.1.step post.2.2.1, post.2.1, fun e he => ?_⟩
+    refine ⟨inv.1.step post.run, post.inv, fun e he => ?_⟩
     rcases List.mem_append.mp he with he1 | he2
-    · rw [post.1]
+    · rw [post.routesEq]
       exact inv.2.2 e he1
-    · rw [post.1]
-      exact post.2.2.2.1 e he2
+    · rw [post.routesEq]
+      exact post.tun e he2
   enables _ _ inv := inv.2.1
 
 open Link Sim in
 /-- A compiled `wg` machine bundled with its refinement proof, source verification obligations,
-reactor contract bindings, oracle assumptions, and initial reactor state. This is mixed data and
-proof evidence. -/
+reactor contract bindings, oracle assumptions, and initial reactor state. This is a mix of data and
+proofs. -/
 public structure CompiledWg where
   /-- target toolchain -/
   toolchain : Toolchain
@@ -1022,10 +1011,10 @@ public structure CompiledWg where
       stackPointer stackTop stackBound stepBound
   /-- source verification obligations for all units of `wg` -/
   obligations : SourceObligations toolchain meaning wg specs
-  /-- reactor init and step contracts match `wgInit` and `wgStep` -/
-  contracts :
-    specs.contracts wg.init = wgInit.coreSpec.contract ∧
-      specs.contracts wg.step = wgStep.coreSpec.contract
+  /-- reactor init contract matches `wgInit` -/
+  initContract : specs.contracts wg.init = wgInit.coreSpec.contract
+  /-- reactor step contract matches `wgStep` -/
+  stepContract : specs.contracts wg.step = wgStep.coreSpec.contract
   /-- oracle satisfies all assumed effect specifications -/
   meets : OracleMeets oracle wg.Assumed
   /-- reactor initializes to `sourceStart` -/
@@ -1049,33 +1038,35 @@ public def TunWritesRouted (trace : List Event) : Prop :=
 
 open Link Sim in
 /-- Where the headline theorem holds of `c`, the monitor accepts every prefix of the compiled
-program's trace, whatever the network sends: a session starts only after the handshake message
-that it answers or that answers it, at most once for each handshake message sent, and the
-counters of the transport messages of one session strictly increase from 0 and stay below
-`rejectAfterMessages`, so no nonce repeats under a session's keys. -/
+program's trace, whatever the network sends, so sessions start only after matching handshakes and
+transport counters strictly increase below `rejectAfterMessages`. Proved by transferring
+`wg_traceObligations` along `c.holds.prefixTraces_of_invariant`. -/
 public theorem wg_conforms (c : CompiledWg) {trace : List Event}
     (htrace : c.machine.PrefixTraces c.start trace) : protocol.Accepts trace :=
   c.holds.prefixTraces_of_invariant c.obligations
     (TraceObligations.ofReactor wg_traceObligations
-      ⟨protocol.accepts_prefixClosed, ⟨protocol.start, rfl⟩, fun _ _ h => h.1.accepts⟩ c.contracts)
+      ⟨protocol.accepts_prefixClosed, ⟨protocol.start, rfl⟩, fun _ _ h => h.1.accepts⟩
+      ⟨c.initContract, c.stepContract⟩)
     c.meets c.starts trace htrace
 
 open Link Sim in
 /-- Every type-4 `WgEvent.netSend` carrying a `transportData` header in any prefix trace of the
-compiled `wg` machine has a counter strictly below `rejectAfterMessages`. -/
+compiled `wg` machine has a counter strictly below `rejectAfterMessages`. Proved by projecting the
+event through `WgEvent.ofEvent_netSend_transportData` and applying `protocol_accepts_send4_bound`
+to `wg_conforms`. -/
 public theorem wg_conforms_send4_bound (c : CompiledWg) {trace : List Event}
     (htrace : c.machine.PrefixTraces c.start trace) : Send4Bounded trace := by
   intro slot receiver counter hev
   rw [List.mem_filterMap] at hev
   obtain ⟨e, he, hof⟩ := hev
   have htd := WgEvent.ofEvent_netSend_transportData hof
-  rw [← htd.2.2.1]
-  exact protocol_accepts_send4_bound (wg_conforms c htrace) e he htd.1 htd.2.1
+  rw [← htd.counterEq]
+  exact protocol_accepts_send4_bound (wg_conforms c htrace) e he htd.isSend htd.isType4
 
 open Link Sim in
-/-- **C2 (`AllowedIPs` longest-prefix routing):** Every `WgEvent.tunWrite` in any prefix trace of
-the compiled `wg` machine carries a source IP matching the longest-prefix `AllowedIPs` route in
-the endpoint's routing table. -/
+/-- Every `WgEvent.tunWrite` in any prefix trace of the compiled `wg` machine carries a source IP
+matching the longest-prefix `AllowedIPs` route in the endpoint's routing table. Proved by lifting
+the `TunEvent` invariant of `wg_traceObligations` through `c.holds.prefixTraces_of_invariant`. -/
 public theorem wg_routes_conforms (c : CompiledWg) {trace : List Event}
     (htrace : c.machine.PrefixTraces c.start trace) : TunWritesRouted trace :=
   c.holds.prefixTraces_of_invariant c.obligations
@@ -1093,20 +1084,20 @@ public theorem wg_routes_conforms (c : CompiledWg) {trace : List Event}
           intro src dst payload hev
           rw [List.mem_filterMap] at hev
           obtain ⟨e, he, hof⟩ := hev
-          obtain ⟨hname, hlt, haddr⟩ := WgEvent.ofEvent_tunWrite hof
-          obtain ⟨k, i, hroute⟩ := h.2.2 e he ⟨hname, hlt⟩
+          have htw := WgEvent.ofEvent_tunWrite hof
+          obtain ⟨k, i, hroute⟩ := h.2.2 e he ⟨htw.isWrite, htw.isIpHeader⟩
           have hk := hroute.1
-          rw [haddr, Option.some.injEq] at hk
+          rw [htw.srcKeyEq, Option.some.injEq] at hk
           refine ⟨r.model.routes, i, ?_, hroute.2.2⟩
           change Longest r.iface.routes.toList src.toKey i
           rw [hk]
           exact hroute.2.1 }
-      c.contracts)
+      ⟨c.initContract, c.stepContract⟩)
     c.meets c.starts trace htrace
 
-/-- **C2 (`AllowedIPs` outbound lookup):** A `lookup` on `routes` and destination key `k` that
-selects a peer slot `slot.toNat ≠ noPeer` returns the peer of the unique longest-prefix
-`AllowedIPs` route matching `k`. -/
+/-- A `lookup` on `routes` and destination key `k` that selects a peer slot `slot.toNat ≠ noPeer`
+returns the peer of the unique longest-prefix `AllowedIPs` route matching `k`. Proved by ruling out
+the `noPeer` disjunct of `lookup.Post`. -/
 public theorem wg_routes_outbound_longest {routes : Routes} {k : Key} {slot : UInt64}
     (hpost : lookup.Post routes k slot) (hne : slot.toNat ≠ noPeer) :
     ∃ i,
@@ -1116,16 +1107,16 @@ public theorem wg_routes_outbound_longest {routes : Routes} {k : Key} {slot : UI
   · exact absurd hno hne
   · exact hsome
 
-/-- **C3 (TAI64N strict monotonicity):** Every `wgStep` transition preserves `AllStampMono`
-(each peer's 12-byte big-endian TAI64N timestamp either stays equal or advances strictly in
-`stampAfterSpec`), and `stampAfterSpec` is irreflexive and transitive, so accepted type-1
-initiations for any peer have strictly increasing timestamps. -/
+/-- Every `wgStep` transition preserves `AllStampMono` so each peer's 12-byte big-endian TAI64N
+timestamp either stays equal or advances strictly in `stampAfterSpec`, which is irreflexive and
+transitive. Proved by projecting `hpost.stamp` and combining `stampAfterSpec_irrefl` with
+`stampAfterSpec_trans`. -/
 public theorem wg_stamp_monotonic {r r' : WgRoot} {world : World} {events : List Event}
     {width : Core.Width} (hpost : wgStep.Post r () r' world events width) :
     AllStampMono r.peers r'.peers ∧
       (∀ a, ¬stampAfterSpec a a) ∧
       (∀ a b c, stampAfterSpec c b → stampAfterSpec b a → stampAfterSpec c a) :=
-  ⟨hpost.2.2.2.2, stampAfterSpec_irrefl, fun _ _ _ hcb hba => stampAfterSpec_trans hba hcb⟩
+  ⟨hpost.stamp, stampAfterSpec_irrefl, fun _ _ _ hcb hba => stampAfterSpec_trans hba hcb⟩
 
 /-- A `takeDatagram` transition record bundling pre-state, post-state, and emitted events.
 This is data. -/
@@ -1157,9 +1148,9 @@ public structure DatagramTransition where
   /-- target pointer width -/
   width : Core.Width
 
-/-- **F1 (Invalid-datagram non-mutation):** Any invalid, forged, or bad-`mac1` UDP datagram
-passed to `takeDatagram` leaves every peer's `cur`/`prev`/`next`/`mon`/`marks.stamp` state
-untouched (`AllPeerStateEq peers' peers`) and emits `[]` events. -/
+/-- Any invalid, forged, or bad-`mac1` UDP datagram passed to `takeDatagram` leaves every peer's
+session, monitor, and timestamp state untouched and emits `[]` events. Proved directly from the
+invalid-datagram conjunct of `takeDatagram.Post`. -/
 public theorem wg_invalid_datagram_nonmutation (t : DatagramTransition)
     (hpost :
       takeDatagram.Post t.iface t.rx t.peers t.peerKeys t.bufs t.n () t.iface' t.peers' t.peerKeys'
@@ -1167,15 +1158,16 @@ public theorem wg_invalid_datagram_nonmutation (t : DatagramTransition)
     (hbad : InvalidDatagram t.iface t.rx t.n) : AllPeerStateEq t.peers' t.peers ∧ t.events = [] :=
   hpost.2.2 hbad
 
-/-- **F1 (Table exhaustion fails closed):** Adding a route when `t.count.toNat ≥ 64` fails closed
-(`result = false ∧ t' = t`). -/
+/-- Adding a route when `t.count.toNat ≥ maxRoutes` fails closed with `res = false` and `t' = t`.
+Proved by contradicting `addRoute.Post`'s count bound when `res = true`. -/
 public theorem wg_table_exhaustion_fails_closed {t t' : Routes} {v6 : Bool}
     {hi lo bits peer : UInt64} {res : Bool} (hadd : addRoute.Post t v6 hi lo bits peer res t')
-    (hfull : 64 ≤ t.count.toNat) : res = false ∧ t' = t := by
+    (hfull : maxRoutes ≤ t.count.toNat) : res = false ∧ t' = t := by
   have hne : res ≠ true := fun ht => by
     have hlt := UInt64.lt_iff_toNat_lt.mp (hadd.1.mp ht).1
-    have h64 : (64 : UInt64).toNat = 64 := rfl
-    rw [h64] at hlt
+    have hmax : (UInt64.ofNat maxRoutes).toNat = maxRoutes := rfl
+    change t.count.toNat < (UInt64.ofNat maxRoutes).toNat at hlt
+    rw [hmax] at hlt
     omega
   have hfalse : res = false := Bool.eq_false_iff.mpr hne
   exact ⟨hfalse, hadd.2.1 hfalse⟩

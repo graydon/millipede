@@ -95,26 +95,21 @@ mp prove failLine by
   all_goals try clear h_w h_e meets
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.split_usize ‹_ = _ ++ _ :: _›
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try trivial
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | trivial
-    | ( (try mp_split_hyps)
-        (try
-            simp only [failLine.Pre, decimal.Post, length_range_usize, List.length_append,
-              List.length_cons, List.length_nil, Scalar.toNat_usize, Scalar.bound_usize,
-              sizeMax] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | trivial
-        |
-          ((try simp only [failLine.Post, QuietStep] at *);
-           grind [Quiet, NoTunWrite, startsSession, Trace.always_append, Trace.always_cons,
-             Trace.always_nil]))
+    try mp_split_hyps
+    try
+      simp only [failLine.Pre, decimal.Post, length_range_usize, List.length_append,
+        List.length_cons, List.length_nil, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try trivial
+  all_goals
+    try simp only [failLine.Post, QuietStep] at *
+    grind [Quiet, NoTunWrite, startsSession, Trace.always_append, Trace.always_cons,
+      Trace.always_nil]
 
 -- Read the configuration file that argument 2 of the command line names into `text`, and parse it
 -- into `conf`: false, after the exit, when it cannot be read or is malformed.
@@ -163,72 +158,46 @@ mp prove readConf by
   dsimp only at h_arg h_fail h_fl
   mp_vcgen [h_arg, h_read, h_close, h_fail, h_fl]
   all_goals try clear h_arg h_read h_close h_fail h_fl meets
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try exact ⟨_, ‹_ = world ++ _›, ‹QuietStep _›⟩
+  all_goals
+    mp_admitted_args
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+        Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, and_true,
+        readConf.sig, openArg.sig, fail.sig, failLine.sig] at *
+    try
+      simp only [readConf.Pre, readConf.Post, openArg.Pre, openArg.Post, fail.Pre, fail.Post,
+        failLine.Pre, failLine.Post, QuietStep, Slice.len, sizeMax] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        refine
+          ⟨_, by
+            simp_all only [List.append_assoc]
+            rfl, ?_⟩
+        grind [Trace.always_append, Trace.always_cons, Trace.always_nil, quiet_of_reads,
+          noTunWrite_of_reads, quiet_read, quiet_close, noTunWrite_of_ne]
+        done)
+  all_goals
+    try (
+        exfalso
+        try
+          simp only [decide_eq_true_eq, Signed.lt_i64, Signed.le_i64,
+            Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax),
+            Signed.toInt_ofNat_i64 (by decide : 8192 ≤ sizeMax), cast_sizeMax] at *
+        omega)
   all_goals
     try
-      (first
-        | done
-        | exact True.intro
-        | omega
-        | (refine ⟨_, ‹_ = world ++ _›, ‹QuietStep _›⟩; done))
-  all_goals
-    ( mp_admitted_args
-      (try mp_split_hyps)
-      (try
-          simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-            ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
-            Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
-            and_true, readConf.sig, openArg.sig, fail.sig, failLine.sig] at *)
-      (try
-          simp only [readConf.Pre, readConf.Post, openArg.Pre, openArg.Post, fail.Pre, fail.Post,
-            failLine.Pre, failLine.Post, QuietStep, Slice.len, sizeMax] at *)
-      (try mp_split_hyps))
-  all_goals
-    try
-      (first
-        | done
-        | exact True.intro
-        | omega)
-  all_goals
-    try
-      (refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
-          ( try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
-            repeat'
-              first
-              | assumption
-              | (apply quiet_of_reads; assumption; done)
-              | (apply noTunWrite_of_reads; assumption; done)
-              | (apply quiet_read; assumption)
-              | (apply quiet_close; assumption)
-              |
-                (apply noTunWrite_of_ne; (try simp_all);
-                 (first
-                   | done
-                   | decide))
-              |
-                (apply noTunWrite_of_ne_cons; (try simp_all);
-                 (first
-                   | done
-                   | decide))
-              | apply And.intro))
-  all_goals
-    try
-      (exfalso;
-       (try
-           simp only [decide_eq_true_eq, Signed.lt_i64, Signed.le_i64,
-             Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax),
-             Signed.toInt_ofNat_i64 (by decide : 8192 ≤ sizeMax), cast_sizeMax] at *);
-       first
-       | done
-       | omega)
-  all_goals
-    try
-      ((try
-           simp_all only [Vector.length_toList, Vector.toList_mk, List.length_cons, List.length_nil,
-             List.length_take, List.drop_zero, Nat.sub_zero, Nat.reduceEqDiff, Core.layBytes_length,
-             and_self, ite_false, ite_true, true_and]);
-       first
-       | done
-       | omega)
+      simp_all only [Vector.length_toList, Vector.toList_mk, List.length_cons, List.length_nil,
+        List.length_take, List.drop_zero, Nat.sub_zero, Nat.reduceEqDiff, Core.layBytes_length,
+        and_self, ite_false, ite_true, true_and]
+  all_goals omega
 
 -- A non-blocking UDP socket, bound to the port `port` of every address when it is not 0: its
 -- descriptor, or a negative number on an error.
@@ -251,48 +220,39 @@ mp prove openSocket by
   have h_bind := socketBind.triple ctx
   mp_vcgen [h_open, h_bind]
   all_goals try clear h_open h_bind meets
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try exact ⟨[], (List.append_nil world).symm, quietStep_nil⟩
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | (refine ⟨[], (List.append_nil world).symm, quietStep_nil⟩)
-    | ( (try mp_split_hyps)
-        (try
-            simp only [openSocket.Pre, openSocket.Post, QuietStep, Scalar.toNat_u64,
-              UInt64.reduceToNat, sizeMax] at *)
-        first
-        | done
-        | exact True.intro
-        | omega
-        | ( exfalso
-            (try
-                simp_all only [decide_eq_true_eq, Signed.lt_i64,
-                  Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)])
-            first
-            | done
-            | omega)
-        |
-          (refine
-                ⟨_, by
-                  (try simp_all only [List.append_assoc]); rfl, ?_, ?_⟩ <;>
-              ( try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
-                repeat'
-                  first
-                  | assumption
-                  | (apply quiet_sockOpen; assumption)
-                  | (apply quiet_sockBind; assumption)
-                  |
-                    (apply noTunWrite_of_ne; (try simp_all);
-                     (first
-                       | done
-                       | decide))
-                  |
-                    (apply noTunWrite_of_ne_cons; (try simp_all);
-                     (first
-                       | done
-                       | decide))
-                  | apply And.intro)))
+    try mp_split_hyps
+    try
+      simp only [openSocket.Pre, openSocket.Post, QuietStep, Scalar.toNat_u64, UInt64.reduceToNat,
+        sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try exact PUnit.unit
+  all_goals try omega
+  all_goals
+    try (
+        exfalso
+        simp_all only [decide_eq_true_eq, Signed.lt_i64,
+          Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)]
+        done)
+  all_goals
+    try (
+        exfalso
+        simp only [decide_eq_true_eq, Signed.lt_i64,
+          Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)] at *
+        omega)
+  all_goals
+    try (
+        refine ⟨_, ‹_ = world ++ _›, ?_⟩
+        grind [Trace.always_append, Trace.always_cons, Trace.always_nil, quiet_sockOpen,
+          quiet_sockBind, noTunWrite_of_ne]
+        done)
+  all_goals
+    refine ⟨_, eq_append_trans ‹_ = _ ++ _› ‹_ = world ++ _›, ?_⟩
+    grind [Trace.always_append, Trace.always_cons, Trace.always_nil, quiet_sockOpen, quiet_sockBind,
+      noTunWrite_of_ne]
 
 -- The device: `devFd` when the configuration names `MillipedeDeviceFd`, or the TUN interface
 -- whose name is argument 1 of the command line in `line`, non-blocking and without packet info.
@@ -329,71 +289,44 @@ mp prove openTun by
   all_goals try clear h_cmd h_open h_ioctl meets
   all_goals try exact fun _ _ _ => True
   all_goals try have := Range.bounds_of_split ‹_ = _ ++ _ :: _›
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try exact ⟨[], (List.append_nil world).symm, quietStep_nil⟩
+  all_goals
+    mp_admitted_args
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Bool.and_eq_true, and_true, openTun.sig, readCmdline.sig] at *
+    try
+      simp only [openTun.Pre, openTun.Post, readCmdline.Pre, readCmdline.Post, argStart.Pre,
+        argStart.Post, argEnd.Pre, argEnd.Post, QuietStep, Scalar.toNat_usize, Scalar.bound_usize,
+        sizeMax] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        refine
+          ⟨_, by
+            simp_all only [List.append_assoc]
+            rfl, ?_⟩
+        grind [Trace.always_append, Trace.always_cons, Trace.always_nil, quiet_of_reads,
+          noTunWrite_of_reads, quiet_open, quiet_ioctl, noTunWrite_of_ne]
+        done)
+  all_goals
+    try (
+        exfalso
+        try
+          simp only [decide_eq_true_eq, Signed.lt_i64,
+            Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)] at *
+        omega)
   all_goals
     try
-      (first
-        | done
-        | exact True.intro
-        | omega
-        | (refine ⟨[], (List.append_nil world).symm, quietStep_nil⟩))
-  all_goals
-    ( mp_admitted_args
-      (try mp_split_hyps)
-      (try
-          simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, and_true, openTun.sig,
-            readCmdline.sig] at *)
-      (try
-          simp only [openTun.Pre, openTun.Post, readCmdline.Pre, readCmdline.Post, argStart.Pre,
-            argStart.Post, argEnd.Pre, argEnd.Post, QuietStep, Scalar.toNat_usize,
-            Scalar.bound_usize, sizeMax] at *)
-      (try mp_split_hyps))
-  all_goals
-    try
-      (first
-        | done
-        | exact True.intro
-        | omega)
-  all_goals
-    try
-      (refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
-          ( try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
-            repeat'
-              first
-              | assumption
-              | (apply quiet_of_reads; assumption; done)
-              | (apply noTunWrite_of_reads; assumption; done)
-              | (apply quiet_open; assumption)
-              | (apply quiet_ioctl; assumption)
-              |
-                (apply noTunWrite_of_ne; (try simp_all);
-                 (first
-                   | done
-                   | decide))
-              |
-                (apply noTunWrite_of_ne_cons; (try simp_all);
-                 (first
-                   | done
-                   | decide))
-              | apply And.intro))
-  all_goals
-    try
-      (exfalso;
-       (try
-           simp only [decide_eq_true_eq, Signed.lt_i64,
-             Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)] at *);
-       first
-       | done
-       | omega)
-  all_goals
-    try
-      ((try
-           simp_all only [Vector.length_toList, Vector.toList_mk, List.drop_zero, Nat.sub_zero,
-             Core.layBytes_length, and_self, ite_true]);
-       first
-       | done
-       | omega)
+      simp_all only [Vector.length_toList, Vector.toList_mk, List.drop_zero, Nat.sub_zero,
+        Core.layBytes_length, and_self, ite_true]
+  all_goals omega
 
 -- Open `/dev/urandom`, the UDP socket and the device, make it non-blocking, and read the clock.
 mp def openDevs (iface : &mut Iface) (line : &mut Arr UInt8 4096) (port devFd : UInt64) ensures
@@ -434,61 +367,38 @@ mp prove openDevs by
   dsimp only at h_sock h_tun h_clk
   mp_vcgen [h_open, h_sock, h_tun, h_nb, h_clk]
   all_goals try clear h_open h_sock h_tun h_nb h_clk meets
+  all_goals try exact True.intro
+  all_goals try contradiction
+  all_goals try omega
+  all_goals try exact ⟨[], (List.append_nil world).symm, quietStep_nil⟩
   all_goals
+    mp_admitted_args
+    try mp_split_hyps
     try
-      (first
-        | done
-        | exact True.intro
-        | contradiction
-        | omega
-        | (refine ⟨[], (List.append_nil world).symm, quietStep_nil⟩))
-  all_goals
-    ( mp_admitted_args
-      (try mp_split_hyps)
-      (try
-          simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-            Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList,
-            Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, and_true, openDevs.sig,
-            openSocket.sig, openTun.sig, readClock.sig] at *)
-      (try
-          simp only [openDevs.Pre, openDevs.Post, openSocket.Pre, openSocket.Post, openTun.Pre,
-            openTun.Post, readClock.Pre, readClock.Post, QuietStep, sizeMax] at *)
-      (try mp_split_hyps))
-  all_goals
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        Millipede.Core.Sig.admitsArgs, Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed,
+        Bool.and_eq_true, and_true, openDevs.sig, openSocket.sig, openTun.sig, readClock.sig] at *
     try
-      (first
-        | done
-        | exact True.intro
-        | omega)
+      simp only [openDevs.Pre, openDevs.Post, openSocket.Pre, openSocket.Post, openTun.Pre,
+        openTun.Post, readClock.Pre, readClock.Post, QuietStep, sizeMax] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    try
-      (refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
-          ( try simp only [Trace.always_append, Trace.always_cons, Trace.always_nil, and_true];
-            repeat'
-              first
-              | assumption
-              | (apply quiet_open; assumption)
-              | (apply quiet_nonblock; assumption)
-              |
-                (apply noTunWrite_of_ne; (try simp_all);
-                 (first
-                   | done
-                   | decide))
-              |
-                (apply noTunWrite_of_ne_cons; (try simp_all);
-                 (first
-                   | done
-                   | decide))
-              | apply And.intro))
+    try (
+        refine
+          ⟨_, by
+            simp_all only [List.append_assoc]
+            rfl, ?_⟩
+        grind [Trace.always_append, Trace.always_cons, Trace.always_nil, quiet_open, quiet_nonblock,
+          noTunWrite_of_ne]
+        done)
   all_goals
+    exfalso
     try
-      (exfalso;
-       (try
-           simp only [decide_eq_true_eq, Signed.lt_i64,
-             Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)] at *);
-       first
-       | done
-       | omega)
+      simp only [decide_eq_true_eq, Signed.lt_i64,
+        Signed.toInt_ofNat_i64 (Nat.zero_le sizeMax)] at *
+    omega
 
 -- Read the configuration, open `/dev/urandom`, the socket and the device, and read the clock:
 -- false, after the exit, when one of them fails.
@@ -530,47 +440,36 @@ mp prove setup by
   dsimp only at h_rc h_devs h_fail
   mp_vcgen [h_rc, h_devs, h_fail]
   all_goals try clear h_rc h_devs h_fail meets
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals try exact ⟨[], (List.append_nil world).symm, quietStep_nil⟩
+  all_goals
+    mp_admitted_args
+    try mp_split_hyps
+    try
+      simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
+        ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
+        Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true, and_true,
+        setup.sig, readConf.sig, openDevs.sig, fail.sig] at *
+    try
+      simp only [setup.Pre, setup.Post, readConf.Pre, readConf.Post, openDevs.Pre, openDevs.Post,
+        fail.Pre, fail.Post, QuietStep, Slice.len, sizeMax] at *
+    try mp_split_hyps
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+        refine
+          ⟨_, by
+            simp_all only [List.append_assoc]
+            rfl, ?_⟩
+        grind [Trace.always_append]
+        done)
   all_goals
     try
-      (first
-        | done
-        | exact True.intro
-        | omega
-        | (refine ⟨[], (List.append_nil world).symm, quietStep_nil⟩))
-  all_goals
-    ( mp_admitted_args
-      (try mp_split_hyps)
-      (try
-          simp (disch := mp_admits_disch) only [↓Millipede.Data.admits_of_fits,
-            ↓Millipede.Effect.admitsPassed_slice, Millipede.Core.Sig.admitsArgs,
-            Millipede.Core.admitsArgList, Millipede.Core.Ty.admitsPassed, Bool.and_eq_true,
-            and_true, setup.sig, readConf.sig, openDevs.sig, fail.sig] at *)
-      (try
-          simp only [setup.Pre, setup.Post, readConf.Pre, readConf.Post, openDevs.Pre,
-            openDevs.Post, fail.Pre, fail.Post, QuietStep, Slice.len, sizeMax] at *)
-      (try mp_split_hyps))
-  all_goals
-    try
-      (first
-        | done
-        | exact True.intro
-        | omega)
-  all_goals
-    try
-      (refine ⟨_, by (simp_all only [List.append_assoc]; rfl), ?_, ?_⟩ <;>
-          ( try simp only [Trace.always_append];
-            repeat'
-              first
-              | assumption
-              | apply And.intro))
-  all_goals
-    try
-      ((try
-           simp_all only [Vector.toList_mk, List.length_cons, List.length_nil, List.length_take,
-             List.drop_zero, Nat.sub_zero, Nat.reduceEqDiff, ite_false, true_and]);
-       first
-       | done
-       | omega)
+      simp_all only [Vector.toList_mk, List.length_cons, List.length_nil, List.length_take,
+        List.drop_zero, Nat.sub_zero, Nat.reduceEqDiff, ite_false, true_and]
+    omega
 
 end Millipede.Examples.Wg
 
