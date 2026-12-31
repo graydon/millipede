@@ -736,7 +736,9 @@ mp prove encodeCompress10 by
     simp only [encodeCompress10.Pre, Slice.len, beq_iff_eq, compressD.Post, toByteMask.Post,
       UInt64.reduceToNat, List.length_append, List.length_singleton, Nat.zero_add] at *
     exact
-      encodeCompress10_step_spec ⟨f, out', pref.length, _, _, _, _, _, _, _, _, _⟩
+      encodeCompress10_step_spec
+        { f := f, out := out', i := pref.length, c0 := _, c1 := _, c2 := _, c3 := _, b0 := _,
+          b1 := _, b2 := _, b3 := _, b4 := _ }
         ⟨show pref.length < 64 by omega, h_pre.2, h_compressD.2, h_compressD_2.2, h_compressD_3.2,
           h_compressD_4.2, h_toByteMask, h_toByteMask_2, h_toByteMask_3, h_toByteMask_4,
           h_toByteMask_5, hinv.2⟩
@@ -787,7 +789,8 @@ mp prove decodeDecompress10 by
     simp only [decodeDecompress10.Pre, Slice.len, beq_iff_eq, decompressD.Post, UInt64.reduceToNat,
       List.length_append, List.length_singleton, Nat.zero_add] at *
     exact
-      decodeDecompress10_step_spec ⟨inp.toVector, f', pref.length, _, _, _, _⟩
+      decodeDecompress10_step_spec
+        { inp := inp.toVector, f := f', i := pref.length, r0 := _, r1 := _, r2 := _, r3 := _ }
         ⟨show pref.length < 64 by omega, h_pre, hinv.1, hinv.2, h_decompressD.1, h_decompressD_2.1,
           h_decompressD_3.1, h_decompressD_4.1, h_decompressD.2, h_decompressD_2.2,
           h_decompressD_3.2, h_decompressD_4.2⟩
@@ -1474,6 +1477,33 @@ mp prove keccakExtract168 by
     | decide
     | omega
 
+/-- Proof-only loop invariant for `sampleNTT` after `step` squeeze blocks of `SHAKE128(rho || j || i)`. -/
+private structure SampleNTTInv (rho : List UInt8) (j i : UInt8) (step idx : Nat)
+    (a : Vector UInt64 256) (st : Vector UInt64 25) : Prop where
+  /-- accepted coefficient count stays within 256 -/
+  hIdx : idx ≤ 256
+  /-- all coefficients written so far are reduced modulo `q` -/
+  hBound : PolyBound a
+  /-- Keccak state matches `step` permutations whenever fewer than 256 coefficients were accepted -/
+  hState :
+    idx < 256 →
+      st.toList =
+        Nat.repeat Sha3.keccakF1600Spec step
+          (Sha3.absorbSpec Sha3.shake128Rate Sha3.shakeDomain (rho ++ [j, i]))
+  /-- polynomial coefficients and count match the `step`-block reference fold -/
+  hFold :
+    (polyCoeffs a, idx) =
+      (List.range step).foldl
+        (fun (acc : Vector Nat 256 × Nat) m =>
+          if acc.2 < 256 then
+            let bslice :=
+              ((Sha3.shake128Spec (rho ++ [j, i]) (16 * Sha3.shake128Rate)).drop
+                    (Sha3.shake128Rate * m)).take
+                Sha3.shake128Rate
+            sampleNTTBlockSpec bslice acc.1 acc.2
+          else acc)
+        (zeroPolySpec, 0)
+
 set_option maxRecDepth 8192 in
 set_option mp.autoProve false in
 -- FIPS 203 Algorithm 7 (`SampleNTT`): rejection sample 256 NTT coefficients from public `SHAKE128(rho || j || i)`.
@@ -1487,24 +1517,7 @@ public mp def sampleNTT (rho : &Arr UInt8 seedBytes) (j i : UInt8)
   let mut blk : Arr UInt8 Sha3.shake128Rate := .replicate _ 0
   let mut idx : usize := 0
   for b in 0...<16
-      invariant pref _ =>
-      idx' ≤ 256 ∧
-        PolyBound a' ∧
-          (idx' < 256 →
-              st'.toList =
-                Nat.repeat Sha3.keccakF1600Spec pref.length
-                  (Sha3.absorbSpec Sha3.shake128Rate Sha3.shakeDomain (rho.toList ++ [j, i]))) ∧
-            (polyCoeffs a', idx') =
-              (List.range pref.length).foldl
-                (fun (acc : Vector Nat 256 × Nat) m =>
-                  if acc.2 < 256 then
-                    let bslice :=
-                      ((Sha3.shake128Spec (rho.toList ++ [j, i]) (16 * Sha3.shake128Rate)).drop
-                            (Sha3.shake128Rate * m)).take
-                        Sha3.shake128Rate
-                    sampleNTTBlockSpec bslice acc.1 acc.2
-                  else acc)
-                (zeroPolySpec, 0) do
+      invariant pref _ => SampleNTTInv rho.toList j i pref.length idx' a' st' do
     if idx < 256 then
       keccakExtract168 (&st) (&mut blk)
       idx := sampleNTTBlock (&blk) (&mut a) idx
@@ -1520,32 +1533,33 @@ mp prove sampleNTT by
         Prod.ext h_zeroPoly.2 rfl⟩
   mp_case loop_step.b.else =>
     rcases Range.split_usize (n := 16) ‹_› with ⟨rfl, _⟩
-    rcases hinv with ⟨hi, hpb, _hst, hfold⟩
     have hge : ¬idx' < 256 := by simpa only [decide_eq_true_eq] using h_else
-    refine ⟨hi, hpb, fun hlt => absurd hlt hge, ?_⟩
+    refine ⟨hinv.hIdx, hinv.hBound, fun hlt => absurd hlt hge, ?_⟩
     simp only [List.length_append, List.length_singleton, List.range_succ, List.foldl_append,
-      List.foldl_cons, List.foldl_nil, ← hfold, ite_eq_right hge]
-  mp_case pre.Millipede.Lib.Crypto.MlKem.sampleNTTBlock.then => exact ⟨hinv.1, hinv.2.1, by omega⟩
+      List.foldl_cons, List.foldl_nil, ← hinv.hFold, ite_eq_right hge]
+  mp_case pre.Millipede.Lib.Crypto.MlKem.sampleNTTBlock.then =>
+    have := hinv.hIdx
+    exact ⟨hinv.hIdx, hinv.hBound, by omega⟩
   mp_case loop_step.b.then =>
     rcases Range.split_usize (n := 16) ‹_› with ⟨rfl, hlen_b⟩
-    rcases hinv with ⟨_hi, _hpb, hst, hfold⟩
     simp only [sampleNTTBlock.Post, keccakExtract168.Post, Sha3.keccakF1600.Post] at *
     have hlt : idx' < 256 := by simpa only [decide_eq_true_eq] using h_then
     refine ⟨h_sampleNTTBlock.1, h_sampleNTTBlock.2.1, fun _ => ?_, ?_⟩
-    · simp only [List.length_append, List.length_singleton, Nat.repeat, h_keccakF1600, hst hlt]
+    · simp only [List.length_append, List.length_singleton, Nat.repeat, h_keccakF1600,
+        hinv.hState hlt]
     · simp only [List.length_append, List.length_singleton, List.range_succ, List.foldl_append,
         List.foldl_cons, List.foldl_nil]
-      have hf := congrArg Prod.fst hfold
-      have hs := congrArg Prod.snd hfold
+      have hf := congrArg Prod.fst hinv.hFold
+      have hs := congrArg Prod.snd hinv.hFold
       dsimp only at hf hs
-      rw [h_sampleNTTBlock.2.2, h_keccakExtract168, hst hlt, ←
+      rw [h_sampleNTTBlock.2.2, h_keccakExtract168, hinv.hState hlt, ←
         shake128Spec_block_eq _ pref.length (by omega), ← hf, ← hs, ite_eq_left hlt]
   mp_case
     loop_exit.b =>
     simp only [sampleNTT.Post, sampleNTTSpec, length_range_usize, UInt8.ofNat_toNat] at *
-    rcases hinv with ⟨_, hpb, _, hfold⟩
-    exact ⟨hpb, congrArg Prod.fst hfold⟩
+    exact ⟨hinv.hBound, congrArg Prod.fst hinv.hFold⟩
   all_goals try have := Range.split_usize (n := 16) (by with_reducible assumption)
+  all_goals try have := hinv.hIdx
   all_goals
     try simp only [zeroPoly.Pre, sampleNTTInit.Pre, keccakExtract168.Pre, Sha3.keccakF1600.Pre] at *
   all_goals

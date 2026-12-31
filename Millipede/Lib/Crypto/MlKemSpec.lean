@@ -937,11 +937,13 @@ public def Encode10Step.next {n : Nat} (s : Encode10Step n) (hi : s.i < 64) (hn 
         (5 * s.i + 3) s.b3 (Nat.lt_of_lt_of_eq (by omega : 5 * s.i + 3 < 320) hn.symm)).set
     (5 * s.i + 4) s.b4 (Nat.lt_of_lt_of_eq (by omega : 5 * s.i + 4 < 320) hn.symm)
 
+/-- Bound `compressSpec 10 x < 1024` and equate a matching `UInt64` to `UInt64.ofNat`. -/
 private theorem compress10_u64_eq {c : UInt64} {x : Nat} (hc : c.toNat = compressSpec 10 x) :
     compressSpec 10 x < 1024 ∧ c = UInt64.ofNat (compressSpec 10 x) := by
   have hlt : compressSpec 10 x < 1024 := compressSpec_lt 10 x
   exact ⟨hlt, UInt64.toNat_inj.mp (by rw [hc, UInt64.toNat_ofNat', Nat.mod_eq_of_lt (by omega)])⟩
 
+/-- Masking a `UInt64` with `0xFF` yields the same value as truncating to `UInt8`. -/
 private theorem u64_and_ff_eq_u8 (w : UInt64) :
     (w &&& 0xFF).toNat = (UInt8.ofNat w.toNat).toNat := by
   rw [UInt64.toNat_and, show (0xFF : UInt64).toNat = 2 ^ 8 - 1 from rfl,
@@ -952,40 +954,42 @@ public theorem encodeCompress10_step_spec {n : Nat} (s : Encode10Step n) (h : En
     (s.next h.hi h.hn).toList.length = poly10Bytes ∧
       ∀ k (_hk : k < 5 * (s.i + 1)),
         (s.next h.hi h.hn).toList[k]? = (encodeCompress10Spec (polyCoeffs s.f))[k]? := by
-  rcases s with ⟨f, out, i, c0, c1, c2, c3, b0, b1, b2, b3, b4⟩
   have hn : n = poly10Bytes := h.hn
   subst hn
-  have hi : i < 64 := h.hi
+  have hi : s.i < 64 := h.hi
   obtain ⟨hlt0, hce0⟩ := compress10_u64_eq h.hc0
   obtain ⟨hlt1, hce1⟩ := compress10_u64_eq h.hc1
   obtain ⟨hlt2, hce2⟩ := compress10_u64_eq h.hc2
   obtain ⟨hlt3, hce3⟩ := compress10_u64_eq h.hc3
   refine ⟨by simp [Encode10Step.next], fun k hk => ?_⟩
   dsimp only [Encode10Step.next] at hk ⊢
-  by_cases hk_old : k < 5 * i
-  · simp only [Vector.toList_set, List.getElem?_set_ne (by omega : 5 * i + 4 ≠ k),
-      List.getElem?_set_ne (by omega : 5 * i + 3 ≠ k),
-      List.getElem?_set_ne (by omega : 5 * i + 2 ≠ k),
-      List.getElem?_set_ne (by omega : 5 * i + 1 ≠ k), List.getElem?_set_ne (by omega : 5 * i ≠ k)]
+  by_cases hk_old : k < 5 * s.i
+  · simp only [Vector.toList_set, List.getElem?_set_ne (by omega : 5 * s.i + 4 ≠ k),
+      List.getElem?_set_ne (by omega : 5 * s.i + 3 ≠ k),
+      List.getElem?_set_ne (by omega : 5 * s.i + 2 ≠ k),
+      List.getElem?_set_ne (by omega : 5 * s.i + 1 ≠ k),
+      List.getElem?_set_ne (by omega : 5 * s.i ≠ k)]
     exact h.hinv k hk_old
   · have hk320 : k < poly10Bytes := Nat.lt_of_lt_of_eq (by omega : k < 320) rfl
     rw [List.getElem?_eq_getElem (Nat.lt_of_lt_of_eq hk320 Vector.length_toList.symm),
       Vector.getElem_toList, encodeCompress10Spec, List.getElem?_ofFn, dite_eq_left hk320]
     congr 1
-    simp only [show k / 5 = i by omega, getElem_polyCoeffs]
+    simp only [show k / 5 = s.i by omega, getElem_polyCoeffs]
     apply UInt8.toNat_inj.mp
     rcases
-      (by omega : k = 5 * i ∨ k = 5 * i + 1 ∨ k = 5 * i + 2 ∨ k = 5 * i + 3 ∨ k = 5 * i + 4) with
+      (by omega :
+        k = 5 * s.i ∨ k = 5 * s.i + 1 ∨ k = 5 * s.i + 2 ∨ k = 5 * s.i + 3 ∨ k = 5 * s.i + 4) with
       rfl | rfl | rfl | rfl | rfl
     all_goals
-      simp only [Vector.getElem_set, show 5 * i + 4 ≠ 5 * i by omega,
-        show 5 * i + 3 ≠ 5 * i by omega, show 5 * i + 2 ≠ 5 * i by omega,
-        show 5 * i + 1 ≠ 5 * i by omega, show 5 * i + 4 ≠ 5 * i + 1 by omega,
-        show 5 * i + 3 ≠ 5 * i + 1 by omega, show 5 * i + 2 ≠ 5 * i + 1 by omega,
-        show 5 * i + 4 ≠ 5 * i + 2 by omega, show 5 * i + 3 ≠ 5 * i + 2 by omega,
-        show 5 * i + 4 ≠ 5 * i + 3 by omega, ↓reduceIte, show (5 * i) % 5 = 0 by omega,
-        show (5 * i + 1) % 5 = 1 by omega, show (5 * i + 2) % 5 = 2 by omega,
-        show (5 * i + 3) % 5 = 3 by omega, show (5 * i + 4) % 5 = 4 by omega, encodeCompress10Quad]
+      simp only [Vector.getElem_set, show 5 * s.i + 4 ≠ 5 * s.i by omega,
+        show 5 * s.i + 3 ≠ 5 * s.i by omega, show 5 * s.i + 2 ≠ 5 * s.i by omega,
+        show 5 * s.i + 1 ≠ 5 * s.i by omega, show 5 * s.i + 4 ≠ 5 * s.i + 1 by omega,
+        show 5 * s.i + 3 ≠ 5 * s.i + 1 by omega, show 5 * s.i + 2 ≠ 5 * s.i + 1 by omega,
+        show 5 * s.i + 4 ≠ 5 * s.i + 2 by omega, show 5 * s.i + 3 ≠ 5 * s.i + 2 by omega,
+        show 5 * s.i + 4 ≠ 5 * s.i + 3 by omega, ↓reduceIte, show (5 * s.i) % 5 = 0 by omega,
+        show (5 * s.i + 1) % 5 = 1 by omega, show (5 * s.i + 2) % 5 = 2 by omega,
+        show (5 * s.i + 3) % 5 = 3 by omega, show (5 * s.i + 4) % 5 = 4 by omega,
+        encodeCompress10Quad]
       first
       | (rw [h.hb0, u64_and_ff_eq_u8, h.hc0, UInt8.toNat_ofNat', UInt8.toNat_ofNat', Nat.mod_mod])
       | ( rw [h.hb1, u64_and_ff_eq_u8, hce0, hce1]
@@ -1107,6 +1111,7 @@ public def Decode10Step.next {n : Nat} (s : Decode10Step n) (hi : s.i < 64) : Ve
         (by omega)).set
     (4 * s.i + 3) s.r3 (by omega)
 
+/-- Preserve `PolyBound` after writing one decompressed 4-coefficient quad. -/
 private theorem decode10_step_polyBound {n : Nat} (s : Decode10Step n) (h : Decode10StepHyp s) :
     PolyBound (s.next h.hi) := by
   intro k hk
@@ -1127,50 +1132,51 @@ public theorem decodeDecompress10_step_spec {n : Nat} (s : Decode10Step n) (h : 
     PolyBound (s.next h.hi) ∧
       ∀ k < 4 * (s.i + 1), (s.next h.hi)[k]!.toNat = (decodeDecompress10Spec s.inp.toList)[k]! := by
   refine ⟨decode10_step_polyBound s h, ?_⟩
-  rcases s with ⟨inp, f, i, r0, r1, r2, r3⟩
   have hn : n = poly10Bytes := h.hn
   subst hn
-  have hi : i < 64 := h.hi
+  have hi : s.i < 64 := h.hi
   have h320 : poly10Bytes = 320 := rfl
   intro k hk
   dsimp only [Decode10Step.next] at hk ⊢
   rw [getElem!_pos _ k (by omega)]
-  by_cases hk_old : k < 4 * i
-  · simp only [Vector.getElem_set, show 4 * i + 3 ≠ k by omega, show 4 * i + 2 ≠ k by omega,
-      show 4 * i + 1 ≠ k by omega, show 4 * i ≠ k by omega, ↓reduceIte]
+  by_cases hk_old : k < 4 * s.i
+  · simp only [Vector.getElem_set, show 4 * s.i + 3 ≠ k by omega, show 4 * s.i + 2 ≠ k by omega,
+      show 4 * s.i + 1 ≠ k by omega, show 4 * s.i ≠ k by omega, ↓reduceIte]
     have hp := h.hinv k hk_old
-    rwa [getElem!_pos f k (by omega)] at hp
+    rwa [getElem!_pos s.f k (by omega)] at hp
   · have hget :
-      ∀ off (hoff : off < 5), inp.toList[5 * i + off]? = some (inp[5 * i + off]'(by omega)) :=
+      ∀ off (hoff : off < 5),
+        s.inp.toList[5 * s.i + off]? = some (s.inp[5 * s.i + off]'(by omega)) :=
       fun off hoff => by
-      have hlt : 5 * i + off < inp.toList.length :=
+      have hlt : 5 * s.i + off < s.inp.toList.length :=
         Nat.lt_of_lt_of_eq (by omega) Vector.length_toList.symm
       rw [List.getElem?_eq_getElem hlt, Vector.getElem_toList]
-    have hget0 : inp.toList[5 * i]? = some (inp[5 * i]'(by omega)) := by
+    have hget0 : s.inp.toList[5 * s.i]? = some (s.inp[5 * s.i]'(by omega)) := by
       simpa only [Nat.add_zero] using hget 0 (by omega)
     have hshr0 : ∀ w : UInt64, w >>> UInt64.ofNat 0 = w := fun w =>
       UInt64.toNat_inj.mp
         (by
           rw [UInt64.toNat_shiftRight, show (UInt64.ofNat 0).toNat % 64 = 0 from rfl,
             Nat.shiftRight_zero])
-    rw [getElem!_pos (decodeDecompress10Spec inp.toList) k (by omega)]
-    rcases (by omega : k = 4 * i ∨ k = 4 * i + 1 ∨ k = 4 * i + 2 ∨ k = 4 * i + 3) with rfl | rfl |
-      rfl | rfl
+    rw [getElem!_pos (decodeDecompress10Spec s.inp.toList) k (by omega)]
+    rcases (by omega : k = 4 * s.i ∨ k = 4 * s.i + 1 ∨ k = 4 * s.i + 2 ∨ k = 4 * s.i + 3) with rfl |
+      rfl | rfl | rfl
     all_goals
-      simp only [Vector.getElem_set, show 4 * i + 3 ≠ 4 * i by omega,
-        show 4 * i + 2 ≠ 4 * i by omega, show 4 * i + 1 ≠ 4 * i by omega,
-        show 4 * i + 3 ≠ 4 * i + 1 by omega, show 4 * i + 2 ≠ 4 * i + 1 by omega,
-        show 4 * i + 3 ≠ 4 * i + 2 by omega, ↓reduceIte, decodeDecompress10Spec,
-        Vector.getElem_ofFn, show (4 * i) / 4 = i by omega, show (4 * i + 1) / 4 = i by omega,
-        show (4 * i + 2) / 4 = i by omega, show (4 * i + 3) / 4 = i by omega,
-        show (4 * i) % 4 = 0 by omega, show (4 * i + 1) % 4 = 1 by omega,
-        show (4 * i + 2) % 4 = 2 by omega, show (4 * i + 3) % 4 = 3 by omega, hget0,
-        hget 1 (by omega), hget 2 (by omega), hget 3 (by omega), hget 4 (by omega),
-        Option.getD_some]
+      simp only [Vector.getElem_set, show 4 * s.i + 3 ≠ 4 * s.i by omega,
+        show 4 * s.i + 2 ≠ 4 * s.i by omega, show 4 * s.i + 1 ≠ 4 * s.i by omega,
+        show 4 * s.i + 3 ≠ 4 * s.i + 1 by omega, show 4 * s.i + 2 ≠ 4 * s.i + 1 by omega,
+        show 4 * s.i + 3 ≠ 4 * s.i + 2 by omega, ↓reduceIte, decodeDecompress10Spec,
+        Vector.getElem_ofFn, show (4 * s.i) / 4 = s.i by omega,
+        show (4 * s.i + 1) / 4 = s.i by omega, show (4 * s.i + 2) / 4 = s.i by omega,
+        show (4 * s.i + 3) / 4 = s.i by omega, show (4 * s.i) % 4 = 0 by omega,
+        show (4 * s.i + 1) % 4 = 1 by omega, show (4 * s.i + 2) % 4 = 2 by omega,
+        show (4 * s.i + 3) % 4 = 3 by omega, hget0, hget 1 (by omega), hget 2 (by omega),
+        hget 3 (by omega), hget 4 (by omega), Option.getD_some]
       first
       | ( rw [h.hr0]
           have h0 :=
-            u64_decode10_nat (inp[5 * i]'(by omega)) (inp[5 * i + 1]'(by omega)) 0 8 (by omega) rfl
+            u64_decode10_nat (s.inp[5 * s.i]'(by omega)) (s.inp[5 * s.i + 1]'(by omega)) 0 8
+              (by omega) rfl
           rw [Nat.shiftRight_zero, hshr0] at h0
           exact congrArg (decompressSpec 10) h0)
       | ( rw [h.hr1]
@@ -1296,6 +1302,7 @@ private theorem bit_le1 (x : UInt64) : (x &&& (1 : UInt64)).toNat ≤ 1 := by
   rw [UInt64.toNat_and, show (1 : UInt64).toNat = 1 from rfl, Nat.and_one_is_mod]
   omega
 
+/-- Sum two single-bit extractions from `d` without `UInt64` overflow, bounded by 2. -/
 private theorem cbd2_pair_le2 (d : UInt64) (s1 s2 : UInt64) :
     (((d >>> s1) &&& 1) +% ((d >>> s2) &&& 1)).toNat =
         ((d >>> s1) &&& 1).toNat + ((d >>> s2) &&& 1).toNat ∧
@@ -1308,6 +1315,7 @@ private theorem cbd2_pair_le2 (d : UInt64) (s1 s2 : UInt64) :
     rw [UInt64.toNat_add, Nat.mod_eq_of_lt (by omega)]
   exact ⟨hadd, by omega⟩
 
+/-- Right-shifting a `UInt64` by zero leaves it unchanged. -/
 private theorem u64_shr0 (d : UInt64) : d >>> (0 : UInt64) = d :=
   UInt64.toNat_inj.mp
     (by

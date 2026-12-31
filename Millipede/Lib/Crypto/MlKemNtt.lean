@@ -595,8 +595,8 @@ private structure BlockStep where
   /-- index of the butterfly being written within the block -/
   j : Nat
 
-/-- Proof-only preconditions for advancing a forward (`isFwd = true`) or inverse (`isFwd = false`)
-butterfly block by one index with outputs `r0` and `r1`. -/
+/-- Proof-only preconditions for advancing a forward or inverse butterfly block by one index with
+outputs `r0` and `r1`; `isFwd` selects the direction. -/
 private structure BlockStepHyp (isFwd : Bool) (s : BlockStep) (r0 r1 : UInt64) : Prop where
   /-- butterfly index lies within the half-block -/
   hj : s.j < s.halfLen
@@ -747,8 +747,8 @@ private structure LayerStep where
   /-- index of the block just executed -/
   k : Nat
 
-/-- Proof-only preconditions for advancing a forward (`isFwd = true`) or inverse (`isFwd = false`)
-layer prefix from block `s.k` to `s.k + 1`. -/
+/-- Proof-only preconditions for advancing a forward or inverse layer prefix from block `s.k` to
+`s.k + 1`; `isFwd` selects the direction. -/
 private structure LayerStepHyp (isFwd : Bool) (s : LayerStep) : Prop where
   /-- layer geometry satisfies `halfLen * blocks = 128` -/
   hprod : s.halfLen * s.blocks = 128
@@ -891,10 +891,33 @@ public theorem length_range_nat (n : Nat) :
 
 /-! ## Constant-time NTT, InvNTT, and polynomial operations -/
 
+/-- Proof-only precondition for one NTT butterfly block `[start, start + 2 * halfLen)` with twiddle
+factor `zetaMont`. -/
+public structure NttBlockPre (start halfLen zetaMont : Nat) : Prop where
+  /-- block end fits inside the 256-coefficient polynomial -/
+  hEnd : start + 2 * halfLen ≤ 256
+  /-- half-block length is positive -/
+  hPos : 1 ≤ halfLen
+  /-- half-block length is at most 128 -/
+  hLe : halfLen ≤ 128
+  /-- Montgomery twiddle factor is reduced modulo `q` -/
+  hZeta : zetaMont < q
+
+/-- Proof-only precondition for one NTT layer with `halfLen * blocks = 128` using table `zTab`. -/
+public structure NttLayerPre (halfLen blocks : Nat) (zTab : Vector UInt64 128) : Prop where
+  /-- half-block length times block count equals 128 -/
+  hProd : halfLen * blocks = 128
+  /-- at least one block -/
+  hPos : 1 ≤ blocks
+  /-- at most 64 blocks -/
+  hLe : blocks ≤ 64
+  /-- twiddle table equals the canonical `zetasTab` -/
+  hTab : zTab = zetasTab
+
 set_option mp.autoProve false in
 -- Butterfly step over one contiguous block `[start, start + 2 * halfLen)`.
 public mp def nttBlock (f : &mut Poly ℓ) (start halfLen : usize) (zetaMont : UInt64) requires
-  start + 2 * halfLen ≤ 256 ∧ 1 ≤ halfLen ∧ halfLen ≤ 128 ∧ zetaMont < q ∧ PolyBound f ensures
+  NttBlockPre start halfLen zetaMont ∧ PolyBound f ensures
   PolyBound f' ∧
     ∀ i (hi : i < 256),
       f'[i].toNat = nttBlockAt start halfLen ((zetaMont * montRInv) % q) halfLen f i :
@@ -915,29 +938,28 @@ public mp def nttBlock (f : &mut Poly ℓ) (start halfLen : usize) (zetaMont : U
 
 mp prove nttBlock by
   mp_vcgen
+  all_goals try simp only [nttBlock.Pre] at *
+  all_goals try have := h_pre.1.hEnd
+  all_goals try have := h_pre.1.hLe
   mp_case obligation =>
     exfalso
     try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try
-      simp only [nttBlock.Pre, decide_eq_true_eq, Scalar.toNat_usize, Scalar.bound_usize,
-        sizeMax] at *
+    try simp only [decide_eq_true_eq, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
+    have := h_pre.1.hPos
     omega
   mp_case loop_entry.j =>
-    simp only [nttBlock.Pre] at *
-    refine ⟨h_pre.2.2.2.2.1, fun i hi => ?_⟩
+    refine ⟨h_pre.2.1, fun i hi => ?_⟩
     simp only [nttBlockAt, List.length_nil, Nat.zero_min, Nat.add_zero, coeff_eq _ i hi]
+    split <;> try omega
     split <;>
       first
       | omega
-      |
-        (split <;>
-            first
-            | omega
-            | rfl)
+      | rfl
   mp_case pre =>
     have := Range.split_usize ‹_ = _ ++ _ :: _›
-    simp only [nttBlock.Pre, montMul.Pre, addQ.Pre, subQ.Pre, decide_eq_true_eq, Scalar.toNat_usize,
+    simp only [montMul.Pre, addQ.Pre, subQ.Pre, decide_eq_true_eq, Scalar.toNat_usize,
       Scalar.bound_usize, sizeMax] at *
+    have := h_pre.1.hZeta
     first
     | omega
     | exact ⟨hinv.1 _ (by omega), by omega⟩
@@ -945,12 +967,12 @@ mp prove nttBlock by
     | exact ⟨hinv.1 _ (by omega), ‹montMul.Post _ _ _›.1⟩
   mp_case loop_step.j.then =>
     obtain ⟨hj, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
-    simp only [nttBlock.Pre, length_range_nat, decide_eq_true_eq] at *
+    simp only [length_range_nat, decide_eq_true_eq] at *
     rw [Nat.min_eq_right (by omega)] at hinv ⊢
     exact hinv
   mp_case loop_step.j.else =>
     obtain ⟨hj, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
-    simp only [nttBlock.Pre, decide_eq_true_eq] at *
+    simp only [decide_eq_true_eq] at *
     rcases ‹_ < 3329 ∧ _ = (_ * _ * 169) % 3329› with ⟨_, hv⟩
     rcases ‹_ < 3329 ∧ _ = (_ + _) % 3329› with ⟨hr0L, hr0E⟩
     rcases ‹_ < 3329 ∧ _ = (_ + 3329 - _) % 3329› with ⟨hr1L, hr1E⟩
@@ -964,13 +986,13 @@ mp prove nttBlock by
         ⟨show j < halfLen by omega, show start + 2 * halfLen ≤ 256 by omega, hinv.1, hinv.2, hr0L,
           hr1L, hr0E, hr1E⟩
   mp_case loop_exit =>
-    simp only [nttBlock.Pre, nttBlock.Post, length_range_nat] at *
+    simp only [nttBlock.Post, length_range_nat] at *
     rwa [Nat.min_eq_right (by omega)] at hinv
 
 set_option mp.autoProve false in
 -- One forward NTT layer with `blocks * halfLen = 128`, updating 256 coefficients in place.
 public mp def nttLayer (f : &mut Poly ℓ) (halfLen blocks : usize) (zTab : &Arr UInt64 128) requires
-  halfLen * blocks = 128 ∧ 1 ≤ blocks ∧ blocks ≤ 64 ∧ zTab = zetasTab ∧ PolyBound f ensures
+  NttLayerPre halfLen blocks zTab ∧ PolyBound f ensures
   PolyBound f' ∧ polyCoeffs f' = fwdLayerSpec halfLen blocks (polyCoeffs f) : Unit := do
   let stride : usize := 2 * halfLen
   for k in 0...<min blocks 64
@@ -989,49 +1011,53 @@ mp prove nttLayer by
     try
       simp only [nttLayer.Pre, decide_eq_true_eq, Scalar.toNat_usize, Scalar.bound_usize,
         sizeMax] at *
-    try have := nttBlock_bounds k halfLen blocks h_pre.1 (by omega)
-    try have := (layer_halfLen_bounds h_pre.1 h_pre.2.1).2
+    have := h_pre.1.hLe
+    try have := nttBlock_bounds k halfLen blocks h_pre.1.hProd (by omega)
+    try have := (layer_halfLen_bounds h_pre.1.hProd h_pre.1.hPos).2
     omega
   mp_case loop_entry.k =>
     simp only [nttLayer.Pre] at *
-    exact
-      ⟨h_pre.2.2.2.2.1, fun i hi => by simp [fwdLayerPrefix, coeffN_polyCoeffs, coeff_eq _ i hi]⟩
+    exact ⟨h_pre.2.1, fun i hi => by simp [fwdLayerPrefix, coeffN_polyCoeffs, coeff_eq _ i hi]⟩
   mp_case pre =>
     try have := Range.split_usize ‹_ = _ ++ _ :: _›
     try
       simp only [nttLayer.Pre, nttBlock.Pre, decide_eq_true_eq, Scalar.toNat_usize,
         Scalar.bound_usize, sizeMax] at *
-    have hhl := layer_halfLen_bounds h_pre.1 h_pre.2.1
+    have hhl := layer_halfLen_bounds h_pre.1.hProd h_pre.1.hPos
+    have := h_pre.1.hLe
     first
     | omega
     | ( have hz : zTab[blocks + k].toNat < 3329 := by
-          rw [h_pre.2.2.2.1, zetasTab_toNat _ (by omega)]
+          rw [h_pre.1.hTab, zetasTab_toNat _ (by omega)]
           exact zetaMontNat_lt _
         exact
-          ⟨nttBlock_bounds k halfLen blocks h_pre.1 (by omega), hhl.1, hhl.2, hz, hinv.1, by omega,
-            by omega⟩)
+          ⟨⟨nttBlock_bounds k halfLen blocks h_pre.1.hProd (by omega), hhl.1, hhl.2, hz⟩, hinv.1, by
+            omega, by omega⟩)
   mp_case loop_step.k.then =>
     obtain ⟨hk, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
     simp only [nttLayer.Pre, length_range_nat, decide_eq_true_eq] at *
+    have := h_pre.1.hLe
     repeat rw [Nat.min_eq_right (by omega)] at hinv ⊢
     exact hinv
   mp_case loop_step.k.else =>
     obtain ⟨hk, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
     simp only [nttLayer.Pre, nttBlock.Post, decide_eq_true_eq, Scalar.toNat_usize] at *
     obtain ⟨hb', hstep⟩ := ‹PolyBound _ ∧ _›
-    rw [h_pre.2.2.2.1, zetasTab_toNat _ (by omega), zetaMont_mul_RInv] at hstep
+    have := h_pre.1.hLe
+    rw [h_pre.1.hTab, zetasTab_toNat _ (by omega), zetaMont_mul_RInv] at hstep
     rw [← hk, Nat.min_eq_left (by omega)] at hinv
     refine ⟨hb', ?_⟩
     simpa [List.length_append, List.length_singleton, ← hk,
       Nat.min_eq_left (show k + 1 ≤ blocks by omega)] using
       layerPrefix_step (isFwd := true) ⟨_, _, polyCoeffs f, halfLen, blocks, k⟩
-        ⟨h_pre.1, show k < blocks by omega, hinv.2, hstep⟩
+        ⟨h_pre.1.hProd, show k < blocks by omega, hinv.2, hstep⟩
   mp_case loop_exit =>
     simp only [nttLayer.Pre, nttLayer.Post, length_range_nat] at *
+    have := h_pre.1.hLe
     rw [Nat.min_eq_right (by omega)] at hinv
     refine ⟨hinv.1, polyCoeffs_eq_of_pointwise _ _ fun i hi => ?_⟩
     have htot : blocks * (2 * halfLen) = 256 := by
-      rw [Nat.mul_left_comm, Nat.mul_comm blocks, h_pre.1]
+      rw [Nat.mul_left_comm, Nat.mul_comm blocks, h_pre.1.hProd]
     simpa only [fwdLayerPrefix, htot, hi, ↓reduceIte, coeffN_eq _ i hi] using hinv.2 i hi
 
 set_option mp.autoProve false in
@@ -1054,7 +1080,7 @@ mp prove ntt by
     try mp_split_hyps
     first
     | trivial
-    | refine ⟨by decide, by decide, by decide, by assumption, by assumption, by omega, by omega⟩
+    | refine ⟨⟨by decide, by decide, by decide, by assumption⟩, by assumption, by omega, by omega⟩
   all_goals
     try simp only [ntt.Post, nttLayer.Post] at *
     try mp_split_hyps
@@ -1064,7 +1090,7 @@ mp prove ntt by
 set_option mp.autoProve false in
 -- Inverse-butterfly step over one contiguous block `[start, start + 2 * halfLen)`.
 public mp def invBlock (f : &mut Poly ℓ) (start halfLen : usize) (zetaMont : UInt64) requires
-  start + 2 * halfLen ≤ 256 ∧ 1 ≤ halfLen ∧ halfLen ≤ 128 ∧ zetaMont < q ∧ PolyBound f ensures
+  NttBlockPre start halfLen zetaMont ∧ PolyBound f ensures
   PolyBound f' ∧
     ∀ i (hi : i < 256),
       f'[i].toNat = invBlockAt start halfLen ((zetaMont * montRInv) % q) halfLen f i :
@@ -1085,41 +1111,40 @@ public mp def invBlock (f : &mut Poly ℓ) (start halfLen : usize) (zetaMont : U
 
 mp prove invBlock by
   mp_vcgen
+  all_goals try simp only [invBlock.Pre] at *
+  all_goals try have := h_pre.1.hEnd
+  all_goals try have := h_pre.1.hLe
   mp_case obligation =>
     exfalso
     try have := Range.split_usize ‹_ = _ ++ _ :: _›
-    try
-      simp only [invBlock.Pre, decide_eq_true_eq, Scalar.toNat_usize, Scalar.bound_usize,
-        sizeMax] at *
+    try simp only [decide_eq_true_eq, Scalar.toNat_usize, Scalar.bound_usize, sizeMax] at *
+    have := h_pre.1.hPos
     omega
   mp_case loop_entry.j =>
-    simp only [invBlock.Pre] at *
-    refine ⟨h_pre.2.2.2.2.1, fun i hi => ?_⟩
+    refine ⟨h_pre.2.1, fun i hi => ?_⟩
     simp only [invBlockAt, List.length_nil, Nat.zero_min, Nat.add_zero, coeff_eq _ i hi]
+    split <;> try omega
     split <;>
       first
       | omega
-      |
-        (split <;>
-            first
-            | omega
-            | rfl)
+      | rfl
   mp_case pre =>
     have := Range.split_usize ‹_ = _ ++ _ :: _›
-    simp only [invBlock.Pre, addQ.Pre, subQ.Pre, montMul.Pre, decide_eq_true_eq, Scalar.toNat_usize,
+    simp only [addQ.Pre, subQ.Pre, montMul.Pre, decide_eq_true_eq, Scalar.toNat_usize,
       Scalar.bound_usize, sizeMax] at *
+    have := h_pre.1.hZeta
     first
     | omega
     | exact ⟨hinv.1 _ (by omega), hinv.1 _ (by omega)⟩
     | exact ⟨‹subQ.Post _ _ _›.1, by omega⟩
   mp_case loop_step.j.then =>
     obtain ⟨hj, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
-    simp only [invBlock.Pre, length_range_nat, decide_eq_true_eq] at *
+    simp only [length_range_nat, decide_eq_true_eq] at *
     rw [Nat.min_eq_right (by omega)] at hinv ⊢
     exact hinv
   mp_case loop_step.j.else =>
     obtain ⟨hj, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
-    simp only [invBlock.Pre, addQ.Post, subQ.Post, montMul.Post, decide_eq_true_eq] at *
+    simp only [addQ.Post, subQ.Post, montMul.Post, decide_eq_true_eq] at *
     rcases ‹_ < 3329 ∧ _ = (f'[start + j].toNat + f'[start + j + halfLen].toNat) % 3329› with
       ⟨hr0L, hr0E⟩
     rcases ‹_ < 3329 ∧ _ = (f'[start + j + halfLen].toNat + 3329 - f'[start + j].toNat) % 3329› with
@@ -1135,13 +1160,13 @@ mp prove invBlock by
         ⟨show j < halfLen by omega, show start + 2 * halfLen ≤ 256 by omega, hinv.1, hinv.2, hr0L,
           hr1L, hr0E, hr1E⟩
   mp_case loop_exit =>
-    simp only [invBlock.Pre, invBlock.Post, length_range_nat] at *
+    simp only [invBlock.Post, length_range_nat] at *
     rwa [Nat.min_eq_right (by omega)] at hinv
 
 set_option mp.autoProve false in
 -- One inverse NTT layer with `blocks * halfLen = 128`, updating 256 coefficients in place.
 public mp def invLayer (f : &mut Poly ℓ) (halfLen blocks : usize) (zTab : &Arr UInt64 128) requires
-  halfLen * blocks = 128 ∧ 1 ≤ blocks ∧ blocks ≤ 64 ∧ zTab = zetasTab ∧ PolyBound f ensures
+  NttLayerPre halfLen blocks zTab ∧ PolyBound f ensures
   PolyBound f' ∧ polyCoeffs f' = invLayerSpec halfLen blocks (polyCoeffs f) : Unit := do
   let stride : usize := 2 * halfLen
   for k in 0...<min blocks 64
@@ -1160,49 +1185,53 @@ mp prove invLayer by
     try
       simp only [invLayer.Pre, decide_eq_true_eq, Scalar.toNat_usize, Scalar.bound_usize,
         sizeMax] at *
-    try have := nttBlock_bounds k halfLen blocks h_pre.1 (by omega)
-    try have := (layer_halfLen_bounds h_pre.1 h_pre.2.1).2
+    have := h_pre.1.hLe
+    try have := nttBlock_bounds k halfLen blocks h_pre.1.hProd (by omega)
+    try have := (layer_halfLen_bounds h_pre.1.hProd h_pre.1.hPos).2
     omega
   mp_case loop_entry.k =>
     simp only [invLayer.Pre] at *
-    exact
-      ⟨h_pre.2.2.2.2.1, fun i hi => by simp [invLayerPrefix, coeffN_polyCoeffs, coeff_eq _ i hi]⟩
+    exact ⟨h_pre.2.1, fun i hi => by simp [invLayerPrefix, coeffN_polyCoeffs, coeff_eq _ i hi]⟩
   mp_case pre =>
     try have := Range.split_usize ‹_ = _ ++ _ :: _›
     try
       simp only [invLayer.Pre, invBlock.Pre, decide_eq_true_eq, Scalar.toNat_usize,
         Scalar.bound_usize, sizeMax] at *
-    have hhl := layer_halfLen_bounds h_pre.1 h_pre.2.1
+    have hhl := layer_halfLen_bounds h_pre.1.hProd h_pre.1.hPos
+    have := h_pre.1.hLe
     first
     | omega
     | ( have hz : zTab[2 * blocks - 1 - k].toNat < 3329 := by
-          rw [h_pre.2.2.2.1, zetasTab_toNat _ (by omega)]
+          rw [h_pre.1.hTab, zetasTab_toNat _ (by omega)]
           exact zetaMontNat_lt _
         exact
-          ⟨nttBlock_bounds k halfLen blocks h_pre.1 (by omega), hhl.1, hhl.2, hz, hinv.1, by omega,
-            by omega⟩)
+          ⟨⟨nttBlock_bounds k halfLen blocks h_pre.1.hProd (by omega), hhl.1, hhl.2, hz⟩, hinv.1, by
+            omega, by omega⟩)
   mp_case loop_step.k.then =>
     obtain ⟨hk, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
     simp only [invLayer.Pre, length_range_nat, decide_eq_true_eq] at *
+    have := h_pre.1.hLe
     repeat rw [Nat.min_eq_right (by omega)] at hinv ⊢
     exact hinv
   mp_case loop_step.k.else =>
     obtain ⟨hk, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
     simp only [invLayer.Pre, invBlock.Post, decide_eq_true_eq, Scalar.toNat_usize] at *
     obtain ⟨hb', hstep⟩ := ‹PolyBound _ ∧ _›
-    rw [h_pre.2.2.2.1, zetasTab_toNat _ (by omega), zetaMont_mul_RInv] at hstep
+    have := h_pre.1.hLe
+    rw [h_pre.1.hTab, zetasTab_toNat _ (by omega), zetaMont_mul_RInv] at hstep
     rw [← hk, Nat.min_eq_left (by omega)] at hinv
     refine ⟨hb', ?_⟩
     simpa [List.length_append, List.length_singleton, ← hk,
       Nat.min_eq_left (show k + 1 ≤ blocks by omega)] using
       layerPrefix_step (isFwd := false) ⟨_, _, polyCoeffs f, halfLen, blocks, k⟩
-        ⟨h_pre.1, show k < blocks by omega, hinv.2, hstep⟩
+        ⟨h_pre.1.hProd, show k < blocks by omega, hinv.2, hstep⟩
   mp_case loop_exit =>
     simp only [invLayer.Pre, invLayer.Post, length_range_nat] at *
+    have := h_pre.1.hLe
     rw [Nat.min_eq_right (by omega)] at hinv
     refine ⟨hinv.1, polyCoeffs_eq_of_pointwise _ _ fun i hi => ?_⟩
     have htot : blocks * (2 * halfLen) = 256 := by
-      rw [Nat.mul_left_comm, Nat.mul_comm blocks, h_pre.1]
+      rw [Nat.mul_left_comm, Nat.mul_comm blocks, h_pre.1.hProd]
     simpa only [invLayerPrefix, htot, hi, ↓reduceIte, coeffN_eq _ i hi] using hinv.2 i hi
 
 set_option mp.autoProve false in
@@ -1278,17 +1307,28 @@ mp prove invNtt by
     first
     | trivial
     | assumption
-    | refine ⟨by decide, by decide, by decide, by assumption, by assumption, by omega, by omega⟩
+    | refine ⟨⟨by decide, by decide, by decide, by assumption⟩, by assumption, by omega, by omega⟩
   all_goals
     try simp only [invNtt.Post, invLayer.Post, scaleInv128.Post] at *
     try mp_split_hyps
     refine ⟨by assumption, ?_⟩
     simp_all only [invNttSpec]
 
+/-- Proof-only bound that all four polynomial inputs to a basecase multiplication are `< q`. -/
+public structure BasecaseArgsBound (a0 a1 b0 b1 : Nat) : Prop where
+  /-- first coefficient of the left linear factor is reduced modulo `q` -/
+  ha0 : a0 < q
+  /-- second coefficient of the left linear factor is reduced modulo `q` -/
+  ha1 : a1 < q
+  /-- first coefficient of the right linear factor is reduced modulo `q` -/
+  hb0 : b0 < q
+  /-- second coefficient of the right linear factor is reduced modulo `q` -/
+  hb1 : b1 < q
+
 set_option mp.autoProve false in
 -- Constant term of basecase multiplication in `Z_q[X]/(X^2 + zeta)`.
 public mp def inline basecaseC0Even (a0 a1 b0 b1 : Labeled ℓ UInt64) (zetaMont : UInt64) requires
-  a0 < q ∧ a1 < q ∧ b0 < q ∧ b1 < q ∧ zetaMont < q ensures
+  BasecaseArgsBound a0 a1 b0 b1 ∧ zetaMont < q ensures
   result < q ∧ result = (a0 * b0 + a1 * b1 * ((zetaMont * montRInv) % q)) % q : Labeled ℓ UInt64 :=
   addQ (barrettReduce (a0 *% b0)) (montMul (barrettReduce (a1 *% b1)) zetaMont)
 
@@ -1300,6 +1340,12 @@ mp prove basecaseC0Even by
       montMul.Pre, montMul.Post, addQ.Pre, addQ.Post] at *
   all_goals
     try (
+        have hbp := ‹BasecaseArgsBound a0.toNat a1.toNat b0.toNat b1.toNat ∧ zetaMont.toNat < q›
+        have := hbp.1.ha0
+        have := hbp.1.ha1
+        have := hbp.1.hb0
+        have := hbp.1.hb1
+        have := hbp.2
         have ⟨h0lt, h0eq⟩ := mul_u64_lt_q2 (a := a0) (b := b0) (by omega) (by omega)
         have ⟨h1lt, h1eq⟩ := mul_u64_lt_q2 (a := a1) (b := b1) (by omega) (by omega))
   · omega
@@ -1322,7 +1368,7 @@ mp prove basecaseC0Even by
 set_option mp.autoProve false in
 -- Constant term of basecase multiplication in `Z_q[X]/(X^2 - (q - zeta))`.
 public mp def inline basecaseC0Odd (a0 a1 b0 b1 : Labeled ℓ UInt64) (zetaMont : UInt64) requires
-  a0 < q ∧ a1 < q ∧ b0 < q ∧ b1 < q ∧ zetaMont < q ensures
+  BasecaseArgsBound a0 a1 b0 b1 ∧ zetaMont < q ensures
   result < q ∧ result = (a0 * b0 + a1 * b1 * ((q - ((zetaMont * montRInv) % q)) % q)) % q :
   Labeled ℓ UInt64 := subQ (barrettReduce (a0 *% b0)) (montMul (barrettReduce (a1 *% b1)) zetaMont)
 
@@ -1334,6 +1380,12 @@ mp prove basecaseC0Odd by
       montMul.Pre, montMul.Post, subQ.Pre, subQ.Post] at *
   all_goals
     try (
+        have hbp := ‹BasecaseArgsBound a0.toNat a1.toNat b0.toNat b1.toNat ∧ zetaMont.toNat < q›
+        have := hbp.1.ha0
+        have := hbp.1.ha1
+        have := hbp.1.hb0
+        have := hbp.1.hb1
+        have := hbp.2
         have ⟨h0lt, h0eq⟩ := mul_u64_lt_q2 (a := a0) (b := b0) (by omega) (by omega)
         have ⟨h1lt, h1eq⟩ := mul_u64_lt_q2 (a := a1) (b := b1) (by omega) (by omega))
   · omega
@@ -1381,8 +1433,9 @@ mp prove basecaseC1 by
   all_goals exfalso
   all_goals simp_all
 
-/-- Four basecase outputs written at quad `k` (`4 * k .. 4 * k + 3`) of `mulNtts`. This is data
-carrying the input polynomials, accumulator polynomial, quad index, and four computed values. -/
+/-- Four basecase outputs written at quad `k`, covering indices `4 * k` through `4 * k + 3` of
+`mulNtts`. This is data carrying the input polynomials, accumulator polynomial, quad index, and four
+computed values. -/
 private structure MulQuad where
   /-- left input polynomial -/
   f : Vector UInt64 256
@@ -1401,7 +1454,7 @@ private structure MulQuad where
   /-- output coefficient at `4 * k + 3` -/
   c3 : UInt64
 
-/-- Proof-only specification of the four basecase outputs and prior prefix invariant for quad `q.k`. -/
+/-- Proof-only specification of the four basecase outputs and prior prefix invariant for quad `s.k`. -/
 private structure MulQuadSpec (s : MulQuad) : Prop where
   /-- quad index is in `0..63` -/
   hk : s.k < 64
@@ -1542,7 +1595,7 @@ mp prove mulNtts by
         try have hzt := ‹_ = zetasTab›
         try rw [hzt, zetasTab_toNat _ (by omega)]
         exact
-          ⟨hbf _ (by omega), hbf _ (by omega), hbg _ (by omega), hbg _ (by omega),
+          ⟨⟨hbf _ (by omega), hbf _ (by omega), hbg _ (by omega), hbg _ (by omega)⟩,
             zetaMontNat_lt _⟩)
     | ( obtain ⟨hbf, hbg⟩ := ‹PolyBound f ∧ PolyBound g›
         exact ⟨hbf _ (by omega), hbf _ (by omega), hbg _ (by omega), hbg _ (by omega)⟩)
@@ -1555,7 +1608,7 @@ mp prove mulNtts by
     try simp only [hzt, zetasTab_toNat _ (by omega), zetaMont_mul_RInv] at *
     rw [← hk] at hinv
     have hstep :=
-      mulNtts_quad_step ⟨f, g, h', k, _, _, _, _⟩
+      mulNtts_quad_step { f := f, g := g, h := h', k := k, c0 := _, c1 := _, c2 := _, c3 := _ }
         ⟨show k < 64 by omega, hinv, ‹_ < 3329 ∧ _ = (f[4 * k].toNat * g[4 * k].toNat + _) % 3329›,
           ‹_ < 3329 ∧ _ = (f[4 * k].toNat * g[4 * k + 1].toNat + _) % 3329›,
           ‹_ < 3329 ∧ _ = (f[4 * k + 2].toNat * g[4 * k + 2].toNat + _) % 3329›,
@@ -1699,17 +1752,34 @@ private abbrev ValidLayer (halfLen blocks : Nat) : Prop :=
     (halfLen = 16 ∧ blocks = 8) ∨
     (halfLen = 8 ∧ blocks = 16) ∨ (halfLen = 4 ∧ blocks = 32) ∨ (halfLen = 2 ∧ blocks = 64)
 
+/-- Proof-only arithmetic bounds implied by `ValidLayer halfLen blocks`. -/
+private structure ValidLayerFacts (halfLen blocks : Nat) : Prop where
+  /-- product of full block width and block count equals 256 -/
+  hProd : 2 * halfLen * blocks = 256
+  /-- block count is positive -/
+  hBlocksPos : 1 ≤ blocks
+  /-- block count is at most 64 -/
+  hBlocksLe : blocks ≤ 64
+  /-- full block width is positive -/
+  hWidthPos : 0 < 2 * halfLen
+  /-- half-block width is positive -/
+  hHalfPos : 0 < halfLen
+  /-- half-block width is even -/
+  hHalfEven : 2 * (halfLen / 2) = halfLen
+
+/-- Derive block-geometry bounds from `ValidLayer halfLen blocks`. -/
 private theorem valid_layer_facts {halfLen blocks : Nat} (hl : ValidLayer halfLen blocks) :
-    2 * halfLen * blocks = 256 ∧
-      1 ≤ blocks ∧ blocks ≤ 64 ∧ 0 < 2 * halfLen ∧ 0 < halfLen ∧ 2 * (halfLen / 2) = halfLen := by
+    ValidLayerFacts halfLen blocks := by
   rcases hl with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
       ⟨rfl, rfl⟩ <;>
-    omega
+    exact ⟨by omega, by omega, by omega, by omega, by omega, by omega⟩
 
+/-- Reduce a `Nat` remainder modulo `3329` after casting to `Int`. -/
 private theorem int_cast_mod_3329 (n : Nat) :
     ((n % 3329 : Nat) : Int) % 3329 = (n : Int) % 3329 := by
   rw [Int.natCast_emod, coe_3329, Int.emod_emod]
 
+/-- Cast a complementary twiddle pair `(zf * zi) % q = q - 1` into `Int` modulo `3329`. -/
 private theorem zeta_pair_int {zf zi : Nat} (hz : (zf * zi) % q = q - 1) :
     (zf : Int) * (zi : Int) % 3329 = (-1 : Int) % 3329 := by
   have hz' : ((zf * zi % 3329 : Nat) : Int) = 3328 := by
@@ -1718,6 +1788,7 @@ private theorem zeta_pair_int {zf zi : Nat} (hz : (zf * zi) % q = q - 1) :
   rw [Int.natCast_emod, Int.natCast_mul, coe_3329] at hz'
   exact hz'.trans (by decide)
 
+/-- Enumerate the valid block counts for a `ValidLayer`. -/
 private theorem valid_layer_disj {halfLen blocks : Nat} (hl : ValidLayer halfLen blocks) :
     blocks = 1 ∨
       blocks = 2 ∨ blocks = 4 ∨ blocks = 8 ∨ blocks = 16 ∨ blocks = 32 ∨ blocks = 64 := by
@@ -1729,23 +1800,24 @@ private theorem zeta_pair_nat {halfLen blocks idx : Nat} (hl : ValidLayer halfLe
     (hidx : idx < 256) :
     (zetaNat (blocks + idx / (2 * halfLen)) * zetaNat (2 * blocks - 1 - idx / (2 * halfLen))) % q =
       q - 1 := by
-  have ⟨hprod, _, _, h2, _, _⟩ := valid_layer_facts hl
+  have hf := valid_layer_facts hl
   have hlt : idx < blocks * (2 * halfLen) := by
-    rw [Nat.mul_comm, hprod]
+    rw [Nat.mul_comm, hf.hProd]
     exact hidx
-  have hdiv : idx / (2 * halfLen) < blocks := (Nat.div_lt_iff_lt_mul h2).mpr hlt
+  have hdiv : idx / (2 * halfLen) < blocks := (Nat.div_lt_iff_lt_mul hf.hWidthPos).mpr hlt
+  have := hf.hBlocksLe
   exact zeta_inv_pair ⟨blocks, by omega⟩ ⟨idx / (2 * halfLen), by omega⟩ (valid_layer_disj hl) hdiv
 
 private theorem layer_idx_lt {halfLen blocks idx : Nat} (hl : ValidLayer halfLen blocks)
     (hidx : idx < 256) (hpos : idx % (2 * halfLen) < halfLen) : idx + halfLen < 256 := by
-  have ⟨hprod, _, _, h2, _, _⟩ := valid_layer_facts hl
+  have hf := valid_layer_facts hl
   have hlt : idx < blocks * (2 * halfLen) := by
-    rw [Nat.mul_comm, hprod]
+    rw [Nat.mul_comm, hf.hProd]
     exact hidx
-  have hdiv : idx / (2 * halfLen) < blocks := (Nat.div_lt_iff_lt_mul h2).mpr hlt
+  have hdiv : idx / (2 * halfLen) < blocks := (Nat.div_lt_iff_lt_mul hf.hWidthPos).mpr hlt
   have hd := Nat.div_add_mod' idx (2 * halfLen)
   have hbd := Nat.mul_le_mul_right (2 * halfLen) hdiv
-  rw [Nat.succ_mul, Nat.mul_comm blocks, hprod] at hbd
+  rw [Nat.succ_mul, Nat.mul_comm blocks, hf.hProd] at hbd
   omega
 
 /-- Quotient and remainder of `n = d * q + r` with `r < d`. -/
@@ -1821,6 +1893,7 @@ private theorem mod_sub_add_nat (a b zf zi : Nat) (hz : (zf * zi) % q = q - 1) :
       by ac_rfl]
   exact (mod_mul_congr rfl (mod_mul_congr hzI rfl)).trans (congrArg (· % 3329) (by omega))
 
+/-- Simplify the forward-times-inverse butterfly cross term in `Int` modulo `3329`. -/
 private theorem mod_inv_term_int (a b zi zf : Nat) (hz : (zf * zi) % q = q - 1) :
     ((zf : Int) * ((zi * ((b + 3329 - a % 3329) % 3329) % 3329 : Nat) : Int)) % 3329 =
       ((-1 : Int) * ((b : Int) - (a : Int))) % 3329 := by
@@ -1855,6 +1928,7 @@ private theorem mod_fwd_inv_odd (a b zi zf : Nat) (hz : (zf * zi) % q = q - 1) :
     rw [int_cast_mod_3329, Int.natCast_add]
   exact (mod_sub_congr h1 hm2).trans (congrArg (· % 3329) (by omega))
 
+/-- Cast a `Nat` modular product modulo `3329` into `Int` modulo `3329`. -/
 private theorem int_cast_mul_mod (c a : Nat) :
     ((c * a % 3329 : Nat) : Int) % 3329 = ((c : Int) * (a : Int)) % 3329 := by
   rw [int_cast_mod_3329, Int.natCast_mul]
@@ -1991,7 +2065,7 @@ private theorem invLayerSpec_fwdLayerSpec {halfLen blocks : Nat} (v : Vector Nat
     (hl : ValidLayer halfLen blocks) :
     invLayerSpec halfLen blocks (fwdLayerSpec halfLen blocks v) =
       Vector.map (fun x => (2 * x) % q) v := by
-  have ⟨_, _, _, h2, _, _⟩ := valid_layer_facts hl
+  have h2 := (valid_layer_facts hl).hWidthPos
   apply Vector.ext
   intro idx hidx
   rw [Vector.getElem_map, getElem_invLayerSpec _ hidx]
@@ -2016,7 +2090,7 @@ private theorem fwdLayerSpec_invLayerSpec {halfLen blocks : Nat} (v : Vector Nat
     (hl : ValidLayer halfLen blocks) :
     fwdLayerSpec halfLen blocks (invLayerSpec halfLen blocks v) =
       Vector.map (fun x => (2 * x) % q) v := by
-  have ⟨_, _, _, h2, _, _⟩ := valid_layer_facts hl
+  have h2 := (valid_layer_facts hl).hWidthPos
   apply Vector.ext
   intro idx hidx
   rw [Vector.getElem_map, getElem_fwdLayerSpec _ hidx]
@@ -2203,18 +2277,18 @@ private theorem layerRoot_odd :
 
 private theorem layerRoot_even_nat {halfLen blocks b : Nat} (hl : ValidLayer halfLen blocks)
     (hb : b < blocks) : layerRoot (2 * blocks) (2 * b) = zetaNat (blocks + b) := by
-  have ⟨_, _, _, _, _, _⟩ := valid_layer_facts hl
+  have := (valid_layer_facts hl).hBlocksLe
   exact layerRoot_even ⟨blocks, by omega⟩ ⟨b, by omega⟩ (valid_layer_disj hl) hb
 
 private theorem layerRoot_odd_nat {halfLen blocks b : Nat} (hl : ValidLayer halfLen blocks)
     (hb : b < blocks) : layerRoot (2 * blocks) (2 * b + 1) = (q - zetaNat (blocks + b)) % q := by
-  have ⟨_, _, _, _, _, _⟩ := valid_layer_facts hl
+  have := (valid_layer_facts hl).hBlocksLe
   exact layerRoot_odd ⟨blocks, by omega⟩ ⟨b, by omega⟩ (valid_layer_disj hl) hb
 
 private theorem layerRoot_self_int {halfLen blocks b : Nat} (hl : ValidLayer halfLen blocks) :
     (layerRoot blocks b : Int) % 3329 =
       ((zetaNat (blocks + b) : Int) * zetaNat (blocks + b)) % 3329 := by
-  have ⟨_, _, hb64, _, _, _⟩ := valid_layer_facts hl
+  have hb64 := (valid_layer_facts hl).hBlocksLe
   unfold layerRoot
   simp only [show blocks ≠ 128 by omega, ↓reduceIte]
   unfold q
@@ -2297,6 +2371,7 @@ private theorem blockConv_128_eq_mulNttsSpec (f g : Vector Nat 256) :
       Nat.add_zero, Nat.add_sub_cancel, Nat.sub_zero, Int.zero_add, Int.add_zero, Int.mul_zero]
     exact htoNat _ _ (congrArg (· % 3329) (by simp only [Int.natCast_add, Int.natCast_mul]))
 
+/-- Add two `sumRangeZ` sums gated by the same decidable predicate `P`. -/
 private theorem sumRangeZ_ite_add (m : Nat) (P : Nat → Prop) [DecidablePred P] (a b : Nat → Int) :
     sumRangeZ m (fun i => if P i then a i else 0) + sumRangeZ m (fun i => if P i then b i else 0) =
       sumRangeZ m (fun i => if P i then a i + b i else 0) := by
@@ -2442,6 +2517,7 @@ private theorem polyConvZ_split_hi (f g : Vector Nat 256) (base m r : Nat) (z : 
   rw [h1, h2, h3, h4, Int.zero_add,
     Int.add_right_comm _ (sumRangeZ m fun i => if r < i then _ else _), sumRangeZ_ite_add]
 
+/-- Expand the bilinear sum of `(a1 i + c * a2 i) * (b1 i + c * b2 i)` over predicate `P`. -/
 private theorem sumRangeZ_lin_expand (m : Nat) (P : Nat → Prop) [DecidablePred P] (c : Int)
     (a1 a2 b1 b2 : Nat → Int) :
     sumRangeZ m (fun i => if P i then (a1 i + c * a2 i) * (b1 i + c * b2 i) else 0) =
@@ -2510,17 +2586,24 @@ private theorem polyConvZ_crt_alg (f g : Vector Nat 256) (base m r : Nat) (s z :
     show (s * z) * (z * z) = z * z * (s * z) by ac_rfl]
   omega
 
+/-- Proof-only index bound and block division/remainder for `b * (2 * halfLen) + r`. -/
+private structure LayerBlockDivMod (halfLen b r : Nat) : Prop where
+  /-- flat index lies below 256 -/
+  hLt : b * (2 * halfLen) + r < 256
+  /-- quotient by full block width recovers `b` -/
+  hDiv : (b * (2 * halfLen) + r) / (2 * halfLen) = b
+  /-- remainder by full block width recovers `r` -/
+  hMod : (b * (2 * halfLen) + r) % (2 * halfLen) = r
+
 /-- Block-offset bounds and div/mod identities for an index `b * (2 * halfLen) + r` within a layer. -/
 private theorem layer_block_div_mod {halfLen blocks b r : Nat} (hl : ValidLayer halfLen blocks)
-    (hb : b < blocks) (hr : r < 2 * halfLen) :
-    b * (2 * halfLen) + r < 256 ∧
-      (b * (2 * halfLen) + r) / (2 * halfLen) = b ∧
-      (b * (2 * halfLen) + r) % (2 * halfLen) = r := by
-  have ⟨hprod, _, _, h2, _, _⟩ := valid_layer_facts hl
+    (hb : b < blocks) (hr : r < 2 * halfLen) : LayerBlockDivMod halfLen b r := by
+  have hf := valid_layer_facts hl
   have hbd : (b + 1) * (2 * halfLen) ≤ blocks * (2 * halfLen) := Nat.mul_le_mul_right _ hb
   rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm blocks] at hbd
+  have := hf.hProd
   refine ⟨by omega, ?_, ?_⟩
-  · rw [Nat.mul_comm b, Nat.mul_add_div h2, Nat.div_eq_of_lt hr, Nat.add_zero]
+  · rw [Nat.mul_comm b, Nat.mul_add_div hf.hWidthPos, Nat.div_eq_of_lt hr, Nat.add_zero]
   · rw [Nat.mul_comm b, Nat.mul_add_mod, Nat.mod_eq_of_lt hr]
 
 private theorem fwdLayerSpec_coeffN_even {halfLen blocks b i : Nat} (v : Vector Nat 256)
@@ -2529,8 +2612,8 @@ private theorem fwdLayerSpec_coeffN_even {halfLen blocks b i : Nat} (v : Vector 
       ((coeffN v (b * (2 * halfLen) + i) : Int) +
           (zetaNat (blocks + b) : Int) * coeffN v (b * (2 * halfLen) + halfLen + i)) %
         3329 := by
-  have ⟨hlt, hdiv, hmod⟩ := layer_block_div_mod hl hb (show i < 2 * halfLen by omega)
-  rw [coeffN_lt _ hlt, getElem_fwdLayerSpec _ hlt, hdiv, hmod]
+  have hd := layer_block_div_mod hl hb (show i < 2 * halfLen by omega)
+  rw [coeffN_lt _ hd.hLt, getElem_fwdLayerSpec _ hd.hLt, hd.hDiv, hd.hMod]
   simp only [hi, ↓reduceIte,
     show b * (2 * halfLen) + i + halfLen = b * (2 * halfLen) + halfLen + i by omega, q]
   rw [int_cast_mod_3329, Int.natCast_add, Int.natCast_mul]
@@ -2541,8 +2624,12 @@ private theorem fwdLayerSpec_coeffN_odd {halfLen blocks b i : Nat} (v : Vector N
       ((coeffN v (b * (2 * halfLen) + i) : Int) +
           ((-1 : Int) * zetaNat (blocks + b)) * coeffN v (b * (2 * halfLen) + halfLen + i)) %
         3329 := by
-  have ⟨hlt, hdiv, hmod⟩ := layer_block_div_mod hl hb (show halfLen + i < 2 * halfLen by omega)
-  rw [← Nat.add_assoc] at hlt hdiv hmod
+  have hd := layer_block_div_mod hl hb (show halfLen + i < 2 * halfLen by omega)
+  have hlt : b * (2 * halfLen) + halfLen + i < 256 := by simpa only [Nat.add_assoc] using hd.hLt
+  have hdiv : (b * (2 * halfLen) + halfLen + i) / (2 * halfLen) = b := by
+    simpa only [Nat.add_assoc] using hd.hDiv
+  have hmod : (b * (2 * halfLen) + halfLen + i) % (2 * halfLen) = halfLen + i := by
+    simpa only [Nat.add_assoc] using hd.hMod
   rw [coeffN_lt _ hlt, getElem_fwdLayerSpec _ hlt, hdiv, hmod]
   simp only [show ¬halfLen + i < halfLen by omega, ↓reduceIte,
     show b * (2 * halfLen) + halfLen + i - halfLen = b * (2 * halfLen) + i by omega, q]
@@ -2563,7 +2650,7 @@ private structure CrtHalf where
   m : Nat
   /-- coefficient offset within the child block -/
   r : Nat
-  /-- branch sign (`1` for even half, `-1` for odd half) -/
+  /-- branch sign, equal to `1` for the even half and `-1` for the odd half -/
   s : Int
   /-- twiddle factor whose square is the parent block root -/
   z : Int
@@ -2669,19 +2756,21 @@ private theorem fwdLayerSpec_blockConvSpec_even {halfLen blocks idx : Nat} {f g 
       (polyConvZ (fwdLayerSpec halfLen blocks f) (fwdLayerSpec halfLen blocks g)
           (idx / halfLen * halfLen) halfLen (layerRoot (2 * blocks) (idx / halfLen) : Int)
           (idx % halfLen)).toNat := by
-  have ⟨hprod, _, _, h2, hm0, _⟩ := valid_layer_facts hl
+  have hf := valid_layer_facts hl
   have hb : idx / (2 * halfLen) < blocks :=
-    (Nat.div_lt_iff_lt_mul h2).mpr (Nat.lt_of_lt_of_eq hidx (by rw [← hprod, Nat.mul_comm]))
+    (Nat.div_lt_iff_lt_mul hf.hWidthPos).mpr
+      (Nat.lt_of_lt_of_eq hidx (by rw [← hf.hProd, Nat.mul_comm]))
   have hd := Nat.div_add_mod' idx (2 * halfLen)
   have hlt2 := layer_idx_lt hl hidx hpos
   rw [coeffN_lt _ hidx, coeffN_lt _ hlt2, getElem_blockConvSpec f g hidx,
-    getElem_blockConvSpec f g hlt2, layer_div_add h2 hpos, layer_mod_add h2 hpos]
+    getElem_blockConvSpec f g hlt2, layer_div_add hf.hWidthPos hpos,
+    layer_mod_add hf.hWidthPos hpos]
   have hbase : (2 * (idx / (2 * halfLen))) * halfLen = idx / (2 * halfLen) * (2 * halfLen) := by
     rw [Nat.mul_comm 2, Nat.mul_assoc _ 2 halfLen]
   have hidx_rew : halfLen * (2 * (idx / (2 * halfLen))) + idx % (2 * halfLen) = idx := by
     rw [Nat.mul_comm halfLen, hbase]
     exact hd
-  have ⟨hdiv_hl, hmod_hl⟩ := div_mod_of_mul_add hm0 hpos hidx_rew
+  have ⟨hdiv_hl, hmod_hl⟩ := div_mod_of_mul_add hf.hHalfPos hpos hidx_rew
   rw [hdiv_hl, hmod_hl, hbase, layerRoot_even_nat hl hb]
   apply Int.ofNat.inj
   simp only [Int.ofNat_eq_natCast, q]
@@ -2728,14 +2817,16 @@ private theorem fwdLayerSpec_blockConvSpec_odd {halfLen blocks idx : Nat} {f g :
       (polyConvZ (fwdLayerSpec halfLen blocks f) (fwdLayerSpec halfLen blocks g)
           (idx / halfLen * halfLen) halfLen (layerRoot (2 * blocks) (idx / halfLen) : Int)
           (idx % halfLen)).toNat := by
-  have ⟨hprod, _, _, h2, hm0, _⟩ := valid_layer_facts hl
+  have hf := valid_layer_facts hl
   have hb : idx / (2 * halfLen) < blocks :=
-    (Nat.div_lt_iff_lt_mul h2).mpr (Nat.lt_of_lt_of_eq hidx (by rw [← hprod, Nat.mul_comm]))
-  have hm := Nat.mod_lt idx h2
+    (Nat.div_lt_iff_lt_mul hf.hWidthPos).mpr
+      (Nat.lt_of_lt_of_eq hidx (by rw [← hf.hProd, Nat.mul_comm]))
+  have hm := Nat.mod_lt idx hf.hWidthPos
   have hd := Nat.div_add_mod' idx (2 * halfLen)
   have hr : idx % (2 * halfLen) - halfLen < halfLen := by omega
   rw [coeffN_lt _ hidx, coeffN_lt _ (by omega), getElem_blockConvSpec f g hidx,
-    getElem_blockConvSpec f g (by omega), layer_div_sub h2 hpos, layer_mod_sub h2 hpos]
+    getElem_blockConvSpec f g (by omega), layer_div_sub hf.hWidthPos hpos,
+    layer_mod_sub hf.hWidthPos hpos]
   have hbase :
     (2 * (idx / (2 * halfLen)) + 1) * halfLen = idx / (2 * halfLen) * (2 * halfLen) + halfLen := by
     rw [Nat.add_mul, Nat.one_mul, Nat.mul_comm 2, Nat.mul_assoc _ 2 halfLen]
@@ -2743,7 +2834,7 @@ private theorem fwdLayerSpec_blockConvSpec_odd {halfLen blocks idx : Nat} {f g :
     halfLen * (2 * (idx / (2 * halfLen)) + 1) + (idx % (2 * halfLen) - halfLen) = idx := by
     rw [Nat.mul_comm halfLen, hbase]
     omega
-  have ⟨hdiv_hl, hmod_hl⟩ := div_mod_of_mul_add hm0 hr hidx_rew
+  have ⟨hdiv_hl, hmod_hl⟩ := div_mod_of_mul_add hf.hHalfPos hr hidx_rew
   rw [hdiv_hl, hmod_hl, hbase, layerRoot_odd_nat hl hb]
   apply Int.ofNat.inj
   simp only [Int.ofNat_eq_natCast]
@@ -2768,10 +2859,9 @@ private theorem fwdLayerSpec_blockConvSpec {halfLen blocks : Nat} (f g : Vector 
     fwdLayerSpec halfLen blocks (blockConvSpec halfLen blocks f g) =
       blockConvSpec (halfLen / 2) (2 * blocks) (fwdLayerSpec halfLen blocks f)
         (fwdLayerSpec halfLen blocks g) := by
-  have ⟨_, _, _, _, _, hhalf⟩ := valid_layer_facts hl
   apply Vector.ext
   intro idx hidx
-  rw [getElem_fwdLayerSpec _ hidx, getElem_blockConvSpec _ _ hidx, hhalf]
+  rw [getElem_fwdLayerSpec _ hidx, getElem_blockConvSpec _ _ hidx, (valid_layer_facts hl).hHalfEven]
   split <;> rename_i hpos
   · exact fwdLayerSpec_blockConvSpec_even hl hidx hpos
   · exact fwdLayerSpec_blockConvSpec_odd hl hidx hpos
