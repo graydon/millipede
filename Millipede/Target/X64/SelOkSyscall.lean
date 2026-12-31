@@ -138,18 +138,26 @@ public theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Ins
           simp only [hmv, Except.ok.injEq] at h
           exact ⟨⟨number, argCode, hhead, by simpa using harity, hmv, h.symm⟩⟩
 
+/-- Properties of every staging move in `regMoves syscallStageRegs srcs`: source membership,
+avoidance of `r11`, and destination register class. This is proof-only evidence. -/
+private structure StageMoveProps (srcs : List Src) (m : Backend.Move Spot) : Prop where
+  /-- the move reads from an operand in `srcs` -/
+  srcMem : m.src ∈ srcs
+  /-- the destination is not the scratch register `r11` -/
+  neR11 : m.dst ≠ .reg .r11
+  /-- the destination is a register in `saveOrder` or `scratchRegs` -/
+  dstReg : ∃ r, m.dst = .reg r ∧ (r ∈ saveOrder ∨ r ∈ scratchRegs)
+
 /-- Every move in `regMoves syscallStageRegs srcs` reads from `srcs`, avoids `r11`, and targets a
 register in `saveOrder` or `scratchRegs`. -/
 private theorem regMoves_mem_props {srcs : List Src} {m : Backend.Move Spot}
-    (hm : m ∈ regMoves syscallStageRegs srcs) :
-    (m.src ∈ srcs ∧ m.dst ≠ .reg .r11) ∧
-      ∃ r, m.dst = .reg r ∧ (r ∈ saveOrder ∨ r ∈ scratchRegs) := by
+    (hm : m ∈ regMoves syscallStageRegs srcs) : StageMoveProps srcs m := by
   obtain ⟨pair, hp, rfl⟩ := List.mem_map.mp hm
   have h1 := (List.of_mem_zip hp).1
   exact
-    ⟨⟨(List.of_mem_zip hp).2, fun e =>
-        (by decide : ∀ r ∈ syscallStageRegs, r ≠ .r11) pair.1 h1 (Backend.Spot.reg.inj e)⟩,
-      pair.1, rfl, (by decide : ∀ r ∈ syscallStageRegs, r ∈ saveOrder ∨ r ∈ scratchRegs) pair.1 h1⟩
+    ⟨(List.of_mem_zip hp).2, fun e =>
+      (by decide : ∀ r ∈ syscallStageRegs, r ≠ .r11) pair.1 h1 (Backend.Spot.reg.inj e), pair.1,
+      rfl, (by decide : ∀ r ∈ syscallStageRegs, r ∈ saveOrder ∨ r ∈ scratchRegs) pair.1 h1⟩
 
 /-- Staging register destinations of `regMoves syscallStageRegs srcs` are distinct. -/
 private theorem regMoves_nodup (srcs : List Src) :
@@ -188,25 +196,25 @@ private theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List
   have done :=
     parallelMoveGo_correct (.reg .r11) _ kept seq store
       (distinct.sublist (List.filter_sublist.map _))
-      (fun m hm => (regMoves_mem_props (List.mem_filter.mp hm).1).1.2) hgo
+      (fun m hm => (regMoves_mem_props (List.mem_filter.mp hm).1).neR11) hgo
   obtain ⟨knownSeq, dstsSeq, writtenSeq⟩ :=
     parallelMoveGo_reads (.reg .r11) _ kept seq known hgo fun m hm s hs =>
       (hknown s).mpr
         (by
           rw [← hs]
-          exact (regMoves_mem_props (List.mem_filter.mp hm).1).1.1)
+          exact (regMoves_mem_props (List.mem_filter.mp hm).1).srcMem)
   have seqRegs (m : Backend.Move Spot) (hm : m ∈ seq) :
     ∃ d, m.dst = .reg d ∧ (d ∈ saveOrder ∨ d ∈ scratchRegs) :=
     (dstsSeq m hm).elim
       (fun h => by
         obtain ⟨m', hm', e⟩ := List.mem_map.mp h
-        obtain ⟨r, hdst, hmem⟩ := (regMoves_mem_props (List.mem_filter.mp hm').1).2
+        obtain ⟨r, hdst, hmem⟩ := (regMoves_mem_props (List.mem_filter.mp hm').1).dstReg
         exact ⟨r, e.symm.trans hdst, hmem⟩)
       fun h => ⟨.r11, h, .inr (by decide)⟩
   obtain ⟨final, outRuns, outHolds⟩ :=
     run_regMoves ⟨seqRegs, knownSeq, fun s hs => values (.loc s) ((hknown s).mp hs), defined⟩
   refine
-    ⟨final, outRuns, fun m hm => (Eq.trans · (values m.src (regMoves_mem_props hm).1.1).symm) ?_⟩
+    ⟨final, outRuns, fun m hm => (Eq.trans · (values m.src (regMoves_mem_props hm).srcMem).symm) ?_⟩
   by_cases self : m.src.reads m.dst = true
   · have srcIs := (Src.reads_iff _ _).mp self
     have notKept : m.dst ∉ kept.map (·.dst) := fun h => by
@@ -217,12 +225,25 @@ private theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List
       (hknown _).mpr
         (by
           rw [← srcIs]
-          exact (regMoves_mem_props hm).1.1)
-    erw [outHolds m.dst (by simp [hmem]), done.others m.dst notKept (regMoves_mem_props hm).1.2,
+          exact (regMoves_mem_props hm).srcMem)
+    erw [outHolds m.dst (by simp [hmem]), done.others m.dst notKept (regMoves_mem_props hm).neR11,
       srcIs]
     rfl
   · have hk : m ∈ kept := List.mem_filter.mpr ⟨hm, by simpa using self⟩
     exact (outHolds m.dst (by simp [writtenSeq m hk])).trans (by erw [done.dsts m hk])
+
+/-- Preconditions for `setup_trapReady` combining the staging parallel move and the conditional
+`rcx → r10` copy. This is proof-only evidence. -/
+private structure TrapSetupPre (srcs : List Src) (vals : List (BitVec 64))
+    (final next : MachState) : Prop where
+  /-- when more than 4 sources are passed, `r10` copies `rcx` -/
+  r10Copy : 4 < srcs.length → next.regs .r10 = final.regs .rcx
+  /-- every register other than `r10` is preserved by the copy -/
+  otherRegs : ∀ r, r ≠ .r10 → next.regs r = final.regs r
+  /-- staging register `j` holds `vals[j]` after the parallel move -/
+  atStage :
+    ∀ j (_hj : j < srcs.length) (hv : j < vals.length) (_ : j < 7),
+      final.regs syscallStageRegs[j] = some vals[j]
 
 /-- Combining the staging parallel move and `r10` copy establishes `trapReady` for the syscall. -/
 private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
@@ -230,12 +251,7 @@ private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
     (hhead :
       ∃ number, srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1))
     (held : srcs.mapM (target.srcValue state) = some vals)
-    (hregs :
-      (4 < srcs.length → next.regs .r10 = final.regs .rcx) ∧
-        (∀ r, r ≠ .r10 → next.regs r = final.regs r) ∧
-        ∀ j (_hj : j < srcs.length) (hv : j < vals.length) (_ : j < 7),
-          final.regs syscallStageRegs[j] = some vals[j]) :
-    trapReady next vals := by
+    (hregs : TrapSetupPre srcs vals final next) : trapReady next vals := by
   obtain ⟨number, hhead, arity⟩ := hhead
   obtain ⟨len, each⟩ := mapM_some_iff (α := Src).mp held
   rcases srcs with _ | ⟨src, tail⟩
@@ -251,13 +267,13 @@ private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
   simp only [List.length_cons] at few arity
   refine
     ⟨word, rest, rfl, ?_,
-      (hregs.2.1 .rax (by decide)).trans (hregs.2.2 0 (by simp) (by simp) (by decide)),
+      (hregs.otherRegs .rax (by decide)).trans (hregs.atStage 0 (by simp) (by simp) (by decide)),
       fun i h h' => ?_⟩
   · rw [hword, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small, ← hlen]
     simpa using arity
   · have h6 : i < 6 := by simpa [syscallArgRegs] using h'
     have at' :=
-      hregs.2.2 (i + 1)
+      hregs.atStage (i + 1)
         (by
           simp
           omega)
@@ -268,7 +284,7 @@ private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
     by_cases h3 : i = 3
     · subst h3
       exact
-        (hregs.1
+        (hregs.r10Copy
               (by
                 simp
                 omega)).trans
@@ -287,7 +303,7 @@ private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
         · simp [syscallArgRegs, syscallStageRegs]
         · simp [syscallArgRegs, syscallStageRegs]
         · omega
-      refine (hregs.2.1 syscallArgRegs[i] hmatch.2).trans ?_
+      refine (hregs.otherRegs syscallArgRegs[i] hmatch.2).trans ?_
       rw [hmatch.1]
       exact at'
 

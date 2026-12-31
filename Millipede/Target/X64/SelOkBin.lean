@@ -51,48 +51,68 @@ private theorem finish_resReg {site : PatSite} {pre : List Instr} {val : BitVec 
         rcases hr with rfl | rfl <;> exact resOk.elim (.inr ∘ .inl) (.inr ∘ .inr), hHeld, resOk⟩
   exact ⟨next, BinOutcome.ofStraight sb⟩
 
-/-- Moves `src` into `resultReg site.dst`, runs one pure instruction `instr` updating `resultReg`
-from `x` to `val`, and finishes into `site.dst`. Shared by the immediate arms of `bin_shift` and
-`bin_rol32`. -/
+/-- Specification of a single pure instruction updating `resultReg site.dst` from `x` to `val`.
+This is a mix: `instr` is data, and `writes` and `runs` are proofs. -/
+private structure ImmUnarySpec (site : PatSite) (x val : BitVec 64) where
+  /-- the pure instruction transforming `resultReg site.dst` -/
+  instr : Instr
+  /-- `instr` writes only `resultReg site.dst` -/
+  writes : pureWrites instr = some [resultReg site.dst]
+  /-- `execPlain` maps `x` in `resultReg site.dst` to `val` -/
+  runs :
+    ∀ m : MachState,
+      m.regs (resultReg site.dst) = some x →
+        ∃ dst, execPlain m m.rip instr = some dst ∧ dst.regs (resultReg site.dst) = some val
+
+/-- Moves `src` into `resultReg site.dst`, runs one pure instruction `spec.instr` updating
+`resultReg` from `x` to `val`, and finishes into `site.dst`. Shared by the immediate arms of
+`bin_shift` and `bin_rol32`. -/
 private theorem bin_imm_step {site : PatSite} {src : Src} {x val : BitVec 64}
-    (ready : PatReady site ∧ target.srcValue site.state src = some x) (instr : Instr)
-    (hstep :
-      pureWrites instr = some [resultReg site.dst] ∧
-        ∀ m : MachState,
-          m.regs (resultReg site.dst) = some x →
-            ∃ dst, execPlain m m.rip instr = some dst ∧ dst.regs (resultReg site.dst) = some val) :
+    (ready : PatReady site) (held : target.srcValue site.state src = some x)
+    (spec : ImmUnarySpec site x val) :
     BinDoneSite site
-      ((moveTo (.reg (resultReg site.dst)) src ++ [instr]) ++
+      ((moveTo (.reg (resultReg site.dst)) src ++ [spec.instr]) ++
         moveTo site.dst (.loc (.reg (resultReg site.dst))))
       val := by
-  obtain ⟨resNotRsp, -⟩ := resultReg_ok ready.1.dstOk
-  obtain ⟨m1, r1, held1⟩ := hoare_moveTo_reg (resultReg site.dst) resNotRsp src site.state ready.2
-  obtain ⟨dst, rStep, hHeld⟩ := StraightRun.of_plain1_post hstep.1 (hstep.2 m1 held1)
-  exact finish_resReg ready.1 ⟨dst, r1.append rStep, hHeld⟩
+  obtain ⟨resNotRsp, -⟩ := resultReg_ok ready.dstOk
+  obtain ⟨m1, r1, held1⟩ := hoare_moveTo_reg (resultReg site.dst) resNotRsp src site.state held
+  obtain ⟨dst, rStep, hHeld⟩ := StraightRun.of_plain1_post spec.writes (spec.runs m1 held1)
+  exact finish_resReg ready ⟨dst, r1.append rStep, hHeld⟩
 
 /-! ## In-place two-operand patterns -/
 
-/-- Shared Hoare skeleton for `bin_alu` and `bin_mul`: loads `lhs` into `inPlace dst rhs`, runs
-`ci.1` writing only `r10`, executes `ci.2` via `StraightRun.of_plain1_post`, and finishes into
-`site.dst`. -/
+/-- Specification of a two-operand CISC instruction computing in `inPlace site.dst rhs` after a
+right-hand-side setup sequence writing only `r10`. This is a mix: `rhsCode` and `instr` are data,
+and `writes` and `runs` are proofs. -/
+private structure CiscAluSpec (site : PatSite) (inputs : BinInputs) (val : BitVec 64) where
+  /-- setup code preparing the right-hand operand using at most `r10` -/
+  rhsCode : List Instr
+  /-- the two-operand instruction updating `inPlace site.dst rhs` -/
+  instr : Instr
+  /-- `instr` writes only `inPlace site.dst rhs` when it is not `rsp` -/
+  writes :
+    inPlace site.dst (site.ctx.src inputs.rhs) ≠ .rsp →
+      pureWrites instr = some [inPlace site.dst (site.ctx.src inputs.rhs)]
+  /-- running `rhsCode` then `instr` computes `val` into `inPlace site.dst rhs` -/
+  runs :
+    ∀ s : MachState,
+      inPlace site.dst (site.ctx.src inputs.rhs) ≠ .r10 →
+        target.srcValue s (site.ctx.src inputs.rhs) = some inputs.rhsVal →
+        s.regs (inPlace site.dst (site.ctx.src inputs.rhs)) = some inputs.lhsVal →
+        ∃ mid,
+          StraightRun target rhsCode (.reg .r10) s mid ∧
+            ∃ dst,
+              execPlain mid mid.rip instr = some dst ∧
+                dst.regs (inPlace site.dst (site.ctx.src inputs.rhs)) = some val
+
+/-- Runs a two-operand in-place operation using `inPlace dst rhs` and finishes into `site.dst`.
+Shared by `bin_alu` and `bin_mul`. -/
 private theorem inPlace_bin_runs {site : PatSite} {inputs : BinInputs} {val : BitVec 64}
-    (ready : PatBinReady site inputs) (ci : List Instr × Instr)
-    (hstep :
-      (inPlace site.dst (site.ctx.src inputs.rhs) ≠ .rsp →
-          pureWrites ci.2 = some [inPlace site.dst (site.ctx.src inputs.rhs)]) ∧
-        ∀ s : MachState,
-          inPlace site.dst (site.ctx.src inputs.rhs) ≠ .r10 →
-            target.srcValue s (site.ctx.src inputs.rhs) = some inputs.rhsVal →
-            s.regs (inPlace site.dst (site.ctx.src inputs.rhs)) = some inputs.lhsVal →
-            ∃ mid,
-              StraightRun target ci.1 (.reg .r10) s mid ∧
-                ∃ dst,
-                  execPlain mid mid.rip ci.2 = some dst ∧
-                    dst.regs (inPlace site.dst (site.ctx.src inputs.rhs)) = some val) :
+    (ready : PatBinReady site inputs) (spec : CiscAluSpec site inputs val) :
     BinDoneSite site
       (moveTo (.reg (inPlace site.dst (site.ctx.src inputs.rhs))) (site.ctx.src inputs.lhs) ++
-        ci.1 ++
-        [ci.2] ++
+        spec.rhsCode ++
+        [spec.instr] ++
         moveTo site.dst (.loc (.reg (inPlace site.dst (site.ctx.src inputs.rhs)))))
       val := by
   let t : Reg := inPlace site.dst (site.ctx.src inputs.rhs)
@@ -133,8 +153,8 @@ private theorem inPlace_bin_runs {site : PatSite} {inputs : BinInputs} {val : Bi
     (r1.srcValue_kept _ ready.siteOk.body.defined fun r e hm =>
           hinfo.2.1 r e (List.mem_singleton.mp hm)).trans
       ready.operands.rhsHeld
-  obtain ⟨mid, rRhs, hdst⟩ := hstep.2 m1 hinfo.1.1 rhsKept held1
-  obtain ⟨dst, rStep, hHeld⟩ := StraightRun.of_plain1_post (hstep.1 hinfo.1.2) hdst
+  obtain ⟨mid, rRhs, hdst⟩ := spec.runs m1 hinfo.1.1 rhsKept held1
+  obtain ⟨dst, rStep, hHeld⟩ := StraightRun.of_plain1_post (spec.writes hinfo.1.2) hdst
   obtain ⟨next, sb⟩ :=
     finish_scratch
       ⟨([t] ++ [Reg.r10]) ++ [t], dst, ready.siteOk, (r1.append rRhs).append rStep, fun r hr => by
@@ -159,8 +179,9 @@ public theorem bin_alu {site : PatSite} {inputs : BinInputs} {op : BinOp} {aluOp
   have notCmp : (aluOp == .cmp) = false := by
     cases op <;> simp [aluOpOf] at hop <;> subst hop <;> rfl
   refine
-    inPlace_bin_runs ready ((toAluSrc .r10 (site.ctx.src inputs.rhs)).code, aluInstr aluOp t ro)
-      ⟨fun hne => by simp [pureWrites_aluInstr hne, notCmp, t], fun s hne10 hr ht => ?_⟩
+    inPlace_bin_runs ready
+      ⟨(toAluSrc .r10 (site.ctx.src inputs.rhs)).code, aluInstr aluOp t ro, fun hne => by
+        simp [pureWrites_aluInstr hne, notCmp, t], fun s hne10 hr ht => ?_⟩
   obtain ⟨m, r2, hopHeld⟩ := hoare_toAluSrc .r10 (by decide) (site.ctx.src inputs.rhs) s hr
   have ht' : m.regs t = some x64 := (keptReg r2 t hne10).trans ht
   have hopHeld' : ro.value m.regs = some y64 := hopHeld
@@ -178,8 +199,9 @@ public theorem bin_mul {site : PatSite} {inputs : BinInputs} (ready : PatBinRead
   let t : Reg := inPlace site.dst (site.ctx.src inputs.rhs)
   let rreg : Reg := (toReg .r10 (site.ctx.src inputs.rhs)).reg
   refine
-    inPlace_bin_runs ready ((toReg .r10 (site.ctx.src inputs.rhs)).code, .imulRR t rreg)
-      ⟨fun hne => by simp [pureWrites, t, hne], fun s hne10 hr ht => ?_⟩
+    inPlace_bin_runs ready
+      ⟨(toReg .r10 (site.ctx.src inputs.rhs)).code, .imulRR t rreg, fun hne => by
+        simp [pureWrites, t, hne], fun s hne10 hr ht => ?_⟩
   obtain ⟨m, r2, hreg⟩ := hoare_toReg .r10 (by decide) (site.ctx.src inputs.rhs) s hr
   have ht' : m.regs t = some inputs.lhsVal := (keptReg r2 t hne10).trans ht
   have hreg' : m.regs rreg = some inputs.rhsVal := hreg
@@ -406,10 +428,10 @@ public theorem bin_shift {site : PatSite} {inputs : BinInputs} {op : BinOp} {sop
       rw [hrhs] at h
       exact (Option.some.inj h).symm
     have hdone :=
-      bin_imm_step (val := op.eval x64 (BitVec.ofNat 64 count))
-        ⟨ready.base.siteOk, ready.base.operands.lhsHeld⟩
-        (.shiftI sop (resultReg site.dst) (count % 64))
-        ⟨by simp [pureWrites, (resultReg_ok ready.base.siteOk.dstOk).1], fun m hm => by
+      bin_imm_step (val := op.eval x64 (BitVec.ofNat 64 count)) ready.base.siteOk
+        ready.base.operands.lhsHeld
+        ⟨.shiftI sop (resultReg site.dst) (count % 64), by
+          simp [pureWrites, (resultReg_ok ready.base.siteOk.dstOk).1], fun m hm => by
           have hval := shiftVal x64 (BitVec.ofNat 64 count) m.flags
           simp only [BitVec.toNat_ofNat, show count % 2 ^ 64 % 64 = count % 64 by omega] at hval
           have hm' : m.regs (resultReg site.dst) = some x64 := hm
@@ -471,17 +493,16 @@ public theorem bin_rol32 {site : PatSite} {inputs : BinInputs} (ready : BinRcxRe
         simp [BitVec.toNat_ofNat]
         omega
       simpa [selectRotl32, hz, List.append_assoc, x64, y64, hy] using
-        bin_imm_step (val := BinOp.eval .rol32 x64 (BitVec.ofNat 64 count))
-          ⟨ready.base.siteOk, ready.base.operands.lhsHeld⟩
-          (.movRR32 (resultReg site.dst) (resultReg site.dst))
-          ⟨by simp [pureWrites, hnotRsp], fun m hm => by
+        bin_imm_step (val := BinOp.eval .rol32 x64 (BitVec.ofNat 64 count)) ready.base.siteOk
+          ready.base.operands.lhsHeld
+          ⟨.movRR32 (resultReg site.dst) (resultReg site.dst), by simp [pureWrites, hnotRsp],
+            fun m hm => by
             have hm' : m.regs (resultReg site.dst) = some x64 := hm
             simp [execPlain, hm', MachState.setReg, rol32_zero_eq x64 _ hmod]⟩
     · simpa [selectRotl32, hz, List.append_assoc, x64, y64, hy] using
-        bin_imm_step (val := BinOp.eval .rol32 x64 (BitVec.ofNat 64 count))
-          ⟨ready.base.siteOk, ready.base.operands.lhsHeld⟩
-          (.rotl32I (resultReg site.dst) (count % 32))
-          ⟨by simp [pureWrites, hnotRsp], fun m hm => by
+        bin_imm_step (val := BinOp.eval .rol32 x64 (BitVec.ofNat 64 count)) ready.base.siteOk
+          ready.base.operands.lhsHeld
+          ⟨.rotl32I (resultReg site.dst) (count % 32), by simp [pureWrites, hnotRsp], fun m hm => by
             have hm' : m.regs (resultReg site.dst) = some x64 := hm
             simp [execPlain, hm', MachState.setReg, hz, BinOp.eval]⟩
   | loc

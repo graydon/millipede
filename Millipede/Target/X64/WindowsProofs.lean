@@ -195,12 +195,18 @@ private abbrev exitFinalState (c : StubCtx) (rdi : BitVec 64) (s5 : MachState) :
     mem := s5.mem, world := c.call.state.world ++ [exitEvent c rdi]
     exitStatus := some (rdi.toNat % 256) }
 
+/-- Entry register values required by `exit_run` for `__mp_exit`. This is proof-only evidence. -/
+private structure ExitEntryRegs (c : StubCtx) (rdi rbp0 : BitVec 64) : Prop where
+  /-- `rsp` holds `c.rsp0` -/
+  rsp : c.call.state.regs .rsp = some c.rsp0
+  /-- `rdi` holds the exit code `rdi` -/
+  rdi : c.call.state.regs .rdi = some rdi
+  /-- `rbp` holds `rbp0` -/
+  rbp : c.call.state.regs .rbp = some rbp0
+
 /-- Runs `__mp_exit` from instruction 0 through the `ExitProcess` kernel32 thunk. -/
 private theorem exit_run {c : StubCtx} {rdi rbp0 : BitVec 64} (at0 : AtPc c 0 c.call.state)
-    (hinstrs : c.instrs = exitInstrs)
-    (hregs :
-      c.call.state.regs .rsp = some c.rsp0 ∧
-        c.call.state.regs .rdi = some rdi ∧ c.call.state.regs .rbp = some rbp0) :
+    (hinstrs : c.instrs = exitInstrs) (hregs : ExitEntryRegs c rdi rbp0) :
     ∃ s5,
       BoundedRun c.model 6 c.call.state (exitFinalState c rdi s5) ∧
         MemFrame c.model c.call.state s5 c.frameSpan := by
@@ -213,13 +219,13 @@ private theorem exit_run {c : StubCtx} {rdi rbp0 : BitVec 64} (at0 : AtPc c 0 c.
       .rcx rdi)
   obtain ⟨s4, out4⟩ :=
     simExec_sound (sym' := s4Sym) ⟨c, fp, 0, 0, (exitInstrs.drop 0).take 4, c.call.state⟩
-      ⟨at0, Nat.zero_le _, by simpa [BitVec.sub_zero] using hregs.1, c.slice_of_eq hinstrs 0 4, by
+      ⟨at0, Nat.zero_le _, by simpa [BitVec.sub_zero] using hregs.rsp, c.slice_of_eq hinstrs 0 4, by
         simp only [exitInstrs, List.drop, List.take, stubBlockFits, stubInstrFits, fp,
           StubCtx.frameSpan, InSpan]
         exact ⟨⟨by simp, fun _ _ => by omega⟩, by simp, by simp, by simp, trivial⟩⟩
       (by
-        simp [exitInstrs, simExec, simStep, stubNextSpOff, s4Sym, setReg_regs, hregs.2.1,
-          hregs.2.2])
+        simp [exitInstrs, simExec, simStep, stubNextSpOff, s4Sym, setReg_regs, hregs.rdi,
+          hregs.rbp])
   dsimp only [fp, exitInstrs, List.drop, List.take, List.foldl, List.length, stubNextSpOff] at out4
   obtain ⟨s5, c5⟩ :=
     step_callThunk (off := 40) out4.atPc
@@ -301,7 +307,7 @@ private structure TransferCtx where
   eb : EntryBundle
   /-- kernel32 function name, `"ReadFile"` or `"WriteFile"` -/
   fnName : String
-  /-- transfer syscall argument words (`fd`, `buf`, `length`) -/
+  /-- transfer syscall argument words `fd`, `buf`, and `length` -/
   args : RuntimeCall.TransferWitness
   /-- entry `rbp` value -/
   rbp0 : BitVec 64
@@ -547,14 +553,15 @@ private theorem transfer_systemCall_write (t : TransferCtx) {s17 : MachState}
       ⟨hmem.regions, hmem.bytes, fun a ha => by simpa [s1, setReg, tTgt, h1] using hmem.undef a ha⟩,
       ⟨rfl, fun _ _ => rfl, fun _ _ => rfl⟩⟩
 
-/-! ## Prefix execution (prologue, `GetStdHandle`, and transfer arguments) -/
+/-! ## Prefix execution for prologue, `GetStdHandle`, and transfer arguments -/
 
-/-- Combined footprint of instructions 0..15 (prologue, `GetStdHandle`, and argument setup). -/
+/-- Combined footprint of instructions 0..15 covering the prologue, `GetStdHandle`, and argument
+setup. -/
 private abbrev prefixFp (c : StubCtx) : Footprint Reg :=
   ⟨fun r => r ∈ win64Volatile ∨ r = .rax ∨ r = .rsp ∨ r = .rbp ∨ r = .rbx ∨ r = .r12,
     InSpan (c.rsp0.toNat - 80) c.rsp0.toNat, c.shadowSpan⟩
 
-/-- Footprint of instructions 9..15 (`GetStdHandle` and argument setup), disjoint from saved
+/-- Footprint of instructions 9..15 for `GetStdHandle` and argument setup, disjoint from saved
 callee-saved slots `[rsp0 - 24, rsp0)`. -/
 private abbrev argsFp (c : StubCtx) : Footprint Reg :=
   ⟨fun r => r ∈ win64Volatile ∨ r = .rax ∨ r = .rsp, InSpan (c.rsp0.toNat - 80) (c.rsp0.toNat - 32),
@@ -569,8 +576,8 @@ private abbrev prologueSym (t : TransferCtx) : MachState :=
         .rcx (BitVec.ofNat 64 (2 ^ 64 - 10))).setReg
     .rcx (BitVec.ofNat 64 (2 ^ 64 - 10) - t.args.fd)
 
-/-- Outcome of running instructions 0..15 (`transferInstrs` prologue, `GetStdHandle`, and argument
-setup) in 17 Windows steps. This is proof-only evidence. -/
+/-- Outcome of running instructions 0..15 for prologue, `GetStdHandle`, and argument setup in 17
+Windows steps. This is proof-only evidence. -/
 private structure PrefixOut (t : TransferCtx) (s16 : MachState) : Prop where
   /-- 17-step pure run under `prefixFp` -/
   pure : PureRun t.ctx.model (prefixFp t.ctx) 17 t.ctx.call.state s16
@@ -589,10 +596,7 @@ private structure PrefixOut (t : TransferCtx) (s16 : MachState) : Prop where
   /-- fifth stack argument `lpOverlapped` at `rsp0 - 40` is zero -/
   savedZero : s16.loadAt 8 (t.ctx.rsp0.toNat - 40) = some (some 0)
   /-- saved `rbp`, `rbx`, and `r12` read back from `rsp0 - 8`, `rsp0 - 16`, and `rsp0 - 24` -/
-  savedCallee :
-    s16.loadAt 8 (t.ctx.rsp0.toNat - 8) = some (some t.rbp0) ∧
-      s16.loadAt 8 (t.ctx.rsp0.toNat - 16) = some (some t.rbx0) ∧
-      s16.loadAt 8 (t.ctx.rsp0.toNat - 24) = some (some t.r120)
+  savedCallee : SavedCalleeLoads t.ctx s16 t.rbp0 t.rbx0 t.r120
 
 /-- Runs instructions 0..8 symbolically via `simExec_sound`. -/
 private theorem transfer_prologue (t : TransferCtx) :
@@ -612,17 +616,16 @@ private theorem transfer_prologue (t : TransferCtx) :
         simp [transferInstrs, simExec, simStep, stubNextSpOff, prologueSym, push3State, setReg_regs,
           t.rbpEq, t.rbxEq, t.r12Eq, t.argsOk.fdEq, t.argsOk.bufEq, t.argsOk.lenEq])
 
-/-- Runs instructions 0..15 of `transferInstrs` (prologue, `GetStdHandle`, and argument setup) in
-17 Windows steps, yielding `PrefixOut`. -/
+/-- Runs instructions 0..15 of `transferInstrs` in 17 Windows steps, yielding `PrefixOut`. -/
 private theorem transfer_prefix (t : TransferCtx) : ∃ s16, PrefixOut t s16 := by
   have hmin := t.ctx.minAddr
   obtain ⟨s9, out9⟩ := transfer_prologue t
   obtain ⟨s10, c10⟩ := step_callThunk (off := 72) out9.atPc ⟨t.instrAt 9 rfl, out9.rsp, by decide⟩
   obtain ⟨r911, at10⟩ :=
     evalK32GetStd c10
-      ⟨⟨(c10.pure.regs .rcx (by simp)).trans (by simp [out9.equiv.1, prologueSym, setReg_regs]),
-          t.argsOk.fdLt, t.handleAt⟩,
-        c10.pure.exitStatus.trans out9.atPc.running, c10.pure.mem.regions.trans out9.atPc.regions⟩
+      ⟨(c10.pure.regs .rcx (by simp)).trans (by simp [out9.equiv.1, prologueSym, setReg_regs]),
+        t.argsOk.fdLt, t.handleAt, c10.pure.exitStatus.trans out9.atPc.running,
+        c10.pure.mem.regions.trans out9.atPc.regions⟩
   let s11 :=
     win64Return s10 t.handleWord (t.ctx.rsp0 - 72) (t.ctx.pcAddr 10) (t.ctx.rsp0 - 80).toNat
   have hrsp11 : s11.regs .rsp = some (t.ctx.rsp0 - 72) := by simp [s11, win64Return, setReg]
@@ -676,7 +679,7 @@ private theorem transfer_prefix (t : TransferCtx) : ∃ s16, PrefixOut t s16 := 
       ⟨(hload9 _ (by omega)).trans hsaved.at8, (hload9 _ (by omega)).trans hsaved.at16,
         (hload9 _ (by omega)).trans hsaved.at24⟩⟩
 
-/-! ## I/O kernel32 call (`ReadFile` / `WriteFile`) and epilogue -/
+/-! ## Kernel32 I/O call and epilogue -/
 
 /-- Outcome of executing instruction 16, `call ReadFile` or `call WriteFile`, in 2 Windows steps.
 This is proof-only evidence. -/
@@ -722,31 +725,41 @@ private structure IoOut (t : TransferCtx) (s16 : MachState) (res : TransferCallR
 private abbrev ioCounted (t : TransferCtx) (sysRes : TransferCallRes) : MachState :=
   sysRes.state.stored 4 (t.ctx.rsp0 - 32).toNat (BitVec.ofNat 64 sysRes.event.answer.result)
 
+/-- Preconditions for `transfer_io_undef` showing byte `x` stays defined across the prefix, thunk
+call, and I/O system call. This is proof-only evidence. -/
+private structure IoUndefReady (t : TransferCtx) (s16 s17 : MachState) (sysRes : TransferCallRes)
+    (x : Nat) : Prop where
+  /-- prefix execution outcome at `s16` -/
+  pref : PrefixOut t s16
+  /-- thunk entry outcome at `s17` -/
+  thunk : CallThunkOut t.ctx 16 t.fnName 72 s16 s17
+  /-- I/O system call outcome at `sysRes` -/
+  sys : TransferSysOut t s17 sysRes
+  /-- `x` lies outside the 32-byte Win64 shadow space -/
+  outShadow : ¬t.ctx.shadowSpan x
+  /-- every byte in entry memory is defined -/
+  allDef : ∀ a, t.ctx.call.state.undef a = false
+
 /-- Definedness outside `[rsp0 - 72, rsp0 - 40)` holds after the I/O kernel32 call when every
 entry byte is defined. -/
 private theorem transfer_io_undef {t : TransferCtx} {s16 s17 : MachState} {sysRes : TransferCallRes}
-    {x : Nat}
-    (hcall :
-      PrefixOut t s16 ∧ CallThunkOut t.ctx 16 t.fnName 72 s16 s17 ∧ TransferSysOut t s17 sysRes)
-    (hx : ¬t.ctx.shadowSpan x ∧ ∀ a, t.ctx.call.state.undef a = false) :
-    (ioCounted t sysRes).undef x = false := by
-  obtain ⟨pref, c17, sys⟩ := hcall
+    {x : Nat} (h : IoUndefReady t s16 s17 sysRes x) : (ioCounted t sysRes).undef x = false := by
   have hcalledDef : sysRes.state.undef x = false := by
     by_cases hb : InSpan t.args.buf.toNat (t.args.buf.toNat + t.args.length.toNat) x
     · have hnot : ¬t.ctx.frameSpan x := by
         simp only [TransferCtx.ctx, StubCtx.frameSpan, InSpan] at hb ⊢
         rcases t.bufDisjoint with hz | hlo | hhi <;> omega
-      have hu := sys.keptTgt.undef x hnot
+      have hu := h.sys.keptTgt.undef x hnot
       dsimp only at hu
       rw [hu]
       simp only [tTgt]
       split
       · rfl
-      · exact hx.2 x
-    · have hu := sys.bufFrame.undef x hb
+      · exact h.allDef x
+    · have hu := h.sys.bufFrame.undef x hb
       dsimp only at hu
       rw [hu]
-      exact c17.pure.undefPres x (by simp) (pref.pure.undefPres x hx.1 (hx.2 x))
+      exact h.thunk.pure.undefPres x (by simp) (h.pref.pure.undefPres x h.outShadow (h.allDef x))
   simp only [ioCounted, MachState.stored_undef]
   split
   · rfl
@@ -809,7 +822,7 @@ private theorem transfer_io_k32 (t : TransferCtx) {s16 s17 : MachState} (pref : 
               false
             from
             t.ctx.k32Guard_false (off := 72) (c17.pure.mem.regions.trans pref.at16.regions)
-              (by decide) ⟨by decide, by decide⟩,
+              (.inr rfl),
         Bool.false_eq_true, ↓reduceIte, c17.popEq, Option.bind_some, hrcx17, t.handleIdx, hr817,
         hz17, ne_eq, not_true_eq_false, hrdx17,
         show BitVec.ofNat 64 (t.args.length.toNat % 2 ^ 32) = t.args.length from
@@ -868,7 +881,7 @@ private theorem transfer_ioCall (t : TransferCtx) {s16 : MachState} (pref : Pref
         (hk.otherRegs r hr).trans
           ((sys.regs.2 r (fun h => hr (.inr (.inl h)))).trans
             (c17.pure.regs r (fun h => hr (.inr (.inr h)))))⟩,
-      fun x hx hdef => hk.undefOut x hx (transfer_io_undef ⟨pref, c17, sys⟩ ⟨hx, hdef⟩)⟩
+      fun x hx hdef => hk.undefOut x hx (transfer_io_undef ⟨pref, c17, sys, hx, hdef⟩)⟩
   rw [memFrame_loadAt hsh fun _ _ h => by
       simp only [StubCtx.shadowSpan, InSpan] at h
       omega,
@@ -915,9 +928,9 @@ private theorem transfer_epilogue_step (t : TransferCtx) {s16 : MachState} {ioRe
             fun _ h => by omega, by simp, ⟨by simp, by simp⟩, ⟨by simp, by simp⟩,
             ⟨by simp, by simp⟩, trivial⟩⟩
       (evalEpilogue10 (c := t.ctx) (fnName := t.fnName) hio.loadCount
-        ⟨(hload16 _ (by omega) (by omega)).trans pref.savedCallee.2.2,
-          (hload16 _ (by omega) (by omega)).trans pref.savedCallee.2.1,
-          (hload16 _ (by omega) (by omega)).trans pref.savedCallee.1⟩)
+        ⟨(hload16 _ (by omega) (by omega)).trans pref.savedCallee.at8,
+          (hload16 _ (by omega) (by omega)).trans pref.savedCallee.at16,
+          (hload16 _ (by omega) (by omega)).trans pref.savedCallee.at24⟩)
   exact
     ⟨s27, out,
       (memFrame_loadAt out.pure.mem fun _ _ h => by

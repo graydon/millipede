@@ -225,16 +225,27 @@ private def setCCallResults (entry : CEntry) (words : List Nat) (result : Nat) (
       (s.setReg .rax (BitVec.ofNat 64 result)).setReg .rdx (BitVec.ofNat 64 (result / 2 ^ 64))
     else s.setReg .rax (BitVec.ofNat 64 result)
 
+/-- Projections preserved by `setCCallResults`: memory, undefinedness, exit status, and every
+register other than `rax` and `rdx`. This is proof-only evidence. -/
+private structure SetCCallResultsProj (entry : CEntry) (words : List Nat) (result : Nat)
+    (s : MachState) : Prop where
+  /-- memory is unchanged -/
+  mem : (setCCallResults entry words result s).mem = s.mem
+  /-- undefinedness marks are unchanged -/
+  undef : (setCCallResults entry words result s).undef = s.undef
+  /-- exit status is unchanged -/
+  exitStatus : (setCCallResults entry words result s).exitStatus = s.exitStatus
+  /-- registers other than `rax` and `rdx` are unchanged -/
+  regs : ∀ r, r ≠ .rax → r ≠ .rdx → (setCCallResults entry words result s).regs r = s.regs r
+
 /-- `setCCallResults` leaves memory, undefinedness, exit status, and all registers besides `rax`
 and `rdx` unchanged. -/
 private theorem setCCallResults_props (entry : CEntry) (words : List Nat) (result : Nat)
-    (s : MachState) :
-    ((setCCallResults entry words result s).mem = s.mem ∧
-        (setCCallResults entry words result s).undef = s.undef) ∧
-      ((setCCallResults entry words result s).exitStatus = s.exitStatus ∧
-        ∀ r, r ≠ .rax → r ≠ .rdx → (setCCallResults entry words result s).regs r = s.regs r) := by
-  by_cases h1 : entry.hiddenResult = true <;> by_cases h2 : entry.resultWords = 2 <;>
-    simp [setCCallResults, MachState.setReg, h1, h2]
+    (s : MachState) : SetCCallResultsProj entry words result s := by
+  refine ⟨?_, ?_, ?_, ?_⟩
+  all_goals
+    by_cases h1 : entry.hiddenResult = true <;> by_cases h2 : entry.resultWords = 2 <;>
+      simp [setCCallResults, MachState.setReg, h1, h2]
   all_goals
     intro r hrax hrdx
     simp [hrax, hrdx]
@@ -327,7 +338,7 @@ private theorem ccall_exitOk_mem {d : CCallAnswerData} (ready : CCallAnswerReady
           else
             (d.linMem.writeBuffers d.words d.buffers.writes d.extern.answer.bytesOut).bytes a := by
   intro a outside
-  have hmemEq : target.mem (ccallNextState d) = d.answeredMem := (setCCallResults_props ..).1.1
+  have hmemEq : target.mem (ccallNextState d) = d.answeredMem := (setCCallResults_props ..).mem
   rw [hmemEq]
   have hsub := toNat_sub_eight ready.room
   have hout : inRange ((d.sp - 8).toNat + 8 - 8) 8 a = false := outside
@@ -362,8 +373,8 @@ private theorem ccall_exitOk {d : CCallAnswerData} (ready : CCallAnswerReady d) 
         mem := d.linMem.writeBuffers d.words d.buffers.writes d.extern.answer.bytesOut
         world := d.extern.world } (ccallNextState d) := by
   have hprops := setCCallResults_props d.entry d.words d.extern.answer.result
-  have hmemEq : target.mem (ccallNextState d) = d.answeredMem := (hprops _).1.1
-  have hundefEq : target.undef (ccallNextState d) = d.undef := (hprops _).1.2
+  have hmemEq : target.mem (ccallNextState d) = d.answeredMem := (hprops _).mem
+  have hundefEq : target.undef (ccallNextState d) = d.undef := (hprops _).undef
   have linRegions :=
     (writeBuffers_bytes d.words 0 d.buffers.writes d.linMem d.linMem d.extern.answer.bytesOut).1
   have regions : d.answeredMem.regions = d.state.mem.regions :=
@@ -372,15 +383,15 @@ private theorem ccall_exitOk {d : CCallAnswerData} (ready : CCallAnswerReady d) 
     ready.writtenDefined fun a => by
       simp [stored, MachState.markBytes, MachState.setReg, ready.defined]
   refine
-    ⟨rfl, ((hprops _).2.1).trans ready.running, ?_, fun reg hr => ?_, ccallNextState_results d, rfl,
-      ccall_exitOk_mem ready, by
+    ⟨rfl, ((hprops _).exitStatus).trans ready.running, ?_, fun reg hr => ?_,
+      ccallNextState_results d, rfl, ccall_exitOk_mem ready, by
       rw [hmemEq, regions]
       rfl, fun a => by
       rw [hundefEq]
       exact hdef a, fun a h => ?_, fun a h => ?_⟩
   · show (ccallNextState d).regs .rsp = some (d.sp - 8#64 + 8#64)
     rw [BitVec.sub_add_cancel]
-    exact ((hprops _).2.2 .rsp (by decide) (by decide)).trans (by simp [MachState.setReg])
+    exact ((hprops _).regs .rsp (by decide) (by decide)).trans (by simp [MachState.setReg])
   · change reg ∈ Reg.rbp :: calleeSaved at hr
     change (setCCallResults d.entry d.words d.extern.answer.result _).regs reg = d.state.regs reg
     cases reg with
@@ -391,7 +402,7 @@ private theorem ccall_exitOk {d : CCallAnswerData} (ready : CCallAnswerReady d) 
     | r14
     | r15 =>
       exact
-        ((hprops _).2.2 _ (by decide) (by decide)).trans
+        ((hprops _).regs _ (by decide) (by decide)).trans
           (by
             simp [stored, MachState.markBytes, MachState.setReg, MachState.forgetRegs,
               callerSavedRegs])

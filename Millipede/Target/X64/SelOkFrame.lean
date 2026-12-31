@@ -35,13 +35,24 @@ private theorem load_rsp {state : MachState} {a : Nat}
   simp [MachState.load, MachState.addr, Sel.slotMem, held, Nat.mod_eq_of_lt fits]
   rfl
 
+/-- Preconditions for `adjust_run` adjusting `rsp` from `a` to `b` by `bytes` with `op`. This is
+proof-only evidence. -/
+private structure AdjustReady (op : AluOp) (bytes a b : Nat) (state : MachState) : Prop where
+  /-- `rsp` currently holds `a` -/
+  rsp : state.regs .rsp = some (BitVec.ofNat 64 a)
+  /-- `a` fits in 64 bits -/
+  aLt : a < 2 ^ 64
+  /-- `b` fits in 64 bits -/
+  bLt : b < 2 ^ 64
+  /-- zero adjustment leaves `rsp` unchanged -/
+  zeroEq : bytes = 0 → a = b
+  /-- `op.eval` on `a` and `bytes` produces `b` -/
+  evalEq : (op.eval (BitVec.ofNat 64 a) (BitVec.ofNat 64 bytes)).value = some (BitVec.ofNat 64 b)
+
 /-- Adding or subtracting `bytes` on `rsp` runs as an `SpRun` within `[min a b, max a b]` and
 writes only `rsp`. -/
 private theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
-    (h : state.regs .rsp = some (BitVec.ofNat 64 a) ∧ a < 2 ^ 64 ∧ b < 2 ^ 64)
-    (hop :
-      (bytes = 0 → a = b) ∧
-        (op.eval (BitVec.ofNat 64 a) (BitVec.ofNat 64 bytes)).value = some (BitVec.ofNat 64 b)) :
+    (ready : AdjustReady op bytes a b state) :
     ∃ final : MachState,
       SpRun target (if bytes = 0 then [] else [.aluRI op .rsp bytes]) ⟨min a b, max a b, [.rsp], []⟩
           state final ∧
@@ -50,9 +61,10 @@ private theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
   · simp only [h0, ↓reduceIte]
     exact
       ⟨state,
-        (SpRun.refl (spIn_ofNat h.1 h.2.1 (Nat.min_le_left ..) (Nat.le_max_left ..))).weaken
+        (SpRun.refl
+              (spIn_ofNat ready.rsp ready.aLt (Nat.min_le_left ..) (Nat.le_max_left ..))).weaken
           ⟨Nat.le_refl _, Nat.le_refl _, by simp, by simp⟩,
-        by rw [h.1, hop.1 h0]⟩
+        by rw [ready.rsp, ready.zeroEq h0]⟩
   · simp only [h0, ↓reduceIte]
     let final : MachState :=
       { state.setReg .rsp (BitVec.ofNat 64 b) with
@@ -60,10 +72,11 @@ private theorem adjust_run {op : AluOp} {bytes a b : Nat} {state : MachState}
     have hsp : final.regs .rsp = some (BitVec.ofNat 64 b) := by simp [final, MachState.setReg]
     exact
       ⟨final,
-        spRun_plain ⟨rfl, by simp [execPlain, h.1, hop.2, final]⟩
-          ⟨spIn_ofNat h.1 h.2.1 (Nat.min_le_left ..) (Nat.le_max_left ..),
-            spIn_ofNat hsp h.2.2 (Nat.min_le_right ..) (Nat.le_max_right ..)⟩
-          (writes_ripFlags (writes_setReg _ _ _) _ _),
+        spRun_plain
+          ⟨rfl, by simp [execPlain, ready.rsp, ready.evalEq, final],
+            spIn_ofNat ready.rsp ready.aLt (Nat.min_le_left ..) (Nat.le_max_left ..),
+            spIn_ofNat hsp ready.bLt (Nat.min_le_right ..) (Nat.le_max_right ..),
+            writes_ripFlags (writes_setReg _ _ _) _ _⟩,
         hsp⟩
 
 /-- Machine state reached after executing one `push` storing `val` at `top - 8 * (start + 1)`. -/
@@ -73,16 +86,29 @@ private abbrev pushNext (top start : Nat) (val : BitVec 64) (state : MachState) 
       val with
     rip := state.rip }
 
+/-- Preconditions for stepping a single `push r` at offset `start` below `top`. This is proof-only
+evidence. -/
+private structure PushStepReady (top start : Nat) (r : Reg) (val : BitVec 64) (state : MachState) :
+    Prop where
+  /-- `rsp` sits at `top - 8 * start` -/
+  rsp : state.regs .rsp = some (BitVec.ofNat 64 (top - 8 * start))
+  /-- `r` holds `val` -/
+  held : state.regs r = some val
+  /-- the new stack word fits below `top` -/
+  room : 8 * (start + 1) ≤ top
+  /-- `top` fits in 64 bits -/
+  topLt : top < 2 ^ 64
+  /-- the new stack word is writable -/
+  writable : state.mem.writable (top - 8 * (start + 1)) 8 = true
+
 /-- Executing a single `push r` lowers `rsp` by 8 bytes, writes `val` to the new stack word, and
 produces an `SpRun` over `[top - 8 * (start + 1), top - 8 * start]`. -/
 private theorem push_step_run {top start : Nat} {r : Reg} {val : BitVec 64} {state : MachState}
-    (hreg : state.regs .rsp = some (BitVec.ofNat 64 (top - 8 * start)) ∧ state.regs r = some val)
-    (hmem :
-      (8 * (start + 1) ≤ top ∧ top < 2 ^ 64) ∧
-        state.mem.writable (top - 8 * (start + 1)) 8 = true) :
+    (ready : PushStepReady top start r val state) :
     SpRun target [.push r] ⟨top - 8 * (start + 1), top - 8 * start, [.rsp], [top - 8 * (start + 1)]⟩
       state (pushNext top start val state) := by
-  obtain ⟨⟨hroom, hlt⟩, hwr⟩ := hmem
+  have hroom := ready.room
+  have hlt := ready.topLt
   have hsp :
     (pushNext top start val state).regs .rsp = some (BitVec.ofNat 64 (top - 8 * (start + 1))) := by
     simp [stored, MachState.setReg, MachState.markBytes]
@@ -94,12 +120,12 @@ private theorem push_step_run {top start : Nat} {r : Reg} {val : BitVec 64} {sta
   exact
     spRun_plain
       ⟨rfl, by
-        simp only [pushNext, execPlain, MachState.pushOpt, hreg.1, hreg.2, sub, Option.bind_eq_bind,
-          Option.bind_some, Option.pure_def, BitVec.toNat_ofNat,
+        simp only [pushNext, execPlain, MachState.pushOpt, ready.rsp, ready.held, sub,
+          Option.bind_eq_bind, Option.bind_some, Option.pure_def, BitVec.toNat_ofNat,
           Nat.mod_eq_of_lt (by omega : top - 8 * (start + 1) < 2 ^ 64)]
-        rw [storeAt_some val (by simpa [MachState.setReg] using hwr)]
-        rfl⟩
-      ⟨spIn_ofNat hreg.1 (by omega)
+        rw [storeAt_some val (by simpa [MachState.setReg] using ready.writable)]
+        rfl,
+        spIn_ofNat ready.rsp (by omega)
           (by
             dsimp only
             omega)
@@ -107,8 +133,8 @@ private theorem push_step_run {top start : Nat} {r : Reg} {val : BitVec 64} {sta
         spIn_ofNat hsp (by omega) (Nat.le_refl _)
           (by
             dsimp only
-            omega)⟩
-      (writes_ripFlags (writes_setReg _ _ _ |>.trans (writes_stored _ _ _)) _ state.flags)
+            omega),
+        writes_ripFlags (writes_setReg _ _ _ |>.trans (writes_stored _ _ _)) _ state.flags⟩
 
 /-- Machine state reached after executing one `pop r` loading `val` from
 `top - 8 * (start + 1)`. -/
@@ -116,16 +142,29 @@ private abbrev popNext (top start : Nat) (r : Reg) (val : BitVec 64) (mid : Mach
     MachState :=
   { (mid.setReg .rsp (BitVec.ofNat 64 (top - 8 * start))).setReg r val with rip := mid.rip }
 
+/-- Preconditions for stepping a single `pop r` at offset `start` below `top`. This is proof-only
+evidence. -/
+private structure PopStepReady (top start : Nat) (r : Reg) (val : BitVec 64) (mid : MachState) :
+    Prop where
+  /-- `rsp` sits at `top - 8 * (start + 1)` -/
+  rsp : mid.regs .rsp = some (BitVec.ofNat 64 (top - 8 * (start + 1)))
+  /-- the word at `rsp` holds `val` -/
+  loaded : mid.loadAt 8 (top - 8 * (start + 1)) = some (some val)
+  /-- destination register `r` is not `rsp` -/
+  notRsp : r ≠ .rsp
+  /-- the popped word fits below `top` -/
+  room : 8 * (start + 1) ≤ top
+  /-- `top` fits in 64 bits -/
+  topLt : top < 2 ^ 64
+
 /-- Executing a single `pop r` raises `rsp` by 8 bytes, loads `val` into `r`, and produces an
 `SpRun` over `[top - 8 * (start + 1), top - 8 * start]`. -/
 private theorem pop_step_run {top start : Nat} {r : Reg} {val : BitVec 64} {mid : MachState}
-    (hreg :
-      mid.regs .rsp = some (BitVec.ofNat 64 (top - 8 * (start + 1))) ∧
-        mid.loadAt 8 (top - 8 * (start + 1)) = some (some val))
-    (hok : r ≠ .rsp ∧ 8 * (start + 1) ≤ top ∧ top < 2 ^ 64) :
+    (ready : PopStepReady top start r val mid) :
     SpRun target [.pop r] ⟨top - 8 * (start + 1), top - 8 * start, [.rsp, r], []⟩ mid
       (popNext top start r val mid) := by
-  obtain ⟨hne, hroom, hlt⟩ := hok
+  have hroom := ready.room
+  have hlt := ready.topLt
   have add : BitVec.ofNat 64 (top - 8 * (start + 1)) + 8 = BitVec.ofNat 64 (top - 8 * start) :=
     BitVec.eq_of_toNat_eq
       (by
@@ -133,15 +172,15 @@ private theorem pop_step_run {top start : Nat} {r : Reg} {val : BitVec 64} {mid 
         omega)
   have hsp :
     (popNext top start r val mid).regs .rsp = some (BitVec.ofNat 64 (top - 8 * start)) := by
-    simp [MachState.setReg, Ne.symm hne]
+    simp [MachState.setReg, Ne.symm ready.notRsp]
   exact
     spRun_plain
       ⟨rfl, by
-        simp only [popNext, execPlain, MachState.pop, hreg.1, hreg.2, add, Option.bind_eq_bind,
-          Option.bind_some, Option.pure_def, BitVec.toNat_ofNat,
+        simp only [popNext, execPlain, MachState.pop, ready.rsp, ready.loaded, add,
+          Option.bind_eq_bind, Option.bind_some, Option.pure_def, BitVec.toNat_ofNat,
           Nat.mod_eq_of_lt (by omega : top - 8 * (start + 1) < 2 ^ 64), MachState.setRegOpt,
-          MachState.setReg]⟩
-      ⟨spIn_ofNat hreg.1 (by omega) (Nat.le_refl _)
+          MachState.setReg],
+        spIn_ofNat ready.rsp (by omega) (Nat.le_refl _)
           (by
             dsimp only
             omega),
@@ -149,9 +188,9 @@ private theorem pop_step_run {top start : Nat} {r : Reg} {val : BitVec 64} {mid 
           (by
             dsimp only
             omega)
-          (Nat.le_refl _)⟩
-      (writes_ripFlags (writes_setReg mid .rsp _ |>.trans (writes_setReg _ r val)) mid.rip
-        mid.flags)
+          (Nat.le_refl _),
+        writes_ripFlags (writes_setReg mid .rsp _ |>.trans (writes_setReg _ r val)) mid.rip
+          mid.flags⟩
 
 /-- A state ready for pushes of `regs` holding `value`. This is proof-only evidence. -/
 private structure PushReady (top start : Nat) (regs : List Reg) (value : Reg → BitVec 64)
@@ -213,7 +252,7 @@ private theorem pushes_run {top start : Nat} {value : Reg → BitVec 64} {regs :
       SelTarget.writable_sub hwr (by omega) (by omega)
     have r1 :=
       push_step_run (top := top) (start := start) (r := r) (val := value r)
-        ⟨ready.rsp, (ready.held r (by simp)).2⟩ ⟨⟨by omega, hr.2⟩, hwr1⟩
+        ⟨ready.rsp, (ready.held r (by simp)).2, by omega, hr.2, hwr1⟩
     obtain ⟨final, rTail, pTail⟩ :=
       ih (start := start + 1)
         ⟨by simp [MachState.setReg], fun r' hr' =>
@@ -228,12 +267,11 @@ private theorem pushes_run {top start : Nat} {value : Reg → BitVec 64} {regs :
     refine
       ⟨final,
         SpRun.seqWiden r1 rTail
-          ⟨⟨by
-              dsimp only
-              omega, by
-              dsimp only
-              omega⟩,
-            fun _ hx => (List.mem_append.mp hx).elim id id, fun _ hw =>
+          ⟨by
+            dsimp only [SpFrame.join]
+            omega, by
+            dsimp only [SpFrame.join]
+            omega, fun _ hx => (List.mem_append.mp hx).elim id id, fun _ hw =>
             (List.mem_append.mp hw).elim
               (fun h1 => List.mem_cons.mpr (.inl (List.mem_singleton.mp h1)))
               (fun h2 => List.mem_cons_of_mem _ (by simpa [List.range'_succ] using h2))⟩,
@@ -283,8 +321,8 @@ private theorem pops_run {top start : Nat} {value : Reg → BitVec 64} {regs : L
       pop_step_run (top := top) (start := start) (r := r) (val := value r)
         ⟨by simpa using pRest .rsp (by simp),
           (loadAt_writes rRest.writes ⟨ready.defined, fun _ hw => nomatch hw⟩).trans
-            (ready.loads 0 (by simp))⟩
-        ⟨ready.notRsp r (by simp), by omega, hr.2⟩
+            (ready.loads 0 (by simp)),
+          ready.notRsp r (by simp), by omega, hr.2⟩
     refine ⟨popNext top start r (value r) mid, ?_, fun r' hr' => ?_⟩
     · rw [show
           ((r :: rest).reverse.map .pop : List target.Instr) = rest.reverse.map .pop ++ [.pop r]
@@ -293,12 +331,11 @@ private theorem pops_run {top start : Nat} {value : Reg → BitVec 64} {regs : L
           simp]
       exact
         SpRun.seqWiden rRest rLast
-          ⟨⟨by
-              dsimp only
-              omega, by
-              dsimp only
-              omega⟩,
-            fun x hx => by
+          ⟨by
+            dsimp only [SpFrame.join]
+            omega, by
+            dsimp only [SpFrame.join]
+            omega, fun x hx => by
             change x ∈ (Reg.rsp :: rest) ++ [Reg.rsp, r] at hx
             change x ∈ Reg.rsp :: r :: rest
             simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hx ⊢
@@ -367,6 +404,16 @@ private structure HeadPost (frame : Frame) (top : Nat) (entry headed : MachState
       headed.loadAt 8 (top - 8 * (1 + i + 1)) =
         some (some ((entry.regs (Reg.rbp :: frame.savedRegs)[i]).getD 0))
 
+/-- Post-state facts left by `push rbp; mov rbp, rsp` in `head_link_run`. This is proof-only
+evidence. -/
+private structure HeadLinkPost (top : Nat) (entry framed : MachState) : Prop where
+  /-- `rsp` sits at `top - 16` -/
+  rsp : framed.regs .rsp = some (BitVec.ofNat 64 (top - 16))
+  /-- `rbp` holds the frame pointer `top - 16` -/
+  rbp : framed.regs .rbp = some (BitVec.ofNat 64 (top - 16))
+  /-- the entry `rbp` word reads back from `top - 16` -/
+  savedRbp : framed.loadAt 8 (top - 16) = some (some ((entry.regs .rbp).getD 0))
+
 /-- Runs `push rbp; mov rbp, rsp` as an `SpRun`, leaving `rsp = rbp = top - 16` and the saved
 `rbp` word at `top - 16`. -/
 private theorem head_link_run {frame : Frame} {top : Nat} {entry : MachState}
@@ -374,9 +421,7 @@ private theorem head_link_run {frame : Frame} {top : Nat} {entry : MachState}
     ∃ framed : MachState,
       SpRun target [.push .rbp, .movRR .rbp .rsp] ⟨top - 16, top - 8, [.rsp, .rbp], [top - 16]⟩
           entry framed ∧
-        (framed.regs .rsp = some (BitVec.ofNat 64 (top - 16)) ∧
-          framed.regs .rbp = some (BitVec.ofNat 64 (top - 16)) ∧
-          framed.loadAt 8 (top - 16) = some (some ((entry.regs .rbp).getD 0))) := by
+        HeadLinkPost top entry framed := by
   have stack := frame_stackBytes ready.wordBytes
   have room := ready.room
   rw [stack] at room
@@ -384,7 +429,7 @@ private theorem head_link_run {frame : Frame} {top : Nat} {entry : MachState}
     SelTarget.writable_sub ready.writable (by omega) (by omega)
   have rPush :=
     push_step_run (top := top) (start := 1) (r := .rbp) (val := (entry.regs .rbp).getD 0)
-      ⟨ready.rsp, (ready.value .rbp (by simp)).2⟩ ⟨⟨by omega, room.2⟩, hwrRbp⟩
+      ⟨ready.rsp, (ready.value .rbp (by simp)).2, by omega, room.2, hwrRbp⟩
   let pushed : MachState := pushNext top 1 ((entry.regs .rbp).getD 0) entry
   have rbpRsp : pushed.regs .rsp = some (BitVec.ofNat 64 (top - 16)) := by
     simp [pushed, stored, MachState.setReg, MachState.markBytes]
@@ -396,17 +441,16 @@ private theorem head_link_run {frame : Frame} {top : Nat} {entry : MachState}
     ⟨_,
       SpRun.seqWiden (f := ⟨top - 16, top - 8, [.rsp, .rbp], [top - 16]⟩) rPush
         (SpRun.ofStraight rMov0 (spIn_ofNat rbpRsp (by omega) (Nat.le_refl _) (Nat.le_refl _)))
-        ⟨⟨by
-            dsimp only
-            omega, by
-            dsimp only
-            omega⟩,
-          fun _ h => h, fun _ h => by simpa [SelFootprint.ofRegs] using h⟩,
-      (rMov0.kept .rsp (by decide : Reg.rsp ∉ ([.rbp] : List Reg))).trans rbpRsp, by
-      simp [MachState.setReg],
-      (loadAt_writes rMov0.writes
-            ⟨rPush.writes.defined ready.defined, by simp [SelFootprint.ofRegs]⟩).trans
-        (loadAt_stored_same8 _ _ hwrRbp)⟩
+        ⟨by
+          dsimp only [SpFrame.join]
+          omega, by
+          dsimp only [SpFrame.join]
+          omega, fun _ h => h, fun _ h => by simpa [SpFrame.join, SelFootprint.ofRegs] using h⟩,
+      ⟨(rMov0.kept .rsp (by decide : Reg.rsp ∉ ([.rbp] : List Reg))).trans rbpRsp, by
+        simp [MachState.setReg],
+        (loadAt_writes rMov0.writes
+              ⟨rPush.writes.defined ready.defined, by simp [SelFootprint.ofRegs]⟩).trans
+          (loadAt_stored_same8 _ _ hwrRbp)⟩⟩
 
 /-- The prologue head pushes `rbp`, links `rbp := rsp`, pushes `frame.savedRegs`, and reserves
 `frame.bodyBytes` as a single composed `SpRun`. -/
@@ -425,7 +469,7 @@ private theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
   obtain ⟨all, rPushSaved, popSaved⟩ :=
     pushes_run (top := top) (start := 2) (value := fun r => (entry.regs r).getD 0) (regs :=
       frame.savedRegs)
-      ⟨hLink.1, fun r hr => by
+      ⟨hLink.rsp, fun r hr => by
         obtain ⟨ne, ne'⟩ :=
           (by decide : ∀ r ∈ calleeSaved, r ≠ .rsp ∧ r ≠ .rbp) r (ready.saved r hr)
         exact
@@ -439,18 +483,17 @@ private theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
         rLink.writes.defined ready.defined⟩
   obtain ⟨headed, rSub, subRsp⟩ :=
     adjust_run (op := .sub) (bytes := frame.bodyBytes) (b := top - frame.stackBytes)
-      ⟨popSaved.rsp, by omega, by omega⟩
-      ⟨by omega, by
+      ⟨popSaved.rsp, by omega, by omega, by omega, by
         simp [AluOp.eval, BitVec.toNat_eq, BitVec.toNat_sub]
         omega⟩
   refine
     ⟨headed,
       SpRun.seqWiden (rLink.append rPushSaved) rSub
-        ⟨⟨by
-            dsimp only [SpFrame.join]
-            omega, by
-            dsimp only [SpFrame.join]
-            omega⟩,
+        ⟨by
+          dsimp only [SpFrame.join]
+          omega, by
+          dsimp only [SpFrame.join]
+          omega,
           (by decide : ∀ r : Reg, r ∈ (([.rsp, .rbp] ++ [.rsp]) ++ [.rsp]) → r ∈ [.rsp, .rbp]),
           fun _ hw => by
           simp only [SpFrame.join, List.append_nil, List.mem_append, List.mem_singleton] at hw
@@ -461,7 +504,7 @@ private theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
       have hrbp : headed.regs .rbp = some (BitVec.ofNat 64 (top - 16)) :=
         (rSub.writes.regs .rbp (by decide : Reg.rbp ∉ ([.rsp] : List Reg))).trans
           ((rPushSaved.writes.regs .rbp (by decide : Reg.rbp ∉ ([.rsp] : List Reg))).trans
-            hLink.2.1)
+            hLink.rbp)
       simp [hrbp], fun i h => ?_⟩
   rw [loadAt_writes rSub.writes ⟨popSaved.defined, by simp⟩]
   cases i with
@@ -471,7 +514,7 @@ private theorem head_run {frame : Frame} {top : Nat} {entry : MachState}
           obtain ⟨j, hj, rfl⟩ := List.mem_map.mp hw
           simp at hj
           omega⟩]
-    exact hLink.2.2
+    exact hLink.savedRbp
   | succ i =>
     rw [show 1 + (i + 1) + 1 = 2 + i + 1 by omega]
     exact popSaved.loads i (by simpa using h)
@@ -497,36 +540,50 @@ public theorem enter_runs : target.EnterRuns := by
   simp only [inRange, Bool.and_eq_false_iff, decide_eq_false_iff_not] at out ⊢
   omega
 
+/-- Preconditions for `leave_body_run` entering the epilogue with `rsp` at the bottom of the frame
+and all pushed register words intact. This is proof-only evidence. -/
+private structure LeaveBodyReady (frame : Frame) (top : Nat) (entry state : MachState) : Prop where
+  /-- `rsp` sits at `top - frame.stackBytes` -/
+  rsp : state.regs .rsp = some (BitVec.ofNat 64 (top - frame.stackBytes))
+  /-- every byte in `state` is defined -/
+  defined : ∀ a, state.undef a = false
+  /-- each pushed register word reads back from its saved stack slot -/
+  loads :
+    ∀ i (hi : i < (Reg.rbp :: frame.savedRegs).length),
+      state.loadAt 8 (top - 8 * (1 + i + 1)) =
+        some (some ((entry.regs (Reg.rbp :: frame.savedRegs)[i]).getD 0))
+
+/-- Post-state facts left by `leave_body_run` recording restored `rsp` and saved registers. This is
+proof-only evidence. -/
+private structure PopsPost (frame : Frame) (top : Nat) (entry next : MachState) : Prop where
+  /-- `rsp` returns to `top - 8` -/
+  rsp : next.regs .rsp = some (BitVec.ofNat 64 (top - 8))
+  /-- `rbp` and all saved registers match their entry values -/
+  saved : ∀ r ∈ Reg.rbp :: frame.savedRegs, next.regs r = entry.regs r
+
 /-- Releases `frame.bodyBytes` and pops `frame.savedRegs.reverse` and `rbp` as a single `SpRun`
 for `leave frame`. -/
 private theorem leave_body_run {frame : Frame} {top : Nat} {entry state : MachState}
-    (ready : EnterReady frame top entry)
-    (h :
-      state.regs .rsp = some (BitVec.ofNat 64 (top - frame.stackBytes)) ∧
-        (∀ a, state.undef a = false) ∧
-        ∀ i (hi : i < (Reg.rbp :: frame.savedRegs).length),
-          state.loadAt 8 (top - 8 * (1 + i + 1)) =
-            some (some ((entry.regs (Reg.rbp :: frame.savedRegs)[i]).getD 0))) :
+    (ready : EnterReady frame top entry) (h : LeaveBodyReady frame top entry state) :
     ∃ next : MachState,
       SpRun target (leave frame)
           ⟨top - frame.stackBytes, top, Reg.rsp :: Reg.rbp :: frame.savedRegs, []⟩ state next ∧
-        (next.regs .rsp = some (BitVec.ofNat 64 (top - 8)) ∧
-          ∀ r ∈ Reg.rbp :: frame.savedRegs, next.regs r = entry.regs r) := by
+        PopsPost frame top entry next := by
   have stack := frame_stackBytes ready.wordBytes
   have hroom := ready.room
   have savedLen : (Reg.rbp :: frame.savedRegs).length = frame.savedRegs.length + 1 := rfl
   obtain ⟨released, rAdd, addRsp⟩ :=
     adjust_run (op := .add) (bytes := frame.bodyBytes) (b :=
-      top - 8 * (1 + (Reg.rbp :: frame.savedRegs).length)) ⟨h.1, by omega, by omega⟩
-      ⟨by omega, by
+      top - 8 * (1 + (Reg.rbp :: frame.savedRegs).length))
+      ⟨h.rsp, by omega, by omega, by omega, by
         simp [AluOp.eval, BitVec.toNat_eq, BitVec.toNat_add, stack]
         omega⟩
   obtain ⟨next, rPops, postPops⟩ :=
     pops_run (top := top) (start := 1) (value := fun r => (entry.regs r).getD 0) (regs :=
       Reg.rbp :: frame.savedRegs) (state := released)
       ⟨addRsp, fun r hr => (ready.value r hr).1, ⟨by omega, hroom.2⟩, fun i hi => by
-        rw [loadAt_writes rAdd.writes ⟨h.2.1, by simp⟩]
-        exact h.2.2 i hi, rAdd.writes.defined h.2.1⟩
+        rw [loadAt_writes rAdd.writes ⟨h.defined, by simp⟩]
+        exact h.loads i hi, rAdd.writes.defined h.defined⟩
   have hleave :
     (leave frame : List target.Instr) =
       (if frame.bodyBytes = 0 then [] else [.aluRI .add .rsp frame.bodyBytes]) ++
@@ -544,24 +601,23 @@ private theorem leave_body_run {frame : Frame} {top : Nat} {entry state : MachSt
       rw [hleave]
       exact
         SpRun.seqWiden rAdd rPops
-          ⟨⟨by
-              dsimp only
-              rw [stack, savedLen]
-              omega, by
-              dsimp only
-              omega⟩,
-            fun _ hx =>
+          ⟨by
+            dsimp only [SpFrame.join]
+            rw [stack, savedLen]
+            omega, by
+            dsimp only [SpFrame.join]
+            omega, fun _ hx =>
             (List.mem_append.mp hx).elim
               (fun h1 => by
                 rw [List.mem_singleton.mp h1]
                 exact List.mem_cons_self ..)
               id,
-            fun _ hm => by simp at hm⟩,
-      by simpa using postPops .rsp (by simp), fun r hr => by
-      have hne := (ready.value r hr).1
-      have hp : next.regs r = some ((entry.regs r).getD 0) := by
-        simpa [hne] using postPops r (List.mem_cons_of_mem _ hr)
-      exact hp.trans (ready.value r hr).2.symm⟩
+            fun _ hm => by simp [SpFrame.join] at hm⟩,
+      ⟨by simpa using postPops .rsp (by simp), fun r hr => by
+        have hne := (ready.value r hr).1
+        have hp : next.regs r = some ((entry.regs r).getD 0) := by
+          simpa [hne] using postPops r (List.mem_cons_of_mem _ hr)
+        exact hp.trans (ready.value r hr).2.symm⟩⟩
 
 /-- The epilogue satisfies `SelTarget.LeaveRuns`, restoring the words `HeadPost.loads` records. -/
 public theorem leave_runs : target.LeaveRuns := by
@@ -590,7 +646,7 @@ public theorem leave_runs : target.LeaveRuns := by
         rw [savedLoad _ (by omega) (by omega)]
         exact post.loads i hi⟩
   have retLoad : next.load 8 (Sel.slotMem 0) = entry.load 8 (Sel.slotMem 0) := by
-    rw [load_rsp hPost.1 (by omega), load_rsp ready.rsp (by omega),
+    rw [load_rsp hPost.rsp (by omega), load_rsp ready.rsp (by omega),
       loadAt_writes rLeave.writes ⟨stateDefined, by simp⟩, savedLoad _ (by omega) (by omega),
       loadAt_writes rHead.writes
         ⟨defined, fun w hw => by
@@ -598,7 +654,7 @@ public theorem leave_runs : target.LeaveRuns := by
           simp at hi
           omega⟩]
   exact
-    ⟨next, rLeave.runs, hPost.1, retLoad.trans ret, hPost.2, fun (r : Reg) ne notSaved _ _ =>
+    ⟨next, rLeave.runs, hPost.rsp, retLoad.trans ret, hPost.saved, fun (r : Reg) ne notSaved _ _ =>
       rLeave.writes.regs r (fun hm => (List.mem_cons.mp hm).elim ne notSaved), rLeave.writes.mem_eq,
       rLeave.writes.defined stateDefined, rLeave.writes.world, rLeave.writes.exitStatus⟩
 

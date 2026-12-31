@@ -103,11 +103,17 @@ private theorem kernel32Call_cases {env : MachEnv} {handles : List Nat} {sym : S
       · simp [show sym ≠ "ReadFile" from fun hs => h2 (.inl hs),
           show sym ≠ "WriteFile" from fun hs => h2 (.inr hs)] at h
 
+/-- Witness that `state.rip` lies in `[addr, addr + count)`. This is proof-only evidence. -/
+private structure PcInRange (state : MachState) (addr count : Nat) : Prop where
+  /-- lower bound on `state.rip` -/
+  lo : addr ≤ state.rip.toNat
+  /-- upper bound on `state.rip` -/
+  hi : state.rip.toNat < addr + count
+
 /-- On an import-free instruction range, `windowsStep` agrees with `X64.step`. -/
 private theorem windowsStep_eq_on_guard {env : MachEnv} {loaded : Loader.Loaded} {state : MachState}
     {addr count : Nat} (hfree : windowsImportFree loaded.imports addr count = true)
-    (hrange : addr ≤ state.rip.toNat ∧ state.rip.toNat < addr + count) :
-    windowsStep env loaded state = step env state := by
+    (hrange : PcInRange state addr count) : windowsStep env loaded state = step env state := by
   unfold windowsStep step
   cases state.exitStatus.isSome with
   | true => simp
@@ -118,7 +124,7 @@ private theorem windowsStep_eq_on_guard {env : MachEnv} {loaded : Loader.Loaded}
         have hin : Backend.inRange addr count (BitVec.ofNat 64 imp.entry).toNat = true := by
           rw [beq_iff_eq.mp heq]
           simp only [Backend.inRange, Bool.and_eq_true, decide_eq_true_eq]
-          exact hrange
+          exact ⟨hrange.lo, hrange.hi⟩
         simp_all
     simp [hnone]
 
@@ -489,7 +495,7 @@ private theorem entryOk_retAt {s : ServiceStubSite} {c : ServiceCallData}
     Option.bind_some] at hr
   cases hld : c.entry.loadAt 8 c.sp.toNat <;> simp_all
 
-/-- Extracts linear-memory accessibility for a Linux `read` (0) or `write` (1) service call. -/
+/-- Extracts linear-memory accessibility for a Linux `read` or `write` service call. -/
 private theorem callServiceStub_bufAcc {s : ServiceStubSite} {c : ServiceCallData}
     {fd buf len : BitVec 64} (cReady : ServiceCallReady s c) (hArgsEq : c.args = [fd, buf, len]) :
     (s.number = 0 → c.linMem.writable buf.toNat len.toNat = true) ∧
@@ -618,7 +624,9 @@ private theorem callServiceStub_entered {s : ServiceStubSite} {c : ServiceCallDa
 This is proof-only evidence. -/
 private structure ServiceRetReady (s : ServiceStubSite) (c : ServiceCallData)
     (out' : CallOutcome 64) (res : RuntimeCall.RealisedOut) : Prop where
-  /-- syscall number is `0` (`read`) or `1` (`write`) -/
+  /-- entry call preconditions for `c` -/
+  callReady : ServiceCallReady s c
+  /-- syscall number is `0` or `1` -/
   num01 : s.number = 0 ∨ s.number = 1
   /-- linear/machine `PerformView` for the syscall -/
   pv :
@@ -663,20 +671,20 @@ private theorem callServiceStub_retEvent {s : ServiceStubSite} {c : ServiceCallD
 
 /-- Translating a realised non-exit Windows service stub call yields `windowsTarget.ExitOk`. -/
 private theorem callServiceStub_retView {s : ServiceStubSite} {c : ServiceCallData}
-    {out' : CallOutcome 64} {res : RuntimeCall.RealisedOut}
-    (ready : ServiceStubReady s ∧ ServiceCallReady s c) (h : ServiceRetReady s c out' res) :
+    {out' : CallOutcome 64} {res : RuntimeCall.RealisedOut} (sReady : ServiceStubReady s)
+    (h : ServiceRetReady s c out' res) :
     windowsTarget.ExitOk c.entry c.sp c.retAddr s.need c.hidden c.outcome res.final := by
-  have hresEv := callServiceStub_retEvent ready.1 h
+  have hresEv := callServiceStub_retEvent sReady h
   have h60 : s.number ≠ 60 := by rcases h.num01 with hn | hn <;> rw [hn] <;> decide
   have hfin := h.realised.finish
   simp only [h60, ↓reduceIte] at hfin
   obtain ⟨hrun, hrip, hfin2⟩ := hfin
   obtain ⟨hrsp, hrax, hkept⟩ := hfin2
-  have hspAt : c.entry.regs .rsp = some c.sp := ready.2.entryOk.spAt
+  have hspAt : c.entry.regs .rsp = some c.sp := h.callReady.entryOk.spAt
   have hrsp0 : (c.entry.regs .rsp).getD 0 = c.sp := by simp [hspAt]
   exact
     { pc := by
-        rw [hrsp0, entryOk_retAt ready.2.entryOk] at hrip
+        rw [hrsp0, entryOk_retAt h.callReady.entryOk] at hrip
         exact (Option.some.inj (Option.some.inj hrip)).symm
       running := hrun
       spKept := by
@@ -695,8 +703,8 @@ private theorem callServiceStub_retView {s : ServiceStubSite} {c : ServiceCallDa
             rw [h.outEq]
             exact h.pv.world)
       mem := fun a ha => by
-        have hneedGe := ready.1.needGe
-        have hneedLe : s.need ≤ c.sp.toNat := ready.2.entryOk.stackRoom.1
+        have hneedGe := sReady.needGe
+        have hneedLe : s.need ≤ c.sp.toNat := h.callReady.entryOk.stackRoom.1
         have hmemOut := h.realised.memOutside
         dsimp only at hmemOut
         rw [hrsp0, h.outEq] at hmemOut
@@ -714,7 +722,7 @@ private theorem callServiceStub_retView {s : ServiceStubSite} {c : ServiceCallDa
         · rw [ite_eq_left rfl]
           exact hm1.trans (h.pv.hiddenEq a (by simp [hhid]))
       regions := h.realised.regions
-      defined := fun a => h.realised.undefAll h60 ready.2.undef a
+      defined := fun a => h.realised.undefAll h60 h.callReady.undef a
       readable := fun a ha =>
         ⟨by
           change res.final.mem.readable a 1 = true
@@ -800,8 +808,9 @@ public theorem callServiceStub_realises {s : ServiceStubSite} (ready : ServiceSt
             simp [hr.eventName, h60], rfl⟩
     · exact
         .inl
-          (callServiceStub_retView ⟨ready, cReady⟩
-            ⟨hnumSet.elim .inl fun h => h.elim .inr fun h' => absurd h' h60, pv, houtEq, hr⟩)
+          (callServiceStub_retView ready
+            ⟨cReady, hnumSet.elim .inl fun h => h.elim .inr fun h' => absurd h' h60, pv, houtEq,
+              hr⟩)
   · obtain ⟨spMid, hspMid, hspBounds⟩ :=
       hr.spWithin k mid hk ((windowsRun_eq_stepN s.env s.loaded k entry).trans hstepMid)
     rw [show (entry.regs .rsp).getD 0 = sp

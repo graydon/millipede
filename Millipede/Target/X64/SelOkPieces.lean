@@ -120,47 +120,68 @@ private theorem scratch_r11_r10 : ∀ r ∈ ([.r11, .r10] : List Reg), r ∈ scr
 
 /-! ## `SpFrameStep` bracket algebra and single-instruction helpers -/
 
-/-- Lifts one plain instruction step into `SpRun`. -/
+/-- Evidence that one plain instruction steps within an `SpFrame`, preserving the stack-pointer
+window and writing only the frame's registers and words. This is proof-only evidence. -/
+public structure SingleSpStep (instr : Instr) (frame : SpFrame Reg) (state next : MachState) :
+    Prop where
+  /-- `instr` is a plain non-control instruction -/
+  plain : ctlOf instr = .plain
+  /-- `execPlain` steps `state` to `next` -/
+  step : execPlain state state.rip instr = some next
+  /-- `rsp` lies in `frame` before the instruction -/
+  spBefore : target.SpIn frame.lo frame.hi state
+  /-- `rsp` lies in `frame` after the instruction -/
+  spAfter : target.SpIn frame.lo frame.hi next
+  /-- register and memory writes stay within `frame` -/
+  writes : target.Writes frame.regs frame.words state next
+
+/-- Lifts one plain instruction step into `SpRun`. Wraps the single step in `RunsIn.cons` and
+`RunsIn.nil` via `exec_eq`. -/
 public theorem spRun_plain {instr : Instr} {frame : SpFrame Reg} {state next : MachState}
-    (hstep : ctlOf instr = .plain ∧ execPlain state state.rip instr = some next)
-    (hsp : target.SpIn frame.lo frame.hi state ∧ target.SpIn frame.lo frame.hi next)
-    (writes : target.Writes frame.regs frame.words state next) :
-    SpRun target [instr] frame state next :=
-  ⟨.cons instr ([] : List Instr) state next next hsp.1 hstep.1 ((exec_eq _ _).trans hstep.2)
-      (.nil _ hsp.2),
-    writes⟩
+    (h : SingleSpStep instr frame state next) : SpRun target [instr] frame state next :=
+  ⟨.cons instr ([] : List Instr) state next next h.spBefore h.plain ((exec_eq _ _).trans h.step)
+      (.nil _ h.spAfter),
+    h.writes⟩
 
-/-- Composes two adjacent `SpRun`s and widens the joined footprint into `f`. -/
+/-- Composes two adjacent `SpRun`s and widens the joined footprint into `f`. Chains
+`SpRun.append` with `SpRun.weaken`. -/
 public theorem SpRun.seqWiden {c1 c2 : List Instr} {f1 f2 f : SpFrame Reg} {s m e : MachState}
-    (r1 : SpRun target c1 f1 s m) (r2 : SpRun target c2 f2 m e)
-    (hok :
-      (f.lo ≤ min f1.lo f2.lo ∧ max f1.hi f2.hi ≤ f.hi) ∧
-        (∀ r ∈ f1.regs ++ f2.regs, r ∈ f.regs) ∧ ∀ w ∈ f1.words ++ f2.words, w ∈ f.words) :
+    (r1 : SpRun target c1 f1 s m) (r2 : SpRun target c2 f2 m e) (sub : (f1.join f2).Sub f) :
     SpRun target (c1 ++ c2) f s e :=
-  (r1.append r2).weaken ⟨hok.1.1, hok.1.2, hok.2.1, hok.2.2⟩
+  (r1.append r2).weaken sub
 
-/-- A load apart from the words a run writes, with all bytes defined, reads what it read before. -/
+/-- Preconditions for `loadAt_writes` showing all bytes are defined and address `a` is disjoint
+from `words`. This is proof-only evidence. -/
+public structure LoadAtApart (words : List Nat) (state : MachState) (a : Nat) : Prop where
+  /-- every byte in `state` is defined -/
+  defined : ∀ b, state.undef b = false
+  /-- every 8-byte word in `words` is disjoint from `[a, a + 8)` -/
+  apart : ∀ w ∈ words, w + 8 ≤ a ∨ a + 8 ≤ w
+
+/-- A load apart from the words a run writes, with all bytes defined, reads what it read before.
+Applies `MachState.loadAt_congr` using `writes.regions`, `writes.bytes`, and `writes.defined`. -/
 public theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachState} {a : Nat}
-    (writes : target.Writes regs words state next)
-    (hapart : (∀ b, state.undef b = false) ∧ ∀ w ∈ words, w + 8 ≤ a ∨ a + 8 ≤ w) :
+    (writes : target.Writes regs words state next) (h : LoadAtApart words state a) :
     next.loadAt 8 a = state.loadAt 8 a :=
   MachState.loadAt_congr writes.regions
     (fun _ _ =>
       writes.bytes _ fun w hw => by
-        have h := hapart.2 w hw
+        have hdisj := h.apart w hw
         have hwb : target.wordBytes = 8 := rfl
         rw [hwb]
         omega)
-    (fun i _ => (writes.defined hapart.1 (a + i)).trans (hapart.1 (a + i)).symm)
+    (fun i _ => (writes.defined h.defined (a + i)).trans (h.defined (a + i)).symm)
 
-/-- Lifts one pure non-store instruction step into `StraightRun`. -/
+/-- Lifts one pure non-store instruction step into `StraightRun`. Delegates to
+`StraightRun.of_straight` after rewriting `codeWrites_singleton` and `straightExec`. -/
 public theorem StraightRun.of_plain1 {instr : Instr} {rs : List Reg} {src dst : MachState}
     (hw : pureWrites instr = some rs) (hexec : execPlain src src.rip instr = some dst) :
     StraightRun target [instr] (.ofRegs rs) src dst :=
   StraightRun.of_straight (code := [instr]) (by rwa [codeWrites_singleton])
     (by simp [straightExec, hexec])
 
-/-- Lifts an existential single-instruction pure step into `StraightRun` and its postcondition. -/
+/-- Lifts an existential single-instruction pure step into `StraightRun` and its postcondition.
+Unpacks the witness and applies `StraightRun.of_plain1`. -/
 public theorem StraightRun.of_plain1_post {instr : Instr} {rs : List Reg} {src : MachState}
     {post : MachState → Prop} (hw : pureWrites instr = some rs)
     (heval : ∃ dst, execPlain src src.rip instr = some dst ∧ post dst) :
