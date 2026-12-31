@@ -8,7 +8,7 @@ public import Millipede.Target.X64.SelOkPieces
 `setup_runs` and `trap_step` prove the system-call fields of `SelTarget.Patterns`. `setup_runs`
 runs the staging parallel move and conditionally copies `rcx` into `r10` via `hoare_condCopy`.
 `trap_step` steps an assembled `syscall` instruction using `mapM_regs_take` and
-`StraightRun.of_straight`.
+`StraightRun.of_plain1`.
 -/
 
 namespace Millipede.X64.Sel
@@ -20,13 +20,10 @@ open Millipede.Lin (Loc)
 /-! ## Moves into registers -/
 
 /-- Outcome of running a straight-line register-move sequence writing only `saveOrder` and
-`scratchRegs`. This is proof-only evidence. -/
-private structure RegMoveRuns (code : List Instr) (state final : MachState) : Prop where
-  /-- `code` executes straight-line writing only `saveOrder` and `scratchRegs` -/
-  ran :
-    ∃ regs : List Reg,
-      StraightRun target code (.ofRegs regs) state final ∧
-        ∀ r ∈ regs, r ∈ saveOrder ∨ r ∈ scratchRegs
+`scratchRegs`. -/
+private abbrev RegMoveRuns (code : List Instr) (state final : MachState) : Prop :=
+  ∃ regs : List Reg,
+    StraightRun target code (.ofRegs regs) state final ∧ ∀ r ∈ regs, r ∈ saveOrder ∨ r ∈ scratchRegs
 
 /-- Preconditions for `run_regMoves` over a lowered move sequence `seq`. This is proof-only
 evidence. -/
@@ -63,8 +60,8 @@ private theorem run_regMoves :
       | imm _ => rfl
       | loc sp => exact ready.holds sp (ready.spotsKnown.1 sp hsrc)
     obtain ⟨mid, r1, hHeld⟩ := hoare_moveTo_reg d notRsp m.src state srcValue
-    have midHolds : ∀ s ∈ m.dst :: known, target.spotValue mid s = some (m.exec store s) :=
-      fun s hs => by
+    have midHolds (s : Spot) (hs : s ∈ m.dst :: known) :
+      target.spotValue mid s = some (m.exec store s) := by
       by_cases same : s = .reg d
       · subst same
         simp only [Move.exec, hd, ↓reduceIte]
@@ -79,19 +76,21 @@ private theorem run_regMoves :
       run_regMoves
         ⟨fun m' hm' => ready.regsOk m' (List.mem_cons_of_mem _ hm'), ready.spotsKnown.2, midHolds,
           r1.writes.defined ready.defined⟩
-    obtain ⟨regs, rTail, hregs⟩ := rRuns.ran
+    obtain ⟨regs, rTail, hregs⟩ := rRuns
     have rAll :=
       (by simpa [hd] using r1 : StraightRun target (moveTo m.dst m.src) (.reg d) state mid).append
         rTail
-    refine ⟨final, ⟨d :: regs, rAll, fun r hr => ?_⟩, fun s hs => ?_⟩
-    · rcases List.mem_cons.mp hr with rfl | hr
-      · exact saved
-      · exact hregs r hr
-    · exact
+    refine
+      ⟨final,
+        ⟨d :: regs, rAll, fun r hr => by
+          rcases List.mem_cons.mp hr with rfl | hr
+          · exact saved
+          · exact hregs r hr⟩,
+        fun s hs =>
         hfinal s
           (by
             simp only [List.mem_append, List.mem_cons, List.map_cons] at hs ⊢
-            grind)
+            grind)⟩
 
 /-! ## The setup of a system call -/
 
@@ -139,23 +138,26 @@ public theorem syscallSetup_ok {ctx : SelCtx} {srcs : List Src} {code : List Ins
           simp only [hmv, Except.ok.injEq] at h
           exact ⟨⟨number, argCode, hhead, by simpa using harity, hmv, h.symm⟩⟩
 
-/-- Properties of each move in `regMoves syscallStageRegs srcs`. This is proof-only evidence. -/
+/-- Properties of every staging move in `regMoves syscallStageRegs srcs`: source membership,
+avoidance of `r11`, and destination register class. This is proof-only evidence. -/
 private structure StageMoveProps (srcs : List Src) (m : Backend.Move Spot) : Prop where
-  /-- destination is a saveable or scratch register -/
-  dstReg : ∃ r, m.dst = .reg r ∧ (r ∈ saveOrder ∨ r ∈ scratchRegs)
-  /-- source comes from `srcs` -/
+  /-- the move reads from an operand in `srcs` -/
   srcMem : m.src ∈ srcs
-  /-- destination is never the parallel-move temporary `r11` -/
+  /-- the destination is not the scratch register `r11` -/
   neR11 : m.dst ≠ .reg .r11
+  /-- the destination is a register in `saveOrder` or `scratchRegs` -/
+  dstReg : ∃ r, m.dst = .reg r ∧ (r ∈ saveOrder ∨ r ∈ scratchRegs)
 
-/-- Every move in `regMoves syscallStageRegs srcs` targets a staging register, reads from `srcs`,
-and never targets `r11`. -/
-private theorem regMoves_props {srcs : List Src} {m : Backend.Move Spot}
+/-- Every move in `regMoves syscallStageRegs srcs` reads from `srcs`, avoids `r11`, and targets a
+register in `saveOrder` or `scratchRegs`. -/
+private theorem regMoves_mem_props {srcs : List Src} {m : Backend.Move Spot}
     (hm : m ∈ regMoves syscallStageRegs srcs) : StageMoveProps srcs m := by
   obtain ⟨pair, hp, rfl⟩ := List.mem_map.mp hm
-  have hok : ∀ r ∈ syscallStageRegs, (r ∈ saveOrder ∨ r ∈ scratchRegs) ∧ r ≠ .r11 := by decide
-  have hpair := hok pair.1 (List.of_mem_zip hp).1
-  exact ⟨⟨pair.1, rfl, hpair.1⟩, (List.of_mem_zip hp).2, fun e => hpair.2 (Backend.Spot.reg.inj e)⟩
+  have h1 := (List.of_mem_zip hp).1
+  exact
+    ⟨(List.of_mem_zip hp).2, fun e =>
+      (by decide : ∀ r ∈ syscallStageRegs, r ≠ .r11) pair.1 h1 (Backend.Spot.reg.inj e), pair.1,
+      rfl, (by decide : ∀ r ∈ syscallStageRegs, r ∈ saveOrder ∨ r ∈ scratchRegs) pair.1 h1⟩
 
 /-- Staging register destinations of `regMoves syscallStageRegs srcs` are distinct. -/
 private theorem regMoves_nodup (srcs : List Src) :
@@ -181,37 +183,38 @@ private theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List
     srcs.filterMap fun
       | .loc s => some s
       | .imm _ => none
-  have hknown : ∀ s, s ∈ known ↔ .loc s ∈ srcs := fun s => by
+  have hknown (s : Spot) : s ∈ known ↔ .loc s ∈ srcs := by
     simp only [known, List.mem_filterMap]
     constructor <;> grind
   let store : Spot → BitVec 64 := fun s => (target.spotValue state s).getD 0
-  have values : ∀ src ∈ srcs, target.srcValue state src = some (src.eval store) := fun src hs => by
+  have values (src : Src) (hs : src ∈ srcs) :
+    target.srcValue state src = some (src.eval store) := by
     obtain ⟨_, hv⟩ := held src hs
-    cases src <;>
-      first
-      | rfl
-      | exact hv.trans (congrArg some (congrArg (Option.getD · 0) hv).symm)
+    cases src with
+    | imm _ => rfl
+    | loc _ => exact hv.trans (congrArg some (congrArg (Option.getD · 0) hv).symm)
   have done :=
     parallelMoveGo_correct (.reg .r11) _ kept seq store
       (distinct.sublist (List.filter_sublist.map _))
-      (fun m hm => (regMoves_props (List.mem_filter.mp hm).1).neR11) hgo
+      (fun m hm => (regMoves_mem_props (List.mem_filter.mp hm).1).neR11) hgo
   obtain ⟨knownSeq, dstsSeq, writtenSeq⟩ :=
     parallelMoveGo_reads (.reg .r11) _ kept seq known hgo fun m hm s hs =>
       (hknown s).mpr
         (by
           rw [← hs]
-          exact (regMoves_props (List.mem_filter.mp hm).1).srcMem)
-  have seqRegs : ∀ m ∈ seq, ∃ d, m.dst = .reg d ∧ (d ∈ saveOrder ∨ d ∈ scratchRegs) := fun m hm =>
+          exact (regMoves_mem_props (List.mem_filter.mp hm).1).srcMem)
+  have seqRegs (m : Backend.Move Spot) (hm : m ∈ seq) :
+    ∃ d, m.dst = .reg d ∧ (d ∈ saveOrder ∨ d ∈ scratchRegs) :=
     (dstsSeq m hm).elim
       (fun h => by
         obtain ⟨m', hm', e⟩ := List.mem_map.mp h
-        obtain ⟨r, hdst, hok⟩ := (regMoves_props (List.mem_filter.mp hm').1).dstReg
-        exact ⟨r, e.symm.trans hdst, hok⟩)
+        obtain ⟨r, hdst, hmem⟩ := (regMoves_mem_props (List.mem_filter.mp hm').1).dstReg
+        exact ⟨r, e.symm.trans hdst, hmem⟩)
       fun h => ⟨.r11, h, .inr (by decide)⟩
   obtain ⟨final, outRuns, outHolds⟩ :=
     run_regMoves ⟨seqRegs, knownSeq, fun s hs => values (.loc s) ((hknown s).mp hs), defined⟩
   refine
-    ⟨final, outRuns, fun m hm => (Eq.trans · (values m.src (regMoves_props hm).srcMem).symm) ?_⟩
+    ⟨final, outRuns, fun m hm => (Eq.trans · (values m.src (regMoves_mem_props hm).srcMem).symm) ?_⟩
   by_cases self : m.src.reads m.dst = true
   · have srcIs := (Src.reads_iff _ _).mp self
     have notKept : m.dst ∉ kept.map (·.dst) := fun h => by
@@ -222,37 +225,35 @@ private theorem regMoves_runs {state : MachState} {srcs : List Src} {code : List
       (hknown _).mpr
         (by
           rw [← srcIs]
-          exact (regMoves_props hm).srcMem)
-    erw [outHolds m.dst (by simp [hmem]), done.others m.dst notKept (regMoves_props hm).neR11,
+          exact (regMoves_mem_props hm).srcMem)
+    erw [outHolds m.dst (by simp [hmem]), done.others m.dst notKept (regMoves_mem_props hm).neR11,
       srcIs]
     rfl
   · have hk : m ∈ kept := List.mem_filter.mpr ⟨hm, by simpa using self⟩
     exact (outHolds m.dst (by simp [writtenSeq m hk])).trans (by erw [done.dsts m hk])
 
-/-- Preconditions for `setup_trapReady` combining the staging parallel move and `r10` copy. This is
-proof-only evidence. -/
+/-- Preconditions for `setup_trapReady` combining the staging parallel move and the conditional
+`rcx → r10` copy. This is proof-only evidence. -/
 private structure TrapSetupPre (srcs : List Src) (vals : List (BitVec 64))
-    (state final next : MachState) : Prop where
-  /-- syscall number and arity decoded from `srcs` -/
-  head :
-    ∃ number, srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1)
-  /-- all entry sources evaluate to `vals` -/
-  held : srcs.mapM (target.srcValue state) = some vals
-  /-- when more than 4 sources are given, `r10` copies `final`'s `rcx` -/
-  r10 : 4 < srcs.length → next.regs .r10 = final.regs .rcx
-  /-- every register other than `r10` is preserved from `final` to `next` -/
-  kept : ∀ r, r ≠ .r10 → next.regs r = final.regs r
-  /-- every staging register holds its corresponding entry word in `final` -/
-  atIndex :
+    (final next : MachState) : Prop where
+  /-- when more than 4 sources are passed, `r10` copies `rcx` -/
+  r10Copy : 4 < srcs.length → next.regs .r10 = final.regs .rcx
+  /-- every register other than `r10` is preserved by the copy -/
+  otherRegs : ∀ r, r ≠ .r10 → next.regs r = final.regs r
+  /-- staging register `j` holds `vals[j]` after the parallel move -/
+  atStage :
     ∀ j (_hj : j < srcs.length) (hv : j < vals.length) (_ : j < 7),
       final.regs syscallStageRegs[j] = some vals[j]
 
 /-- Combining the staging parallel move and `r10` copy establishes `trapReady` for the syscall. -/
 private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
-    {state final next : MachState} (pre : TrapSetupPre srcs vals state final next) :
-    trapReady next vals := by
-  obtain ⟨number, hhead, arity⟩ := pre.head
-  obtain ⟨len, each⟩ := mapM_some_iff (α := Src).mp pre.held
+    {state final next : MachState}
+    (hhead :
+      ∃ number, srcs.head? = some (.imm number) ∧ linuxSyscallArity number = some (srcs.length - 1))
+    (held : srcs.mapM (target.srcValue state) = some vals)
+    (hregs : TrapSetupPre srcs vals final next) : trapReady next vals := by
+  obtain ⟨number, hhead, arity⟩ := hhead
+  obtain ⟨len, each⟩ := mapM_some_iff (α := Src).mp held
   rcases srcs with _ | ⟨src, tail⟩
   · simp at hhead
   obtain rfl : src = .imm number := Option.some.inj hhead
@@ -264,13 +265,15 @@ private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
   obtain ⟨small, few⟩ := linuxSyscallArity_lt arity
   have hlen : tail.length = rest.length := Nat.add_right_cancel len
   simp only [List.length_cons] at few arity
-  refine ⟨word, rest, rfl, ?_, ?_, fun i h h' => ?_⟩
+  refine
+    ⟨word, rest, rfl, ?_,
+      (hregs.otherRegs .rax (by decide)).trans (hregs.atStage 0 (by simp) (by simp) (by decide)),
+      fun i h h' => ?_⟩
   · rw [hword, BitVec.toNat_ofNat, Nat.mod_eq_of_lt small, ← hlen]
     simpa using arity
-  · exact (pre.kept .rax (by decide)).trans (pre.atIndex 0 (by simp) (by simp) (by decide))
   · have h6 : i < 6 := by simpa [syscallArgRegs] using h'
     have at' :=
-      pre.atIndex (i + 1)
+      hregs.atStage (i + 1)
         (by
           simp
           omega)
@@ -281,7 +284,7 @@ private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
     by_cases h3 : i = 3
     · subst h3
       exact
-        (pre.r10
+        (hregs.r10Copy
               (by
                 simp
                 omega)).trans
@@ -292,11 +295,15 @@ private theorem setup_trapReady {srcs : List Src} {vals : List (BitVec 64)}
                 simp [syscallStageRegs]
                 omega) ∧
           syscallArgRegs[i] ≠ .r10 := by
-        rcases i with _ | _ | _ | _ | _ | _ | i <;>
-          first
-          | omega
-          | simp [syscallArgRegs, syscallStageRegs]
-      refine (pre.kept syscallArgRegs[i] hmatch.2).trans ?_
+        rcases i with _ | _ | _ | _ | _ | _ | i
+        · simp [syscallArgRegs, syscallStageRegs]
+        · simp [syscallArgRegs, syscallStageRegs]
+        · simp [syscallArgRegs, syscallStageRegs]
+        · omega
+        · simp [syscallArgRegs, syscallStageRegs]
+        · simp [syscallArgRegs, syscallStageRegs]
+        · omega
+      refine (hregs.otherRegs syscallArgRegs[i] hmatch.2).trans ?_
       rw [hmatch.1]
       exact at'
 
@@ -315,11 +322,9 @@ public theorem setup_runs : target.SetupRunsFor target.trapReady := by
         obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hs
         exact ⟨_, each j hj (Nat.lt_of_lt_of_eq hj hlen)⟩)
       ok.moved
-  obtain ⟨regs, rPm, which⟩ := pmRuns.ran
-  have atIndex :
-    ∀ j (h : j < srcs.length) (hv : j < vals.length) (_ : j < 7),
-      final.regs syscallStageRegs[j] = some vals[j] :=
-    fun j h hv h7 => by
+  obtain ⟨regs, rPm, which⟩ := pmRuns
+  have atIndex (j : Nat) (h : j < srcs.length) (hv : j < vals.length) (h7 : j < 7) :
+    final.regs syscallStageRegs[j] = some vals[j] := by
     have hlenM : j < (regMoves syscallStageRegs srcs).length := by
       simp [regMoves, syscallStageRegs]
       omega
@@ -342,9 +347,8 @@ public theorem setup_runs : target.SetupRunsFor target.trapReady := by
   have rAll := rPm.append rCp
   exact
     ⟨next, rAll.straight,
-      setup_trapReady
-        ⟨⟨ok.number, ok.head, ok.arity⟩, held, fun hm => hR10 (decide_eq_true hm), keptReg rCp,
-          atIndex⟩,
+      setup_trapReady ⟨ok.number, ok.head, ok.arity⟩ held
+        ⟨fun hm => hR10 (decide_eq_true hm), keptReg rCp, atIndex⟩,
       ((SelFootprint.ofRegs regs).append (.reg .r10)).regs, rAll.writes, fun (r : Reg) hr =>
       (List.mem_append.mp hr).elim (which r) fun hr => by
         rw [List.mem_singleton.mp hr]
@@ -441,9 +445,8 @@ private theorem trap_return_copy {site : StepAt} {call : TrapCallData}
   have hrax : next.regs .rax = some call.result := by
     simp [next, trapNext, MachState.forgetRegs, MachState.setReg]
   have rCopy :=
-    StraightRun.of_straight (code := [.movRR .r11 .rax]) (rs := [.r11]) (src := next) (dst :=
-      { next.setReg .r11 call.result with rip := next.rip }) rfl
-      (by simp [straightExec, execPlain, hrax])
+    StraightRun.of_plain1 (instr := .movRR .r11 .rax) (rs := [.r11]) (src := next) (dst :=
+      { next.setReg .r11 call.result with rip := next.rip }) rfl (by simp [execPlain, hrax])
   have hmarked :
     (match (site.env.syscalls.buffers call.number.toNat (call.rest.map BitVec.toNat)).output with
         | none => site.state
@@ -486,7 +489,8 @@ public theorem trap_step {site : StepAt} {vals : List (BitVec 64)} {outcome : Ca
         simp [syscallArgRegs]
         omega)
       fun i h h' => hargs i h' h
-  have defIn : ∀ (buffers : SyscallBuffers) args, buffers.definedIn args site.state = true := by
+  have defIn (buffers : SyscallBuffers) (args : List Nat) :
+    buffers.definedIn args site.state = true := by
     simp [SyscallBuffers.definedIn, MachState.anyUndef, hdef]
   have hstep :=
     step_at
@@ -497,13 +501,14 @@ public theorem trap_step {site : StepAt} {vals : List (BitVec 64)} {outcome : Ca
     Option.bind_eq_bind, Option.bind_some, Option.pure_def, Bool.not_true, Bool.false_eq_true,
     ↓reduceIte] at hstep
   let call : TrapCallData := ⟨number, result, rest, outcome⟩
-  refine ⟨trapNext site call, hstep, ?_, rfl, fun exits => ?_, fun exits => ?_⟩
-  · dsimp only [trapNext, call]
-    cases (site.env.syscalls.buffers number.toNat (rest.map BitVec.toNat)).output <;>
-      simp [MachState.forgetRegs, MachState.setReg, MachState.markBytes]
-  · simp only [hvalsEq, List.headD_cons] at exits
-    simp [trapNext, call, exits]
-  · simp only [hvalsEq, List.headD_cons] at exits
-    exact trap_return_copy (call := call) hdef results exits
+  refine
+    ⟨trapNext site call, hstep, ?_, rfl, fun exits => by
+      simp only [hvalsEq, List.headD_cons] at exits
+      simp [trapNext, call, exits], fun exits => by
+      simp only [hvalsEq, List.headD_cons] at exits
+      exact trap_return_copy (call := call) hdef results exits⟩
+  dsimp only [trapNext, call]
+  cases (site.env.syscalls.buffers number.toNat (rest.map BitVec.toNat)).output <;>
+    simp [MachState.forgetRegs, MachState.setReg, MachState.markBytes]
 
 end Millipede.X64.Sel

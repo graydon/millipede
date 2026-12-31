@@ -144,6 +144,18 @@ AArch64 and x86-64 backends with the Mach-O and PE object formats and OS call mo
 `Target/A64/MacosProofs.lean`, `Target/X64/WindowsProofs.lean` and
 `Target/X64/WindowsHeadline.lean`.
 
+Several parametric abstractions share the linking, loading and OS-model proofs across all six
+targets. `Link.LinkFormat` in `Link/Placed.lean` and `Link.ImportLoadedLink` in
+`Link/ImportLink.lean` abstract executable-format loading and import-stub placement over ELF,
+Mach-O and PE, while `Link.ServiceCallsSpec` in `Link/Service.lean` packages target OS service-call
+refinement for Linux raw system calls, macOS libSystem and Windows kernel32. `Link.MappedStage` in
+`Link/Compiled.lean` factors per-function stage lookup across the inliner, `lower` and the backend,
+and `Link.ReactorRunSpec` in `Link/ReactorCall.lean` together with `ReactorMem.StubCore` and
+`ReactorMem.ZeroLoop` in `Backend/ReactorMem.lean` share register zeroing, root-memory zeroing and
+stub entry proofs across targets. `Backend.SelTarget.Overlay` in `Backend/SelOverlay.lean` overlays
+an OS step function and code guard onto a base ISA's `SelTarget`, so arm64 macOS and x86-64 Windows
+reuse the AArch64 and x86-64 selection and placement theorems directly.
+
 ### The theorems for the six targets
 
 `Link.Compose.link_headline` in `Millipede/Link/Built.lean` proves `Headline.Statement L.target`
@@ -206,10 +218,9 @@ in its own section below. That a checked function gives results of
 its types is proved by `TypeSound.fn_fits` and `TypeSound.fn_refFree`, which the section on the
 checks describes.
 
-`Tests/Axioms.lean` prints the axioms of the headline theorems, C-headline theorems and the main
+`Tests/Axioms.lean` prints the axioms of all twelve headline and C-headline theorems and the main
 theorems beneath them, and the build fails if any list differs from `propext`, `Classical.choice`
-and `Quot.sound`. It currently pins ten of the twelve headline and C-headline theorems, while
-`a64_macos_headline` and `a64_macos_cheadline` remain to be added there.
+and `Quot.sound`.
 
 ## The trusted base
 
@@ -253,13 +264,13 @@ with the permissions its program header gives, and checks the stack the configur
 
 A call of a C function is one step of the machine model that makes one extern call against the oracle. It trusts `DECISIONS.md` 34: the function returns, keeps callee-saved registers, writes only passed memory, and stays within its declared `cost` and `stack` bounds, which the ledger lists. `cCallMeaning` of `Compile/CCall.lean` models this call, and `ProgramCode.CFn` of `Link/Realise.lean` states the assumption per target using `LinkTarget.cMade`, `cCall`, and `Lower.RealisesC`.
 
-`Pending.CCall.Statement` claims that the model's call agrees with Core's, which `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean` proves over references, slices, hidden result pointers, and one- or two-word results. `Compose.x64_ccall`, `Compose.a64_ccall`, `Compose.rv64_ccall`, and `Compose.rv32_ccall` instantiate it via `Pending.CCall.of_table`, so `CFn.of_claim` leaves only the trusted loader's table of C entries, which `Tests/CCallRealises.lean` evaluates on concrete calls.
+`Pending.CCall.Statement` claims that the model's call agrees with Core's, which `Lower.Sim.cCallMeaning_realises` of `Compile/CCallProof.lean` proves over references, slices, hidden result pointers, and one- or two-word results. That proof walks parameters in lockstep between `paramBuffers`, `argsView` and `externParams` through `CArgCursor`, and frames disjoint byte-span writes with `Memory.WritesOnlySpans` and `applySpanWrites`, an overlay algebra reused by `Link/Determined.lean`. `Compose.x64_ccall`, `Compose.a64_ccall`, `Compose.rv64_ccall`, and `Compose.rv32_ccall` instantiate it via `Pending.CCall.of_table`, so `CFn.of_claim` leaves only the trusted loader's table of C entries, which `Tests/CCallRealises.lean` evaluates on concrete calls.
 
 Millipede's linker does not parse or relocate C objects; the system linker combines them in `scripts/test-abi.sh`, and the theorem sees C through `LinkOptions.cSymbols`, `cEntries`, `CEntry.ofSig`, and `Build.cAddress`, with `Build.cAddress_apart` checking that C addresses are apart from Millipede's code. `X64.withC` adds C entries to `X64.machEnv`, giving `LinkTarget.semanticsC`. `Headline.CStatement` is proved for all four Linux targets by `Compose.x64_cheadline`, `Compose.a64_cheadline`, `Compose.rv64_cheadline`, and `Compose.rv32_cheadline`, with `A64.macosCStatement` and `X64.windowsCStatement` proved by `Compose.a64_macos_cheadline` and `Compose.x64_windows_cheadline`, and `Steps.noC`, `Steps.cDefined`, and `Tests/CLink.lean` covering presence and execution of C units.
 
 Each target supplies a machine step for C entries, `X64.callC`, `A64.callC`, `RV64.callC`, and `RV32.callC`, along with `SelTarget.cCall`, `ccall_step`, `LinkTarget.cMade`, and `cCall_appends` and `cCall_keepsRegions` proved by `cCallMeaning_outcome`. On AArch64 and RISC-V, `bl` or `jal ra` to `Backend.MachEnv.cEntries` passes arguments in `x0`–`x7` or `a0`–`a7` and on the stack, returns in `x0`–`x1` or `a0`–`a1`, clobbers caller-saved registers, and keeps `sp` and callee-saved registers; `A64.ccall_step`, `RV64.ccall_step`, and `RV32.ccall_step` prove this from `SelTarget.cCallMeaning_view` and `ExitOk.of_cCall` in `Backend/FixedCCall.lean`.
 
-Functions returning through a hidden pointer use `RegConv.argRegs` with `hiddenArgs`, which passes `x8` then `x0`–`x7` on A64, `a0`–`a7` on RISC-V, and is unchanged on x86-64, parameterising `SelTarget.ArgsAt`, `EntryOk`, `Realises`, and `RealisesWithin`. `lower` computes `hiddenResult` and `hiddenCalls` via `Lower.hiddenCalls`, Linearize and the backend keep them, and the selector emits `selectCallHidden` for listed callees. `SelTarget.hcall_runs` and `call_pattern` prove it from `hccall_step`, proved by `A64.hccall_step`, `RV64.hccall_step`, `RV32.hccall_step`, and `ExitOk.of_cCallHidden`, and from `call_runs`, while `CalleesRealise.hiddenAt` is discharged by `FnBuild.calleesWithin` from `FnFacts.externs` and `cHidden_made`, with `CodeSite` carrying the kind from `ProgramCode.site`. Beyond `DECISIONS.md` 34, the models trust that compiled C keeps each convention, which `scripts/test-abi.sh` checks against gcc on x86-64 and AArch64 and clang on RISC-V, including 64-bit sign-extension on RISC-V, and `Tests/CCallTargets.lean` runs on each model.
+Functions returning through a hidden pointer use `RegConv.argRegs` with `hiddenArgs`, which passes `x8` then `x0`–`x7` on A64, `a0`–`a7` on RISC-V, and is unchanged on x86-64, parameterising `SelTarget.ArgsAt`, `EntryOk`, `Realises`, and `RealisesWithin`. `lower` computes `hiddenResult` and `hiddenCalls` via `Lower.hiddenCalls`, Linearize and the backend keep them, and the selector emits `selectCallHidden` for listed callees. `SelTarget.call_pattern` and `call_runs_mode` in `Backend/SelCall.lean` prove both direct and hidden-return calls through `CallMode` and `EffectEnvelope.run`, using `hccall_step`, proved by `A64.hccall_step`, `RV64.hccall_step`, `RV32.hccall_step`, and `ExitOk.of_cCallHidden`, while `CalleesRealise.hiddenAt` is discharged by `FnBuild.calleesWithin` from `FnFacts.externs` and `cHidden_made`, with `CodeSite` carrying the kind from `ProgramCode.site`. Beyond `DECISIONS.md` 34, the models trust that compiled C keeps each convention, which `scripts/test-abi.sh` checks against gcc on x86-64 and AArch64 and clang on RISC-V, including 64-bit sign-extension on RISC-V, and `Tests/CCallTargets.lean` runs on each model.
 
 Tests back each model, and `scripts/gate.sh` runs them. `scripts/test-x64-exec.sh`,
 `scripts/test-a64-exec.sh`, `scripts/test-rv64-exec.sh` and `scripts/test-rv32-exec.sh` compare the
@@ -492,7 +503,9 @@ what they fit as parameters. A body that no typed term covers has no normal form
 refuses it. The term's erasure is `f.core` and the partial evaluation of its denotation is the
 normal form, both by definition, and `Typed.Exp.agrees` of
 `Millipede/Translate/Sound.lean`, proved once by induction on typed terms, is `f.denote_eq` at the
-term. It reads each callee only through the premise `g.Agrees`, and it proves a loop by
+term. `Translate/Sound.lean` proves both translation soundness and width-fitting through one
+parametric structural CPS Hoare invariant algebra, `DenAlg`, paired with `PlaceAlg` and
+`ArgsWalkAlg` for places and argument walks. It reads each callee only through the premise `g.Agrees`, and it proves a loop by
 `Loop.eval_agrees`. A `match` is a chain of arms, one per constructor in the order of their tags,
 whose denotation is a Lean `match` that `Ctor.split` relates to Core's choice of arm. The denotation of an effectful body threads the world and makes each call of
 the world with `Effect.call`, which `Effect.call_some` relates to Core's call, and
@@ -581,7 +594,10 @@ relation or from the call's own arguments.
 ## The checks and the borrow checker
 
 The checks run before any pass, and their results are premises of the proofs of the inliner and of
-`lower`. `Check.fn` of `Millipede/Compile/Check.lean` checks types and signatures: every term has
+`lower`. Beneath the checks and Core passes, `Core.Exp.eval_hoare` and `Core.EntryCellsSpec` in
+`Core/SemProofs.lean` provide structural Hoare induction and call-boundary specifications over
+`Core.Exp.eval`, while `Core/PathLens.lean` centralises lawful value, store, frame-extension,
+place-resolution and array-window path optics. `Check.fn` of `Millipede/Compile/Check.lean` checks types and signatures: every term has
 the type its context expects, every signature has a word convention, every call names a function
 defined before it or imported at its declared signature, and only places that a `let` of the body
 binds or that an exclusive reference reaches are assigned. `Borrow.fn` of
@@ -604,6 +620,9 @@ the state of the run. The checker's state is a `Ghost`, which holds the variable
 loans of the variables that hold references and the variables used later. The invariant says that
 every reference a variable holds is covered by one of its loans, and that when two live variables
 hold references that touch and either is exclusive, one has a loan on the other.
+`Compile/BorrowSoundInv.lean` packages invariant transitions through `CellMorph` and `SubMorph`,
+giving the preservation morphisms `Ghost.Inv.of_cellMorph`, `Ghost.Inv.congr`, `Ghost.Inv.mono`,
+`Ghost.Inv.widenLoans` and `Ghost.Inv.pop`.
 `Borrow.NoAlias.preserved` shows that every visit keeps the invariant, one term at a time by
 `keeps_all`, and `statement_of_preserved` of `Compile/BorrowSoundGood.lean` derives the guarantee.
 
@@ -615,7 +634,8 @@ parameter and values without references for the rest.
 `TypeSound.fn_fits` of `Compile/TypeSoundFn.lean` proves that a checked function passed what fits
 its parameters gives back a result and final values that fit their types, as
 `TypeSound.MeaningFits` says, when its callees do at the signatures it calls them at. A value fits
-a type when it encodes at it. `TypeSound.exp_ok` of `Compile/TypeSoundExp.lean` shows that a run
+a type when it encodes at it. `TypeSound.exp_ok` of `Compile/TypeSoundExp.lean` instantiates `Core.Exp.eval_hoare` and
+`Core.Exp.iterate_inv` directly to show that a run
 of a term keeps every cell of the store of its variable's type, `TypeSound.StoreOk`, and finishes
 with a value of the term's type, reading the type of a reference's target through the store.
 `TypeSound.fn_refFree` of `Compile/TypeSoundRefFree.lean` proves that such a function gives back
@@ -659,7 +679,10 @@ standard form of noninterference, in which the two runs agree on the shapes of s
 `LabelSound.run` shows that one run keeps the labels the check gives each cell and changes no
 public cell and no event under a secret condition, and `LabelSound.lock` that two runs under a
 public condition and whose visits are typed end in stores that agree on their public cells and on
-the lengths of any slices their cells hold.
+the lengths of any slices their cells hold. `Compile/LabelSoundState.lean` factors the mode-indexed
+store relation `RelMode` as the product of `Rel` and `LensInvOpt`, instantiated as `RelLens` when
+tracking fixed-length arrays, together with the place-resolution lemmas `Holds.resolve`,
+`Rel.view_eq` and `Rel.resolve_eq` shared across `LabelSoundRun`, `LabelSoundLock` and `CtSound`.
 
 The headline gives the machine the source's traces under every oracle, so the machine makes the
 events whose public part the theorem fixes. No theorem yet joins the label guarantees of a
@@ -668,7 +691,11 @@ program's functions into one about the program's traces. For constant-time mode,
 `CtSound.ctFnOk` together with Core's type and borrow checks produces identical constant-time
 leakage traces `Fn.leak` on secret-equivalent inputs, using `ctCheck_implies_check`,
 `ctCheck_exit_false` and `LabelSound.lock`, and `Tests/CtSound.lean` and `Tests/MetaLabels.lean`
-test it. Carrying leakage-trace preservation through `lower` and the backend to machine code
+test it. At the Flat level, `LowerCt.lowerFn_ct_sound` in `Compile/LowerCt.lean` proves that
+`lowerFn .w64` preserves constant-time leakage noninterference against `Backend/FlatLeakage.lean`.
+Its proof builds on the `Side`-indexed symmetric paired functor and `SafeFlatBr` branch-safety
+calculus in `Compile/LowerCtBase.lean` together with `CtTagChain` in `Compile/LowerCtStep.lean`.
+Carrying leakage-trace preservation from Flat through `linearize` and the backend to machine code
 remains open.
 
 ## The inliner
@@ -694,10 +721,11 @@ hold no reference either.
 
 `Inline.statement` in `Compile/InlineCall.lean` proves `Inline.Statement` by
 `Inline.statement_of_call` of `Compile/InlineProofs.lean`, from a theorem about single calls,
-`Inline.call_statement`. `Inline.substitute_callee` establishes that every substituted callee comes
-from `Inline.callees`, and `UnitBuilt.visible_cases` proves that every body `Inline.visible` offers
-is either an imported `inline` body or an earlier function of the same module. `inlineExp_eval`
-follows the run of the body and the run of the inlined body side by side, and `Borrow.NoAlias.callArgs`
+`Inline.call_statement`. `UnitBuilt.visible_cases` proves that every body `Inline.visible` offers
+is either an imported `inline` body or an earlier function of the same module. `Inline.FrameMorph`
+lifts a partial frame homomorphism over `Core.Exp.eval` via `Core.Exp.eval_hoare` and drives both
+`Inline.inlineExpStep_eval`, which follows a body and its inlined form side by side, and
+`Inline.eval_embed` in `Compile/InlineFrame.lean`, while `Borrow.NoAlias.callArgs`
 supplies the fact that each call passes references where the callee takes them. `Inline.Call.Statement`
 says that the substitute for a call of a checked function runs as the call does, to the same signal,
 cells and world, when the function, like its callees, gives back no reference when passed none.
@@ -781,8 +809,17 @@ constructs and their theorems are these:
 `syscall_perform` shows that the target's model of a system call, when it agrees with Core's view
 and answers from Core's oracle, makes Core's event. `fn_sim` of `Compile/LowerSimFn.lean` turns a
 body that simulates into a function that realises its Core meaning. It starts from the relation that
-`Entry.Ok.paramsInv` builds at entry and returns the result through `emitReturn_ends`. The whole
-proof spreads over the files `Compile/LowerSim*.lean`.
+`Entry.Ok.paramsInv` builds at entry and returns the result through `emitReturn_ends`.
+
+Six layered abstractions organise the files `Compile/LowerSim*.lean`. `FlatSpec` in
+`Compile/LowerSimHoare.lean` provides Hoare rules for Flat sequencing, branching, framing, counted
+loops and tiled byte pieces, and `TiledWrite` in `Compile/LowerSimBytes.lean` unifies unrolled and
+word-looped copies and zeroing. `LocAt` in `Compile/LowerSimPlace.lean` gives a uniform
+place-location optic for fields and array indices, while `Compile/LowerSimAbi.lean` factors
+target-width arithmetic, byte-window codecs and parameter-class inversion across entry, call,
+return and syscall proofs. `ScopeBracket` in `Compile/LowerSimScope.lean` brackets scope pushes
+and pops, and `TagChain` in `Compile/LowerSimSwitch.lean` unifies scalar `switch` and enum `match`
+tag chains.
 
 ### Signed integers and literal indices
 
@@ -802,9 +839,9 @@ the words as the integers that `toInt_ofNat_i64` gives them. `binWord_correct` c
 operation and rests on `binWord_signed` for the signed ones. A `UInt32` is unsigned and wraps by a
 mask of 32 bits as a byte wraps by one of 8, and `un_reaches` proves that a conversion that keeps
 the integer is a move and one that wraps masks the word to the target's size. In the translation
-from the normal form to Core, `Typed.binK_some_i64` of `Translate/SoundScalar.lean` proves that the
-normal form's binary operations on Lean's `Int64` agree with Core's on their numbers, and
-`unK_conv` and `unK_convW` prove the same of the conversions.
+from the normal form to Core, `Typed.binK_some_signed` of `Translate/SoundScalar.lean` proves that the
+normal form's signed binary operations on Lean's `Int64` and `Int32` agree with Core's on their
+numbers, and `unK_conv` and `unK_convW` prove the same of the conversions.
 
 `resolvePlace` resolves an element of an array in memory at a literal index to a fixed offset past
 the array's address, as it resolves a field, so the element needs no address computed at run time.
@@ -821,9 +858,9 @@ call every location the setting marks as clobbered holds a junk word, which mode
 registers.
 
 `Linearize.correct` in `Compile/LinearizeCorrect.lean` proves that when a Flat function returns, its
-linearized code returns the same result words, memory, events and cost. The proof is a forward
-simulation in which a Flat state corresponds to the Lin state with the same slots, memory and world,
-and every jump finds its label because the labels are distinct.
+linearized code returns the same result words, memory, events and cost. The proof packages the
+Flat-to-Lin state correspondence in `FlatToLinSim`, whose `FlatToLinSim.exec` runs a structural
+forward simulation in which every jump finds its label because the labels are distinct.
 
 ## The branch pass, the optimiser and register allocation
 
@@ -856,7 +893,14 @@ added instructions; otherwise it leaves the function unchanged, so a refusal cos
 fails the compile. `Opt.optimise_keeps` proves that the optimised function returns whatever the
 function returns, from the theorem of each pass, and `Opt.optimise_header` that only the code
 changes. The backend takes the target's `RegConv` and the width of its words, and the passes compute
-at that width for the flags `conv` sets.
+at that width for the flags `conv` sets. Shared proof frameworks in `Backend/Pipeline/Opt.lean`
+and `Backend/Pipeline/CodeSlice.lean` factor the pass proofs across the pipeline. `Opt.BlockDomain`
+drives straight-line basic-block rewrites in `FrameMem`, `Peephole` and `Rotate`, while
+`Opt.FactMap` provides slot-fact lookup and preservation across `CopyProp`, `FrameMem`, `Rotate`,
+`IndexAddr`, `DeadStore` and `Peephole`. `Opt.CfgSim` and `Opt.CfgFactDomain` factor CFG-wide
+simulations for `StrengthSound`, `DeadStore` and `Pad`, `Opt.LoopSimCtx` drives strong-induction
+simulations in `Unroll` and `Peephole`, and `CodeSlice.RegionLayout` factors three-region splicing
+and label relocation for `Unroll` and `LicmSound`.
 
 The first pass, `ConstFold.foldCode` of `Backend/Pipeline/ConstFold.lean`, folds constants. It
 walks the code with the slots known to hold a constant, turns a `bin` of known operands into a
@@ -977,11 +1021,20 @@ The proof follows Lin's run from entry to return. `selectEntry` of `SelEntry.lea
 prologue, and `run_composes` answers one Lin instruction at a time with `selectStep`,
 `call_pattern`, `syscall_pattern` or `selectReturn`, keeping the machine in agreement with Lin at
 the start of each pattern. A callee is reached only through what `CalleesRealise` says of it.
+Across these modules, `Backend/MachRun.lean` defines `MachModel`, `BoundedRun`, `PureRun`, `Hoare`,
+`StraightRun`, `StraightHoare` and `SpRun` for target-generic Hoare stepping and write footprints.
+`Backend/SelStep.lean` groups non-call instructions into three stepping combinators,
+`StepAt.reachesDef`, `StepAt.reachesStore` and `StepAt.reachesFlow`, while `Backend/SelMoves.lean`
+provides `SpotTransfer` for location moves and `Backend/SelCall.lean` provides `EffectEnvelope.run`
+for calls and traps.
 
-x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, with
+x86-64 proves its laws and patterns as `X64.Sel.laws` and `X64.Sel.patterns`, using the pure-register
+symbolic straight-line evaluator `X64.Sel.straightExec` in `Target/X64/SelOkRun.lean`, with
 `X64.Sel.loadIdx_runs` and `X64.Sel.storeIdx_runs` of `Target/X64/SelOkIdx.lean` for indexed loads
 and stores, and `X64.select_correct` in `Target/X64/SelProof.lean` is the generic theorem for
-`X64.target`, which the linker's proofs read. AArch64 proves `A64.loadIdx_runs` and
+`X64.target`, which the linker's proofs read. AArch64 and the two RISC-V targets share fixed-width
+instruction fetching and load-store selection-pattern algebra through `FixedIsa` and `RiscSel` in
+`Backend/FixedAsmRuns.lean`. AArch64 proves `A64.loadIdx_runs` and
 `A64.storeIdx_runs` in `Target/A64/SelPatternsIdx.lean` for register-offset accesses and their
 `addrIdx` fallback, and AArch64, RISC-V 64 and RISC-V 32 prove `A64.select_correct`,
 `RV64.select_correct` and `RV32.select_correct` the same way, with the two RISC-V proofs sharing
@@ -1038,8 +1091,12 @@ relocatable files, the linker, the writer of executables and the trusted loader 
 
 ELF proves them as `ObjectFormat.elf_verified` in `Object/ElfReadProofs.lean`, Mach-O as
 `ObjectFormat.macho_verified` in `Object/MachOLoadProofs.lean` and PE/COFF as
-`ObjectFormat.pe_verified` in `Object/PeLoadProofs.lean`. The ELF loader's part rests on
-`Elf.load_executableBytes` of `Object/ElfLoadProofs.lean`.
+`ObjectFormat.pe_verified` in `Object/PeLoadProofs.lean`. All three share `Wire.Record`,
+`Wire.RelocRoundTrip` and `Wire.LoaderMappingChecks` in `Object/WireProofs.lean` for declarative
+field readback, relocatable-object normalization round trips and loader mapping bounds. The ELF
+loader's part rests on `Elf.load_executableBytes` of `Object/ElfLoadProofs.lean`, and
+`Elf.nonAllocAppend_load_eq` proves that appending non-`SHF_ALLOC` sections such as DWARF debug
+tables leaves the loaded executable state identical to `Loader.Loaded.ofImage`.
 
 The linker's theorems are in `Object/LinkProofs.lean`. `Linker.link_section` says that in the
 image the linker gives, a segment of each placed section's kind holds the section's bytes patched by
@@ -1095,7 +1152,8 @@ or `step` read at the reactor's code by `ReactorCode.call_enters` of `Link/React
 the jump back to the loop. On macOS and Windows, `Target/A64/MacosProofs.lean` and
 `Target/X64/WindowsHeadline.lean` run the Mach-O and PE reactor stubs on `A64.macosStep` and
 `X64.windowsStep`, with `X64.runtimeCall_holds` in `Target/X64/WindowsProofs.lean` proving the
-Windows `__mp_read`, `__mp_write` and `__mp_exit` runtime thunks.
+Windows `__mp_read`, `__mp_write` and `__mp_exit` runtime thunks through the symbolic straight-line
+evaluator `X64.simExec` and `StubCtx` of `Target/X64/StubExec.lean`.
 
 `Target/A64/ReactorRun.lean` does this for AArch64, whose stub is straight-line code: a `movz` of
 zero into every register but `sp`, the frame record and the reservation of the root, which are the
@@ -1104,7 +1162,7 @@ root, a move of the root's address into `x0`, and `bl init`, then the loop of th
 step` and `b` back to the label. `A64.prologue_runs` runs the prologue as one piece of plain
 instructions, which `SelTarget.RunsIn.machine_le` of `Backend/SelCount.lean` turns into a run of the
 machine of at most as many steps as the piece has instructions, from `A64.oneStep`, that each
-plain instruction of the target takes at most one machine step. `ReactorCode.call_entered` enters a
+plain instruction of the target takes at most one machine step. `ReactorCode.call_enters` enters a
 callee with `A64.call_step`, and `A64.stepReturns` takes the jump back with `A64.codeStep`.
 
 ## Cost and stack bounds
@@ -1162,9 +1220,11 @@ A function's cost may also depend on the sizes of its arguments, where a size is
 or an array's or slice's length. `Core.Exp.sized` bounds the steps of a term by a `Core.SizeLin`,
 a constant and a coefficient for each argument's size, from facts that a variable is no larger
 than an argument, so a loop over a slice parameter counts its length rather than its static bound.
-`Core.Fn.steps_le_sized` proves the bound of a function's body, `Lower.statement` bounds the units
-of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this one at the
-call's arguments, and the driver declares `Core.Decl.sizeCost`, which
+`Core.Exp.eval_costHoare` in `Core/CostSizedProofs.lean` runs a single joint writer-monoid Hoare
+induction over `Core.Exp.eval_hoare` to prove fact preservation and size-linear step bounds
+together. `Core.Fn.steps_le_sized` proves the bound of a function's body, `Lower.statement` bounds
+the units of cost of a call by `Lower.tickBoundAt`, the smaller of the static bound and this one at
+the call's arguments, and the driver declares `Core.Decl.sizeCost`, which
 `Link.FnBuild.coreWithinSized` proves the function's code keeps. The CRC-32 of
 `Lib/Crc32.lean` declares `2^27` steps, and `4096 + 2048 * s.len` in the sizes.
 
@@ -1225,11 +1285,13 @@ they compute against pure specifications, and lift protocol and end-to-end strea
 ### Standard library and cryptographic primitives
 
 `Lib/Utf8.lean` proves RFC 3629 UTF-8 validation, scalar decoding and encoding against pure list
-specifications via `decodeScalarSpec_encodeScalarSpec` and `isValidUtf8Spec_iff_decodeAllSpec`, and
+specifications via `decodeScalarSpec_encodeScalarSpec` and `isValidUtf8Spec_iff_decodeAllSpec`,
 `Lib/Path.lean` proves safe relative POSIX path validation, basename, parent and join operations
-against `SafeRelPath`. `Lib/Parser.lean` and `Lib/Codec.lean` prove pure byte-format round trips
-and executable refinement over readers and writers, and `Lib/Crc32.lean` proves IEEE 802.3 CRC-32
-over a generated table.
+against `SafeRelPath`, and `Lib/Fmt.lean` proves canonical unsigned and signed 64-bit decimal and
+lowercase hexadecimal `WireCodec` round trips. `Lib/Parser.lean` and `Lib/Codec.lean` prove pure
+byte-format round trips and executable refinement over readers and writers, `Lib/Io.lean` provides
+reusable `Io.StdioLoop` trace helpers for streaming stdin-to-stdout reactors, and `Lib/Crc32.lean`
+proves IEEE 802.3 CRC-32 over a generated table.
 
 The shared constant-time cryptography in `Millipede/Lib/Crypto/` proves each primitive against a
 pure RFC or FIPS specification:
@@ -1241,8 +1303,9 @@ pure RFC or FIPS specification:
   a secrecy label;
 - X25519 in `Lib/Crypto/Field25519.lean`, `X25519.lean` and `Rfc7748.lean`, proving field
   arithmetic modulo `2^255 - 19`, `x25519`, `publicKey` and `isZero` against RFC 7748;
-- SHA-256 and HMAC-SHA256 in `Lib/Crypto/Sha256.lean`, SHA-512 in `Lib/Crypto/Sha512.lean`, SHA-3
-  and SHAKE in `Lib/Crypto/Sha3.lean`, AES-256-CTR in `Lib/Crypto/Aes.lean`, and Ed25519 in
+- SHA-256 and HMAC-SHA256 in `Lib/Crypto/Sha256.lean`, single-shot and streaming SHA-512 with
+  `hash3` in `Lib/Crypto/Sha512.lean`, SHA-3 and incremental SHAKE via `ShakeState` in
+  `Lib/Crypto/Sha3.lean`, AES-256-CTR in `Lib/Crypto/Aes.lean`, and Ed25519 in
   `Lib/Crypto/Ed25519.lean`;
 - ML-KEM-768 in `Lib/Crypto/MlKemNtt.lean`, `MlKemSpec.lean` and `MlKem.lean`, proving FIPS 203
   NTT arithmetic, compression round trips, modulus validation and implicit rejection, and
@@ -1318,13 +1381,18 @@ SSH-2.0 client and server over TCP with hybrid `mlkem768x25519-sha256` key excha
 authentication, `chacha20-poly1305` transport encryption, `strict-kex` prefix-truncation
 protection, jailed SFTP v3, and PTY and shell forwarding. `Base64.lean`, `Keys.lean`,
 `Transport.lean`, `KexAuth.lean`, `Channel.lean` and `Sftp.lean` prove canonical wire codecs and
-`jailedPath_confined`. `Examples/Ssh/Theorems.lean` lifts the end-to-end properties onto
-`Headline.Holds`: `sshServer_headline_invariant`, `sshClient_headline_invariant`,
-`sshServer_preAuth_step_no_fs`, `ssh_kex_no_downgrade_and_canonical`,
-`ssh_aead_nonce_monotone_and_active`, `sshServer_sftp_path_jailed`,
-`sshServer_handle_table_sound`, `ssh_secret_custody_and_ct`, `ssh_zeroization_preserves_inv`,
-`ssh_auth_session_bound_and_host_pinned`, `ssh_kex_session_id_and_keys_agree`, and two-party
-coupling `ssh_session_coupled`.
+`jailedPath_confined`. `Examples/Ssh/Theorems.lean` lifts the end-to-end properties of `sshServer` and `sshClient` onto
+`Headline.Holds` via `sshServer_headline_invariant` and `sshClient_headline_invariant`. On the
+server, `sshServer_headline_preAuth_no_fs`, `sshServer_headline_unauthenticated_no_fs`,
+`sshServer_headline_jailed_fs_only` and `serverStep_refines_spec` prove whole-trace
+pre-authentication confinement and jailed-filesystem confinement across every session phase, while
+`sftp_readdir_complete`, `sftp_open_write_read_roundtrip` and `sftp_handle_no_leak` prove the SFTP
+functional laws. For key exchange and transport, `ssh_hybrid_kex_mlkem_x25519_agreement`,
+`ssh_reactor_hybrid_kex_agreement` and `ssh_hybrid_kex_invalid_key_and_fo_rejection` prove hybrid
+ML-KEM-768 and X25519 agreement and rejection, `ssh_auth_session_bound_and_host_pinned` proves
+client host-key pinning and session-bound authentication, `ssh_aead_nonce_monotone_and_active` and
+`ssh_zeroization_preserves_inv` prove active AEAD nonce monotonicity and key zeroization, and
+`ssh_session_coupled` proves two-party coupling.
 
 ## Open claims
 
@@ -1349,8 +1417,10 @@ machine whose call is one step, so the theorem says nothing of the C code's own 
 function that calls a C function that declares less than both its cost and its stack has unbounded
 bounds by `Driver.bounds`, so such a program has no stack or step bound. The headline does not
 cover a module that defines both generic functions and others. No theorem yet joins the label
-guarantees of a program's functions across a whole program, and carrying `CtSound.ctCheck_sound`
-from Core through `lower` and the backend to machine code remains open.
+guarantees of a program's functions across a whole program, and while `LowerCt.lowerFn_ct_sound`
+carries Core's constant-time leakage noninterference through `lower` to Flat on 64-bit targets,
+carrying leakage-trace preservation from Flat through `linearize` and the backend to machine code
+remains open.
 
 ## Statements that were false
 
@@ -1437,6 +1507,9 @@ under `Millipede/` that holds each.
 | `X64.link_facts` | `Target/X64/LinkFacts.lean` | what the composition needs of x86-64 |
 | `A64.link_facts` | `Target/A64/LinkFacts.lean` | what the composition needs of AArch64 |
 | `RV64.link_facts`, `RV32.link_facts` | `Target/RV64/LinkFacts.lean`, `Target/RV32/LinkFacts.lean` | what the composition needs of RISC-V 64 and RISC-V 32 |
+| `Link.LinkFormat`, `ImportLoadedLink`, `ServiceCallsSpec` | `Link/Placed.lean`, `Link/ImportLink.lean`, `Link/Service.lean` | target-parametric format loading, import-stub placement and OS service calls |
+| `Link.ReactorRunSpec`, `MappedStage`, `ReactorMem.StubCore` | `Link/ReactorCall.lean`, `Link/Compiled.lean`, `Backend/ReactorMem.lean` | shared reactor-stub specs, stage lookups and zeroing loops |
+| `Backend.SelTarget.Overlay` | `Backend/SelOverlay.lean` | OS step and code-guard overlay reusing base ISA selection |
 | `Link.Compose.holds` | `Link/Compose.lean` | the four properties from a simulation and determinism |
 | `Link.reactorSim` | `Link/Reactor.lean` | the machine simulates the reactor, for a `LinkTarget` and its `ReactorRun` |
 | `X64.reactorRun` | `Target/X64/ReactorRun.lean` | x86-64 runs its own reactor |
@@ -1452,7 +1525,8 @@ under `Millipede/` that holds each.
 | `Link.unitBuilt`, `fnBuild_at` | `Link/UnitBuilt.lean` | the compile of a module builds its functions |
 | `Link.Separate.steps`, `Steps.noC`, `Steps.cDefined` | `Link/Steps.lean` | the compiles of a program, and which units define the C they call |
 | `Headline.CStatement`, `cEntries`, `Build.cAddress_apart` | `Link/CTable.lean` | the headline with C, stated, the table of entries, and the C functions apart from Millipede's |
-| `Lower.Sim.cCallMeaning_realises`, `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall`, `rv32_ccall` | `Compile/CCallProof.lean`, `Target/*/ReactorRun.lean` | the machine's call of C is Core's extern call, proved |
+| `Lower.Sim.cCallMeaning_realises`, `CArgCursor`, `Memory.WritesOnlySpans` | `Compile/CCallProof.lean` | the machine's call of C is Core's extern call, with lockstep parameter cursor and span-write framing |
+| `Link.Compose.x64_ccall`, `a64_ccall`, `rv64_ccall`, `rv32_ccall` | `Target/*/ReactorRun.lean` | target instantiations of the C-call theorem |
 | `Link.ProgramCode.CFn`, `Callee`, `CFn.of_claim` | `Link/Realise.lean` | a C function of the program, the trusted assumption of `DECISIONS.md` 34 |
 | `Link.FnBuild.realises`, `UnitBuild.realises` | `Link/Realise.lean` | a function and a module realise their declarations, calling C functions that are the program's |
 | `Link.Tests.CCallRealises` | `Tests/CCallRealises.lean` | the conclusion of `Pending.CCall.Statement` on calls of C |
@@ -1465,27 +1539,29 @@ under `Millipede/` that holds each.
 | `Link.represents_agree` | `Link/Determined.lean` | what a call leaves is determined |
 | `Core.Layout.roundTrip` | `Core/LayoutProofs.lean` | an encoding decodes back to its value |
 | `Core.Exp.check_sound`, `Fn.safe_of_check` | `Core/Interval.lean` | the interval analysis is sound |
-| `Core.Exp.eval_steps_le` | `Core/Cost.lean` | a Core run stays within its step bound |
-| `Typed.Exp.agrees`, `Loop.eval_agrees` | `Translate/Sound.lean`, `Meta/Loop.lean` | `f.denote_eq` of every body |
+| `Core.Exp.eval_hoare`, `EntryCellsSpec`, `Val.get_hom`, `State.get_set_self`, `Place.resolve_same` | `Core/SemProofs.lean`, `Core/PathLens.lean` | Core Hoare induction, call-boundary specs and value/store path optics |
+| `Core.Exp.eval_steps_le`, `Exp.eval_costHoare` | `Core/Cost.lean`, `Core/CostSizedProofs.lean` | static and size-linear Core step bounds via joint Hoare induction |
+| `Typed.Exp.agrees`, `Loop.eval_agrees` | `Translate/Sound.lean`, `Meta/Loop.lean` | `f.denote_eq` of every body, via parametric CPS `DenAlg` |
 | `checkSealed` | `Meta/Sealed.lean` | proofs see other functions only through contracts |
 | `Borrow.NoAlias.statement` | `Compile/BorrowSoundParts.lean` | the borrow checker is sound |
 | `TypeSound.fn_fits`, `exp_ok` | `Compile/TypeSoundFn.lean`, `Compile/TypeSoundExp.lean` | checked functions give values of their types |
 | `TypeSound.fn_typed`, `Typed.within`, `Typed.call_slice` | `Compile/TypeSoundVisits.lean` | every visit of a checked run is typed, slice arguments hold slices, and slices lie within their arrays |
 | `TypeSound.fn_refFree` | `Compile/TypeSoundRefFree.lean` | checked functions give back no reference |
 | `TypeSound.MeaningFits.representable` | `Link/Fits.lean` | what fits a signature is representable |
-| `Borrow.NoAlias.Ghost.inv` | `Compile/BorrowSoundInv.lean` | the invariant of that proof |
-| `Inline.statement`, `call_statement` | `Compile/InlineCall.lean` | the inliner keeps meanings |
+| `Borrow.NoAlias.Ghost.inv`, `CellMorph`, `Ghost.Inv.of_cellMorph` | `Compile/BorrowSoundInv.lean` | the borrow-checker invariant and its transition morphisms |
+| `Inline.statement`, `call_statement`, `FrameMorph` | `Compile/InlineCall.lean`, `Compile/InlineProofs.lean` | the inliner keeps meanings via structural frame homomorphism |
 | `Inline.eval_embed` | `Compile/InlineFrame.lean` | a run embedded in the caller's store runs the same way |
 | `Lower.statement` | `Compile/LowerSim.lean` | `lower` keeps meanings and charges at most `Lower.tickBound` |
-| `Lower.Sim.ExpSim`, `Inv` | `Compile/LowerSimInv.lean` | the simulation relation of `lower` |
+| `Lower.Sim.ExpSim`, `Inv`, `FlatSpec`, `TiledWrite`, `LocAt`, `ScopeBracket`, `TagChain` | `Compile/LowerSimInv.lean`, `Compile/LowerSimHoare.lean`, `Compile/LowerSimBytes.lean`, `Compile/LowerSimPlace.lean`, `Compile/LowerSimScope.lean`, `Compile/LowerSimSwitch.lean` | the simulation relation and layered proof combinators of `lower` |
 | `Lower.Sim.fn_sim` | `Compile/LowerSimFn.lean` | a simulating body gives a realising function |
 | `Lower.binWord_signed`, `binWord_correct` | `Compile/LowerScalar.lean` | the Flat code of a scalar operation, signed or not |
-| `Typed.binK_some_i64`, `unK_conv`, `unK_convW` | `Translate/SoundScalar.lean` | the normal form's `Int64` operations and the conversions |
+| `Typed.binK_some_signed`, `unK_conv`, `unK_convW` | `Translate/SoundScalar.lean` | the normal form's signed operations and conversions |
 | `Lower.Sim.found_index` | `Compile/LowerSimPlace.lean` | an indexed place, with a literal index as an offset |
-| `Linearize.correct` | `Compile/LinearizeCorrect.lean` | `linearize` keeps returns |
+| `Linearize.correct`, `FlatToLinSim` | `Compile/LinearizeCorrect.lean` | `linearize` keeps returns via structural Flat-to-Lin simulation |
 | `Backend.BranchCheck.runs_iff` | `Backend/BranchCheck.lean` | the branch checker is sound |
 | `Backend.AllocCheck.sound` | `Backend/AllocCheck.lean` | the allocation checker is sound |
-| `Backend.Opt.optimise_keeps` | `Backend/Pipeline/Opt.lean` | the optimiser keeps returns, pass by pass |
+| `Backend.Opt.optimise_keeps`, `BlockDomain`, `CfgFactDomain`, `LoopSimCtx` | `Backend/Pipeline/Opt.lean` | the optimiser and its shared block, CFG and loop proof frameworks |
+| `Backend.Opt.CodeSlice.RegionLayout` | `Backend/Pipeline/CodeSlice.lean` | three-region code splicing and label relocation for `Unroll` and `Licm` |
 | `Backend.ConstFold.foldFn_keeps` | `Backend/Pipeline/ConstFold.lean` | constant folding keeps returns |
 | `Backend.Unroll.checkUnroll_sound` | `Backend/Pipeline/Unroll.lean` | loop unrolling keeps returns and exact tick cost |
 | `Backend.FrameMem.rewriteCode_keeps` | `Backend/Pipeline/FrameMem.lean` | local frame store-load forwarding keeps runs |
@@ -1500,8 +1576,9 @@ under `Millipede/` that holds each.
 | `X64.Sel.loadIdx_runs`, `storeIdx_runs` | `Target/X64/SelOkIdx.lean` | x86-64's indexed loads and stores |
 | `A64.loadIdx_runs`, `storeIdx_runs` | `Target/A64/SelPatternsIdx.lean` | AArch64's register-offset loads and stores |
 | `Backend.runFn_sound` | `Backend/Pipeline.lean` | the backend's passes keep returns |
-| `Backend.select_correct` | `Backend/SelCompose.lean` | selection, for every target |
-| `X64.select_correct` | `Target/X64/SelProof.lean` | selection for x86-64 |
+| `Backend.select_correct`, `MachModel`, `SpotTransfer`, `EffectEnvelope.run` | `Backend/SelCompose.lean`, `Backend/MachRun.lean`, `Backend/SelMoves.lean`, `Backend/SelCall.lean` | target-generic selection correctness, Hoare stepping, moves and call envelope |
+| `Backend.FixedIsa`, `RiscSel` | `Backend/FixedAsmRuns.lean` | shared fixed-width fetching and RISC load-store selection algebra |
+| `X64.select_correct`, `X64.Sel.straightExec`, `X64.simExec` | `Target/X64/SelProof.lean`, `Target/X64/SelOkRun.lean`, `Target/X64/StubExec.lean` | x86-64 selection and symbolic evaluators for selection and Windows stubs |
 | `X64.Sel.binQuick_runs`, `quick_runs` | `Target/X64/SelOk.lean` | x86-64's patterns of binary operations |
 | `X64.Sel.bin_div`, `sign_fix` | `Target/X64/SelOkDiv.lean` | x86-64's division, signed or not |
 | `A64.select_correct`, `RV64.select_correct`, `RV32.select_correct` | `Target/A64/SelProof.lean`, `Target/RV64/SelProof.lean`, `Target/RV32/SelProof.lean` | selection for AArch64 and RISC-V |
@@ -1510,7 +1587,8 @@ under `Millipede/` that holds each.
 | `A64.decode_encode`, `RV64.decode_encode`, `RV32.decode_encode` | `Target/A64/RoundTrip.lean`, `Target/RV64/RoundTrip.lean`, `Target/RV32/RoundTrip.lean` | the 32-bit instruction round trips |
 | `Linker.link_section`, `resolve_find` | `Object/LinkProofs.lean` | the image holds each section patched at its address |
 | `Link.programBuilt`, `LoadedLink.fn_placed` | `Link/Placed.lean` | the link and the loader place the modules and the reactor |
-| `Elf.load_executableBytes` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image |
+| `Elf.load_executableBytes`, `nonAllocAppend_load_eq` | `Object/ElfLoadProofs.lean` | the ELF loader maps the image and is invariant to trailing DWARF sections |
+| `Wire.RelocRoundTrip`, `Wire.LoaderMappingChecks` | `Object/WireProofs.lean` | shared wire-record round trips and loader mapping checks across formats |
 | `ObjectFormat.elf_verified`, `macho_verified`, `pe_verified` | `Object/ElfReadProofs.lean`, `Object/MachOLoadProofs.lean`, `Object/PeLoadProofs.lean` | each format is verified |
 | `X64.prologue_state`, `X64.reactor_enter` | `Target/X64/ReactorRun.lean` | the reactor's code runs |
 | `Link.stepN_events` | `Link/Machine.lean` | the process ends at its first exit, for a `LinkTarget` |
@@ -1518,7 +1596,7 @@ under `Millipede/` that holds each.
 | `Core.Fn.steps_le_sized`, `Link.FnBuild.coreWithinSized` | `Core/CostSizedProofs.lean`, `Link/Realise.lean` | a function's cost in the sizes of its arguments |
 | `Core.Fn.meaning_restrict`, `Link.FnBuild.coreWithinBy` | `Core/CostCalls.lean`, `Link/Realise.lean` | callees charged at the bounds of what calls pass |
 | `LabelSound.statement`, `run`, `lock` | `Compile/LabelSoundFn.lean`, `Compile/LabelSoundRun.lean`, `Compile/LabelSoundLock.lean` | the label check gives noninterference |
-| `CtSound.ctCheck_sound` | `Compile/CtSound.lean` | Core constant-time check gives leakage-trace noninterference |
+| `CtSound.ctCheck_sound`, `LowerCt.lowerFn_ct_sound` | `Compile/CtSound.lean`, `Compile/LowerCt.lean` | constant-time leakage noninterference over Core and through `lower` to Flat |
 | `Link.Checked.keeps`, `Link.Headline.events_within` | `Link/Events.lean` | event budgets, kept on the machine |
 | `Link.Headline.Holds.prefixTraces_of`, `prefixTraces_of_invariant`, `TraceObligations.ofReactor` | `Link/Traces.lean` | trace properties and invariants reach the machine |
 | `Guard.triple_of_spec`, `Runs.rel`, `Runs.recall` | `Meta/Guard.lean` | relations across calls and steps |
@@ -1532,5 +1610,5 @@ under `Millipede/` that holds each.
 | `Examples.Wg.wg_conforms`, `wg_routes_conforms`, `wg_session_coupled` | `Examples/Wg/Wg.lean`, `Examples/Wg/WgCoupling.lean` | WireGuard protocol conformance, routing and two-peer coupling |
 | `Examples.Wg.lookup.contract`, `Longest.unique` | `Examples/Wg/WgRoute.lean` | routing by the longest prefix |
 | `Examples.Wg.fresh.contract`, `mark.contract` | `Examples/Wg/WgReplay.lean` | the window refuses a counter once marked |
-| `Examples.Ssh.sshServer_preAuth_step_no_fs`, `ssh_kex_no_downgrade_and_canonical`, `ssh_session_coupled` | `Examples/Ssh/Theorems.lean` | SSH-2.0 and SFTP security invariants and two-party coupling |
+| `Examples.Ssh.sshServer_headline_preAuth_no_fs`, `sshServer_headline_jailed_fs_only`, `sftp_open_write_read_roundtrip`, `ssh_hybrid_kex_mlkem_x25519_agreement`, `ssh_session_coupled` | `Examples/Ssh/Theorems.lean` | SSH-2.0 and SFTP confinement, functional laws, hybrid KEX agreement and two-party coupling |
 

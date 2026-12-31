@@ -118,6 +118,77 @@ public theorem resultReg_ok {size : Nat} {dst : Spot} (ok : target.DstOk size ds
 /-- Both `r11` and `r10` belong to `scratchRegs`. -/
 private theorem scratch_r11_r10 : ∀ r ∈ ([.r11, .r10] : List Reg), r ∈ scratchRegs := by decide
 
+/-! ## `SpFrameStep` bracket algebra and single-instruction helpers -/
+
+/-- Evidence that one plain instruction steps within an `SpFrame`, preserving the stack-pointer
+window and writing only the frame's registers and words. This is proof-only evidence. -/
+public structure SingleSpStep (instr : Instr) (frame : SpFrame Reg) (state next : MachState) :
+    Prop where
+  /-- `instr` is a plain non-control instruction -/
+  plain : ctlOf instr = .plain
+  /-- `execPlain` steps `state` to `next` -/
+  step : execPlain state state.rip instr = some next
+  /-- `rsp` lies in `frame` before the instruction -/
+  spBefore : target.SpIn frame.lo frame.hi state
+  /-- `rsp` lies in `frame` after the instruction -/
+  spAfter : target.SpIn frame.lo frame.hi next
+  /-- register and memory writes stay within `frame` -/
+  writes : target.Writes frame.regs frame.words state next
+
+/-- Lifts one plain instruction step into `SpRun`. Wraps the single step in `RunsIn.cons` and
+`RunsIn.nil` via `exec_eq`. -/
+public theorem spRun_plain {instr : Instr} {frame : SpFrame Reg} {state next : MachState}
+    (h : SingleSpStep instr frame state next) : SpRun target [instr] frame state next :=
+  ⟨.cons instr ([] : List Instr) state next next h.spBefore h.plain ((exec_eq _ _).trans h.step)
+      (.nil _ h.spAfter),
+    h.writes⟩
+
+/-- Composes two adjacent `SpRun`s and widens the joined footprint into `f`. Chains
+`SpRun.append` with `SpRun.weaken`. -/
+public theorem SpRun.seqWiden {c1 c2 : List Instr} {f1 f2 f : SpFrame Reg} {s m e : MachState}
+    (r1 : SpRun target c1 f1 s m) (r2 : SpRun target c2 f2 m e) (sub : (f1.join f2).Sub f) :
+    SpRun target (c1 ++ c2) f s e :=
+  (r1.append r2).weaken sub
+
+/-- Preconditions for `loadAt_writes` showing all bytes are defined and address `a` is disjoint
+from `words`. This is proof-only evidence. -/
+public structure LoadAtApart (words : List Nat) (state : MachState) (a : Nat) : Prop where
+  /-- every byte in `state` is defined -/
+  defined : ∀ b, state.undef b = false
+  /-- every 8-byte word in `words` is disjoint from `[a, a + 8)` -/
+  apart : ∀ w ∈ words, w + 8 ≤ a ∨ a + 8 ≤ w
+
+/-- A load apart from the words a run writes, with all bytes defined, reads what it read before.
+Applies `MachState.loadAt_congr` using `writes.regions`, `writes.bytes`, and `writes.defined`. -/
+public theorem loadAt_writes {regs : List Reg} {words : List Nat} {state next : MachState} {a : Nat}
+    (writes : target.Writes regs words state next) (h : LoadAtApart words state a) :
+    next.loadAt 8 a = state.loadAt 8 a :=
+  MachState.loadAt_congr writes.regions
+    (fun _ _ =>
+      writes.bytes _ fun w hw => by
+        have hdisj := h.apart w hw
+        have hwb : target.wordBytes = 8 := rfl
+        rw [hwb]
+        omega)
+    (fun i _ => (writes.defined h.defined (a + i)).trans (h.defined (a + i)).symm)
+
+/-- Lifts one pure non-store instruction step into `StraightRun`. Delegates to
+`StraightRun.of_straight` after rewriting `codeWrites_singleton` and `straightExec`. -/
+public theorem StraightRun.of_plain1 {instr : Instr} {rs : List Reg} {src dst : MachState}
+    (hw : pureWrites instr = some rs) (hexec : execPlain src src.rip instr = some dst) :
+    StraightRun target [instr] (.ofRegs rs) src dst :=
+  StraightRun.of_straight (code := [instr]) (by rwa [codeWrites_singleton])
+    (by simp [straightExec, hexec])
+
+/-- Lifts an existential single-instruction pure step into `StraightRun` and its postcondition.
+Unpacks the witness and applies `StraightRun.of_plain1`. -/
+public theorem StraightRun.of_plain1_post {instr : Instr} {rs : List Reg} {src : MachState}
+    {post : MachState → Prop} (hw : pureWrites instr = some rs)
+    (heval : ∃ dst, execPlain src src.rip instr = some dst ∧ post dst) :
+    ∃ dst, StraightRun target [instr] (.ofRegs rs) src dst ∧ post dst :=
+  let ⟨dst, hex, hp⟩ := heval
+  ⟨dst, StraightRun.of_plain1 hw hex, hp⟩
+
 /-! ## Hoare rules for loading operands -/
 
 /-- The word an ALU operand holds. -/
@@ -191,8 +262,7 @@ public theorem hoare_toAluSrc (scratch : Reg) (notRsp : scratch ≠ .rsp) (src :
           (StraightRun.refl target state).mono
             ⟨by simp [SelFootprint.empty], by simp [SelFootprint.empty]⟩,
           ?_⟩
-      have hval : BitVec.ofNat 64 imm = value := Option.some.inj held
-      subst hval
+      cases (Option.some.inj held : BitVec.ofNat 64 imm = value)
       simp only [AluSrc.value, Option.some.injEq]
       simp only [imm32Of, Backend.wordOf] at h
       apply BitVec.eq_of_toNat_eq
@@ -204,8 +274,7 @@ public theorem hoare_toAluSrc (scratch : Reg) (notRsp : scratch ≠ .rsp) (src :
       exact
         StraightHoare.of_straight (code := [.movRI scratch (wordOf imm)]) (rs := [scratch])
           (by simp [pureWrites, notRsp]) fun _ held => by
-          have hval : BitVec.ofNat 64 imm = value := Option.some.inj held
-          subst hval
+          cases (Option.some.inj held : BitVec.ofNat 64 imm = value)
           simp [straightExec, execPlain, AluSrc.value, MachState.setReg, ofNat_wordOf]
 
 /-- Loads `inputs.lhs` via `toReg .r11` and `inputs.rhs` via `toAluSrc .r10` (`asAlu = true`) or
@@ -449,23 +518,20 @@ public theorem finish_load {site : PatSite} {pre : List Instr} {acc : MemAccess}
           moveTo site.dst (.loc (.reg (resultReg site.dst))))
         acc.value next := by
   obtain ⟨resNotRsp, resOk⟩ := resultReg_ok ready.siteOk.dstOk
-  have hdef : ∀ a, ready.mid.undef a = false := ready.run.writes.defined ready.siteOk.body.defined
-  have hmem : ready.mid.mem = site.state.mem := ready.run.writes.mem_eq
   have machLoad : ready.mid.load acc.width.bytes acc.addrMem = some acc.value := by
+    have hmem : ready.mid.mem = site.state.mem := ready.run.writes.mem_eq
+    have hdef : ∀ a, ready.mid.undef a = false := ready.run.writes.defined ready.siteOk.body.defined
     simp [MachState.load, MachState.loadAt, ready.addr, hmem, ready.loaded, MachState.anyUndef,
       hdef]
   let res : Reg := resultReg site.dst
   have rLoad :=
-    StraightRun.of_straight (code := ([loadInstr acc.width res acc.addrMem] : List Instr)) (rs :=
-      [res]) (src := ready.mid) (dst :=
-      { ready.mid.setReg res acc.value with rip := ready.mid.rip })
-      (by
-        rw [codeWrites_singleton]
-        cases acc.width <;> simp [pureWrites, loadInstr, res, resNotRsp])
+    StraightRun.of_plain1 (instr := loadInstr acc.width res acc.addrMem) (rs := [res]) (src :=
+      ready.mid) (dst := { ready.mid.setReg res acc.value with rip := ready.mid.rip })
+      (by cases acc.width <;> simp [pureWrites, loadInstr, res, resNotRsp])
       (by
         cases h : acc.width <;>
           · simp only [h, Width.bytes] at machLoad
-            simp [straightExec, loadInstr, execPlain, machLoad])
+            simp [loadInstr, execPlain, machLoad])
   exact
     finish_scratch
       ⟨[Reg.r11, Reg.r10] ++ [res], _, ready.siteOk, ready.run.append rLoad, fun r hr => by
@@ -513,22 +579,24 @@ public theorem finish_store {pre : List Instr} {state : MachState} {acc : MemAcc
     ∃ next, StorePatOut (pre ++ [storeInstr acc.width acc.addrMem valReg]) state mem next := by
   obtain ⟨writable, hmemEq⟩ := SelTarget.storeWord_some.mp ready.stored
   have hmem : ready.mid.mem = state.mem := ready.run.writes.mem_eq
-  have wrMid : ready.mid.mem.writable acc.effAddr acc.width.bytes = true := by
-    rw [hmem]
-    exact writable
   have st :
     ready.mid.store acc.width.bytes acc.addrMem acc.value =
       some (stored ready.mid acc.width.bytes acc.effAddr acc.value) := by
     simp only [MachState.store, ready.addr, Option.bind_eq_bind, Option.bind_some]
-    exact storeAt_some acc.value wrMid
-  have rStore :=
-    StraightRun.store (instr := storeInstr acc.width acc.addrMem valReg) (count := acc.width.bytes)
-      (addr := acc.effAddr) (val := acc.value) (state := ready.mid) (by cases acc.width <;> rfl)
-      (by
-        cases h : acc.width <;>
-          · simp only [h, Width.bytes] at st
-            simp [storeInstr, execPlain, ready.val, st, Width.bytes])
-  have rAll := ready.run.append rStore
+    exact
+      storeAt_some acc.value
+        (by
+          rw [hmem]
+          exact writable)
+  have rAll :=
+    ready.run.append
+      (StraightRun.store (instr := storeInstr acc.width acc.addrMem valReg) (count :=
+        acc.width.bytes) (addr := acc.effAddr) (val := acc.value) (state := ready.mid)
+        (by cases acc.width <;> rfl)
+        (by
+          cases h : acc.width <;>
+            · simp only [h, Width.bytes] at st
+              simp [storeInstr, execPlain, ready.val, st, Width.bytes]))
   exact
     ⟨_, rAll.straight, by simp [hmem, hmemEq], rAll.writes.defined ready.defined, [.r11, .r10],
       ⟨ready.run.writes.regs, ready.run.writes.defRegs, ready.run.writes.world,
@@ -548,13 +616,13 @@ public theorem frameAddr_runs {site : PatSite} {total : Nat} {code : List Instr}
   have sp : site.state.regs .rsp = some base64 := ready.body.sp
   let res : Reg := resultReg site.dst
   have rLea :=
-    StraightRun.of_straight (code := [.lea res { base := .rsp, disp := (total : Int) }]) (rs :=
-      [res]) (src := site.state) (dst :=
+    StraightRun.of_plain1 (instr := .lea res { base := .rsp, disp := (total : Int) }) (rs := [res])
+      (src := site.state) (dst :=
       { site.state.setReg res (BitVec.ofNat 64 (base64.toNat + total)) with rip := site.state.rip })
       (by simp [pureWrites, res, resNotRsp])
       (by
-        simp only [straightExec, execPlain, MachState.addr, sp, Option.bind_eq_bind,
-          Option.bind_some, Option.pure_def]
+        simp only [execPlain, MachState.addr, sp, Option.bind_eq_bind, Option.bind_some,
+          Option.pure_def]
         rw [show
             BitVec.ofNat 64 (base64 + BitVec.ofInt 64 (total : Int)).toNat =
               BitVec.ofNat 64 (base64.toNat + total)
@@ -693,9 +761,8 @@ public theorem jnz_runs {ctx : SelCtx} {state : MachState} {loc : Loc Reg} {labe
   obtain ⟨m, r1, regHeld⟩ := hoare_toReg .r11 (by decide) (.loc (ctx.spot loc)) state held
   let r := (toReg .r11 (.loc (ctx.spot loc))).reg
   have rTest :=
-    StraightRun.of_straight (code := [.testRR r r]) (rs := []) (src := m) (dst :=
-      { m with flags := resultFlags value false false }) rfl
-      (by simp [straightExec, execPlain, r, regHeld])
+    StraightRun.of_plain1 (instr := .testRR r r) (rs := []) (src := m) (dst :=
+      { m with flags := resultFlags value false false }) rfl (by simp [execPlain, r, regHeld])
   have rFull := r1.append rTest
   exact
     ⟨⟨(toReg .r11 (.loc (ctx.spot loc))).code ++ [.testRR r r], .jcc .ne label,
@@ -719,11 +786,11 @@ public theorem jcmp_runs {site : PatSite} {inputs : BinInputs} {cmp : Lin.Cmp} {
   have hstep :=
     execPlain_aluInstr (op := .cmp) (dst := lr) (operand := ro) (s := mid) ⟨hvals.1, hvals.2⟩
   have rCmp :=
-    StraightRun.of_straight (code := [aluInstr .cmp lr ro]) (rs := []) (src := mid) (dst :=
+    StraightRun.of_plain1 (instr := aluInstr .cmp lr ro) (rs := []) (src := mid) (dst :=
       { mid with flags := (AluOp.eval .cmp inputs.lhsVal inputs.rhsVal).flags })
       (by
         simp [pureWrites_aluInstr (op := .cmp) (dst := lr) (operand := ro) (toReg_ne ops.lhsOk).1])
-      (by simp only [straightExec, hstep, AluOp.eval, Option.bind_some])
+      (by simpa [AluOp.eval] using hstep)
   have rFull := rOps.append rCmp
   exact
     ⟨⟨((toReg .r11 (site.ctx.src inputs.lhs)).code ++

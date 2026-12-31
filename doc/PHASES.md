@@ -635,7 +635,8 @@ reach Core.
   such fact that reaches Core. Each function's labels and its callees' published labels travel
   as `Fn.labels` and `Decl.labels`, the compile checks them again with `LabelCheck.module` after
   the checks of types and borrows, and `lower` ignores them, so nothing after that check sees a
-  label.
+  label. On 64-bit targets, `LowerCt.lowerFn_ct_sound` proves that `lower` carries Core's
+  constant-time leakage noninterference to Flat.
 - An event budget, written as `events [stdio ≤ 2]`, lives in `FnDecl.budgets?`, which only the
   elaborator reads, and `mp def` proves it of the Core term as `f.events_le`. The compile reads
   nothing of it, since an event is the same in Core and on the machine.
@@ -658,7 +659,7 @@ do.
 | name | where |
 |---|---|
 | `Labeled`, the elaborator's check of labels | `Millipede/Meta/Labeled.lean`, `Millipede/Meta/Label.lean` |
-| `LabelCheck.module`, `LabelSound.statement`, `CtSound.ctCheck_sound` | `Millipede/Compile/LabelCheck.lean`, `Millipede/Compile/LabelSoundFn.lean`, `Millipede/Compile/CtSound.lean` |
+| `LabelCheck.module`, `LabelSound.statement`, `CtSound.ctCheck_sound`, `LowerCt.lowerFn_ct_sound` | `Millipede/Compile/LabelCheck.lean`, `Millipede/Compile/LabelSoundFn.lean`, `Millipede/Compile/CtSound.lean`, `Millipede/Compile/LowerCt.lean` |
 | event budgets | `Millipede/Meta/Events.lean`, `Millipede/Compile/Events.lean`, `Millipede/Link/Events.lean` |
 | extern contracts, `p.Assumed`, trace invariants | `Millipede/Meta/Foreign.lean`, `Millipede/Meta/Program.lean`, `Millipede/Meta/Trace.lean` |
 | guards and `f.keeps`, `f.atomic` | `Millipede/Meta/Guard.lean`, `Millipede/Meta/Relation.lean`, `Millipede/Meta/Atomic.lean` |
@@ -675,11 +676,13 @@ private parts, and which defines and proves nothing, since `mp def`, `mp prove`,
 program` refuse to run there.
 
 `mp build` compiles each instance of a generic function once, in the unit that defines the function,
-links the units with `Link.linkUnits`, and writes the executable and the object of each instance.
-Beside the executable it writes a ledger, a text file that names the trusted models, the C
-functions with their declared costs and stacks, the contracts of the externs that the program's
-proofs assume of the world, and the bounds on stack and instructions. The command-line linker
-`millipede-link` joins ELF objects and writes no ledger.
+links the units with `Link.linkUnits`, and writes the executable and the object of each instance
+for the requested target among `x86_64-linux`, `aarch64-linux`, `riscv64-linux`, `riscv32-linux`,
+`arm64-macos` and `x86_64-windows`. Beside the executable it writes a ledger, a text file that
+names the trusted models, the C functions with their declared costs and stacks, the contracts of
+the externs that the program's proofs assume of the world, and the bounds on stack and
+instructions. The command-line linker `millipede-link` joins ELF, Mach-O and COFF/PE objects and
+writes no ledger.
 
 | name | where |
 |---|---|
@@ -723,7 +726,7 @@ The following table lists each boundary, what crosses it and what enforces it.
 | Lean's compiler | native code | noncomputable definitions and `f.core` | `noncomputable` and compilation turned off |
 | the elaborator's checks of budgets, guards and atomicity | statements about the normal form | nothing | the kernel's check of `mp def`'s proofs |
 | the label check | labels in Core's functions and declarations | the type `Labeled`, an abbreviation | `LabelCheck.module` over Core, whose guarantee is `LabelSound.statement` |
-| `lower` | layout in memory | types, ghost data, labels | the proof of `lower` |
+| `lower` | layout in memory | types, ghost data, labels | `Lower.statement`, and `LowerCt.lowerFn_ct_sound` for 64-bit constant-time leakage |
 | the link | addresses, the reactor's code | module boundaries | the proof of the link, and a file outside the module system |
 | run time | events of the world | everything but the bytes | the machine |
 
