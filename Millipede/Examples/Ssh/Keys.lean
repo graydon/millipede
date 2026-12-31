@@ -3,7 +3,7 @@ module
 public import Millipede.Lib.Parser
 public import Millipede.Lib.Codec
 public import Millipede.Examples.Ssh.Base64
-public import Millipede.Examples.Ssh.WireCodec
+public import Millipede.Lib.WireCodec
 
 /-!
 # OpenSSH key formats and constant-time Ed25519 private key blocks
@@ -28,7 +28,7 @@ set_option mp.autoProve false
 namespace Millipede.Examples.Ssh.Keys
 
 open Millipede Millipede.Lib Millipede.Lib.Parser Millipede.Lib.Codec
-open Millipede.Examples.Ssh Millipede.Examples.Ssh.WireCodec
+open Millipede.Examples.Ssh Millipede.Lib.WireCodec
 
 /-! ## Protocol constants and cipher vocabulary -/
 
@@ -1432,17 +1432,18 @@ mp prove encodeEd25519PubBlobExec by
       | decide
       | exact Nat.le_refl _
       | exact (slice_le_max _).2
-      | exact (window_vec_bounds _ _ (by assumption)).hiLe
-      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-          (window_vec_bounds _ _ (by assumption))
-      | exact (fun hb : WindowBounds _ _ _ _ => ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-          (window_sub_vec_bounds _ _ _ (by assumption))
+      | (obtain ⟨_, _, hrest⟩ := window_bounds_of_vec_eq _ _ (by assumption)
+         exact hrest.1)
+      | exact window_bounds_of_vec_eq _ _ (by assumption)
+      | exact window_sub_bounds_of_vec_eq _ _ _ (by assumption)
       | exact (by
           have hhi : ∀ {α : Type} {s : Slice α} {k : Nat} (u : Window 0 s.toList.length),
-              0 ≤ k ∧ u.hi ≤ s.toList.length ∧ True :=
-            fun u => ⟨Nat.zero_le _, u.inside.2.2.1, trivial⟩
+              0 ≤ k ∧ u.hi ≤ s.toList.length ∧ True := fun u => by
+            obtain ⟨_, _, hrest⟩ := u.inside
+            exact ⟨Nat.zero_le _, hrest.1, trivial⟩
           exact hhi (s := w_data) (by assumption))
-      | (have := w_data.bounded; omega)
+      | (have := w_data.bounded
+         omega)
       | omega
   case post =>
     have _h_lit : (#b"ssh-ed25519").toList.length = 11 := by decide
@@ -3716,11 +3717,9 @@ mp prove decodeOpenSshEnvelopeExec by
   all_goals try first
     | exact trivial | exact ⟨fun _ h => by contradiction, fun _ => trivial⟩
     | exact slice_le_max _ | exact slice_bounds_self _ | exact slice_bounds_zero_self _
-    | exact slice_len_eq (by assumption) | exact slice_ofVector_bounds _ (by assumption)
-    | (have hb := window_bounds_eq _ (by assumption)
-       exact ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
-    | (have hb := window_sub_bounds_eq _ _ (by assumption)
-       exact ⟨hb.loLe, hb.leHi, hb.hiLe, hb.hiMax⟩)
+    | exact slice_len_eq_pair (by assumption) | exact slice_ofVector_bounds _ (by assumption)
+    | exact window_bounds_of_slice_eq _ (by assumption)
+    | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _ | exact Nat.le_refl _ | decide
   mp_case obligation =>
     exfalso

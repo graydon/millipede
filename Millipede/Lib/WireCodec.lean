@@ -4,31 +4,33 @@ public import Millipede.Lib.Codec
 public import Millipede.Lib.Parser
 
 /-!
-# Shared SSH Wire-Codec Combinators and Window/Slice Proof Helpers
+# Composable Wire-Codec Combinators and Window/Slice Transport Helpers
 
-Extends `Millipede.Lib.Codec.WireCodec` with composable wire-format combinators (`wireTag`,
-`wireLengthPrefixed`, `wireSeq`, `CodecIso`, `wireMapIso`) and shared `Window`, `Slice`,
-`Reader`, `Writer`, and `Parser` transport lemmas for the SSH codec modules (`Keys`, `Channel`,
-`Sftp`, `Transport`, and `KexAuth`).
+This module extends `Millipede.Lib.Codec.WireCodec` with composable wire-format combinators and
+provides `Parser`, `Window`, `Slice`, and `Reader` transport lemmas for verified protocol codecs.
+
+The combinators construct `WireCodec` instances from fixed byte tags, length-prefixed byte strings,
+sequential pairs, and bijective representation isomorphisms. The parser and window lemmas simplify
+combinator reduction, inversion, sub-window bounds transfer, `takeReader` splitting, and slice
+transport across equal backing buffers.
 
 ## Main definitions and theorems
 
 - Combinators: `wireTag`, `wireLengthPrefixed`, `wireSeq`, `CodecIso`, `wireMapIso`
-- `Parser` step/inversion lemmas: `bindP_some`, `bindP_guard_true`, `within_tag_eq`,
+- `Parser` reduction and inversion: `bindP_some`, `bindP_guard_true`, `within_tag_eq`,
   `bindP_eq_some`, `seqRightP_eq_some`, `mapP_eq_some`, `guardP_eq_some`, `pureP_eq_some`
-- `Window`/`Slice` transport bundles and lemmas: `WindowBounds`, `WindowSpanEq`, `SliceWindowEq`,
-  `TakeReaderOffsets`, `Be4TransportEq`, `ReaderEqWitness`, `window_bounds_eq`,
-  `window_sub_bounds_eq`, `window_sub_bounds_via`, `window_sub_bounds_chain`, `window_vec_bounds`,
-  `window_sub_vec_bounds`, `take_len_eq`, `take_reader_rest_raw`, `lp_err_none`,
+- `Window` and `Slice` transport bundles: `SliceWindowEq`, `TakeReaderOffsets`, `Be4TransportEq`,
+  `ReaderEqWitness`
+- `Window` and `Slice` transport lemmas: `take_len_eq`, `take_reader_rest_raw`, `lp_err_none`,
   `lp_err_transport`, `parser_rest_transport`, `be4_rest_transport`, `readerEq_rest_eq`,
   `readerEq_rest_ne`
 -/
 
-namespace Millipede.Examples.Ssh.WireCodec
+namespace Millipede.Lib.WireCodec
 
 open Millipede Millipede.Lib Millipede.Lib.Parser Millipede.Lib.Codec
 
-/-! ## Composable `WireCodec` Combinators (Extending `Millipede.Lib.Codec.WireCodec`) -/
+/-! ## Composable `WireCodec` combinators -/
 
 /-- Fixed byte-literal `WireCodec`. -/
 @[expose]
@@ -41,8 +43,7 @@ public def wireTag (lit : List UInt8) : WireCodec Unit where
 
 /-- Length-prefixed byte-string `WireCodec` bounded by `maxLen < 2 ^ 32`. -/
 @[expose]
-public def wireLengthPrefixed (maxLen : Nat) (hmax : maxLen < 2 ^ 32) :
-    WireCodec (List UInt8) where
+public def wireLengthPrefixed (maxLen : Nat) (hmax : maxLen < 2 ^ 32) : WireCodec (List UInt8) where
   WellFormed bs := bs.length ≤ maxLen
   encode := fmtLengthPrefixed
   parse := Parser.lengthPrefixed maxLen
@@ -51,8 +52,7 @@ public def wireLengthPrefixed (maxLen : Nat) (hmax : maxLen < 2 ^ 32) :
 
 /-- Sequential pair composition of two `WireCodec`s. -/
 @[expose]
-public def wireSeq {α β : Type} (c1 : WireCodec α) (c2 : WireCodec β) :
-    WireCodec (α × β) where
+public def wireSeq {α β : Type} (c1 : WireCodec α) (c2 : WireCodec β) : WireCodec (α × β) where
   WellFormed p := c1.WellFormed p.1 ∧ c2.WellFormed p.2
   encode p := c1.encode p.1 ++ c2.encode p.2
   parse := bindP c1.parse fun a => mapP (a, ·) c2.parse
@@ -80,7 +80,8 @@ public structure CodecIso (α β : Type) (wfα : α → Prop) (wfβ : β → Pro
 /-- Transport a `WireCodec α` to `WireCodec β` along a `CodecIso`. -/
 @[expose]
 public def wireMapIso {α β : Type} {wfβ : β → Prop} (c : WireCodec α)
-    (iso : CodecIso α β c.WellFormed wfβ) : WireCodec β where
+    (iso : CodecIso α β c.WellFormed wfβ) : WireCodec β
+    where
   WellFormed := wfβ
   encode b := c.encode (iso.fromVal b)
   parse := mapP iso.toVal c.parse
@@ -101,33 +102,27 @@ public def wireMapIso {α β : Type} {wfβ : β → Prop} (c : WireCodec α)
     rw [c.roundTrip (iso.fromVal b) tail (iso.wfFrom b hb)]
     simp [iso.rightInv b hb]
 
-/-! ## Shared `Parser` Combinator Reduction Lemmas -/
+/-! ## `Parser` combinator reduction and inversion lemmas -/
 
 /-- Step reduction for `bindP` when the first parser succeeds. -/
-public theorem bindP_some {α β : Type} {p : Parser α} {f : α → Parser β}
-    {bs tail : List UInt8} {a : α} (h : p bs = some (a, tail)) :
-    bindP p f bs = f a tail := by
-  simp [bindP, h]
+public theorem bindP_some {α β : Type} {p : Parser α} {f : α → Parser β} {bs tail : List UInt8}
+    {a : α} (h : p bs = some (a, tail)) : bindP p f bs = f a tail := by simp [bindP, h]
 
 /-- Step reduction for `bindP (guardP c)` when `c = true`. -/
-public theorem bindP_guard_true {β : Type} {c : Bool} {f : Unit → Parser β}
-    {bs : List UInt8} (hc : c = true) :
-    bindP (guardP c) f bs = f () bs := by
-  simp [bindP, guardP, hc]
+public theorem bindP_guard_true {β : Type} {c : Bool} {f : Unit → Parser β} {bs : List UInt8}
+    (hc : c = true) : bindP (guardP c) f bs = f () bs := by simp [bindP, guardP, hc]
 
 /-- Derive `pfx ++ rest = expected` from `within rest p = some v` and step canonicity. -/
-public theorem within_tag_eq {α : Type} {p : Parser α} {v : α}
-    {pfx rest expected : List UInt8} (hwin : within rest p = some v)
-    (hcan : ∀ bs t, p bs = some (v, t) → pfx ++ bs = expected ++ t) :
-    pfx ++ rest = expected := by
+public theorem within_tag_eq {α : Type} {p : Parser α} {v : α} {pfx rest expected : List UInt8}
+    (hwin : within rest p = some v)
+    (hcan : ∀ bs t, p bs = some (v, t) → pfx ++ bs = expected ++ t) : pfx ++ rest = expected := by
   rw [within_some] at hwin
   have hres := hcan rest [] hwin
   rw [hres, List.append_nil]
 
 /-- Inversion of `bindP p f bs = some (v, r)`. -/
-public theorem bindP_eq_some {α β : Type} {p : Parser α} {f : α → Parser β}
-    {bs r : List UInt8} {v : β} :
-    bindP p f bs = some (v, r) ↔ ∃ a t, p bs = some (a, t) ∧ f a t = some (v, r) := by
+public theorem bindP_eq_some {α β : Type} {p : Parser α} {f : α → Parser β} {bs r : List UInt8}
+    {v : β} : bindP p f bs = some (v, r) ↔ ∃ a t, p bs = some (a, t) ∧ f a t = some (v, r) := by
   unfold bindP
   cases hp : p bs with
   | none => simp
@@ -143,9 +138,8 @@ public theorem bindP_eq_some {α β : Type} {p : Parser α} {f : α → Parser �
       exact h2
 
 /-- Inversion of `seqRightP p q bs = some (v, r)`. -/
-public theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β}
-    {bs r : List UInt8} {v : β} :
-    seqRightP p q bs = some (v, r) ↔ ∃ a t, p bs = some (a, t) ∧ q t = some (v, r) := by
+public theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β} {bs r : List UInt8}
+    {v : β} : seqRightP p q bs = some (v, r) ↔ ∃ a t, p bs = some (a, t) ∧ q t = some (v, r) := by
   unfold seqRightP
   cases hp : p bs with
   | none => simp
@@ -161,8 +155,7 @@ public theorem seqRightP_eq_some {α β : Type} {p : Parser α} {q : Parser β}
       exact h2
 
 /-- Inversion of `mapP f p bs = some (v, r)`. -/
-public theorem mapP_eq_some {α β : Type} {f : α → β} {p : Parser α}
-    {bs r : List UInt8} {v : β} :
+public theorem mapP_eq_some {α β : Type} {f : α → β} {p : Parser α} {bs r : List UInt8} {v : β} :
     mapP f p bs = some (v, r) ↔ ∃ a, p bs = some (a, r) ∧ f a = v := by
   unfold mapP
   cases hp : p bs with
@@ -173,7 +166,8 @@ public theorem mapP_eq_some {α β : Type} {f : α → β} {p : Parser α}
     constructor
     · rintro ⟨hf, rfl⟩
       exact ⟨a, ⟨rfl, rfl⟩, hf⟩
-    · rintro ⟨a', ⟨rfl, rfl⟩, hf⟩
+    · rintro ⟨a', hpair, hf⟩
+      rcases hpair with ⟨rfl, rfl⟩
       exact ⟨hf, rfl⟩
 
 /-- Inversion of `guardP c bs = some (u, r)`. -/
@@ -184,28 +178,9 @@ public theorem guardP_eq_some {c : Bool} {bs r : List UInt8} {u : Unit} :
 
 /-- Inversion of `pureP a bs = some (v, r)`. -/
 public theorem pureP_eq_some {α : Type} {a v : α} {bs r : List UInt8} :
-    pureP a bs = some (v, r) ↔ a = v ∧ bs = r := by
-  simp [pureP]
+    pureP a bs = some (v, r) ↔ a = v ∧ bs = r := by simp [pureP]
 
-/-! ## Additional `Window`, `Slice`, and `Parser` Transport Lemmas -/
-
-/-- Ordered sub-window bounds `lo ≤ uLo ≤ uHi ≤ hi ≤ 2^32 - 1`. This is proof-only evidence. -/
-public structure WindowBounds (lo uLo uHi hi : Nat) : Prop where
-  /-- Lower bound `lo ≤ uLo`. -/
-  loLe : lo ≤ uLo
-  /-- Interval ordering `uLo ≤ uHi`. -/
-  leHi : uLo ≤ uHi
-  /-- Upper bound `uHi ≤ hi`. -/
-  hiLe : uHi ≤ hi
-  /-- 32-bit `usize` ceiling `hi ≤ 2^32 - 1`. -/
-  hiMax : hi ≤ 4294967295
-
-/-- Equality of two window endpoint pairs `(wlo, whi) = (rlo, rhi)`. This is proof-only evidence. -/
-public structure WindowSpanEq (wlo whi rlo rhi : Nat) : Prop where
-  /-- Lower endpoints agree. -/
-  loEq : wlo = rlo
-  /-- Upper endpoints agree. -/
-  hiEq : whi = rhi
+/-! ## `Window`, `Slice`, and `Parser` transport lemmas -/
 
 /-- Equality of backing slices and window endpoints for parser transport. This is proof-only
 evidence. -/
@@ -250,8 +225,8 @@ public structure Be4TransportEq (s rData : Slice UInt8)
 
 /-- Witness bundle for `readerEq` comparison over equal window endpoints and literal bytes. This is
 proof-only evidence. -/
-public structure ReaderEqWitness (s lit : Slice UInt8) (ulo uhi vlo vhi : Nat)
-    (target : List UInt8) (b : Bool) : Prop where
+public structure ReaderEqWitness (s lit : Slice UInt8) (ulo uhi vlo vhi : Nat) (target : List UInt8)
+    (b : Bool) : Prop where
   /-- `readerEq` result matches `decide` on the window slice against `lit`. -/
   decideEq : b = decide ((s.toList.drop ulo).take (uhi - ulo) = lit.toList)
   /-- Lower window offsets agree. -/
@@ -261,78 +236,9 @@ public structure ReaderEqWitness (s lit : Slice UInt8) (ulo uhi vlo vhi : Nat)
   /-- Literal slice equals `target`. -/
   litEq : lit.toList = target
 
-/-- Equal slice lists have equal lengths (paired with `Nat.le_refl`). -/
-public theorem slice_len_eq {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
-    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
-  ⟨Nat.le_refl _, congrArg List.length h⟩
-
-/-- Transfer `Window 0 a.length` bounds to a slice `b` with `b.toList = a.toList`. -/
-public theorem window_bounds_eq {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
-    (h : b.toList = a.toList) : WindowBounds 0 w.lo w.hi b.toList.length := by
-  have hw := w.inside
-  have hlen : b.toList.length = a.toList.length := congrArg List.length h
-  have hb := b.bounded
-  simp only [sizeMax_eq] at hw hb
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
-/-- Transfer nested `Window r.lo r.hi` bounds to an equal slice `b`. -/
-public theorem window_sub_bounds_eq {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) (h : b.toList = a.toList) : WindowBounds 0 w.lo w.hi b.toList.length := by
-  have hr := r.inside
-  have hw := w.inside
-  have hlen : b.toList.length = a.toList.length := congrArg List.length h
-  have hb := b.bounded
-  simp only [sizeMax_eq] at hr hw hb
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
-/-- Transfer sub-window `u : Window w.lo w.hi` bounds across equal endpoints `w = r`. -/
-public theorem window_sub_bounds_via {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window 0 b.toList.length) (u : Window w.lo w.hi)
-    (heq : WindowSpanEq w.lo w.hi r.lo r.hi) : WindowBounds r.lo u.lo u.hi r.hi := by
-  have hr := r.inside
-  have hu := u.inside
-  have hlo := heq.loEq
-  have hhi := heq.hiEq
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hu.2.1, by omega, by omega⟩
-
-/-- Transfer sub-window `u : Window lo hi` bounds across a two-step chain `r → w' → [lo, hi]`. -/
-public theorem window_sub_bounds_chain {a : Slice UInt8} {lo hi : Nat}
-    (r : Window 0 a.toList.length) (u : Window lo hi) (w' : Window r.lo r.hi)
-    (heq : WindowSpanEq lo hi w'.lo w'.hi) : WindowBounds r.lo u.lo u.hi r.hi := by
-  have hr := r.inside
-  have hw' := w'.inside
-  have hu := u.inside
-  have hlo := heq.loEq
-  have hhi := heq.hiEq
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hu.2.1, by omega, by omega⟩
-
-/-- Transfer `Window 0 s.length` bounds to a slice `x` backed by `Vector α s.length`. -/
-public theorem window_vec_bounds {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    WindowBounds 0 w.lo w.hi x.toList.length := by
-  have hw := w.inside
-  have hlen : x.toList.length = s.toList.length := (congrArg List.length h).trans v.length_toList
-  have hx := x.bounded
-  simp only [sizeMax_eq] at hw hx
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
-/-- Transfer nested `Window r.lo r.hi` bounds to a slice `x` backed by `Vector α s.length`. -/
-public theorem window_sub_vec_bounds {α : Type} {s x : Slice α} (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    WindowBounds 0 w.lo w.hi x.toList.length := by
-  have hr := r.inside
-  have hw := w.inside
-  have hlen : x.toList.length = s.toList.length := (congrArg List.length h).trans v.length_toList
-  have hx := x.bounded
-  simp only [sizeMax_eq] at hr hw hx
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
 /-- Length of a sub-slice produced by `takeReader`. -/
 public theorem take_len_eq {α : Type} {xs ys : List α} {lo n : Nat}
-    (h : if lo = 0 ∧ lo + n - lo = ys.length then xs = ys
-      else xs = (ys.drop lo).take (lo + n - lo))
+    (h : if lo = 0 ∧ lo + n - lo = ys.length then xs = ys else xs = (ys.drop lo).take (lo + n - lo))
     (hle : lo + n ≤ ys.length) : xs.length = n := by
   by_cases hc : lo = 0 ∧ lo + n - lo = ys.length
   · rw [ite_eq_left hc] at h
@@ -342,9 +248,10 @@ public theorem take_len_eq {α : Type} {xs ys : List α} {lo n : Nat}
     rw [h, List.length_take, List.length_drop]
     omega
 
-/-- Split `Window.rest` across `Reader.takeReader` into `take n` and `drop n` (raw offsets). -/
+/-- Split `Window.rest` across `Reader.takeReader` into `take n` and `drop n` on raw offsets. -/
 public theorem take_reader_rest_raw {α : Type} {s x : Slice α} {n wlo whi slo shi rlo rhi : Nat}
-    (ht : if wlo = 0 ∧ wlo + n - wlo = s.toList.length then x.toList = s.toList
+    (ht :
+      if wlo = 0 ∧ wlo + n - wlo = s.toList.length then x.toList = s.toList
       else x.toList = (s.toList.drop wlo).take (wlo + n - wlo))
     (hoff : TakeReaderOffsets n wlo whi slo shi rlo rhi) :
     (x.toList.drop slo).take (shi - slo) = ((s.toList.drop wlo).take (whi - wlo)).take n ∧
@@ -373,8 +280,9 @@ private theorem lp_len_le {maxLen : Nat} {bs payload tail : List UInt8}
 /-- Collapse a `readLengthPrefixed` error postcondition to `lengthPrefixed maxLen bs = none`
 whenever `maxLen ≤ outLen`. -/
 public theorem lp_err_none {maxLen outLen : Nat} {bs : List UInt8} (hle : maxLen ≤ outLen)
-    (h : lengthPrefixed maxLen bs = none ∨
-      ∃ payload tail, lengthPrefixed maxLen bs = some (payload, tail) ∧ outLen < payload.length) :
+    (h :
+      lengthPrefixed maxLen bs = none ∨
+        ∃ payload tail, lengthPrefixed maxLen bs = some (payload, tail) ∧ outLen < payload.length) :
     lengthPrefixed maxLen bs = none := by
   rcases h with hnone | ⟨payload, tail, hsome, hgt⟩
   · exact hnone
@@ -384,10 +292,11 @@ public theorem lp_err_none {maxLen outLen : Nat} {bs : List UInt8} (hle : maxLen
 /-- Transport a `readLengthPrefixed` error across an equal slice and window endpoint pair. -/
 public theorem lp_err_transport {maxLen outLen wlo whi rlo rhi : Nat} {x rData : Slice UInt8}
     (hle : maxLen ≤ outLen)
-    (h : lengthPrefixed maxLen ((x.toList.drop wlo).take (whi - wlo)) = none ∨
-      ∃ payload tail,
-        lengthPrefixed maxLen ((x.toList.drop wlo).take (whi - wlo)) = some (payload, tail) ∧
-          outLen < payload.length)
+    (h :
+      lengthPrefixed maxLen ((x.toList.drop wlo).take (whi - wlo)) = none ∨
+        ∃ payload tail,
+          lengthPrefixed maxLen ((x.toList.drop wlo).take (whi - wlo)) = some (payload, tail) ∧
+            outLen < payload.length)
     (heq : SliceWindowEq x rData wlo whi rlo rhi) :
     lengthPrefixed maxLen ((rData.toList.drop rlo).take (rhi - rlo)) = none := by
   have hn := lp_err_none hle h
@@ -397,14 +306,14 @@ public theorem lp_err_transport {maxLen outLen wlo whi rlo rhi : Nat} {x rData :
 /-- Transport any `Parser` evaluation across equal slice lists and window endpoints. -/
 public theorem parser_rest_transport {α : Type} {p : Parser α} {x rData : Slice UInt8}
     {wlo whi rlo rhi : Nat} (heq : SliceWindowEq x rData wlo whi rlo rhi) :
-    p ((x.toList.drop wlo).take (whi - wlo)) =
-      p ((rData.toList.drop rlo).take (rhi - rlo)) := by
+    p ((x.toList.drop wlo).take (whi - wlo)) = p ((rData.toList.drop rlo).take (rhi - rlo)) := by
   rw [heq.listEq, heq.loEq, heq.hiEq]
 
 /-- Transport a `be4` parse result across equal slices and both source and remainder offsets. -/
-public theorem be4_rest_transport {s rData : Slice UInt8} {ulo uhi vlo vhi rlo rhi wlo whi k n : Nat}
-    (h : be4 ((s.toList.drop ulo).take (uhi - ulo)) =
-      some (k, (s.toList.drop vlo).take (vhi - vlo)))
+public theorem be4_rest_transport {s rData : Slice UInt8}
+    {ulo uhi vlo vhi rlo rhi wlo whi k n : Nat}
+    (h :
+      be4 ((s.toList.drop ulo).take (uhi - ulo)) = some (k, (s.toList.drop vlo).take (vhi - vlo)))
     (heq : Be4TransportEq s rData ulo uhi vlo vhi rlo rhi wlo whi k n) :
     be4 ((rData.toList.drop rlo).take (rhi - rlo)) =
       some (n, (rData.toList.drop wlo).take (whi - wlo)) := by
@@ -412,9 +321,8 @@ public theorem be4_rest_transport {s rData : Slice UInt8} {ulo uhi vlo vhi rlo r
   exact h
 
 /-- Extract byte equality from a passing `readerEq` postcondition over equal window bounds. -/
-public theorem readerEq_rest_eq {s lit : Slice UInt8} {ulo uhi vlo vhi : Nat}
-    {target : List UInt8} {b : Bool}
-    (hw : ReaderEqWitness s lit ulo uhi vlo vhi target b) (hnt : ¬(!b) = true) :
+public theorem readerEq_rest_eq {s lit : Slice UInt8} {ulo uhi vlo vhi : Nat} {target : List UInt8}
+    {b : Bool} (hw : ReaderEqWitness s lit ulo uhi vlo vhi target b) (hnt : ¬(!b) = true) :
     (s.toList.drop vlo).take (vhi - vlo) = target := by
   have hb := hw.decideEq
   rw [hw.loEq, hw.hiEq, hw.litEq] at hb
@@ -423,13 +331,12 @@ public theorem readerEq_rest_eq {s lit : Slice UInt8} {ulo uhi vlo vhi : Nat}
   | true => exact of_decide_eq_true hb.symm
 
 /-- Extract byte inequality from a failing `readerEq` postcondition over equal window bounds. -/
-public theorem readerEq_rest_ne {s lit : Slice UInt8} {ulo uhi vlo vhi : Nat}
-    {target : List UInt8} {b : Bool}
-    (hw : ReaderEqWitness s lit ulo uhi vlo vhi target b) (hnt : (!b) = true) :
+public theorem readerEq_rest_ne {s lit : Slice UInt8} {ulo uhi vlo vhi : Nat} {target : List UInt8}
+    {b : Bool} (hw : ReaderEqWitness s lit ulo uhi vlo vhi target b) (hnt : (!b) = true) :
     (s.toList.drop vlo).take (vhi - vlo) ≠ target := by
   have hb := hw.decideEq
   rw [hw.loEq, hw.hiEq, hw.litEq] at hb
   rw [Bool.not_eq_true', hb] at hnt
   exact of_decide_eq_false hnt
 
-end Millipede.Examples.Ssh.WireCodec
+end Millipede.Lib.WireCodec

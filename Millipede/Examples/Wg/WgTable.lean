@@ -24,7 +24,7 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Lib.Sys
+open Millipede Millipede.Lib Millipede.Lib.Proof Millipede.Lib.Sys
 
 /-- Every peer of the table is consistent with the monitor. -/
 @[expose]

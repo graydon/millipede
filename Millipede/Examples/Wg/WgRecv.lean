@@ -31,7 +31,7 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args Millipede.Lib.Crypto.X25519
+open Millipede Millipede.Lib Millipede.Lib.Proof Millipede.Lib.Sys Millipede.Lib.Args Millipede.Lib.Crypto.X25519
 
 /-! ## Events -/
 

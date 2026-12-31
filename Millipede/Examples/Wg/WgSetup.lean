@@ -24,7 +24,7 @@ set_option mp.autoProve false
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Lib.Sys Millipede.Lib.Args Millipede.Lib.Crypto.X25519
+open Millipede Millipede.Lib Millipede.Lib.Proof Millipede.Lib.Sys Millipede.Lib.Args Millipede.Lib.Crypto.X25519
 
 /-- Reading a file neither sends nor receives a datagram nor starts a session. -/
 theorem quiet_of_reads {t : List Event} (reads : Trace.Always ReadsFile t) : Trace.Always Quiet t :=

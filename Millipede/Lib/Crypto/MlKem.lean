@@ -71,7 +71,7 @@ mp prove copySlice by
   mp_case loop_step.i.else =>
     rcases Range.split_usize ‹_ = _ ++ _ :: _› with ⟨rfl, _⟩
     simp only [List.length_append, List.length_singleton]
-    exact slice_copy_step _ _ _ (by omega) (by omega) _ rfl hinv
+    exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, by omega, rfl, hinv⟩
   mp_case loop_exit =>
     rw [length_range_usize] at hinv
     exact
@@ -100,7 +100,7 @@ mp prove widenSlice by
   mp_case loop_step.i.else =>
     rcases Range.split_usize ‹_ = _ ++ _ :: _› with ⟨rfl, _⟩
     simp only [List.length_append, List.length_singleton]
-    exact slice_copy_step _ _ _ (by omega) (by omega) _ rfl hinv
+    exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, by omega, rfl, hinv⟩
   mp_case loop_exit =>
     rw [length_range_usize] at hinv
     exact
@@ -130,7 +130,7 @@ mp prove declassifySlice by
   mp_case loop_step.i.else =>
     rcases Range.split_usize ‹_ = _ ++ _ :: _› with ⟨rfl, _⟩
     simp only [List.length_append, List.length_singleton]
-    exact slice_copy_step _ _ _ (by omega) (by omega) _ rfl hinv
+    exact Millipede.Lib.Proof.slice_copy_step ⟨by omega, by omega, rfl, hinv⟩
   mp_case loop_exit =>
     rw [length_range_usize] at hinv
     exact
@@ -3073,7 +3073,7 @@ mp prove ctSelectKey32 by
       rcases h_pre with h | h
       · exact Or.inl (UInt8.toNat_inj.mp h)
       · exact Or.inr (UInt8.toNat_inj.mp h)
-    refine slice_copy_step _ _ _ (by omega) ?_ _ ?_ hinv
+    refine Millipede.Lib.Proof.slice_copy_step ⟨by omega, ?_, ?_, hinv⟩
     · split <;> simp only [List.length_take, Vector.length_toList, seedBytes] <;> omega
     · rw [xor_select_u8 _ _ neq h01]
       split

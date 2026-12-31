@@ -17,7 +17,7 @@ set_option mp.constantTime true
 
 namespace Millipede.Examples.Wg
 
-open Millipede Millipede.Lib Millipede.Lib.Sys
+open Millipede Millipede.Lib Millipede.Lib.Proof Millipede.Lib.Sys
 
 -- Zeroize any session of `peer` that has reached `180000` ms (`rejectAfterTime`).
 set_option mp.autoProve false in

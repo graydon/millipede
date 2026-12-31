@@ -2,7 +2,7 @@ module
 
 public import Millipede.Lib.Codec
 public import Millipede.Meta
-public import Millipede.Examples.Ssh.WireCodec
+public import Millipede.Lib.WireCodec
 
 /-!
 # Verified SSH channel and SFTP v3 protocol layer
@@ -20,7 +20,7 @@ set_option mp.autoProve false
 namespace Millipede.Examples.Ssh.Sftp
 
 open Millipede Millipede.Lib Millipede.Lib.Parser Millipede.Lib.Codec
-open Millipede.Examples.Ssh.WireCodec
+open Millipede.Lib.WireCodec
 
 /-! ## Protocol constants and bounds -/
 

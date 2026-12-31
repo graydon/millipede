@@ -1347,6 +1347,332 @@ mp prove flush by
       simp [leValue]
       omega
 
+/-! ## Composable `BitOut` `BitAppends` monoid -/
+
+/-- The bits of bytes given as natural numbers, each byte's lowest bit first. -/
+@[expose]
+public def bitsOfNats (bytes : List Nat) : List Bool :=
+  bytes.flatMap fun b => BitBuf.toBits b 8
+
+/-- `bitsOfNats` distributes over list concatenation. -/
+public theorem bitsOfNats_append (a b : List Nat) :
+    bitsOfNats (a ++ b) = bitsOfNats a ++ bitsOfNats b := by simp [bitsOfNats]
+
+/-- Mapping `UInt8.toNat` and applying `bitsOfNats` agrees with `BitBuf.bytesBits`. -/
+public theorem bitsOfNats_map (bytes : List UInt8) :
+    bitsOfNats (bytes.map UInt8.toNat) = BitBuf.bytesBits bytes := by
+  unfold bitsOfNats BitBuf.bytesBits
+  rw [List.flatMap_map]
+
+/-- Bytes followed by bits held above them, as one number, have the bytes' bits followed by the
+bits held. Proved by structural induction on `bytes` using `BitBuf.toBits_add_mul`. -/
+public theorem toBits_leValue (b' c' : Nat) :
+    ∀ bytes : List UInt8,
+      BitBuf.toBits (leValue bytes + 2 ^ (8 * bytes.length) * b') (8 * bytes.length + c') =
+        BitBuf.bytesBits bytes ++ BitBuf.toBits b' c' := by
+  intro bytes
+  induction bytes with
+  | nil => simp [leValue, BitBuf.bytesBits]
+  | cons a rest ih =>
+    have ha := a.toNat_lt
+    have hsplit :
+      leValue (a :: rest) + 2 ^ (8 * (rest.length + 1)) * b' =
+        a.toNat + 2 ^ 8 * (leValue rest + 2 ^ (8 * rest.length) * b') := by
+      simp only [leValue, Nat.mul_add, Nat.mul_one, Nat.pow_add, Nat.mul_assoc]
+      rw [show (2 : Nat) ^ 8 = 256 by rfl]
+      rw [Nat.mul_left_comm 256 (2 ^ (8 * rest.length))]
+      omega
+    rw [List.length_cons, hsplit,
+      show 8 * (rest.length + 1) + c' = 8 + (8 * rest.length + c') by omega,
+      BitBuf.toBits_add_mul _ (by omega), ih]
+    simp [BitBuf.bytesBits]
+
+/-- A view of a bit writer as plain numbers and lists: the sticky writer's flag, the bytes it has
+written, its write position, and the pending bits held by `BitOut` and their count. This is data. -/
+public structure BitState where
+  /-- The sticky writer's health flag. -/
+  ok : Bool
+  /-- The bytes written so far as natural numbers. -/
+  out : List Nat
+  /-- The position of the next byte to write. -/
+  pos : Nat
+  /-- The pending bits held in `BitOut`, least significant bit first. -/
+  bits : Nat
+  /-- How many pending bits are held. -/
+  count : Nat
+
+/-- The bits written through a bit writer: the bytes' bits followed by the pending bits held. -/
+@[expose]
+public def BitState.stream (s : BitState) : List Bool :=
+  bitsOfNats s.out ++ BitBuf.toBits s.bits s.count
+
+/-- Composable transition relation for a sequence of `BitOut` writes through a sticky writer whose
+capacity limit is `wend`: when pending bits fit their count before, they do after, and while the
+writer stays ok the output stream appends `bits`, the pending bit count advances modulo 8, and a
+writer with enough room for all completed bytes stays ok and advances `pos`. -/
+@[expose]
+public def BitAppends (s : BitState) (wend : Nat) (bits : List Bool) (s' : BitState) : Prop :=
+  (s.bits < 2 ^ s.count →
+      s'.bits < 2 ^ s'.count ∧
+        (s'.ok → s.ok ∧ ∃ more, s'.out = s.out ++ more ∧ s'.stream = s.stream ++ bits)) ∧
+    s'.count = (s.count + bits.length) % 8 ∧
+    (s.ok →
+      s.pos + (s.count + bits.length) / 8 ≤ wend →
+      s'.ok ∧ s'.pos = s.pos + (s.count + bits.length) / 8)
+
+/-- Zero-bit identity law of the `BitAppends` monoid for a state with fewer than 8 pending bits. -/
+public theorem BitAppends.refl {s : BitState} {wend : Nat} (hc : s.count < 8) :
+    BitAppends s wend [] s := by
+  refine
+    ⟨fun hs => ⟨hs, fun hok => ⟨hok, [], by simp, by simp⟩⟩, by
+      simp
+      omega, fun hok _ =>
+      ⟨hok, by
+        simp
+        omega⟩⟩
+
+/-- Restate the endpoints and capacity limit of a `BitAppends` transition across equalities. -/
+public theorem BitAppends.congr {s t s' t' wend wend' bits} (h : BitAppends s wend bits s')
+    (hs : s = t) (hwend : wend = wend') (hs' : s' = t') : BitAppends t wend' bits t' := by
+  subst hs
+  subst hwend
+  subst hs'
+  exact h
+
+/-- Extract `s'.ok = true` and the advanced byte position when the appended bits fit below `wend`.
+-/
+public theorem BitAppends.room {s s' : BitState} {wend : Nat} {bits : List Bool}
+    (ha : BitAppends s wend bits s') (hok : s.ok = true)
+    (hle : s.pos + (s.count + bits.length) / 8 ≤ wend) :
+    s'.ok = true ∧ s'.pos = s.pos + (s.count + bits.length) / 8 :=
+  ha.2.2 hok hle
+
+/-- Sequential composition law of the `BitAppends` monoid. Proved by chaining byte appends, bit
+counts modulo 8, and completed-byte room bounds. -/
+public theorem BitAppends.trans {s s₁ s₂ : BitState} {wend : Nat} {b₁ b₂ : List Bool}
+    (h₁ : BitAppends s wend b₁ s₁) (h₂ : BitAppends s₁ wend b₂ s₂) :
+    BitAppends s wend (b₁ ++ b₂) s₂ := by
+  obtain ⟨e₁, c₁, r₁⟩ := h₁
+  obtain ⟨e₂, c₂, r₂⟩ := h₂
+  refine ⟨fun hs => ?_, ?_, fun hok hroom => ?_⟩
+  · obtain ⟨hs₁, a₁⟩ := e₁ hs
+    obtain ⟨hs₂, a₂⟩ := e₂ hs₁
+    refine ⟨hs₂, fun hok₂ => ?_⟩
+    obtain ⟨hok₁, more₂, hpair₂⟩ := a₂ hok₂
+    obtain ⟨hok, more₁, hpair₁⟩ := a₁ hok₁
+    exact
+      ⟨hok, more₁ ++ more₂, by rw [hpair₂.1, hpair₁.1, List.append_assoc], by
+        rw [hpair₂.2, hpair₁.2, List.append_assoc]⟩
+  · rw [c₂, c₁, List.length_append]
+    omega
+  · simp only [List.length_append] at hroom ⊢
+    obtain ⟨hok₁, hpos₁⟩ := r₁ hok (by omega)
+    obtain ⟨hok₂, hpos₂⟩ :=
+      r₂ hok₁
+        (by
+          rw [c₁, hpos₁]
+          omega)
+    exact
+      ⟨hok₂, by
+        rw [hpos₂, hpos₁, c₁]
+        omega⟩
+
+/-- Lift the abstract postcondition of `BitOut.put` of the low `n` bits of `v` into `BitAppends`.
+Proved using `toBits_leValue`, `BitBuf.toBits_add_mul`, and `BitBuf.toBits_mod`. -/
+public theorem BitAppends.put {s s' : BitState} {wend v n : Nat}
+    (hcount : s'.count = (s.count + n) % 8)
+    (hval :
+      s.bits < 2 ^ s.count →
+        s'.bits < 2 ^ s'.count ∧
+          (s'.ok →
+            s.ok ∧
+              ∃ bytes : List UInt8,
+                s'.out = s.out ++ bytes.map UInt8.toNat ∧
+                  bytes.length = (s.count + n) / 8 ∧
+                  leValue bytes + 2 ^ (8 * bytes.length) * s'.bits =
+                    s.bits + 2 ^ s.count * (v % 2 ^ n)))
+    (hroom : s.ok → s.pos + (s.count + n) / 8 ≤ wend → s'.ok ∧ s'.pos = s.pos + (s.count + n) / 8) :
+    BitAppends s wend (BitBuf.toBits v n) s' := by
+  refine ⟨fun hs => ?_, by simpa using hcount, by simpa using hroom⟩
+  obtain ⟨hs', hw⟩ := hval hs
+  refine ⟨hs', fun hok => ?_⟩
+  obtain ⟨hok, bytes, hrest⟩ := hw hok
+  obtain ⟨hout, hlen, hv⟩ := hrest
+  refine ⟨hok, _, hout, ?_⟩
+  unfold BitState.stream
+  rw [hout, bitsOfNats_append, bitsOfNats_map, List.append_assoc, ← toBits_leValue,
+    show 8 * bytes.length + s'.count = s.count + n by omega, hv, BitBuf.toBits_add_mul _ hs,
+    BitBuf.toBits_mod, List.append_assoc]
+
+/-- Flush reset properties: the input bit count is under a byte and the flushed state holds no
+pending bits. This is proof-only evidence. -/
+public structure FlushReset (s s' : BitState) : Prop where
+  /-- The input bit buffer holds fewer than 8 bits. -/
+  countLt : s.count < 8
+  /-- The flushed bit buffer value is 0. -/
+  bitsZero : s'.bits = 0
+  /-- The flushed bit buffer count is 0. -/
+  countZero : s'.count = 0
+
+/-- Lift the abstract postcondition of `BitOut.flush` into `BitAppends` of the zero padding bits
+needed to reach the next byte boundary. -/
+public theorem BitAppends.flush {s s' : BitState} {wend : Nat} (hc : FlushReset s s')
+    (hval :
+      s.bits < 2 ^ s.count →
+        (s'.ok →
+          s.ok ∧
+            ∃ bytes : List UInt8,
+              s'.out = s.out ++ bytes.map UInt8.toNat ∧
+                bytes.length = (s.count + 7) / 8 ∧ leValue bytes = s.bits))
+    (hroom : s.ok → s.pos + (s.count + 7) / 8 ≤ wend → s'.ok ∧ s'.pos = s.pos + (s.count + 7) / 8) :
+    BitAppends s wend (List.replicate ((8 - s.count) % 8) false) s' := by
+  have hcSmall := hc.countLt
+  have hbits := hc.bitsZero
+  have hcount := hc.countZero
+  have hpad : s.count + (8 - s.count) % 8 = 8 * ((s.count + 7) / 8) := by omega
+  refine
+    ⟨fun hs => ⟨by simp [hbits, hcount], fun hok => ?_⟩, by
+      simp [hcount]
+      omega, fun hok hr => ?_⟩
+  · obtain ⟨hok, bytes, hrest⟩ := hval hs hok
+    obtain ⟨hout, hlen, hv⟩ := hrest
+    refine ⟨hok, _, hout, ?_⟩
+    have hb := toBits_leValue 0 0 bytes
+    simp only [Nat.mul_zero, Nat.add_zero, BitBuf.toBits, List.append_nil] at hb
+    unfold BitState.stream
+    rw [hout, bitsOfNats_append, bitsOfNats_map, ← hb, hv, hbits, hcount, hlen, ← hpad,
+      BitBuf.toBits_add, Nat.div_eq_of_lt hs, BitBuf.toBits_zero]
+    simp [BitBuf.toBits]
+  · have heq : (s.count + (8 - s.count) % 8) / 8 = (s.count + 7) / 8 := by omega
+    simp only [List.length_replicate, heq] at hr ⊢
+    exact hroom hok hr
+
+/-- The buffer and windows before and after a `BitOut.put` or `BitOut.flush` call. This is data. -/
+public structure BitWriteWin where
+  /-- The backing slice passed to the bit writer. -/
+  src : Millipede.Slice UInt8
+  /-- The write window before the call. -/
+  win : Millipede.Window 0 src.toList.length
+  /-- The updated output buffer after the call. -/
+  dst : Vector UInt8 src.toList.length
+  /-- The narrowed write window after the call. -/
+  win' : Millipede.Window win.lo win.hi
+
+/-- Lift `BitOut.put.Post` directly into `BitAppends` of `BitBuf.toBits v.toNat n.toNat`. -/
+public theorem BitAppends.ofPut (bw : BitWriteWin) {ok ok' : Bool} {o o' : BitOut} {v n : UInt64}
+    {u : Unit} (h : BitOut.put.Post bw.src bw.win ok o v n u bw.dst bw.win' ok' o') :
+    BitAppends
+      ⟨ok, Millipede.written (bw.src.toList.map UInt8.toNat) bw.win.lo, bw.win.lo, o.bits.toNat,
+        o.count.toNat⟩
+      bw.win.hi (BitBuf.toBits v.toNat n.toNat)
+      ⟨ok', Millipede.written (bw.dst.toList.map UInt8.toNat) bw.win'.lo, bw.win'.lo, o'.bits.toNat,
+        o'.count.toNat⟩ := by
+  obtain ⟨hcount, hval, hrest⟩ := h
+  exact BitAppends.put hcount hval hrest.1
+
+/-- Lift `BitOut.flush.Post` directly into `BitAppends` of zero padding to the next byte boundary.
+-/
+public theorem BitAppends.ofFlush (bw : BitWriteWin) {ok ok' : Bool} {o o' : BitOut} {u : Unit}
+    (h : BitOut.flush.Post bw.src bw.win ok o u bw.dst bw.win' ok' o') :
+    BitAppends
+      ⟨ok, Millipede.written (bw.src.toList.map UInt8.toNat) bw.win.lo, bw.win.lo, o.bits.toNat,
+        o.count.toNat⟩
+      bw.win.hi (List.replicate ((8 - o.count.toNat) % 8) false)
+      ⟨ok', Millipede.written (bw.dst.toList.map UInt8.toNat) bw.win'.lo, bw.win'.lo, o'.bits.toNat,
+        o'.count.toNat⟩ := by
+  obtain ⟨hval, hb', hrest⟩ := h
+  obtain ⟨hc', hroom, -⟩ := hrest
+  exact BitAppends.flush ⟨o.small, hb', hc'⟩ hval hroom
+
+/-- Extract the preserved window upper bound from `BitOut.put.Post`. -/
+public theorem put_win_hi {src dst w w' ok ok' o o' v n u}
+    (h : put.Post src w ok o v n u dst w' ok' o') : w'.hi = w.hi := by
+  obtain ⟨-, -, hrest⟩ := h
+  exact hrest.2
+
+/-- Extract the preserved window upper bound from `BitOut.flush.Post`. -/
+public theorem flush_win_hi {src dst w w' ok ok' o o' u}
+    (h : flush.Post src w ok o u dst w' ok' o') : w'.hi = w.hi := by
+  obtain ⟨-, -, hrest⟩ := h
+  exact hrest.2.2
+
+/-- Both bit states hold zero pending bits. This is proof-only evidence. -/
+public structure EmptyBits (s s' : BitState) : Prop where
+  /-- Source bit accumulator is 0. -/
+  bits : s.bits = 0
+  /-- Source bit count is 0. -/
+  count : s.count = 0
+  /-- Destination bit accumulator is 0. -/
+  bits' : s'.bits = 0
+  /-- Destination bit count is 0. -/
+  count' : s'.count = 0
+
+/-- Writing whole bytes when no partial byte is held appends `BitBuf.bytesBits bytes`. -/
+public theorem BitAppends.ofBytes {s s' : BitState} {wend : Nat} {bytes : List UInt8}
+    (hempty : EmptyBits s s') (hout : s'.ok → s.ok ∧ s'.out = s.out ++ bytes.map UInt8.toNat)
+    (hroom : s.ok → s.pos + bytes.length ≤ wend → s'.ok ∧ s'.pos = s.pos + bytes.length) :
+    BitAppends s wend (BitBuf.bytesBits bytes) s' := by
+  have hb := hempty.bits
+  have hc := hempty.count
+  have hb' := hempty.bits'
+  have hc' := hempty.count'
+  refine ⟨fun _ => ⟨by simp [hb', hc'], fun hok => ?_⟩, ?_, ?_⟩
+  · obtain ⟨hok0, hw⟩ := hout hok
+    refine ⟨hok0, bytes.map UInt8.toNat, hw, ?_⟩
+    simp only [BitState.stream, hw, bitsOfNats_append, bitsOfNats_map, hb, hc, hb', hc',
+      BitBuf.toBits, List.append_nil]
+  · simp [hc, hc', BitBuf.length_bytesBits]
+  · simpa [hc, BitBuf.length_bytesBits] using hroom
+
+/-- Sticky byte-write postcondition inputs for `BitAppends.ofSticky`. This is proof-only evidence. -/
+public structure StickyByteWrite (ok₁ ok₂ : Bool) (d₁ d₂ bytes : List UInt8) (pos₁ pos₂ hi₁ : Nat) :
+    Prop where
+  /-- When the write succeeds, the prior state succeeded and `bytes` were appended. -/
+  onOk :
+    ok₂ = true →
+      ok₁ = true ∧
+        written (d₂.map UInt8.toNat) pos₂ =
+          written (d₁.map UInt8.toNat) pos₁ ++ bytes.map UInt8.toNat
+  /-- When the prior state succeeded and room remained, the write succeeds and advances `pos`. -/
+  onRoom : ok₁ = true → pos₁ + bytes.length ≤ hi₁ → ok₂ = true ∧ pos₂ = pos₁ + bytes.length
+
+/-- Lift a byte-aligned `StickyByteWrite` transition into `BitAppends` of `BitBuf.bytesBits bytes`.
+-/
+public theorem BitAppends.ofSticky {ok₁ ok₂ d₁ d₂ bytes pos₁ pos₂ hi₁} {o : BitOut}
+    (hb : o.bits.toNat = 0) (hc : o.count.toNat = 0)
+    (h : StickyByteWrite ok₁ ok₂ d₁ d₂ bytes pos₁ pos₂ hi₁) :
+    BitAppends ⟨ok₁, written (d₁.map UInt8.toNat) pos₁, pos₁, o.bits.toNat, o.count.toNat⟩ hi₁
+      (BitBuf.bytesBits bytes)
+      ⟨ok₂, written (d₂.map UInt8.toNat) pos₂, pos₂, o.bits.toNat, o.count.toNat⟩ :=
+  BitAppends.ofBytes ⟨hb, hc, hb, hc⟩ h.onOk h.onRoom
+
+/-- A successful `BitAppends` from an empty byte list produces `BitBuf.bytesBits bytes` followed by
+the ending pending bits. -/
+public theorem BitAppends.stream_eq {o o' : BitOut} {wend pos : Nat} {bits : List Bool}
+    {bytes : List UInt8}
+    (h :
+      BitAppends ⟨true, [], 0, o.bits.toNat, o.count.toNat⟩ wend bits
+        ⟨true, bytes.map UInt8.toNat, pos, o'.bits.toNat, o'.count.toNat⟩)
+    (hb : o.bits.toNat < 2 ^ o.count.toNat) :
+    o'.bits.toNat < 2 ^ o'.count.toNat ∧
+      BitBuf.bytesBits bytes ++ BitBuf.toBits o'.bits.toNat o'.count.toNat =
+        BitBuf.toBits o.bits.toNat o.count.toNat ++ bits := by
+  obtain ⟨hval, -, -⟩ := h
+  obtain ⟨hb', a⟩ := hval hb
+  obtain ⟨-, more, hpair⟩ := a rfl
+  refine ⟨hb', ?_⟩
+  have hst := hpair.2
+  simp only [BitState.stream] at hst
+  rwa [bitsOfNats_map] at hst
+
+/-- A `BitAppends` ending with zero pending bits has `s₂.bits = 0`. -/
+public theorem BitAppends.bits_zero {s₁ s₂ : BitState} {hi : Nat} {bits : List Bool}
+    (ha : BitAppends s₁ hi bits s₂) (hs1 : s₁.bits < 2 ^ s₁.count) (hcnt : s₂.count = 0) :
+    s₂.bits = 0 := by
+  have hlt := (ha.1 hs1).1
+  rw [hcnt, Nat.pow_zero] at hlt
+  exact Nat.lt_one_iff.mp hlt
+
 end BitOut
 
 end Millipede.Lib
