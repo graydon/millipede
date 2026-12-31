@@ -1711,8 +1711,7 @@ private theorem bin_wide_makes {e : WideBinEval} {w : WideBuilderCall} (h : Wide
           simpa [h.lhsValEq] using h.ops.lhsLo, by simpa [h.lhsValEq] using h.ops.lhsHi, by
           simpa [h.rhsValEq] using h.ops.rhsLo, by simpa [h.rhsValEq] using h.ops.rhsHi⟩,
         h.ok.applied⟩
-      ⟨fun heq => notCmp (.inl heq), fun heq => notCmp (.inr (.inl heq)), fun heq =>
-        notCmp (.inr (.inr (.inl heq))), fun heq => notCmp (.inr (.inr (.inr heq)))⟩
+      notCmp
   have hCost : st'.cost = e.fst₂.cost + (w.a₁.work - w.a₀.work) := hOp.frame.cost
   have hWorkLe : w.a₀.work ≤ w.a₁.work := hOp.workLe
   exact
