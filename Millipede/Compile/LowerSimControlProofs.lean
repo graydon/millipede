@@ -243,12 +243,12 @@ public theorem Ends.ite_true {bits : Nat} (ite : FlatIte bits)
   exact exec
 
 /-- What two pieces of code that write no destination leave alone, one after the other, both
-leave alone. -/
--- readability-allow: binders (public LowerSimControlProofs API called by LowerCtExpr)
-public theorem Keeps.then {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {fst₀ fst₁ fst₂ : Flat.State width.bits} (first : Keeps run scope alloc none .none fst₀ fst₁)
-    (second : Keeps run scope alloc none .none fst₁ fst₂) :
-    Keeps run scope alloc none .none fst₀ fst₂ :=
+leave alone, by `Keeps.trans` with reflexive allocator growth. -/
+public theorem Keeps.then {width : Width} {env : SimEnv width}
+    {fst₀ fst₁ fst₂ : Flat.State width.bits}
+    (first : Keeps env.run env.scope env.alloc none .none fst₀ fst₁)
+    (second : Keeps env.run env.scope env.alloc none .none fst₁ fst₂) :
+    Keeps env.run env.scope env.alloc none .none fst₀ fst₂ :=
   first.trans second (Alloc.Grows.refl _) (by simp [destReads])
 
 /-- Data identifying one branch execution inside a branching term (`ite` or `switch`). This is
@@ -313,7 +313,8 @@ public theorem branch_ends {width : Width} (s : BranchState width) (sim : ExpSim
           s.base.flatState s.out o := by
   have keeps :
     Keeps s.base.run s.base.low.scope s.base.low.before none .none s.base.flatState s.fstAfter :=
-    Keeps.tick.then ready.fresh.keeps
+    Keeps.then (env := ⟨s.base.run, s.base.low.scope, s.base.low.before⟩) Keeps.tick
+      ready.fresh.keeps
   have dest := fun t ht => (ready.before.dest t ht).keep keeps ready.growsBefore
   obtain ⟨fuel, finish⟩ :=
     sim s.base.run

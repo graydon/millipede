@@ -931,7 +931,11 @@ private theorem switch_wide_sim {s : SwitchStart .w32} (ok : SwitchStartOk s)
           (simGrows_lowerExp hDflt).slots,
         by
         rcases hw32s with h | h <;>
-          simpa [h, Scalar.size] using ok.before.inv.tick.atom_lt ok.scrutEval,
+          simpa [h, Scalar.size] using
+            Inv.atom_lt (c :=
+              ⟨s.base.run, s.base.low.scope, s.base.low.before, s.base.state.tick,
+                { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩)
+              (q := ⟨s.term.scrut, s.scalar, s.scrutVal⟩) ok.before.inv.tick ok.scrutEval,
         fun c' mem => by
         have hfit := ok.typed.fits c' mem
         rw [ok.before.agrees.width] at hfit
@@ -988,7 +992,13 @@ private theorem switch_narrow_sim {width : Width} {s : SwitchStart width} (ok : 
               subst hj
               exact hOp.1))
           (simGrows_lowerExp hDflt).slots,
-        Nat.lt_of_lt_of_le (ok.before.inv.tick.atom_lt ok.scrutEval) hle, fun c' mem =>
+        Nat.lt_of_lt_of_le
+          (Inv.atom_lt (c :=
+            ⟨s.base.run, s.base.low.scope, s.base.low.before, s.base.state.tick,
+              { s.base.flatState with cost := s.base.flatState.cost + 1 }⟩)
+            (q := ⟨s.term.scrut, s.scalar, s.scrutVal⟩) ok.before.inv.tick ok.scrutEval)
+          hle,
+        fun c' mem =>
         Nat.lt_of_lt_of_le
           (by
             simpa only [ok.before.agrees.width, ok.before.inv.scopeWidth] using
@@ -1045,7 +1055,12 @@ public theorem switch_sim (width : Width) (term : SwitchTerm) (simArms : ArmsSim
     obtain ⟨_, scrutEval⟩ := evalNat_some_eval hn
     have inv₀ := before.inv.tick
     have g₀ := simGrows_atomSrc hSrc.1
-    rw [inv₀.atom_scalar before.agrees hTyped.scrutTy scrutEval] at scrutEval
+    have hScrutSc :=
+      Inv.atom_scalar (c :=
+        ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩) (q :=
+        ⟨chk.ctx, term.scrut, scalar, _, n⟩) inv₀ ⟨before.agrees, hTyped.scrutTy, scrutEval⟩
+    dsimp only at hScrutSc
+    rw [hScrutSc] at scrutEval
     have scrutTyEq : srcTy = .scalar scalar :=
       atomSrc_typed before.agrees
         ⟨term.scrut, .scalar scalar, low.before, midSrc, srcCode, srcKind, srcTy⟩ hTyped.scrutTy

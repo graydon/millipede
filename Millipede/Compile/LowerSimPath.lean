@@ -284,7 +284,7 @@ public theorem homeIn_cell {width : Width} {run : Run width} {scope : Scope} {pa
 type, whose bytes memory holds at the home's address, and the home's bytes end below
 `2 ^ bits`. The value is the part of the root cell's value at the path's selectors, which
 `Ty.encodeIn_set` finds in the cell's bytes. -/
--- readability-allow: binders (public LowerSimPath API called by LowerCtAtoms, LowerCtExpr, LowerSimAssign, LowerSimCallArgs, and LowerSimMatch)
+-- readability-allow: binders (public LowerSimPath API called by LowerSimStore, LowerCtAtoms, LowerCtExpr, LowerSimAssign, LowerSimCallArgs, and LowerSimMatch)
 public theorem Inv.pathValue {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
     {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {path : Path}
     {home : PathHome} (h : homeIn run scope path = some home) :

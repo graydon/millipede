@@ -522,27 +522,45 @@ public theorem letHome {width : Width} {c : InvStateCtx width}
 
 /-! ## Moving between the scopes of a `let` -/
 
-/-- What a term that writes a fresh destination above `a` leaves alone, from a later allocation
-state, it leaves alone as a term that writes no destination, from `a`. -/
--- readability-allow: binders (public LowerSimLet API called by LowerCtExpr)
-public theorem Keeps.fromFresh {width : Width} {run : Run width} {scope : Scope} {dest : Dest}
-    {fst₀ fst : Flat.State width.bits} {a b : Alloc} {ty : Option Ty}
-    (h : Keeps run scope b ty dest fst₀ fst) (grows : Alloc.Grows a b)
-    (slots : ∀ n ∈ destSlots dest, a.nextSlot ≤ n)
+/-- Context for restricting `Keeps` from a fresh destination above `env.alloc` back to
+`Keeps` with no destination at `env.alloc`. This is data. -/
+public structure KeepsFreshCtx (width : Width) where
+  /-- run, scope, and earlier allocator state -/
+  env : SimEnv width
+  /-- fresh destination above `env.alloc` -/
+  dest : Dest
+  /-- Flat state before the term -/
+  fst₀ : Flat.State width.bits
+  /-- Flat state after the term -/
+  fst : Flat.State width.bits
+  /-- later allocator state -/
+  after : Alloc
+  /-- checked type of the term -/
+  ty : Option Ty
+
+/-- What a term that writes a fresh destination above `k.env.alloc` leaves alone from a later
+allocation state, it leaves alone as a term that writes no destination from `k.env.alloc`. The
+proof restricts the `slots` and `bytes` clauses using `grows` and the freshness bounds. -/
+public theorem Keeps.fromFresh {width : Width} {k : KeepsFreshCtx width}
+    (h : Keeps k.env.run k.env.scope k.after k.ty k.dest k.fst₀ k.fst)
+    (grows : Alloc.Grows k.env.alloc k.after)
+    (slots : ∀ n ∈ destSlots k.dest, k.env.alloc.nextSlot ≤ n)
     (bytes :
       ∀ t cell,
-        ty = some t →
-          destCell fst₀ t dest = some cell →
-          ∀ s, cell.span width = some s → 0 < s.len → run.dataAddr + a.dataTop ≤ s.addr) :
-    Keeps run scope a none .none fst₀ fst
+        k.ty = some t →
+          destCell k.fst₀ t k.dest = some cell →
+          ∀ s,
+            cell.span width = some s →
+              0 < s.len → k.env.run.dataAddr + k.env.alloc.dataTop ≤ s.addr) :
+    Keeps k.env.run k.env.scope k.env.alloc none .none k.fst₀ k.fst
     where
   slots n below cells _ :=
     h.slots n (Nat.lt_of_lt_of_le below grows.slots) cells fun hn => by
       have :=
         slots n
           (by
-            cases dest <;>
-              simp only [destWrites, destSlots, List.mem_cons, List.not_mem_nil] at hn ⊢ <;>
+            cases hDest : k.dest <;>
+              simp only [hDest, destWrites, destSlots, List.mem_cons, List.not_mem_nil] at hn ⊢ <;>
               exact hn)
       omega
   bytes addr lo hi cells _ :=
@@ -704,6 +722,28 @@ private theorem intoHome_stop {width : Width} {c : IntoHomeCtx width} {fstH : Fl
     exact ⟨v', hRet.1, hRet.2.1, hRet.2.2.realloc h.ready.before.inv.allocated⟩
   | .normal mid, _ => exact False.elim (notNorm mid rfl)
 
+/-- Transports `Keeps` across the leading tick, home-address computation, and fresh home write. -/
+private theorem IntoHomeReady.keeps {width : Width} {c : IntoHomeCtx width}
+    {fstH fstB : Flat.State width.bits} (ready : IntoHomeReady c)
+    (hHome :
+      LetHomeFresh c.base.run c.base.low.scope c.allocHome c.allocPart c.var c.homeDest
+        { c.base.flatState with cost := c.base.flatState.cost + 1 } fstH)
+    (k : Keeps c.base.run c.base.low.scope c.allocPart c.chkPart.ty c.homeDest fstH fstB) :
+    Keeps c.base.run c.base.low.scope c.base.low.before none .none c.base.flatState fstB := by
+  have gH := (hHome.home.fresh c.allocPart (Alloc.Grows.refl _) ready.fits).grows
+  let env : SimEnv width := ⟨c.base.run, c.base.low.scope, c.base.low.before⟩
+  exact
+    Keeps.then (env := env)
+      (Keeps.then (env := env) Keeps.tick (hHome.fresh.mono ready.grows.slots).keeps)
+      (Keeps.fromFresh (k := ⟨env, c.homeDest, fstH, fstB, c.allocPart, c.chkPart.ty⟩) k
+        (ready.grows.trans gH)
+        (fun n h => Nat.le_trans ready.grows.slots (hHome.home.slotsAbove n h))
+        fun t cell ht hc s hs pos => by
+        obtain rfl := ready.tyIs t ht
+        exact
+          Nat.le_trans (Nat.add_le_add_left ready.grows.top _)
+            (hHome.home.bytesAbove cell hc s hs pos))
+
 /-- After ticking and computing a new home's address, running a subexpression into that home
 yields `LetHome` at `fstH` and either finishes directly on an early exit or continues at `fstB`
 holding the produced value. -/
@@ -714,17 +754,6 @@ public theorem Before.intoHome {width : Width} {c : IntoHomeCtx width} (ready : 
     letHome (c := ⟨c.base.run, c.base.low.scope, c.allocHome, c.base.state.tick, _⟩) invT
       ⟨c.var, c.homeCode, c.homeDest, c.allocPart⟩ ready.shape ready.fits
   have gH := (hHome.home.fresh c.allocPart (Alloc.Grows.refl _) ready.fits).grows
-  have keeps {fstB : Flat.State width.bits}
-    (k : Keeps c.base.run c.base.low.scope c.allocPart c.chkPart.ty c.homeDest fstH fstB) :
-    Keeps c.base.run c.base.low.scope c.base.low.before none .none c.base.flatState fstB :=
-    (Keeps.tick.then (hHome.fresh.mono ready.grows.slots).keeps).then
-      (k.fromFresh (ready.grows.trans gH)
-        (fun n h => Nat.le_trans ready.grows.slots (hHome.home.slotsAbove n h))
-        fun t cell ht hc s hs pos => by
-        obtain rfl := ready.tyIs t ht
-        exact
-          Nat.le_trans (Nat.add_le_add_left ready.grows.top _)
-            (hHome.home.bytesAbove cell hc s hs pos))
   have invV :
     Inv c.base.run c.base.low.scope c.allocPart c.base.state.tick
       { fstH with cost := fstH.cost + c.base.run.work } :=
@@ -756,7 +785,7 @@ public theorem Before.intoHome {width : Width} {c : IntoHomeCtx width} (ready : 
           let ⟨_, fuel', exec'⟩ :=
             pre (Ends.seqs_stop (ys := c.nextStmt :: c.tailStmts) ⟨fin.fueled, fuel, exec⟩ notNorm)
           ⟨fuel', exec'⟩,
-          fun k => keeps k⟩,
+          fun k => ready.keeps hHome k⟩,
       fun v sig => ?_⟩
   match o, fin, ahead with
   | .normal fstB, ⟨k, r⟩,
@@ -766,8 +795,8 @@ public theorem Before.intoHome {width : Width} {c : IntoHomeCtx width} (ready : 
     obtain ⟨-, invAhead, -⟩ := by simpa only [sig] using rAhead
     obtain rfl := ready.tyIs t ht
     exact
-      ⟨fstB, fun h => pre (Ends.seqs_cons ⟨fuel, exec⟩ h), keeps k, inv, invAhead.cost, ht, unit,
-        k.reads hHome.home.dest, (holds _ · ht)⟩
+      ⟨fstB, fun h => pre (Ends.seqs_cons ⟨fuel, exec⟩ h), ready.keeps hHome k, inv, invAhead.cost,
+        ht, unit, k.reads hHome.home.dest, (holds _ · ht)⟩
   | .branch _ _, ⟨_, signal, _⟩, _ | .ret _ _, ⟨_, signal, _⟩, _ => simp [sig] at signal
 
 /-! ## The `let` -/

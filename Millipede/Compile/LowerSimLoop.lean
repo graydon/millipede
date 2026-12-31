@@ -486,7 +486,7 @@ private theorem inv_write_freshSpan {width : Width} {c : InvStateCtx width} {add
     (span : FreshSpan c.run c.scope c.flatState.mem ⟨addr, bytes.length, false⟩) :
     Inv c.run c.scope c.alloc c.state
       { c.flatState with mem := c.flatState.mem.writeBytes addr bytes } :=
-  inv.writeApart
+  Inv.writeApart (c := c) (w := ⟨addr, bytes⟩) inv
     (fun cell hc sp hsp => by
       rw [Span.disjoint_comm]
       exact span.apartCells cell hc sp hsp)
@@ -552,10 +552,10 @@ private theorem enterFrame_shared {width : Width} {ctx : BorrowedStoreCtx width}
     inv_write_freshSpan (c := ⟨ctx.run, ctx.scope, ctx.rep.afterHi, ctx.st, fstF⟩) invF
       (by simpa [fstF, frameAddrState, bytes, Memory.natBytes_length, Ty.size, Ty.shape] using span)
   have keepsF : Keeps ctx.run ctx.scope ctx.before none .none ctx.fst₀ fstF :=
-    req.keepsT.then
+    Keeps.then (env := ⟨ctx.run, ctx.scope, ctx.before⟩) req.keepsT
       (OnlyFresh.set (show ctx.before.nextSlot ≤ ctx.b.afterAlloc.nextSlot by omega) _).keeps
   have keepsS :=
-    keepsF.then
+    Keeps.then (env := ⟨ctx.run, ctx.scope, ctx.before⟩) keepsF
       (Keeps.writeOnly (Memory.WritesOnly.writeBytes fstF.mem (ctx.run.dataAddr + ctx.b.off) bytes)
         (Nat.add_le_add_left (Nat.le_trans hTop offLe) ctx.run.dataAddr))
   refine
@@ -744,7 +744,10 @@ private theorem ParamLoop.Head.exit (ok : p.Ok) (head : p.Head i st fst) (reache
     finish_unit (c :=
       ⟨p.base.run, p.base.low.scope, p.base.low.before, st, p.base.flatState, fstT',
         p.base.low.dest⟩)
-      (testOut.fresh.inv head.inv) (head.keeps.then testOut.fresh.keeps) ok.dest
+      (testOut.fresh.inv head.inv)
+      (Keeps.then (env := ⟨p.base.run, p.base.low.scope, p.base.low.before⟩) head.keeps
+        testOut.fresh.keeps)
+      ok.dest
 
 /-- After the head test passes, storing the counter establishes `ParamLoop.Entered`. -/
 private theorem ParamLoop.Head.enter (ok : p.Ok) (head : p.Head i st fst) (below : i < p.upper)
@@ -761,13 +764,19 @@ private theorem ParamLoop.Head.enter (ok : p.Ok) (head : p.Head i st fst) (below
               exact .inl (visits_self _ _ _))).1).1
   have invT := (testOut.fresh.inv head.inv).realloc (head.inv.allocated.grow ok.repOk.growsHi)
   obtain ⟨fstS', out⟩ :=
-    ok.repOk.enterStore head.small invT (head.keeps.then testOut.fresh.keeps) testOut.post.2
+    ok.repOk.enterStore head.small invT
+      (Keeps.then (env := ⟨p.base.run, p.base.low.scope, p.base.low.before⟩) head.keeps
+        testOut.fresh.keeps)
+      testOut.post.2
   exact
     ⟨fstS', out.reach,
       Inv.withLoop (c :=
         ⟨p.base.run, p.base.low.scope.push p.rep.counterVar, p.rep.inBody,
           st.push (.scalar p.term.ty i), fstS'⟩)
-        (out.inv.push ok.repOk.freshHome out.holdsCell down) true,
+        (Inv.push (c := ⟨p.base.run, p.base.low.scope, p.rep.afterHi, st, fstS'⟩) (p :=
+          ⟨p.rep.inBody, p.rep.counterVar, .scalar p.term.ty i⟩) out.inv
+          ⟨ok.repOk.freshHome, out.holdsCell, down⟩)
+        true,
       out.keeps, out.holds⟩
 
 /-- Popping the counter variable after a `ParamLoop` body restores `ParamLoop.At` in the outer
@@ -789,8 +798,11 @@ private theorem ParamLoop.Entered.leave {st' : State} (ok : p.Ok) (head : p.Head
     ⟨⟨p.base.run, p.base.low.scope, p.base.low.before, st, p.base.flatState⟩, p.rep.inBody,
       p.rep.counterVar, .none, .scalar p.term.ty i, fstS⟩
   exact
-    ⟨inv.pop.realloc head.inv.allocated,
-      ent.keeps.then (br.keepsPop (ok.repOk.freshHome.mono growsHi) keeps).weaken,
+    ⟨(Inv.pop (c := ⟨p.base.run, p.base.low.scope, p.rep.inBody, st', fstB⟩) (nv :=
+            p.rep.counterVar) inv).realloc
+        head.inv.allocated,
+      Keeps.then (env := ⟨p.base.run, p.base.low.scope, p.base.low.before⟩) ent.keeps
+        (br.keepsPop (ok.repOk.freshHome.mono growsHi) keeps).weaken,
       ok.repOk.holdsCongr
         (fun n le lt =>
           keeps.slots n (by omega)
@@ -848,7 +860,10 @@ private theorem ParamLoop.step_continue (ok : p.Ok) (below : i < p.upper)
     ⟨fstNext,
       Ends.seqs_append (xs := [.block p.inner]) (ys := p.rep.incStmts ++ [.br 0]) br
         (Ends.seqs_append (ys := [.br 0]) inc.reaches (Ends.br _ 0) (by simp)) (by simp),
-      inc.fresh.inv left.inv, left.keeps.then inc.fresh.keeps, inc.post⟩
+      inc.fresh.inv left.inv,
+      Keeps.then (env := ⟨p.base.run, p.base.low.scope, p.base.low.before⟩) left.keeps
+        inc.fresh.keeps,
+      inc.post⟩
 
 /-- When a `ParamLoop` body returns early, popping the counter finishes the whole loop with
 `p.stopped`. -/
@@ -860,7 +875,8 @@ private theorem ParamLoop.step_ret (head : p.Head i st fst)
   refine ⟨by simp, ?_⟩
   simpa [ParamLoop.done, blockExit, loopExit, ← hIter] using
     ⟨v, rfl, hRet,
-      (Inv.pop (nv := p.rep.counterVar)
+      (Inv.pop (c := ⟨p.base.run, p.base.low.scope, p.rep.inBody, stB, fstB⟩) (nv :=
+            p.rep.counterVar)
             (Inv.withLoop (c := ⟨p.base.run, p.bodyScope, p.rep.inBody, stB, fstB⟩) inv
               (p.base.low.scope.push p.rep.counterVar).inLoop)).realloc
         head.inv.allocated⟩
@@ -1055,8 +1071,16 @@ private theorem loop_sim_run {width : Width} {pl : LoopPlan width} (ready : Loop
   obtain ⟨o, ends, done⟩ :=
     ParamLoop.Head.loop (i := pl.s.loVal) (st := pl.s.base.state.tick) (fst := fstInit) ok
       { inv := hInit.fresh.inv ready.before.inv.tick
-        keeps := Keeps.tick.then hInit.fresh.keeps, holds := hInit.post
-        small := ready.before.inv.atom_lt (Atom.evalScalar_eval ready.loEval)
+        keeps :=
+          Keeps.then (env := ⟨pl.s.base.run, pl.s.base.low.scope, pl.s.base.low.before⟩) Keeps.tick
+            hInit.fresh.keeps
+        holds := hInit.post
+        small :=
+          Inv.atom_lt (c :=
+            ⟨pl.s.base.run, pl.s.base.low.scope, pl.s.base.low.before, pl.s.base.state,
+              pl.s.base.flatState⟩)
+            (q := ⟨pl.s.term.lo, pl.s.term.ty, pl.s.loVal⟩) ready.before.inv
+            (Atom.evalScalar_eval ready.loEval)
         iterate := ready.iterate
         sound := fun visit mem =>
           ready.before.sound visit
@@ -1569,54 +1593,100 @@ private theorem LoopRun.Head.toParamHead {i : Nat} {fst : Flat.State width.bits}
 
 end narrowRep
 
+/-- Iteration state for public `LoopRun.Head` and `LoopRun.Entered` transition lemmas. This is
+data. -/
+public structure LoopIterState (width : Width) where
+  /-- loop execution bundle -/
+  r : LoopRun width
+  /-- current iteration counter -/
+  idx : Nat
+  /-- Core state at the loop head -/
+  st : State
+  /-- Flat state at the loop head -/
+  fst : Flat.State width.bits
+
+/-- Body-exit state for `LoopRun.Entered.leave`. This is data. -/
+public structure LoopLeaveState (width : Width) where
+  /-- loop-head iteration state -/
+  iter : LoopIterState width
+  /-- Core state after the loop body -/
+  st' : State
+  /-- Flat state after storing the loop counter -/
+  fstS : Flat.State width.bits
+  /-- Flat state after the loop body -/
+  fstB : Flat.State width.bits
+  /-- checked type of the loop body -/
+  tyBody : Option Ty
+
+/-- Prefix execution suffix and outcome for `LoopRun.Head.prefix`. This is data. -/
+public structure LoopPrefixStep (width : Width) where
+  /-- Flat state after storing the counter -/
+  fstS : Flat.State width.bits
+  /-- remaining statements after the inner body block -/
+  rest : List Flat.Stmt
+  /-- Flat outcome of the iteration -/
+  out : Flat.Outcome width.bits
+
+/-- Proof obligations for executing one loop iteration prefix in `LoopRun.Head.prefix`. This is
+proof-only evidence. -/
+public structure LoopPrefixReq {width : Width} (s : LoopIterState width)
+    (step : LoopPrefixStep width) : Prop where
+  /-- counter lies strictly below the upper bound -/
+  below : s.idx < s.r.upper
+  /-- counter store reaches `step.fstS` -/
+  store :
+    Reaches s.r.run.flat s.r.code.store { s.fst with frame := s.fst.frame.set s.r.code.test 1 }
+      step.fstS
+  /-- body block and trailing statements end in `step.out` -/
+  ends : Ends s.r.run.flat (seqs (.block s.r.code.inner :: step.rest)) step.fstS step.out
+
 /-- After the test of a head whose counter is below the bound, the code that stores the counter
-binds the counter's cell. -/
--- readability-allow: binders (public LowerSimLoop API called by LowerCtExpr)
-public theorem LoopRun.Head.enter {width : Width} {r : LoopRun width} {i : Nat} {st : State}
-    {fst : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper) :
+binds the counter's cell, by delegating to `ParamLoop.Head.enter`. -/
+public theorem LoopRun.Head.enter {width : Width} {s : LoopIterState width} (ok : s.r.Ok)
+    (head : s.r.Head s.idx s.st s.fst) (below : s.idx < s.r.upper) :
     ∃ fstS,
-      Reaches r.run.flat r.code.store { fst with frame := fst.frame.set r.code.test 1 } fstS ∧
-        r.Entered i st fstS := by
-  have hSmall : i < r.ty.size width := by
+      Reaches s.r.run.flat s.r.code.store { s.fst with frame := s.fst.frame.set s.r.code.test 1 }
+          fstS ∧
+        s.r.Entered s.idx s.st fstS := by
+  have hSmall : s.idx < s.r.ty.size width := by
     rw [ok.counterSize]
     exact head.small
   have tOut := narrow_testRunOut ok hSmall ⟨head.counter, head.bound⟩
   simp only [below, ↓reduceIte] at tOut
   obtain ⟨fstS, reach, ent⟩ :=
-    ParamLoop.Head.enter (ok.toParamOk (st := st)) (head.toParamHead ok) below tOut
+    ParamLoop.Head.enter (ok.toParamOk (st := s.st)) (head.toParamHead ok) below tOut
   exact ⟨fstS, reach, ent.inv, ent.keeps, ent.holds.1, ent.holds.2⟩
 
 /-- The body keeps the counter's slot, which is not writable, and the bound's, which no cell
-occupies, and dropping the counter's cell after it gives `Inv` of the loop's scope. -/
--- readability-allow: binders (public LowerSimLoop API called by LowerCtExpr)
-public theorem LoopRun.Entered.leave {width : Width} {r : LoopRun width} {i : Nat} {st st' : State}
-    {fst fstS fstB : Flat.State width.bits} {tyBody : Option Ty} (ok : r.Ok)
-    (head : r.Head i st fst) (ent : r.Entered i st fstS)
-    (body : LoopBodyOut r tyBody st' fstS fstB) : r.At r.low.scope r.low.before i st'.pop fstB := by
+occupies, and dropping the counter's cell after it gives `Inv` of the loop's scope, by
+`ParamLoop.Entered.leave`. -/
+public theorem LoopRun.Entered.leave {width : Width} {l : LoopLeaveState width} (ok : l.iter.r.Ok)
+    (head : l.iter.r.Head l.iter.idx l.iter.st l.iter.fst)
+    (ent : l.iter.r.Entered l.iter.idx l.iter.st l.fstS)
+    (body : LoopBodyOut l.iter.r l.tyBody l.st' l.fstS l.fstB) :
+    l.iter.r.At l.iter.r.low.scope l.iter.r.low.before l.iter.idx l.st'.pop l.fstB := by
   have left :=
-    ParamLoop.Entered.leave (ok.toParamOk (st := st)) (head.toParamHead ok)
-      ⟨ent.inv, ent.keeps, ent.counter, ent.bound⟩ ⟨tyBody, body.keeps, body.inv⟩
+    ParamLoop.Entered.leave (ok.toParamOk (st := l.iter.st)) (head.toParamHead ok)
+      ⟨ent.inv, ent.keeps, ent.counter, ent.bound⟩ ⟨l.tyBody, body.keeps, body.inv⟩
   exact ⟨left.inv, left.keeps, left.holds.1, left.holds.2⟩
 
 /-- Executing one iteration's prefix runs the bound test, skips the exit branch, and stores the
-counter before entering the body block. -/
--- readability-allow: binders (public LowerSimLoop API called by LowerCtExpr)
-public theorem LoopRun.Head.prefix {width : Width} {r : LoopRun width} {i : Nat} {st : State}
-    {fst fstS : Flat.State width.bits} (ok : r.Ok) (head : r.Head i st fst) (below : i < r.upper)
-    (store : Reaches r.run.flat r.code.store { fst with frame := fst.frame.set r.code.test 1 } fstS)
-    {rest : List Flat.Stmt} {out : Flat.Outcome width.bits}
-    (ends : Ends r.run.flat (seqs (.block r.code.inner :: rest)) fstS out) :
-    Ends r.run.flat
+counter before entering the body block, via `ParamLoop.Head.prefix`. -/
+public theorem LoopRun.Head.prefix {width : Width} {s : LoopIterState width}
+    {step : LoopPrefixStep width} (ok : s.r.Ok) (head : s.r.Head s.idx s.st s.fst)
+    (req : LoopPrefixReq s step) :
+    Ends s.r.run.flat
       (seqs
-        (.bin r.code.test .ult (.slot r.code.counter) (.slot r.code.bound) ::
-          .ite (.slot r.code.test) .skip (.br 1) :: r.code.store :: .block r.code.inner :: rest))
-      fst out := by
-  have hSmall : i < r.ty.size width := by
+        (.bin s.r.code.test .ult (.slot s.r.code.counter) (.slot s.r.code.bound) ::
+          .ite (.slot s.r.code.test) .skip (.br 1) ::
+          s.r.code.store :: .block s.r.code.inner :: step.rest))
+      s.fst step.out := by
+  have hSmall : s.idx < s.r.ty.size width := by
     rw [ok.counterSize]
     exact head.small
   have tOut := narrow_testRunOut ok hSmall ⟨head.counter, head.bound⟩
-  simp only [below, ↓reduceIte] at tOut
-  exact ParamLoop.Head.prefix (p := r.toParam st) below tOut store ends
+  simp only [req.below, ↓reduceIte] at tOut
+  exact ParamLoop.Head.prefix (p := s.r.toParam s.st) req.below tOut req.store req.ends
 
 /-- Evaluates the single-word loop bounds and moves them into `(bound, counter)`, returning a
 `FreshPhase` from the ticked state. -/
@@ -1698,7 +1768,10 @@ private theorem loop_sim_narrow {width : Width} {s : LoopSimCtx width} (ready : 
         ⟨fun _ h => by simpa [callSites] using h, fun _ h => by simpa [externSites] using h,
           fun _ h => by simpa [syscallSites] using h⟩,
       ready.before.dest .unit ready.tyUnit, ready.before.inv.scopeWidth, notI32, counterSize,
-      Nat.lt_of_lt_of_le (ready.before.inv.atom_lt (Atom.evalScalar_eval ready.hiEval))
+      Nat.lt_of_lt_of_le
+        (Inv.atom_lt (c :=
+          ⟨s.base.run, s.base.low.scope, s.base.low.before, s.base.state, s.base.flatState⟩) (q :=
+          ⟨s.term.hi, s.term.ty, s.hiVal⟩) ready.before.inv (Atom.evalScalar_eval ready.hiEval))
         (Nat.le_of_eq counterSize)⟩
   exact
     loop_sim_run (pl :=
@@ -2271,7 +2344,11 @@ private theorem loop_sim_wide {s : LoopSimCtx .w32} (ready : LoopSimReady s)
   have hHi : Atom.eval .w32 s.base.state.cells s.term.hi = some (.scalar .u64 s.hiVal) := by
     rw [← hty]
     exact Atom.evalScalar_eval ready.hiEval
-  have upperLt : s.hiVal < 2 ^ 64 := by simpa [Scalar.size] using ready.before.inv.atom_lt hHi
+  have upperLt : s.hiVal < 2 ^ 64 := by
+    simpa [Scalar.size] using
+      Inv.atom_lt (c :=
+        ⟨s.base.run, s.base.low.scope, s.base.low.before, s.base.state, s.base.flatState⟩) (q :=
+        ⟨s.term.hi, .u64, s.hiVal⟩) ready.before.inv hHi
   cases s with
   | mk base term out loVal hiVal =>
     cases term with

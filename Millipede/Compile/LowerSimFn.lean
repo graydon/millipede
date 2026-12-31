@@ -367,7 +367,12 @@ private theorem emitReturn_mem_hidden {width : Width} {m : MemReturnCtx width}
       rw [← hCode]
       exact Ends.seq_normal cOut.reach (Ends.ret _ _), ?_,
       (fresh.mono ready.below).inv
-        (ready.inv.writeApart (by simpa [readBytes_length] using hbApart) fun a lo hi =>
+        (Inv.writeApart (c :=
+          ⟨m.goal.ctx.run, m.goal.ctx.scope, m.goal.ctx.alloc, m.goal.ctx.st, m.goal.ctx.fst⟩) (w :=
+          ⟨m.goal.ctx.run.hidden,
+            m.goal.ctx.fst.mem.readBytes ((m.goal.ctx.fst.frame.slots m.slot).toNat + m.off)
+              (m.goal.ctx.scope.resultTy.size width)⟩)
+          ready.inv (by simpa [readBytes_length] using hbApart) fun a lo hi =>
           .inr (hbInside a lo (by simpa [readBytes_length] using hi)).2)⟩
   have written :=
     readBytes_writeBytes_self m.goal.ctx.fst.mem m.goal.ctx.run.hidden

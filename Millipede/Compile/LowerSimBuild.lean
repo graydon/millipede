@@ -696,7 +696,7 @@ private theorem Before.built {low : Lowered} {chk : Checked} {e : Exp}
     ∃ fuel,
       Finish run low.scope low.before chk.ty low.dest fst ⟨.normal v, st.tick⟩
         (Flat.exec run.flat fuel low.code fst) := by
-  have start := before.start plan.chkTy
+  have start := Before.start (c := ⟨run, low, chk, e, st, fst⟩) before plan.chkTy
   have ready :
     StoreReady run low.scope low.before st.tick { fst with cost := fst.cost + 1 } ty low.dest :=
     ⟨start.inv, start.dest,

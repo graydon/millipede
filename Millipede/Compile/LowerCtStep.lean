@@ -745,8 +745,9 @@ public theorem runPushedBody
         (hg.run s).sub
           ⟨hi.lowered, hi.fits s, hi.work s, hi.typed, hi.borrowed,
             (hg.run s).before.agrees.push nv hi.writable, hi.sites, hi.inv s, fun t ht =>
-            (((((hg.run s).before.dest t (hi.tyEq t ht)).keep (hi.keeps s)
-                        (Alloc.Grows.refl _)).1.push
+            ((DestOk.push (d := ⟨(g.spec s).run, g.low.scope, g.low.before, fstB s, t, g.low.dest⟩)
+                    (((hg.run s).before.dest t (hi.tyEq t ht)).keep (hi.keeps s)
+                        (Alloc.Grows.refl _)).1
                     (hi.fresh s)).keep
                 ((OnlyFresh.refl _ _).keeps (ty := none)) (hi.fresh s).grows).1,
             hi.eval s, hi.visits s⟩,
@@ -981,7 +982,9 @@ public theorem runBranch {pe e oS sub a₀ a₁ sc tyS m outS} {g : ExpCtx pe e}
           ⟨hi.lowered, Nat.le_trans hi.growsEnd.size (hg.run s).before.fits,
             Nat.le_trans hi.growsEnd.work (hg.run s).before.workFits, hi.typed, hi.borrowed,
             (hg.run s).before.agrees, hi.sites, ctS.inv s, fun t ht =>
-            (((hg.run s).before.dest t (hi.tyEq t ht)).keep (Keeps.tick.then (hi.fresh s).keeps)
+            (((hg.run s).before.dest t (hi.tyEq t ht)).keep
+                (Keeps.then (env := ⟨(g.spec s).run, g.low.scope, g.low.before⟩) Keeps.tick
+                  (hi.fresh s).keeps)
                 hi.grows₀).1,
             hi.eval s, hi.visits s⟩,
         hi.chk, hi.low,

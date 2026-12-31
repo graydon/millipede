@@ -552,7 +552,8 @@ private theorem assign_sim_after_rhs {width : Width} (c : AssignAfterRhs width) 
   rw [c.setOk, Option.some.injEq] at set
   subst set
   have keepsAll : Keeps b.run b.low.scope b.low.before none .none b.flatState fstC :=
-    (c.norm.keeps.then (found.fresh.mono g123.slots).keeps).trans
+    (Keeps.then (env := ⟨b.run, b.low.scope, b.low.before⟩) c.norm.keeps
+          (found.fresh.mono g123.slots).keeps).trans
       (Keeps.ofPlace (c :=
         ⟨⟨b.run, b.low.scope, l.afterRes, c.stRhs, fstP⟩, fstC, c.ty, l.res.loc.dest, c.path⟩) invP'
         (copyOut.stored.keeps fun n h => (destP.below n (destReads_slots h).1).1) destP)

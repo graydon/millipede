@@ -232,10 +232,9 @@ public theorem atomWide_word_out {query : AtomWideQuery}
   obtain ⟨hFresh, hLo, hHi⟩ := hRest
   exact ⟨fst', hReach, hFresh, by simpa [Width.w32] using hLo, by simpa [Width.w32] using hHi⟩
 
-/-- Data for committing an evaluated scalar result to `base.low.dest`. This is data. -/
-private structure ScalarCommitCtx where
-  /-- target word width -/
-  width : Width
+/-- Context for committing an evaluated result after the leading `.tick 1` and temporary operand
+code via `toDest`, `toDestWide`, a memory tail, or `.none`. This is data. -/
+public structure EvalCommit (width : Width) where
   /-- shared expression simulation context -/
   base : ExpSimCtx width
   /-- Core expression being lowered -/
@@ -244,22 +243,21 @@ private structure ScalarCommitCtx where
   fst₁ : Flat.State width.bits
   /-- allocator state after operand evaluation -/
   mid : Alloc
-  /-- result scalar type -/
-  scalar : Scalar
-  /-- numeric value of the scalar result -/
-  val : Nat
+  /-- checked result type -/
+  ty : Ty
+  /-- Core result value -/
+  val : Val
   /-- lowered destination-store statement -/
   code : Flat.Stmt
   /-- full lowered statement after the leading `.tick 1` -/
   rest : Flat.Stmt
 
-/-- Evaluated operand phase ready to commit a scalar result to `c.base.low.dest`. Proof-only
-evidence. -/
-private structure ScalarCommit (c : ScalarCommitCtx) : Prop where
+/-- Pre-commit readiness evidence for `EvalCommit`. This is proof-only evidence. -/
+public structure EvalCommit.Ready {width : Width} (c : EvalCommit width) : Prop where
   /-- pre-state invariant for the expression -/
   before : Before c.base.run c.base.low c.base.chk c.exp c.base.state c.base.flatState
-  /-- checked expression type is `.scalar c.scalar` -/
-  chkTy : c.base.chk.ty = some (.scalar c.scalar)
+  /-- checked expression type is `some c.ty` -/
+  chkTy : c.base.chk.ty = some c.ty
   /-- operand evaluation touches only temporaries above `c.base.low.before` -/
   fresh :
     OnlyFresh c.base.low.before { c.base.flatState with cost := c.base.flatState.cost + 1 } c.fst₁
@@ -267,8 +265,6 @@ private structure ScalarCommit (c : ScalarCommitCtx) : Prop where
   grows₁ : Alloc.Grows c.base.low.before c.mid
   /-- allocator grew across destination lowering -/
   grows₂ : Alloc.Grows c.mid c.base.low.after
-  /-- numeric result fits in `c.scalar` -/
-  inRange : c.val < c.scalar.size c.width
   /-- prepends operand evaluation to the destination store statement -/
   seqDest :
     ∀ fst₂,
@@ -319,16 +315,42 @@ public structure TermStart {width : Width} (run : Run width) (scope : Scope) (al
   /-- the data block holds what the term allocates -/
   fits : after.dataMax ≤ run.dataBytes
 
-/-- A term with a type starts, after its tick, as `TermStart` says. -/
--- readability-allow: binders (public LowerSimValueProofs API called by LowerCtExpr, LowerSimBuild, LowerSimChecked, LowerSimPlace)
-public theorem Before.start {width : Width} {run : Run width} {st : State}
-    {fst : Flat.State width.bits} {low : Lowered} {chk : Checked} {e : Exp} {ty : Ty}
-    (before : Before run low chk e st fst) (typed : chk.ty = some ty) :
-    TermStart run low.scope low.before low.after st.tick { fst with cost := fst.cost + 1 } ty
-      low.dest :=
+/-- A term with a type starts, after its tick, as `TermStart` says, keeping `DestOk` across the
+cost tick via `DestOk.keep`. -/
+public theorem Before.start {width : Width} {c : BeforeCtx width} {ty : Ty}
+    (before : Before c.run c.low c.chk c.exp c.state c.flatState) (typed : c.chk.ty = some ty) :
+    TermStart c.run c.low.scope c.low.before c.low.after c.state.tick
+      { c.flatState with cost := c.flatState.cost + 1 } ty c.low.dest :=
   ⟨before.inv.tick,
     ((before.dest ty typed).keep (Keeps.tick (ty := none) (dest := .none)) (Alloc.Grows.refl _)).1,
     before.fits⟩
+
+/-- Post-tick evaluation stage ready to store a value into `c.low.dest`. This is data. -/
+public structure StoreStage (width : Width) where
+  /-- Flat state after temporary operand evaluation -/
+  fst₁ : Flat.State width.bits
+  /-- checked result type -/
+  ty : Ty
+  /-- allocator state after temporary operand evaluation -/
+  mid : Alloc
+  /-- Core result value -/
+  val : Val
+  /-- full lowered statement after the leading `.tick 1` -/
+  rest : Flat.Stmt
+
+/-- Pre-store readiness evidence for `Before.storesCharged` and `Before.stores`. This is proof-only
+evidence. -/
+public structure StorePrep {width : Width} (c : BeforeCtx width) (s : StoreStage width) : Prop where
+  /-- checked expression type is `some s.ty` -/
+  typed : c.chk.ty = some s.ty
+  /-- operand evaluation touches only temporaries above `c.low.before` -/
+  fresh : OnlyFresh c.low.before { c.flatState with cost := c.flatState.cost + 1 } s.fst₁
+  /-- allocator grows across operand evaluation -/
+  grows₁ : Alloc.Grows c.low.before s.mid
+  /-- allocator grows across storing into the destination -/
+  grows₂ : Alloc.Grows s.mid c.low.after
+  /-- unit type forces unit value -/
+  unit : s.ty = .unit → s.val = .unit
 
 /-- Inputs describing a run sequenced after a leading `.tick 1`. This is data. -/
 public structure TickStep (width : Width) where
@@ -368,136 +390,266 @@ public theorem finish_after_tick {width : Width} (step : TickStep width)
 /-- A term whose code after its tick runs code that changes only temporaries, and then code that
 stores its value, finishes normally with the value, as Core's term does. `store` gives the run
 of the whole code after the tick, charged at most the term's word loops more than the state
-`Stored` describes, and what it stores, from a destination ready for the value. -/
--- readability-allow: binders (public LowerSimValueProofs API called by LowerSimPlace)
-public theorem Before.storesCharged {width : Width} {run : Run width} {st : State} {low : Lowered}
-    {chk : Checked} {e : Exp} {v : Val} {fst fst₁ : Flat.State width.bits} {ty : Ty} {mid : Alloc}
-    {rest : Flat.Stmt} (before : Before run low chk e st fst) (typed : chk.ty = some ty)
-    (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
-    (grows : Alloc.Grows low.before mid ∧ Alloc.Grows mid low.after) (unit : ty = .unit → v = .unit)
+`Stored` describes, and what it stores, from a destination ready for the value. The proof
+combines `Before.start`, `stored_finish`, `Finish.after`, and `Finish.charge`. -/
+public theorem Before.storesCharged {width : Width} {c : BeforeCtx width} {s : StoreStage width}
+    (before : Before c.run c.low c.chk c.exp c.state c.flatState) (prep : StorePrep c s)
     (store :
-      StoreReady run low.scope mid st.tick fst₁ ty low.dest →
+      StoreReady c.run c.low.scope s.mid c.state.tick s.fst₁ s.ty c.low.dest →
         ∃ fst₂ charged,
-          charged ≤ low.after.work ∧
-            Reaches run.flat rest { fst with cost := fst.cost + 1 }
+          charged ≤ c.low.after.work ∧
+            Reaches c.run.flat s.rest { c.flatState with cost := c.flatState.cost + 1 }
               { fst₂ with cost := fst₂.cost + charged } ∧
-            Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
+            Stored (homeIn c.run c.low.scope) s.mid s.ty s.val s.fst₁ fst₂ c.low.dest) :
     ∃ fuel,
-      Finish run low.scope low.before chk.ty low.dest fst (.value v st.tick)
-        (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) := by
-  have start := before.start typed
-  have keep := start.dest.keep (fresh.keeps (ty := none)) grows.1
-  have ready : StoreReady run low.scope mid st.tick fst₁ ty low.dest :=
-    ⟨(fresh.inv start.inv).realloc (start.inv.allocated.grow grows.1), keep.1,
-      Nat.le_trans grows.2.size start.fits⟩
+      Finish c.run c.low.scope c.low.before c.chk.ty c.low.dest c.flatState
+        (.value s.val c.state.tick)
+        (Flat.exec c.run.flat fuel (.seq (.tick 1) s.rest) c.flatState) := by
+  have start := before.start prep.typed
+  have keep := start.dest.keep (prep.fresh.keeps (ty := none)) prep.grows₁
+  have ready : StoreReady c.run c.low.scope s.mid c.state.tick s.fst₁ s.ty c.low.dest :=
+    ⟨(prep.fresh.inv start.inv).realloc (start.inv.allocated.grow prep.grows₁), keep.1,
+      Nat.le_trans prep.grows₂.size start.fits⟩
   obtain ⟨fst₂, charged, sOut⟩ :=
-    chargedStep_view (req := ⟨run.flat, rest, { fst with cost := fst.cost + 1 }⟩) (store ready)
-  rw [typed]
+    chargedStep_view (req :=
+      ⟨c.run.flat, s.rest, { c.flatState with cost := c.flatState.cost + 1 }⟩) (store ready)
+  rw [prep.typed]
   refine
     finish_after_tick
-      ⟨run, low.scope, low.before, some ty, low.dest, fst,
-        { fst₂ with cost := fst₂.cost + charged }, .value v st.tick, rest⟩
+      ⟨c.run, c.low.scope, c.low.before, some s.ty, c.low.dest, c.flatState,
+        { fst₂ with cost := fst₂.cost + charged }, .value s.val c.state.tick, s.rest⟩
       sOut.reach
-      (((stored_finish ready sOut.postOk unit).after
-            ⟨fresh.keeps, grows.1, start.inv.allocated, fun _ _ => keep.2⟩).charge
+      (((stored_finish ready sOut.postOk prep.unit).after
+            ⟨prep.fresh.keeps, prep.grows₁, start.inv.allocated, fun _ _ => keep.2⟩).charge
         ?_)
   -- the word loops are paid for by the term's step
-  simpa [sOut.postOk.cost, fresh.cost, State.tick, Outcome.value] using
+  simpa [sOut.postOk.cost, prep.fresh.cost, State.tick, Outcome.value] using
     charge_le before.inv.cost (Nat.le_trans sOut.workLe before.workFits)
 
-/-- `Before.storesCharged` for code that charges nothing after the tick. -/
--- readability-allow: binders (public LowerSimValueProofs API called by LowerSimChecked, LowerSimPlace)
-public theorem Before.stores {width : Width} {run : Run width} {st : State} {low : Lowered}
-    {chk : Checked} {e : Exp} {v : Val} {fst fst₁ : Flat.State width.bits} {ty : Ty} {mid : Alloc}
-    {rest : Flat.Stmt} (before : Before run low chk e st fst) (typed : chk.ty = some ty)
-    (fresh : OnlyFresh low.before { fst with cost := fst.cost + 1 } fst₁)
-    (grows : Alloc.Grows low.before mid ∧ Alloc.Grows mid low.after) (unit : ty = .unit → v = .unit)
+/-- `Before.storesCharged` for code that charges nothing after the tick, delegating with zero
+extra charge. -/
+public theorem Before.stores {width : Width} {c : BeforeCtx width} {s : StoreStage width}
+    (before : Before c.run c.low c.chk c.exp c.state c.flatState) (prep : StorePrep c s)
     (store :
-      StoreReady run low.scope mid st.tick fst₁ ty low.dest →
+      StoreReady c.run c.low.scope s.mid c.state.tick s.fst₁ s.ty c.low.dest →
         ∃ fst₂,
-          Reaches run.flat rest { fst with cost := fst.cost + 1 } fst₂ ∧
-            Stored (homeIn run low.scope) mid ty v fst₁ fst₂ low.dest) :
+          Reaches c.run.flat s.rest { c.flatState with cost := c.flatState.cost + 1 } fst₂ ∧
+            Stored (homeIn c.run c.low.scope) s.mid s.ty s.val s.fst₁ fst₂ c.low.dest) :
     ∃ fuel,
-      Finish run low.scope low.before chk.ty low.dest fst (.value v st.tick)
-        (Flat.exec run.flat fuel (.seq (.tick 1) rest) fst) :=
-  before.storesCharged typed fresh grows unit fun ready =>
+      Finish c.run c.low.scope c.low.before c.chk.ty c.low.dest c.flatState
+        (.value s.val c.state.tick)
+        (Flat.exec c.run.flat fuel (.seq (.tick 1) s.rest) c.flatState) :=
+  before.storesCharged prep fun ready =>
     let ⟨fst₂, reach, stored⟩ := store ready
     ⟨fst₂, 0, Nat.zero_le _, reach, stored⟩
 
-/-- Commits a word-sized scalar result via `toDest_stored` directly into `Finish`. -/
-private theorem ScalarCommit.toNarrow {c : ScalarCommitCtx} {make : Nat → Flat.Stmt}
-    (hc : ScalarCommit c) (small : c.scalar.bytes c.width ≤ c.width.bytes)
-    (hDest :
-      toDest c.base.low.scope.width (.scalar c.scalar) c.base.low.dest make c.mid =
-        .ok (c.code, c.base.low.after))
-    (makes :
-      ∀ t,
-        Reaches c.base.run.flat (make t) c.fst₁
-          { c.fst₁ with
-            frame :=
-              c.fst₁.frame.set t (BitVec.ofNat c.width.bits (c.scalar.word c.width c.val)) }) :
+/-- Commits an `EvalCommit` whose destination is `.none`, via `Before.stores` and `OnlyFresh.refl`. -/
+public theorem EvalCommit.Ready.toNone {width : Width} {c : EvalCommit width} (hc : c.Ready)
+    (hDest : c.base.low.dest = .none) (hUnit : c.ty = .unit → c.val = .unit)
+    (hReach :
+      Reaches c.base.run.flat c.rest { c.base.flatState with cost := c.base.flatState.cost + 1 }
+        c.fst₁) :
     ∃ fuel,
       Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
-        c.base.flatState (.value (.scalar c.scalar c.val) c.base.state.tick)
+        c.base.flatState (.value c.val c.base.state.tick)
         (Flat.exec c.base.run.flat fuel (.seq (.tick 1) c.rest) c.base.flatState) := by
-  refine hc.before.stores hc.chkTy hc.fresh ⟨hc.grows₁, hc.grows₂⟩ (by simp) fun ready => ?_
+  refine
+    Before.stores (c := ⟨c.base.run, c.base.low, c.base.chk, c.exp, c.base.state, c.base.flatState⟩)
+      (s := ⟨c.fst₁, c.ty, c.mid, c.val, c.rest⟩) hc.before
+      ⟨hc.chkTy, hc.fresh, hc.grows₁, hc.grows₂, hUnit⟩ fun _ => by
+      rw [hDest]
+      exact ⟨c.fst₁, hReach, OnlyFresh.refl c.mid c.fst₁⟩
+
+/-- Writable destination byte span `[slots addr + off, +span)` fitting in the address space. This
+is proof-only evidence. -/
+public structure DestSpan {w : Nat} (fst : Flat.State w) (addr off span : Nat) : Prop where
+  /-- destination span does not wrap the address space -/
+  fits : (fst.frame.slots addr).toNat + off + span ≤ 2 ^ w
+  /-- destination span is writable in memory -/
+  writable : fst.mem.writable ((fst.frame.slots addr).toNat + off) span = true
+
+/-- Target parameters for `EvalCommit.Ready.toMem`: post-computation state, destination slot and
+offset, and split computation/tail statements. This is data. -/
+public structure MemCommitSpec (width : Width) where
+  /-- Flat state after the pure or fresh-footprint computation -/
+  fst₃ : Flat.State width.bits
+  /-- destination base address slot -/
+  addr : Nat
+  /-- destination byte offset -/
+  off : Nat
+  /-- computation statement before the memory tail -/
+  compCode : Flat.Stmt
+  /-- memory tail statement writing the value encoding -/
+  tailCode : Flat.Stmt
+
+/-- Memory-destination commit specification for `EvalCommit.Ready.toMem`: a pure or fresh-footprint
+computation followed by a memory tail writing the value's encoding at `.mem m.addr m.off`. This is
+proof-only evidence. -/
+public structure MemCommitPlan {width : Width} (c : EvalCommit width) (m : MemCommitSpec width) :
+    Prop where
+  /-- destination is `.mem m.addr m.off` -/
+  destEq : c.base.low.dest = .mem m.addr m.off
+  /-- destination code sequences `m.compCode` and `m.tailCode` -/
+  codeEq : c.code = m.compCode.seq m.tailCode
+  /-- value type occupies positive bytes -/
+  sizePos : 0 < c.ty.size width
+  /-- computation statement reaches `m.fst₃` -/
+  compReach : Reaches c.base.run.flat m.compCode c.fst₁ m.fst₃
+  /-- computation preserves everything outside `Footprint.fresh c.mid.nextSlot` -/
+  compFrame : FramePreserved (Footprint.fresh c.mid.nextSlot) 0 c.fst₁ m.fst₃
+  /-- tail statement writes the encoded bytes once the destination span is valid -/
+  tail :
+    DestSpan m.fst₃ m.addr m.off (c.ty.size width) →
+      ∃ enc,
+        Ty.encodeIn width (homeIn c.base.run c.base.low.scope) c.ty c.val = some enc ∧
+          Reaches c.base.run.flat m.tailCode m.fst₃
+            { m.fst₃ with
+              mem := m.fst₃.mem.writeBytes ((m.fst₃.frame.slots m.addr).toNat + m.off) enc }
+
+/-- Commits an `EvalCommit` to a memory destination after a fresh-footprint computation and memory
+tail, via `Before.stores` and `DestOk.room`. -/
+public theorem EvalCommit.Ready.toMem {width : Width} {c : EvalCommit width}
+    {m : MemCommitSpec width} (hc : c.Ready) (p : MemCommitPlan c m) :
+    ∃ fuel,
+      Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
+        c.base.flatState (.value c.val c.base.state.tick)
+        (Flat.exec c.base.run.flat fuel (.seq (.tick 1) c.rest) c.base.flatState) := by
+  have start :=
+    Before.start (c := ⟨c.base.run, c.base.low, c.base.chk, c.exp, c.base.state, c.base.flatState⟩)
+      hc.before hc.chkTy
+  have hDest := start.dest
+  rw [p.destEq] at hDest
+  have addrBelow : m.addr < c.mid.nextSlot :=
+    Nat.lt_of_lt_of_le (hDest.reads m.addr (by simp [destReads])) hc.grows₁.slots
+  have notUnit : c.ty = .unit → c.val = .unit := fun hu => by
+    have := p.sizePos
+    simp [hu, Ty.size, Ty.shape] at this
+  refine
+    Before.stores (c := ⟨c.base.run, c.base.low, c.base.chk, c.exp, c.base.state, c.base.flatState⟩)
+      (s := ⟨c.fst₁, c.ty, c.mid, c.val, c.rest⟩) hc.before
+      ⟨hc.chkTy, hc.fresh, hc.grows₁, hc.grows₂, notUnit⟩ fun ready => ?_
+  dsimp only at ready ⊢
+  rw [p.destEq] at ready ⊢
+  obtain ⟨fits, writable⟩ := DestOk.room ready p.sizePos
+  have addrSame := p.compFrame.slots m.addr (Nat.not_le.2 addrBelow)
+  have memSame := p.compFrame.mem rfl
+  obtain ⟨enc, encOk, tail⟩ := p.tail ⟨by rwa [addrSame], by rwa [addrSame, memSame]⟩
+  have eff :
+    effectiveAddr (c.fst₁.frame.slots m.addr) m.off = (c.fst₁.frame.slots m.addr).toNat + m.off :=
+    effectiveAddr_ofNat
+      (by
+        have := p.sizePos
+        omega)
+      rfl
+  exact
+    ⟨{ m.fst₃ with mem := m.fst₃.mem.writeBytes ((m.fst₃.frame.slots m.addr).toNat + m.off) enc },
+      hc.seqDest _
+        (by
+          rw [p.codeEq]
+          exact p.compReach.seq tail),
+      enc, encOk, fun j hj => p.compFrame.slots j (Nat.not_le.2 hj), p.compFrame.dataAddr, by
+      simp only [eff, addrSame, memSame], p.compFrame.world, by simpa using p.compFrame.cost⟩
+
+/-- Target scalar value and narrow statement builder for `EvalCommit.Ready.toNarrow`. This is
+data. -/
+private structure NarrowTarget where
+  /-- scalar result type -/
+  scalar : Scalar
+  /-- numeric Core result -/
+  val : Nat
+  /-- statement builder writing the result word to slot `t` -/
+  make : Nat → Flat.Stmt
+
+/-- Proof obligations for committing a word-sized scalar `NarrowTarget` via `toDest`. This is
+proof-only evidence. -/
+private structure NarrowTarget.Ok {width : Width} (c : EvalCommit width) (t : NarrowTarget) :
+    Prop where
+  /-- checked type matches `t.scalar` -/
+  tyEq : c.ty = .scalar t.scalar
+  /-- Core value matches `.scalar t.scalar t.val` -/
+  valEq : c.val = .scalar t.scalar t.val
+  /-- numeric value fits in `t.scalar` -/
+  inRange : t.val < t.scalar.size width
+  /-- scalar fits in one machine word -/
+  small : t.scalar.bytes width ≤ width.bytes
+  /-- `toDest` lowered the destination commit -/
+  destOk :
+    toDest c.base.low.scope.width (.scalar t.scalar) c.base.low.dest t.make c.mid =
+      .ok (c.code, c.base.low.after)
+  /-- `t.make dst` writes `t.scalar.word width t.val` to slot `dst` -/
+  makes :
+    ∀ dst,
+      Reaches c.base.run.flat (t.make dst) c.fst₁
+        { c.fst₁ with
+          frame := c.fst₁.frame.set dst (BitVec.ofNat width.bits (t.scalar.word width t.val)) }
+
+/-- Commits a word-sized scalar `EvalCommit` via `toDest_stored` directly into `Finish`. -/
+private theorem EvalCommit.Ready.toNarrow {width : Width} {c : EvalCommit width} {t : NarrowTarget}
+    (hc : c.Ready) (ht : t.Ok c) :
+    ∃ fuel,
+      Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
+        c.base.flatState (.value c.val c.base.state.tick)
+        (Flat.exec c.base.run.flat fuel (.seq (.tick 1) c.rest) c.base.flatState) := by
+  refine
+    Before.stores (c := ⟨c.base.run, c.base.low, c.base.chk, c.exp, c.base.state, c.base.flatState⟩)
+      (s := ⟨c.fst₁, c.ty, c.mid, c.val, c.rest⟩) hc.before
+      ⟨hc.chkTy, hc.fresh, hc.grows₁, hc.grows₂, by simp [ht.tyEq]⟩ fun ready => ?_
   have hDestW :
-    toDest c.width (.scalar c.scalar) c.base.low.dest make c.mid =
+    toDest width (.scalar t.scalar) c.base.low.dest t.make c.mid =
       .ok (c.code, c.base.low.after) := by
-    simpa only [hc.before.inv.scopeWidth] using hDest
+    simpa only [hc.before.inv.scopeWidth] using ht.destOk
+  rw [ht.tyEq] at ready ⊢
+  rw [ht.valEq]
   obtain ⟨fst₂, reach₂, stored⟩ :=
-    toDest_stored ready (word := c.scalar.word c.width c.val) (v := .scalar c.scalar c.val)
-      ⟨by simp [Ty.admits, hc.inRange], by simp [wordOf, small], makes, hDestW⟩
+    toDest_stored ready (word := t.scalar.word width t.val) (v := .scalar t.scalar t.val)
+      ⟨by simp [Ty.admits, ht.inRange], by simp [wordOf, ht.small], ht.makes, hDestW⟩
   exact ⟨fst₂, hc.seqDest fst₂ reach₂, stored⟩
 
-/-- Data for committing a 64-bit scalar result on a 32-bit target. This is data. -/
-private structure WideCommitCtx where
-  /-- shared 32-bit expression simulation context -/
-  base : ExpSimCtx .w32
-  /-- Core expression being lowered -/
-  exp : Exp
-  /-- Flat state after operand evaluation -/
-  fst₁ : Flat.State 32
-  /-- allocator state after operand evaluation -/
-  mid : Alloc
-  /-- 64-bit result scalar type -/
+/-- Target 64-bit scalar value and monadic limb builder for `EvalCommit.Ready.toWide`. This is
+data. -/
+private structure WideTarget where
+  /-- 64-bit scalar result type -/
   scalar : Scalar
-  /-- numeric value of the 64-bit result -/
+  /-- numeric Core result -/
   val : Nat
-  /-- lowered `toDestWide` statement -/
-  code : Flat.Stmt
-  /-- full lowered statement after the leading `.tick 1` -/
-  rest : Flat.Stmt
+  /-- monadic builder computing low and high 32-bit limbs -/
+  make : Nat → Nat → M Flat.Stmt
 
-/-- Converts a 32-bit `WideCommitCtx` to a `ScalarCommitCtx`. -/
-private abbrev WideCommitCtx.toScalar (c : WideCommitCtx) : ScalarCommitCtx :=
-  ⟨.w32, c.base, c.exp, c.fst₁, c.mid, c.scalar, c.val, c.code, c.rest⟩
-
-/-- Commits a 64-bit scalar result on a 32-bit target via `toDestWide_stored` into `Finish`. -/
-private theorem ScalarCommit.toWide {c : WideCommitCtx} {make : Nat → Nat → M Flat.Stmt}
-    (hc : ScalarCommit c.toScalar) (wide : Width.w32.bytes < c.scalar.bytes .w32)
+/-- Commits a 64-bit scalar `EvalCommit` on a 32-bit target via `toDestWide_stored` into `Finish`. -/
+private theorem EvalCommit.Ready.toWide {c : EvalCommit .w32} {t : WideTarget} (hc : c.Ready)
+    (hScalar :
+      c.ty = .scalar t.scalar ∧ c.val = .scalar t.scalar t.val ∧ t.val < t.scalar.size .w32)
     (hDest :
-      toDestWide c.base.low.scope.width (.scalar c.scalar) c.base.low.dest make c.mid =
-        .ok (c.code, c.base.low.after))
+      Width.w32.bytes < t.scalar.bytes .w32 ∧
+        toDestWide c.base.low.scope.width (.scalar t.scalar) c.base.low.dest t.make c.mid =
+          .ok (c.code, c.base.low.after))
     (makes :
       ∀ w,
-        WideBuilderReq c.mid make w →
+        WideBuilderReq c.mid t.make w →
           ∃ fst' charged,
-            WideBuilderStep c.base.run.flat w.a₀ w.a₁ w.mc w.rlo w.rhi c.val c.fst₁ fst' charged) :
+            WideBuilderStep c.base.run.flat w.a₀ w.a₁ w.mc w.rlo w.rhi t.val c.fst₁ fst' charged) :
     ∃ fuel,
       Finish c.base.run c.base.low.scope c.base.low.before c.base.chk.ty c.base.low.dest
-        c.base.flatState (.value (.scalar c.scalar c.val) c.base.state.tick)
+        c.base.flatState (.value c.val c.base.state.tick)
         (Flat.exec c.base.run.flat fuel (.seq (.tick 1) c.rest) c.base.flatState) := by
-  refine hc.before.storesCharged hc.chkTy hc.fresh ⟨hc.grows₁, hc.grows₂⟩ (by simp) fun ready => ?_
+  obtain ⟨hTy, hVal, inRange⟩ := hScalar
+  obtain ⟨wide, hDestOk⟩ := hDest
+  refine
+    Before.storesCharged (c :=
+      ⟨c.base.run, c.base.low, c.base.chk, c.exp, c.base.state, c.base.flatState⟩) (s :=
+      ⟨c.fst₁, c.ty, c.mid, c.val, c.rest⟩) hc.before
+      ⟨hc.chkTy, hc.fresh, hc.grows₁, hc.grows₂, by simp [hTy]⟩ fun ready => ?_
   have hW : c.base.low.scope.width = .w32 := hc.before.inv.scopeWidth
   have hDestW :
-    toDestWide .w32 (.scalar c.scalar) c.base.low.dest make c.mid =
+    toDestWide .w32 (.scalar t.scalar) c.base.low.dest t.make c.mid =
       .ok (c.code, c.base.low.after) := by
-    rw [hW] at hDest
-    exact hDest
+    rw [hW] at hDestOk
+    exact hDestOk
+  rw [hTy] at ready ⊢
+  rw [hVal]
   obtain ⟨fst₂, charged, tdOut⟩ :=
     toDestWide_stored ready
-      ⟨wide, by simp [Ty.admits, hc.inRange], fun rlo rhi a₀ a₁ mc h1 h2 h3 h4 h5 h6 =>
+      ⟨wide, by simp [Ty.admits, inRange], fun rlo rhi a₀ a₁ mc h1 h2 h3 h4 h5 h6 =>
         makes ⟨rlo, rhi, a₀, a₁, mc⟩ ⟨h1, h2, h3, h4, h5, h6⟩, hDestW⟩
   exact
     ⟨fst₂, charged, Nat.le_trans (Nat.le_add_left _ _) tdOut.workLe, hc.seqDest _ tdOut.reach,
@@ -621,14 +773,17 @@ public theorem atom_sim (width : Width) (a : Atom) : ExpSim width (.atom a) := b
   obtain ⟨fst₁, found⟩ := atomSrc_found before.inv.tick hSrc.1 value
   rw [← lowCode]
   refine
-    before.storesCharged chkTy.symm found.fresh
-      ⟨grows_atomSrc low.scope a low.before (srcCode, srcKind, srcTy) mid hSrc.1,
-        grows_copy low.scope.width srcTy srcKind low.dest _ _ _ hCopy.1⟩
-      (fun unit => by
+    Before.storesCharged (c := ⟨run, low, chk, .atom a, st, fst⟩) (s :=
+      ⟨fst₁, srcTy, mid, val, .seq srcCode copyCode⟩) before
+      ⟨chkTy.symm, found.fresh,
+        grows_atomSrc low.scope a low.before (srcCode, srcKind, srcTy) mid hSrc.1,
+        grows_copy low.scope.width srcTy srcKind low.dest _ _ _ hCopy.1, fun unit => by
+        dsimp only at unit
         have hUnit := found.holds
         rw [unit] at hUnit
-        exact hUnit.unit)
+        exact hUnit.unit⟩
       fun ready => ?_
+  dsimp only at ready ⊢
   have copyOk : copy width srcTy srcKind low.dest mid = .ok (copyCode, low.after) := by
     rw [← before.inv.scopeWidth]
     exact hCopy.1
@@ -706,101 +861,130 @@ private theorem BinOp.apply_fits {width : Width} {bin : ScalarBinCase}
     | exact Nat.lt_of_le_of_lt (Nat.shiftRight_le _ _) hx
     | exact Nat.div_lt_of_lt_mul (Nat.mul_lt_mul'' hx hy)
 
-/-- Environment for projecting `Holds` on a single cell. This is data. -/
-private structure CellEnv (width : Width) where
-  /-- enclosing path-home map -/
-  homeOf : Path → Option PathHome
-  /-- Flat state holding the cell -/
-  fst : Flat.State width.bits
-  /-- lowered cell descriptor -/
-  cell : Cell
+/-- Query parameters for `Inv.atom_scalar`: checker context, atom, checked and evaluated scalars,
+and numeric value. This is data. -/
+public structure ScalarAtomQuery where
+  /-- type checker context -/
+  ctx : Check.Ctx
+  /-- evaluated atom -/
+  atom : Atom
+  /-- checked scalar type -/
+  expected : Scalar
+  /-- evaluated scalar type -/
+  actual : Scalar
+  /-- evaluated numeric value -/
+  val : Nat
 
-/-- A cell that holds a scalar holds a number below its type's size. -/
-private theorem holds_scalar_lt {width : Width} {env : CellEnv width} {s : Scalar} {n : Nat}
-    (h : Holds width env.homeOf env.fst env.cell (.scalar s n)) : n < s.size width := by
-  rcases env with ⟨homeOf, fst, cell⟩
-  rcases cell with ⟨cty, cplace, _⟩
-  cases cplace with
-  | none => simp [Holds] at h
-  | pair
-    _ =>
-    cases cty <;> simp only [Holds, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at h
-    grind
-  | slot _ =>
-    cases cty <;> simp [Holds, Ty.admits] at h
-    simpa [← h.1.1] using h.1.2
-  | mem _ =>
-    obtain ⟨_, enc, -⟩ := h
-    cases cty <;> simp only [Ty.encodeIn, Ty.encode, reduceCtorEq] at enc
-    split at enc <;> cases enc
-    next hMatch => simpa [← hMatch.1] using hMatch.2
+/-- Proof obligations for `Inv.atom_scalar`: scope-context agreement, type check, and evaluation.
+This is proof-only evidence. -/
+public structure ScalarAtomOk {width : Width} (c : InvStateCtx width) (q : ScalarAtomQuery) :
+    Prop where
+  /-- checker context agrees with `c.scope` -/
+  agrees : Agrees c.scope q.ctx
+  /-- atom checks at `.scalar q.expected` -/
+  typed : Check.atomTy q.ctx q.atom = .ok (.scalar q.expected)
+  /-- atom evaluates to `.scalar q.actual q.val` -/
+  value : q.atom.eval width c.state.cells = some (.scalar q.actual q.val)
 
-/-- A cell of a scalar type that holds a scalar holds one of its type. -/
-private theorem holds_scalar_ty {width : Width} {env : CellEnv width} {s s' : Scalar} {n : Nat}
-    (h : Holds width env.homeOf env.fst env.cell (.scalar s' n)) (ty : env.cell.ty = .scalar s) :
-    s' = s := by
-  rcases env with ⟨homeOf, fst, cell⟩
-  rcases cell with ⟨cty, cp, _⟩
-  dsimp only at ty
-  subst ty
-  cases cp with
-  | none => cases h.1
-  | pair _ => exact h.1.symm
-  | slot _ =>
-    simp only [Holds, Ty.admits, Bool.and_eq_true, beq_iff_eq] at h
-    exact h.1.1.symm
-  | mem _ =>
-    obtain ⟨_, enc, -⟩ := h
-    simp only [Ty.encodeIn, Ty.encode] at enc
-    split at enc <;> cases enc
-    exact ‹s = s' ∧ _›.1.symm
-
-/-- An atom the checker gives a scalar type has a scalar of that type as its value. -/
--- readability-allow: binders (public LowerSimValueProofs API called by LowerCtExpr)
-public theorem Inv.atom_scalar {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {ctx : Check.Ctx}
-    (agrees : Agrees scope ctx) {a : Atom} {s s' : Scalar} {n : Nat}
-    (typed : Check.atomTy ctx a = .ok (.scalar s))
-    (value : a.eval width st.cells = some (.scalar s' n)) : s' = s := by
-  cases a with
-  | unit => simp [Atom.eval] at value
+/-- An atom the checker gives a scalar type evaluates to a scalar of that same type. The proof
+splits on the atom constructor and matches the cell's `Holds` witness for variables. -/
+public theorem Inv.atom_scalar {width : Width} {c : InvStateCtx width} {q : ScalarAtomQuery}
+    (inv : Inv c.run c.scope c.alloc c.state c.flatState) (ok : ScalarAtomOk c q) :
+    q.actual = q.expected := by
+  have agrees := ok.agrees
+  have typed := ok.typed
+  have value := ok.value
+  cases ha : q.atom with
+  | unit =>
+    rw [ha] at value
+    simp [Atom.eval] at value
   | lit =>
+    rw [ha] at typed value
     simp only [Check.atomTy, Atom.eval] at typed value
     split at typed <;> (try cases typed)
     split at value <;> (try cases value)
-    rfl
+    simp_all
   | var idx =>
+    rw [ha] at typed value
     have same := congrArg (·[idx]?) agrees.vars
     simp only [Check.atomTy, Check.Ctx.var, bind, Except.bind, pure, Except.pure] at typed
     simp only [Atom.eval] at value
-    cases hc : ctx.vars[idx]? <;> cases hv : scope.vars[idx]? <;>
-      simp only [hc, hv, List.getElem?_map, Option.map_some, Option.map_none, reduceCtorEq,
-        Option.some.injEq, Except.ok.injEq] at typed same
-    refine
-      holds_scalar_ty (env := ⟨homeIn run scope, fst, _⟩)
-        (inv.cells.2 idx _ _ (cellsOf_var hv) value) ?_
-    dsimp only [varCell]
-    split <;> (try split) <;> (try split) <;> simp [← same, typed]
+    cases hc : q.ctx.vars[idx]? with
+    | none => simp [hc] at typed
+    | some cv =>
+      cases hv : c.scope.vars[idx]? with
+      | none => simp [hc, hv] at same
+      | some
+        sv =>
+        simp only [hc, hv, List.getElem?_map, Option.map_some, Option.some.injEq,
+          Except.ok.injEq] at typed same
+        have hHolds := inv.cells.2 idx _ _ (cellsOf_var hv) value
+        have hTy : (varCell width c.run.dataAddr sv).ty = .scalar q.expected := by
+          dsimp only [varCell]
+          split <;> (try split) <;> (try split) <;> simp [← same, typed]
+        rcases hCell : varCell width c.run.dataAddr sv with ⟨cty, cp, _⟩
+        rw [hCell] at hHolds hTy
+        dsimp only at hTy
+        subst hTy
+        cases cp with
+        | none => cases hHolds.1
+        | pair _ => exact hHolds.1.symm
+        | slot _ =>
+          simp only [Holds, Ty.admits, Bool.and_eq_true, beq_iff_eq] at hHolds
+          exact hHolds.1.1.symm
+        | mem _ =>
+          obtain ⟨_, enc, -⟩ := hHolds
+          simp only [Ty.encodeIn, Ty.encode] at enc
+          split at enc <;> cases enc
+          exact ‹q.expected = q.actual ∧ _›.1.symm
 
-/-- An atom whose value is a scalar has a number below its type's size. -/
--- readability-allow: binders (public LowerSimValueProofs API called by LowerCtExpr, LowerSimChecked, LowerSimPlace)
-public theorem Inv.atom_lt {width : Width} {run : Run width} {scope : Scope} {alloc : Alloc}
-    {st : State} {fst : Flat.State width.bits} (inv : Inv run scope alloc st fst) {a : Atom}
-    {s : Scalar} {n : Nat} (value : a.eval width st.cells = some (.scalar s n)) :
-    n < s.size width := by
-  cases a with
-  | unit => simp [Atom.eval] at value
+/-- Evaluated scalar atom triple for `Inv.atom_lt`. This is data. -/
+public structure ScalarAtom where
+  /-- evaluated atom -/
+  atom : Atom
+  /-- evaluated scalar type -/
+  scalar : Scalar
+  /-- evaluated numeric value -/
+  val : Nat
+
+/-- An atom whose value is a scalar has a number below its type's size, by inspecting the cell's
+`Holds` witness for variables and the literal range guard for literals. -/
+public theorem Inv.atom_lt {width : Width} {c : InvStateCtx width} {q : ScalarAtom}
+    (inv : Inv c.run c.scope c.alloc c.state c.flatState)
+    (value : q.atom.eval width c.state.cells = some (.scalar q.scalar q.val)) :
+    q.val < q.scalar.size width := by
+  cases ha : q.atom with
+  | unit =>
+    rw [ha] at value
+    simp [Atom.eval] at value
   | lit =>
+    rw [ha] at value
     simp only [Atom.eval] at value
     split at value <;> cases value
     exact ‹_›
   | var idx =>
+    rw [ha] at value
     simp only [Atom.eval] at value
     have lt := (List.getElem?_eq_some_iff.1 value).1
     rw [inv.cells.1] at lt
-    exact
-      holds_scalar_lt (env := ⟨homeIn run scope, fst, _⟩)
-        (inv.cells.2 idx _ _ (List.getElem?_eq_getElem lt) value)
+    have hHolds := inv.cells.2 idx _ _ (List.getElem?_eq_getElem lt) value
+    rcases hCell : (cellsOf c.run c.scope)[idx] with ⟨cty, cplace, _⟩
+    rw [hCell] at hHolds
+    cases cplace with
+    | none => simp [Holds] at hHolds
+    | pair
+      _ =>
+      cases cty <;>
+        simp only [Holds, Ty.admits, Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hHolds
+      grind
+    | slot _ =>
+      cases cty <;> simp [Holds, Ty.admits] at hHolds
+      simpa [← hHolds.1.1] using hHolds.1.2
+    | mem _ =>
+      obtain ⟨_, enc, -⟩ := hHolds
+      cases cty <;> simp only [Ty.encodeIn, Ty.encode, reduceCtorEq] at enc
+      split at enc <;> cases enc
+      next hMatch => simpa [← hMatch.1] using hMatch.2
 
 /-- A word-slot source produced by `atomSrc` lies below the allocator's `nextSlot`. -/
 private theorem atomSrc_word_slot_below {width : Width} {q : AtomWordQuery width} {ty : Ty}
@@ -1218,8 +1402,8 @@ public theorem evalWidePair {c : InvStateCtx .w32} {p : WideAtomPair}
           simp only [Footprint.fresh]
           omega).trans
       w₁.hi
-  have ltx := inv.atom_lt ev1
-  have lty := inv.atom_lt ev2
+  have ltx := Inv.atom_lt (c := c) (q := ⟨p.lhs, p.ty, p.lhsVal⟩) inv ev1
+  have lty := Inv.atom_lt (c := c) (q := ⟨p.rhs, p.ty, p.rhsVal⟩) inv ev2
   exact
     ⟨fst₂,
       { ty64 := ok.ty64, growsLhs := g1, growsRhs := g2
@@ -1320,10 +1504,16 @@ private theorem bin_wide_cmp_slot {e : WideBinEval} {t : Nat} (h : WideBinEvalOk
     exact h.ok.chkTy
   rw [← lowCode]
   refine
-    h.ok.before.stores chkTy h.ops.fresh
-      ⟨h.ops.growsLhs.trans h.ops.growsRhs,
-        grows_binWideCmpCode e.b.op e.b.ty t e.p.alo e.p.ahi e.p.blo e.p.bhi _ _ _ hCmpStep.1⟩
-      (by simp) fun ready => ?_
+    Before.stores (c :=
+      ⟨e.b.base.run, e.b.base.low, e.b.base.chk, .bin e.b.op e.b.ty e.b.lhs e.b.rhs, e.b.base.state,
+        e.b.base.flatState⟩)
+      (s := ⟨e.fst₂, .scalar .bool, e.p.afterRhs, e.b.val, .seq e.p.lhsCode (.seq e.p.rhsCode cmp)⟩)
+      h.ok.before
+      ⟨chkTy, h.ops.fresh, h.ops.growsLhs.trans h.ops.growsRhs,
+        grows_binWideCmpCode e.b.op e.b.ty t e.p.alo e.p.ahi e.p.blo e.p.bhi _ _ _ hCmpStep.1, by
+        simp⟩
+      fun ready => ?_
+  dsimp only at ready ⊢
   rw [cOut.valEq, hDest]
   refine ⟨st', h.ops.reach cmp st' cOut.reach, st'.frame.slots t, ?_, ?_⟩
   · refine
@@ -1412,10 +1602,16 @@ private theorem bin_wide_cmp_copy {e : WideBinEval} (h : WideBinEvalOk e)
       e.b.base.low.dest _ _ _ hCpStep.1
   rw [← lowCode]
   refine
-    h.ok.before.storesCharged chkTy h.ops.fresh
-      ⟨h.ops.growsLhs.trans h.ops.growsRhs,
-        (Alloc.Grows.bump e.p.afterRhs 1).trans (gCmp.trans gCp)⟩
-      (by simp) fun ready => ?_
+    Before.storesCharged (c :=
+      ⟨e.b.base.run, e.b.base.low, e.b.base.chk, .bin e.b.op e.b.ty e.b.lhs e.b.rhs, e.b.base.state,
+        e.b.base.flatState⟩)
+      (s :=
+      ⟨e.fst₂, .scalar .bool, e.p.afterRhs, e.b.val,
+        .seq e.p.lhsCode (.seq e.p.rhsCode (.seq cmp cp))⟩)
+      h.ok.before
+      ⟨chkTy, h.ops.fresh, h.ops.growsLhs.trans h.ops.growsRhs,
+        (Alloc.Grows.bump e.p.afterRhs 1).trans (gCmp.trans gCp), by simp⟩
+      fun ready => ?_
   obtain ⟨fcmp, copyReady⟩ := wide_cmp_copyReady ready cOut
   obtain ⟨fst₃, charged, cCopy⟩ :=
     copy_stored_view
@@ -1427,6 +1623,7 @@ private theorem bin_wide_cmp_copy {e : WideBinEval} (h : WideBinEvalOk e)
   have gwCmp := gCmp.work
   have gw1 := h.ops.growsLhs.work
   have gw2 := h.ops.growsRhs.work
+  dsimp only
   rw [cOut.valEq]
   exact
     ⟨fst₃, charged, by omega, h.ops.reach (cmp.seq cp) _ (cOut.reach.seq cCopy.reach),
@@ -1462,14 +1659,16 @@ private theorem bin_sim_wide_cmp {e : WideBinEval} (h : WideBinEvalOk e)
     obtain ⟨lowCode, hAfter⟩ := M.pure_ok.1 restCmp
     simp only [seqs] at lowCode
     rw [← hdest, ← lowCode]
-    refine
-      h.ok.before.stores chkTy h.ops.fresh
-        ⟨h.ops.growsLhs.trans h.ops.growsRhs, by
+    exact
+      EvalCommit.Ready.toNone (c :=
+        ⟨e.b.base, .bin e.b.op e.b.ty e.b.lhs e.b.rhs, e.fst₂, e.p.afterRhs, .scalar .bool, e.b.val,
+          .skip, .seq e.p.lhsCode e.p.rhsCode⟩)
+        ⟨h.ok.before, chkTy, h.ops.fresh, h.ops.growsLhs.trans h.ops.growsRhs, by
           rw [← hAfter]
-          exact Alloc.Grows.refl _⟩
-        (by simp) fun _ => by
-        rw [hdest]
-        exact ⟨e.fst₂, h.ops.reachPair, OnlyFresh.refl _ _⟩
+          exact Alloc.Grows.refl _, fun _ hr => by
+          rw [hr.skip_inv]
+          exact h.ops.reachPair⟩
+        hdest (by simp) h.ops.reachPair
   | slot t =>
     simp only [hdest] at restCmp
     rw [← hdest]
@@ -1562,18 +1761,20 @@ private theorem bin_sim_wide_arith {e : WideBinEval} (h : WideBinEvalOk e)
   have hwide : Width.w32.bytes < e.b.ty.bytes .w32 := by
     have hty64 : e.b.ty = .u64 ∨ e.b.ty = .i64 := by simpa [h.tyEq] using h.ops.ty64
     rcases hty64 with ht | ht <;> simp [ht, Scalar.bytes, Width.bytes, Width.w32]
-  rw [← lowCode, vEq]
+  rw [← lowCode]
   exact
-    ScalarCommit.toWide (c :=
-      ⟨e.b.base, .bin e.b.op e.b.ty e.b.lhs e.b.rhs, e.fst₂, e.p.afterRhs, e.b.ty,
-        valNumber e.b.val, c3, .seq e.p.lhsCode (.seq e.p.rhsCode c3)⟩)
+    EvalCommit.Ready.toWide (c :=
+      ⟨e.b.base, .bin e.b.op e.b.ty e.b.lhs e.b.rhs, e.fst₂, e.p.afterRhs, .scalar e.b.ty, e.b.val,
+        c3, .seq e.p.lhsCode (.seq e.p.rhsCode c3)⟩)
+      (t :=
+      ⟨e.b.ty, _, fun rlo rhi => binWideCode e.b.op e.b.ty rlo rhi e.p.alo e.p.ahi e.p.blo e.p.bhi⟩)
       ⟨h.ok.before, chkTy, h.ops.fresh, h.ops.growsLhs.trans h.ops.growsRhs,
         grows_toDestWide (.scalar e.b.ty) e.b.base.low.dest
           (fun rlo rhi => binWideCode e.b.op e.b.ty rlo rhi e.p.alo e.p.ahi e.p.blo e.p.bhi)
           (fun rlo rhi => grows_binWideCode e.b.op e.b.ty rlo rhi e.p.alo e.p.ahi e.p.blo e.p.bhi) _
           _ _ h3Step.1,
-        vLt, fun _ r => h.ops.reach c3 _ r⟩
-      hwide h3Step.1 fun w wreq => bin_wide_makes h notCmp wreq
+        fun _ r => h.ops.reach c3 _ r⟩
+      ⟨rfl, vEq, vLt⟩ ⟨hwide, h3Step.1⟩ fun w wreq => bin_wide_makes h notCmp wreq
 
 /-- A word-sized binary operation simulates via `operands_reach` and `ScalarCommit.toNarrow`. -/
 private theorem bin_sim_narrow {width : Width} {b : BinStart width} (ok : BinStartOk b)
@@ -1609,27 +1810,28 @@ private theorem bin_sim_narrow {width : Width} {b : BinStart width} (ok : BinSta
       ok.before.inv.tick (q :=
       ⟨m₁, m₂, b.ty, b.lhs, b.rhs, r1.1, r2.1, r1.2, r2.2, b.lhsVal, b.rhsVal⟩)
       ⟨h1Step.1, h2Step.1, ok.lhsEval, ok.rhsEval⟩
-  rw [← lowCode, ok.valEq]
+  rw [← lowCode]
   exact
-    ScalarCommit.toNarrow (c :=
-      ⟨width, b.base, .bin b.op b.ty b.lhs b.rhs, fst₂, m₂, binResult b.op b.ty, valNumber b.val,
-        c₃, .seq r1.1 (.seq r2.1 c₃)⟩)
+    EvalCommit.Ready.toNarrow (c :=
+      ⟨b.base, .bin b.op b.ty b.lhs b.rhs, fst₂, m₂, .scalar (binResult b.op b.ty), b.val, c₃,
+        .seq r1.1 (.seq r2.1 c₃)⟩)
+      (t := ⟨binResult b.op b.ty, _, fun t => binCode width b.op b.ty t r1.2 r2.2⟩)
       ⟨ok.before, ok.chkTy, ops.operands.fresh,
         (simGrows_atomOperand h1Step.1).trans (simGrows_atomOperand h2Step.1),
         grows_toDest width (.scalar (binResult b.op b.ty)) b.base.low.dest _ m₂ c₃ b.base.low.after
           h3Step.1,
-        ok.valLt, fun _ r => ops.seqCont c₃ _ r⟩
-      (by
+        fun _ r => ops.seqCont c₃ _ r⟩
+      ⟨rfl, ok.valEq, ok.valLt, by
         rcases width.valid with hw | hw <;> cases b.op <;>
           simp [binResult, Scalar.bytes, Width.bytes, hw] <;>
-          simpa [Scalar.bytes, Width.bytes, hw] using hsmall)
-      (by simpa only [ok.before.inv.scopeWidth] using h3Step.1) fun t =>
-      ⟨3, by
-        have hExec := exec_binCode ⟨b.base.run.flat, 0, fst₂⟩ ⟨b.op, b.ty, t, r1.2, r2.2⟩
-        rw [ops.operands.first, ops.operands.second,
-          binWord_correct ⟨b.op, b.ty, b.lhsVal, b.rhsVal, b.val⟩ hsmall ⟨ok.lhsLt, ok.rhsLt⟩
-            ok.applied] at hExec
-        exact hExec⟩
+          simpa [Scalar.bytes, Width.bytes, hw] using hsmall,
+        by simpa only [ok.before.inv.scopeWidth] using h3Step.1, fun t =>
+        ⟨3, by
+          have hExec := exec_binCode ⟨b.base.run.flat, 0, fst₂⟩ ⟨b.op, b.ty, t, r1.2, r2.2⟩
+          rw [ops.operands.first, ops.operands.second,
+            binWord_correct ⟨b.op, b.ty, b.lhsVal, b.rhsVal, b.val⟩ hsmall ⟨ok.lhsLt, ok.rhsLt⟩
+              ok.applied] at hExec
+          exact hExec⟩⟩
 
 /-- A 64-bit binary operation on a 32-bit target simulates by dispatching to comparison or
 arithmetic lowering. -/
@@ -1695,8 +1897,12 @@ public theorem bin_sim (width : Width) (op : Core.BinOp) (ty : Scalar) (lhs rhs 
   obtain ⟨x, y, hBoth⟩ := evalScalar_both ⟨width, ty, st.cells, lhs, rhs⟩ eval
   obtain ⟨val, applied, rfl⟩ := Option.map_eq_some_iff.1 hBoth.applied
   have inv := before.inv.tick
-  have ltx := inv.atom_lt (Atom.evalScalar_eval hBoth.lhs)
-  have lty := inv.atom_lt (Atom.evalScalar_eval hBoth.rhs)
+  have ltx :=
+    Inv.atom_lt (c := ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩)
+      (q := ⟨lhs, ty, x⟩) inv (Atom.evalScalar_eval hBoth.lhs)
+  have lty :=
+    Inv.atom_lt (c := ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩)
+      (q := ⟨rhs, ty, y⟩) inv (Atom.evalScalar_eval hBoth.rhs)
   obtain ⟨vEq, vLt⟩ := BinOp.apply_fits (bin := ⟨op, ty, x, y, val⟩) applied ltx lty
   let b : BinStart width := ⟨⟨run, low, chk, st, fst⟩, op, ty, lhs, rhs, x, y, val⟩
   have ok : BinStartOk b := ⟨before, chkTy, hBoth.lhs, hBoth.rhs, applied, ltx, lty, vEq, vLt⟩
@@ -2670,15 +2876,17 @@ private theorem un_sim_wide_in (u : UnSimCtx .w32) (ready : UnSimReady u)
       un_ww_opCase (inp := ⟨mid, wideCode, alo, ahi, fst₁⟩) ready hIn hOut ⟨hWideStep.1, wAtom⟩
     have gBuilder : ∀ rlo rhi, Grows (unWwBuilder u.op alo ahi rlo rhi) := fun _ _ => by
       cases u.op <;> exact grows_pure _
-    rw [lowCode, hCase.valEq]
+    rw [lowCode]
     exact
-      ScalarCommit.toWide (c :=
-        ⟨u.base, .un u.op u.ty u.arg, fst₁, mid, unResult u.op u.ty, n, c₂, .seq wideCode c₂⟩)
+      EvalCommit.Ready.toWide (c :=
+        ⟨u.base, .un u.op u.ty u.arg, fst₁, mid, .scalar (unResult u.op u.ty), u.val, c₂,
+          .seq wideCode c₂⟩)
+        (t := ⟨unResult u.op u.ty, n, unWwBuilder u.op alo ahi⟩)
         ⟨ready.before, ready.chkTy, wAtom.fresh, simGrows_atomWide hWideStep.1,
           grows_toDestWide (.scalar (unResult u.op u.ty)) u.base.low.dest (unWwBuilder u.op alo ahi)
             gBuilder mid c₂ u.base.low.after h2Ok,
-          hCase.nLt, fun _ r => wAtom.reach.seq r⟩
-        hOut (by simpa only [hScopeW] using h2Ok) hCase.makes
+          fun _ r => wAtom.reach.seq r⟩
+        ⟨rfl, hCase.valEq, hCase.nLt⟩ ⟨hOut, by simpa only [hScopeW] using h2Ok⟩ hCase.makes
   · obtain ⟨c₂, h2Ok, lowCode⟩ :=
       lowerUn_tail_ok (d :=
         toDest .w32 (.scalar (unResult u.op u.ty)) u.base.low.dest (unWnMake u.op alo))
@@ -2688,15 +2896,18 @@ private theorem un_sim_wide_in (u : UnSimCtx .w32) (ready : UnSimReady u)
             exact rest)
     obtain ⟨n, hCase⟩ :=
       un_wn_opCase (inp := ⟨u, alo, fst₁⟩) ⟨ready, hIn, hOut, by simpa [Width.w32] using wAtom.lo⟩
-    rw [lowCode, hCase.valEq]
+    rw [lowCode]
     exact
-      ScalarCommit.toNarrow (c :=
-        ⟨.w32, u.base, .un u.op u.ty u.arg, fst₁, mid, unResult u.op u.ty, n, c₂, .seq wideCode c₂⟩)
+      EvalCommit.Ready.toNarrow (c :=
+        ⟨u.base, .un u.op u.ty u.arg, fst₁, mid, .scalar (unResult u.op u.ty), u.val, c₂,
+          .seq wideCode c₂⟩)
+        (t := ⟨unResult u.op u.ty, n, unWnMake u.op alo⟩)
         ⟨ready.before, ready.chkTy, wAtom.fresh, simGrows_atomWide hWideStep.1,
           grows_toDest .w32 (.scalar (unResult u.op u.ty)) u.base.low.dest (unWnMake u.op alo) _ _ _
             h2Ok,
-          hCase.valLt, fun _ r => wAtom.reach.seq r⟩
-        (Nat.le_of_not_lt hOut) (by simpa only [hScopeW] using h2Ok) hCase.makes
+          fun _ r => wAtom.reach.seq r⟩
+        ⟨rfl, hCase.valEq, hCase.valLt, Nat.le_of_not_lt hOut, by simpa only [hScopeW] using h2Ok,
+          hCase.makes⟩
 
 /-- Builder passed to `toDestWide` for a narrow-to-wide unary operation on a 32-bit target. -/
 private def unNwBuilder (op : Core.UnOp) (ty : Scalar) (a : Flat.Operand) (rlo rhi : Nat) :
@@ -2892,15 +3103,17 @@ private theorem un_sim_narrow_in {width : Width} {u : UnSimCtx width} (ready : U
           have hw := wOp.word
           dsimp only [q] at hw
           rwa [word_w32_eq] at hw, atomOperand_slots_below (q := q) ready.before.inv.tick hOpStep.1⟩
-    rw [lowCode, hCase.valEq]
+    rw [lowCode]
     exact
-      ScalarCommit.toWide (c :=
-        ⟨u.base, .un u.op u.ty u.arg, fst₁, mid, unResult u.op u.ty, n, c₂, .seq opRes.1 c₂⟩)
+      EvalCommit.Ready.toWide (c :=
+        ⟨u.base, .un u.op u.ty u.arg, fst₁, mid, .scalar (unResult u.op u.ty), u.val, c₂,
+          .seq opRes.1 c₂⟩)
+        (t := ⟨unResult u.op u.ty, n, unNwBuilder u.op u.ty opRes.2⟩)
         ⟨ready.before, ready.chkTy, wOp.fresh, simGrows_atomOperand hOpStep.1,
           grows_toDestWide (.scalar (unResult u.op u.ty)) u.base.low.dest
             (unNwBuilder u.op u.ty opRes.2) (grows_unNwBuilder u.op u.ty opRes.2) _ _ _ h2Ok,
-          hCase.nLt, fun _ r => wOp.reach.seq r⟩
-        hOut (by simpa only [hScopeW] using h2Ok) hCase.makes
+          fun _ r => wOp.reach.seq r⟩
+        ⟨rfl, hCase.valEq, hCase.nLt⟩ ⟨hOut, by simpa only [hScopeW] using h2Ok⟩ hCase.makes
   · obtain ⟨c₂, h2Ok, lowCode⟩ :=
       lowerUn_tail_ok (d :=
         toDest width (.scalar (unResult u.op u.ty)) u.base.low.dest
@@ -2913,16 +3126,17 @@ private theorem un_sim_narrow_in {width : Width} {u : UnSimCtx width} (ready : U
       un_reaches (u := ⟨u.base.run.flat, fst₁, opRes.2, u.inputVal, u.val, u.op, u.ty⟩)
         ⟨Nat.le_of_not_lt hIn, Nat.le_of_not_lt hOut, wOp.word, ready.argLt, ready.applied⟩
     dsimp only at vEq vLt makes
-    rw [lowCode, vEq]
+    rw [lowCode]
     exact
-      ScalarCommit.toNarrow (c :=
-        ⟨width, u.base, .un u.op u.ty u.arg, fst₁, mid, unResult u.op u.ty, valNumber u.val, c₂,
+      EvalCommit.Ready.toNarrow (c :=
+        ⟨u.base, .un u.op u.ty u.arg, fst₁, mid, .scalar (unResult u.op u.ty), u.val, c₂,
           .seq opRes.1 c₂⟩)
+        (t := ⟨unResult u.op u.ty, _, unMake width u.op u.ty opRes.2⟩)
         ⟨ready.before, ready.chkTy, wOp.fresh, simGrows_atomOperand hOpStep.1,
           grows_toDest width (.scalar (unResult u.op u.ty)) u.base.low.dest
             (unMake width u.op u.ty opRes.2) _ _ _ h2Ok,
-          vLt, fun _ r => wOp.reach.seq r⟩
-        (Nat.le_of_not_lt hOut) (by simpa only [hScopeW] using h2Ok) makes
+          fun _ r => wOp.reach.seq r⟩
+        ⟨rfl, vEq, vLt, Nat.le_of_not_lt hOut, by simpa only [hScopeW] using h2Ok, makes⟩
 
 /-- A unary operation simulates by computing the Core result and storing it via `toDest`. -/
 public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom) :
@@ -2936,7 +3150,10 @@ public theorem un_sim (width : Width) (op : Core.UnOp) (ty : Scalar) (arg : Atom
     obtain ⟨val, applied, rfl⟩ := Option.map_eq_some_iff.1 (by simpa [hx] using eval)
     have vx := Atom.evalScalar_eval hx
     have ready : UnSimReady ⟨⟨run, low, chk, st, fst⟩, op, ty, arg, x, val⟩ :=
-      ⟨before, chkTy, vx, before.inv.tick.atom_lt vx, applied⟩
+      ⟨before, chkTy, vx,
+        Inv.atom_lt (c := ⟨run, low.scope, low.before, st.tick, { fst with cost := fst.cost + 1 }⟩)
+          (q := ⟨arg, ty, x⟩) before.inv.tick vx,
+        applied⟩
     by_cases hIn : width.bytes < ty.bytes width
     · obtain ⟨rfl, -⟩ := width_w32_of_wide hIn
       exact un_sim_wide_in _ ready hIn
