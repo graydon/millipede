@@ -1964,14 +1964,15 @@ private structure FeMulColsPre (f g : Fe) : Prop where
 
 private theorem feMul_cols_pre {f g : Fe} (hf : FeLoose f) (hg : FeLoose g) : FeMulColsPre f g := by
   dsimp only [FeLoose, FeBound] at hf hg
-  have ⟨hf0, hf1, hfr⟩ := hf
-  have ⟨hf2, hf3, hf4⟩ := hfr
-  have ⟨hg0, hg1, hgr⟩ := hg
-  have ⟨hg2, hg3, hg4⟩ := hgr
-  have hw1 := u64_mul_wrap_lt hg1
-  have hw2 := u64_mul_wrap_lt hg2
-  have hw3 := u64_mul_wrap_lt hg3
-  have hw4 := u64_mul_wrap_lt hg4
+  have hf0 : f.l0.toNat < 2 ^ 53 := by omega
+  have hf1 : f.l1.toNat < 2 ^ 53 := by omega
+  have hf2 : f.l2.toNat < 2 ^ 53 := by omega
+  have hf3 : f.l3.toNat < 2 ^ 53 := by omega
+  have hf4 : f.l4.toNat < 2 ^ 53 := by omega
+  have hw1 := u64_mul_wrap_lt (by omega : g.l1.toNat < 2 ^ 53)
+  have hw2 := u64_mul_wrap_lt (by omega : g.l2.toNat < 2 ^ 53)
+  have hw3 := u64_mul_wrap_lt (by omega : g.l3.toNat < 2 ^ 53)
+  have hw4 := u64_mul_wrap_lt (by omega : g.l4.toNat < 2 ^ 53)
   exact
     { col0 := ⟨hf0, hf1, hf2, hf3, hf4, by omega, hw4, hw3, hw2, hw1⟩
       col1 := ⟨hf0, hf1, hf2, hf3, hf4, by omega, by omega, hw4, hw3, hw2⟩
@@ -2017,6 +2018,20 @@ mp prove feCarry by
     dsimp only [feCarry.Pre, feCarry.Post] at *
     exact feCarry_post_eq h h_pre
 
+private theorem feCarry_out {h h' : Fe} (hc : feCarry.Post h () h') : FeCarryOut h' :=
+  hc.1
+
+private theorem feCarry_weak {h h' : Fe} (hc : feCarry.Post h () h') : FeWeak h' :=
+  hc.2.1
+
+private theorem feCarry_val {h h' : Fe} (hc : feCarry.Post h () h') :
+    feVal h' % prime = feVal h % prime :=
+  And.left hc.2.2
+
+private theorem feCarry_reduced {h h' : Fe} (hc : feCarry.Post h () h') (ho : FeCarryOut h) :
+    FeReduced h' :=
+  And.right hc.2.2 ho
+
 -- Add two weakly reduced field elements `f + g` into `h` and carry-reduce to weak bounds.
 public mp def feAdd (h : &mut Labeled ℓ Fe) (f g : &Labeled ℓ Fe) requires
   FeWeak f ∧ FeWeak g ensures FeWeak h' ∧ feVal h' % prime = fadd (feVal f) (feVal g) : Unit := do
@@ -2029,11 +2044,8 @@ mp prove feAdd by
     dsimp only [feAdd.Pre, feCarry.Pre] at *
     exact feAdd_carryIn h_pre.1 h_pre.2
   mp_case post =>
-    dsimp only [feAdd.Pre, feAdd.Post, feCarry.Post] at *
-    rcases h_feCarry with ⟨_, hw, hrest⟩
-    refine ⟨hw, ?_⟩
-    rw [hrest.1]
-    exact feAdd_val_eq h_pre.1 h_pre.2
+    dsimp only [feAdd.Pre, feAdd.Post] at *
+    exact ⟨feCarry_weak h_feCarry, (feCarry_val h_feCarry).trans (feAdd_val_eq h_pre.1 h_pre.2)⟩
 
 -- Subtract two weakly reduced field elements `f - g` into `h` and carry-reduce to weak bounds.
 public mp def feSub (h : &mut Labeled ℓ Fe) (f g : &Labeled ℓ Fe) requires
@@ -2049,9 +2061,9 @@ mp prove feSub by
     dsimp only [feSub.Pre, feCarry.Pre] at *
     exact (feSub_pre_eq f g h_pre.1 h_pre.2).1
   mp_case post =>
-    dsimp only [feSub.Pre, feSub.Post, feCarry.Post] at *
-    rcases h_feCarry with ⟨_, hw, hrest⟩
-    exact ⟨hw, by rw [hrest.1, (feSub_pre_eq f g h_pre.1 h_pre.2).2]⟩
+    dsimp only [feSub.Pre, feSub.Post] at *
+    exact
+      ⟨feCarry_weak h_feCarry, (feCarry_val h_feCarry).trans (feSub_pre_eq f g h_pre.1 h_pre.2).2⟩
 
 -- Negate a weakly reduced field element `-f` into `h`.
 public mp def feNeg (h : &mut Labeled ℓ Fe) (f : &Labeled ℓ Fe) requires FeWeak f ensures
@@ -2250,13 +2262,11 @@ public mp def feCanon (h : &mut Labeled ℓ Fe) requires FeWeak h ensures
 mp prove feCanon by
   mp_vcgen
   mp_case obligation => simp_all [Scalar.toNat]
-  all_goals dsimp only [feCanon.Pre, feCanon.Post, feCarry.Pre, feCarry.Post] at *
+  all_goals dsimp only [feCanon.Pre, feCanon.Post, feCarry.Pre] at *
   · exact feCarryIn_of_weak h_pre
-  · exact feCarryIn_of_weak h_feCarry.2.1
-  · rcases h_feCarry with ⟨hco1, _, hrest1⟩
-    rcases h_feCarry_2 with ⟨_, _, hrest2⟩
-    have key := feCanon_post_eq _ (hrest2.2 hco1)
-    exact ⟨key.1, key.2.1, by rw [key.2.2, hrest2.1, hrest1.1]⟩
+  · exact feCarryIn_of_weak (feCarry_weak h_feCarry)
+  · have key := feCanon_post_eq _ (feCarry_reduced h_feCarry_2 (feCarry_out h_feCarry))
+    exact ⟨key.1, key.2.1, by rw [key.2.2, feCarry_val h_feCarry_2, feCarry_val h_feCarry]⟩
 
 -- Constant-time zero test (`1` if `feVal f ≡ 0 (mod prime)`, else `0`).
 public mp def feIsZero (f : &Labeled ℓ Fe) requires FeWeak f ensures

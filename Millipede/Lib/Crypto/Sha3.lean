@@ -1602,7 +1602,6 @@ mp prove absorbTail by
     have hpre := h_pre
     dsimp only [absorbTail.Pre, Slice.len] at hpre
     have hrate := hpre.1
-    have hrest := hpre.2
     have hm : min 168 (msg.toList.length - off) = msg.toList.length - off := by
       have hr := hrate
       dsimp only [ValidRate, sha3_512Rate, maxRate] at hr
@@ -1611,7 +1610,7 @@ mp prove absorbTail by
     refine Eq.trans h_keccakF1600 ?_
     congr 1
     rw [UInt8.ofNat_toNat]
-    exact absorbTail_pad_eq dom ⟨hrate, hrest.1, hrest.2.1, hinv⟩
+    exact absorbTail_pad_eq dom ⟨hrate, by omega, by omega, hinv⟩
 
 private theorem absorb_zero_to_replicate {st st' : Vector UInt64 stateWords}
     (hinv :
@@ -1714,8 +1713,7 @@ mp prove absorb by
         try simp only [true_and, ↓reduceIte] at *
         have hx : x.toList = msg.toList := ‹x.toList = Vector.toList msg.toVector›
         simp only [absorb.Post, absorbTail.Post, length_range_usize] at *
-        have hrest := hpre.2.2
-        rw [Nat.min_eq_right (blocks_le_max hpre.1 hrest.2.1)] at hinv
+        rw [Nat.min_eq_right (blocks_le_max hpre.1 (by omega))] at hinv
         rw [h_absorbTail, hinv, hx, absorbSpec])
 
 set_option mp.autoProve false in
@@ -1887,8 +1885,7 @@ private theorem squeeze_blocks_min {st : Vector UInt64 stateWords} {out : Slice 
     (hpre : squeeze.Pre st out rate) :
     min maxOutBlocks (out.toList.length / rate) = out.toList.length / rate := by
   simp only [squeeze.Pre, Slice.len] at hpre
-  have hrest := hpre.2
-  exact Nat.min_eq_right (blocks_le_max hpre.1 hrest.2.1)
+  exact Nat.min_eq_right (blocks_le_max hpre.1 (by omega))
 
 private theorem squeeze_state_zero {st0 stCur : List UInt64} {b : Nat}
     (hinv : stCur = if b = 0 then st0 else Nat.repeat keccakF1600Spec (b - 1) st0) (hb : ¬0 < b) :
