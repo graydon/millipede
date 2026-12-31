@@ -104,23 +104,28 @@ network's mask is the network's address. -/
 
 /-- The route at index `i` of `routes` is the longest match of the address `k`: it holds `k`, no
 route of the list that holds `k` has a longer prefix, and every route before it that holds `k` has
-a shorter one, so it is the first of the longest. -/
-@[expose] public def Longest (routes : List Route) (k : Key) (i : Nat) : Prop :=
-  ∃ h : i < routes.length, routes[i].Matches k ∧
-    (∀ j (hj : j < routes.length), routes[j].Matches k → routes[j].bits ≤ routes[i].bits) ∧
-    ∀ j (hj : j < i), routes[j].Matches k → routes[j].bits < routes[i].bits
+a shorter one, so it is the first of the longest. This is proof-only evidence. -/
+public structure Longest (routes : List Route) (k : Key) (i : Nat) : Prop where
+  /-- `i` is a valid index into `routes` -/
+  inBounds : i < routes.length
+  /-- the route at `i` matches `k` -/
+  matchesKey : routes[i].Matches k
+  /-- every matching route in `routes` has prefix length at most `routes[i].bits` -/
+  maximal : ∀ j (hj : j < routes.length), routes[j].Matches k → routes[j].bits ≤ routes[i].bits
+  /-- every earlier matching route has strictly shorter prefix length -/
+  earliest : ∀ j (hj : j < i), routes[j].Matches k → routes[j].bits < routes[i].bits
 
 /-- The longest match of an address is unique. -/
 public theorem Longest.unique {routes : List Route} {k : Key} {i j : Nat}
     (hi : Longest routes k i) (hj : Longest routes k j) : i = j := by
-  obtain ⟨hil, mi, alli, firsti⟩ := hi
-  obtain ⟨hjl, mj, allj, firstj⟩ := hj
-  have := alli j hjl mj
-  have := allj i hil mi
+  have hle1 := hi.maximal j hj.inBounds hj.matchesKey
+  have hle2 := hj.maximal i hi.inBounds hi.matchesKey
   rcases Nat.lt_trichotomy i j with h | h | h
-  · have := firstj i h mi; omega
+  · have hlt := hj.earliest i h hi.matchesKey
+    omega
   · exact h
-  · have := firsti j h mj; omega
+  · have hlt := hi.earliest j h hj.matchesKey
+    omega
 
 /-- Whether `addr` and `net` of width `w` bits agree on their top `bits` bits (RFC CIDR prefix match). -/
 @[expose] public def prefixMatches (w net addr bits : Nat) : Prop :=
@@ -131,7 +136,8 @@ private theorem and_topMask (w x bits : Nat) (hb : bits ≤ w) :
     x &&& (if bits = 0 then 0 else 2 ^ w - 2 ^ (w - bits)) =
       if bits = 0 then 0 else ((x % 2 ^ w) / 2 ^ (w - bits)) * 2 ^ (w - bits) := by
   by_cases h0 : bits = 0
-  · subst h0; simp
+  · subst h0
+    simp
   · simp only [h0, ↓reduceIte]
     have hpow : 2 ^ (w - bits) ≤ 2 ^ w := Nat.pow_le_pow_right (by omega) (by omega)
     apply Nat.eq_of_testBit_eq
@@ -175,7 +181,8 @@ private theorem topMask64_div_32 (bits : Nat) (hb : bits ≤ 32) :
     (if bits = 0 then 0 else 2 ^ 64 - 2 ^ (64 - bits)) / 2 ^ 32 =
       if bits = 0 then 0 else 2 ^ 32 - 2 ^ (32 - bits) := by
   by_cases h0 : bits = 0
-  · subst h0; simp
+  · subst h0
+    simp
   · simp only [h0, ↓reduceIte]
     have h1 : 2 ^ 64 - 2 ^ (64 - bits) = (2 ^ 32 - 2 ^ (32 - bits)) * 2 ^ 32 := by
       rw [Nat.sub_mul, ← Nat.pow_add, ← Nat.pow_add, show 32 + 32 = 64 by rfl,
@@ -202,10 +209,43 @@ private theorem and_topMask_eq_iff (w net addr bits : Nat) (hb : bits ≤ w) :
     · intro h
       rw [h]
 
-/-- Exact CIDR prefix matching for 128-bit IPv6 addresses split into `(hi, lo)`. -/
+private theorem lt_two_pow_128 {hi lo : Nat} (hhi : hi < 2 ^ 64) (hlo : lo < 2 ^ 64) :
+    hi * 2 ^ 64 + lo < 2 ^ 128 := by
+  have h1 : (hi + 1) * 2 ^ 64 ≤ 2 ^ 64 * 2 ^ 64 := Nat.mul_le_mul_right _ hhi
+  have h2 : hi * 2 ^ 64 + lo < (hi + 1) * 2 ^ 64 := by
+    rw [Nat.add_mul, Nat.one_mul]
+    exact Nat.add_lt_add_left hlo _
+  exact Nat.lt_of_lt_of_le h2 (Nat.le_trans h1 (by decide))
+
+private theorem hi_eq_of_div_split {a b c d m : Nat}
+    (hb : b < m) (hd : d < m) (heq : a * m + b = c * m + d) : a = c := by
+  rcases Nat.lt_trichotomy a c with hlt | h | hgt
+  · have hle : (a + 1) * m ≤ c * m := Nat.mul_le_mul_right m hlt
+    rw [Nat.add_mul, Nat.one_mul] at hle
+    omega
+  · exact h
+  · have hle : (c + 1) * m ≤ a * m := Nat.mul_le_mul_right m hgt
+    rw [Nat.add_mul, Nat.one_mul] at hle
+    omega
+
+/-- Range bounds on the two 64-bit halves of an IPv6 route and lookup address and the prefix length.
+This is proof-only evidence. -/
+private structure Cidr6Bounds (hi lo khi klo bits : Nat) : Prop where
+  /-- upper 64 bits of the route address fit in `UInt64` -/
+  hiLt : hi < 2 ^ 64
+  /-- lower 64 bits of the route address fit in `UInt64` -/
+  loLt : lo < 2 ^ 64
+  /-- upper 64 bits of the lookup address fit in `UInt64` -/
+  khiLt : khi < 2 ^ 64
+  /-- lower 64 bits of the lookup address fit in `UInt64` -/
+  kloLt : klo < 2 ^ 64
+  /-- IPv6 prefix length is at most 128 -/
+  bitsLe : bits ≤ 128
+
+/-- Exact CIDR prefix matching for 128-bit IPv6 addresses split into `(hi, lo)`. Proved by
+splitting on `bits < 64` and reducing each 64-bit half with `and_topMask_eq_iff`. -/
 private theorem cidr6_matches_iff (hi lo khi klo bits : Nat)
-    (hhi : hi < 2 ^ 64) (hlo : lo < 2 ^ 64) (hkhi : khi < 2 ^ 64) (hklo : klo < 2 ^ 64)
-    (hb : bits ≤ 128) :
+    (hbounds : Cidr6Bounds hi lo khi klo bits) :
     (if bits < 64 then
         (khi &&& (if bits = 0 then 0 else 2 ^ 64 - 2 ^ (64 - bits))) =
           (hi &&& (if bits = 0 then 0 else 2 ^ 64 - 2 ^ (64 - bits))) ∧
@@ -215,17 +255,13 @@ private theorem cidr6_matches_iff (hi lo khi klo bits : Nat)
         (klo &&& (if bits - 64 = 0 then 0 else 2 ^ 64 - 2 ^ (64 - (bits - 64)))) =
           (lo &&& (if bits - 64 = 0 then 0 else 2 ^ 64 - 2 ^ (64 - (bits - 64))))) ↔
       prefixMatches 128 (hi * 2 ^ 64 + lo) (khi * 2 ^ 64 + klo) bits := by
-  have h128_k : khi * 2 ^ 64 + klo < 2 ^ 128 := by
-    have h1 : (khi + 1) * 2 ^ 64 ≤ 2 ^ 64 * 2 ^ 64 := Nat.mul_le_mul_right _ hkhi
-    have h2 : khi * 2 ^ 64 + klo < (khi + 1) * 2 ^ 64 := by
-      rw [Nat.add_mul, Nat.one_mul]; exact Nat.add_lt_add_left hklo _
-    exact Nat.lt_of_lt_of_le h2 (Nat.le_trans h1 (by decide))
-  have h128_n : hi * 2 ^ 64 + lo < 2 ^ 128 := by
-    have h1 : (hi + 1) * 2 ^ 64 ≤ 2 ^ 64 * 2 ^ 64 := Nat.mul_le_mul_right _ hhi
-    have h2 : hi * 2 ^ 64 + lo < (hi + 1) * 2 ^ 64 := by
-      rw [Nat.add_mul, Nat.one_mul]; exact Nat.add_lt_add_left hlo _
-    exact Nat.lt_of_lt_of_le h2 (Nat.le_trans h1 (by decide))
-  simp only [prefixMatches, Nat.mod_eq_of_lt h128_k, Nat.mod_eq_of_lt h128_n]
+  have hhi := hbounds.hiLt
+  have hlo := hbounds.loLt
+  have hkhi := hbounds.khiLt
+  have hklo := hbounds.kloLt
+  have hb := hbounds.bitsLe
+  simp only [prefixMatches, Nat.mod_eq_of_lt (lt_two_pow_128 hkhi hklo),
+    Nat.mod_eq_of_lt (lt_two_pow_128 hhi hlo)]
   by_cases hlt : bits < 64
   · simp only [hlt, ↓reduceIte, Nat.and_zero, and_true, and_topMask_eq_iff 64 hi khi bits (by omega)]
     simp only [prefixMatches, Nat.mod_eq_of_lt hhi, Nat.mod_eq_of_lt hkhi]
@@ -235,14 +271,12 @@ private theorem cidr6_matches_iff (hi lo khi klo bits : Nat)
       Nat.mul_comm khi (2 ^ 64), Nat.mul_add_div (by decide), Nat.div_eq_of_lt hklo,
       Nat.mul_comm hi (2 ^ 64), Nat.mul_add_div (by decide), Nat.div_eq_of_lt hlo]
     simp
-  · have hge : 64 ≤ bits := by omega
-    simp only [hlt, ↓reduceIte]
+  · simp only [hlt, ↓reduceIte]
     have hmask_all : ∀ x, x < 2 ^ 64 → x &&& (2 ^ 64 - 1) = x := fun x hx => by
       simpa [Nat.mod_eq_of_lt hx] using Nat.and_two_pow_sub_one_eq_mod x 64
     rw [hmask_all khi hkhi, hmask_all hi hhi, and_topMask_eq_iff 64 lo klo (bits - 64) (by omega)]
-    simp only [prefixMatches, Nat.mod_eq_of_lt hlo, Nat.mod_eq_of_lt hklo]
-    have hsub : 128 - bits = 64 - (bits - 64) := by omega
-    rw [hsub]
+    simp only [prefixMatches, Nat.mod_eq_of_lt hlo, Nat.mod_eq_of_lt hklo,
+      show 128 - bits = 64 - (bits - 64) by omega]
     have hd : 2 ^ 64 = 2 ^ (bits - 64) * 2 ^ (64 - (bits - 64)) := by
       rw [← Nat.pow_add, Nat.add_sub_cancel' (by omega)]
     have hsplit : ∀ a b, (a * 2 ^ 64 + b) / 2 ^ (64 - (bits - 64)) =
@@ -255,24 +289,12 @@ private theorem cidr6_matches_iff (hi lo khi klo bits : Nat)
     · intro h
       rw [hsplit, hsplit] at h
       have hlt_b : klo / 2 ^ (64 - (bits - 64)) < 2 ^ (bits - 64) := by
-        rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _), ← hd]; exact hklo
+        rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _), ← hd]
+        exact hklo
       have hlt_d : lo / 2 ^ (64 - (bits - 64)) < 2 ^ (bits - 64) := by
-        rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _), ← hd]; exact hlo
-      have hkhi_eq : khi = hi := by
-        rcases Nat.lt_trichotomy khi hi with hlt | heq | hgt
-        · have hle : (khi + 1) * 2 ^ (bits - 64) ≤ hi * 2 ^ (bits - 64) :=
-            Nat.mul_le_mul_right _ hlt
-          rw [Nat.add_mul, Nat.one_mul] at hle
-          have hlt2 : khi * 2 ^ (bits - 64) + klo / 2 ^ (64 - (bits - 64)) <
-              hi * 2 ^ (bits - 64) := Nat.lt_of_lt_of_le (Nat.add_lt_add_left hlt_b _) hle
-          exact absurd h (Nat.ne_of_lt (Nat.lt_of_lt_of_le hlt2 (Nat.le_add_right _ _)))
-        · exact heq
-        · have hle : (hi + 1) * 2 ^ (bits - 64) ≤ khi * 2 ^ (bits - 64) :=
-            Nat.mul_le_mul_right _ hgt
-          rw [Nat.add_mul, Nat.one_mul] at hle
-          have hlt2 : hi * 2 ^ (bits - 64) + lo / 2 ^ (64 - (bits - 64)) <
-              khi * 2 ^ (bits - 64) := Nat.lt_of_lt_of_le (Nat.add_lt_add_left hlt_d _) hle
-          exact absurd h.symm (Nat.ne_of_lt (Nat.lt_of_lt_of_le hlt2 (Nat.le_add_right _ _)))
+        rw [Nat.div_lt_iff_lt_mul (Nat.two_pow_pos _), ← hd]
+        exact hlo
+      have hkhi_eq := hi_eq_of_div_split hlt_b hlt_d h
       subst hkhi_eq
       refine ⟨rfl, by omega⟩
 
@@ -295,7 +317,9 @@ mp prove prefixMask by
     | {
         have hne : bits.toNat ≠ 0 := fun h => ‹¬ bits = 0› (UInt64.toNat_inj.mp (by simp [h]))
         have h64 : ((64 : UInt64) - bits).toNat = 64 - bits.toNat := by
-          rw [UInt64.toNat_sub]; simp; omega
+          rw [UInt64.toNat_sub]
+          simp
+          omega
         first
         | omega
         | {
@@ -360,9 +384,12 @@ private theorem routes_toList_append (t t' : Routes) (hc : t.count.toNat < 64)
     (hcount : t'.count.toNat = t.count.toNat + 1)
     (hold : ∀ j (hj : j < t.count.toNat), t'.entry ⟨j, by omega⟩ = t.entry ⟨j, by omega⟩) :
     t'.toList = t.toList ++ [t'.entry ⟨t.count.toNat, hc⟩] := by
-  have hlen : t.toList.length = t.count.toNat := by simp [Routes.toList, Nat.min_comm]; omega
+  have hlen : t.toList.length = t.count.toNat := by
+    simp [Routes.toList, Nat.min_comm]
+    omega
   have hlen' : t'.toList.length = t.count.toNat + 1 := by
-    simp [Routes.toList, Nat.min_comm, hcount]; omega
+    simp [Routes.toList, Nat.min_comm, hcount]
+    omega
   apply List.ext_getElem
   · simp [hlen, hlen']
   · intro j hj1 hj2
@@ -381,77 +408,145 @@ private theorem routes_toList_append (t t' : Routes) (hc : t.count.toNat < 64)
       rw [List.getElem_append_right (by omega)]
       simp [hlen]
 
+/-- Proves the IPv6 matching equivalence for a newly inserted route in `addRoute`. Proved by
+`cidr6_matches_iff` and modular arithmetic on `bits - 64`. -/
+private theorem addRoute_v6_matches {hi lo khi klo bits mhi mlo : UInt64} (hbits : bits.toNat ≤ 128)
+    (hm :
+      (bits.toNat < 64 ∧
+          mhi.toNat = (if bits.toNat = 0 then 0 else 2 ^ 64 - 2 ^ (64 - bits.toNat)) ∧
+          mlo = 0) ∨
+        (64 ≤ bits.toNat ∧ mhi = 18446744073709551615 ∧
+          mlo.toNat =
+            (if (18446744073709551552 + bits.toNat) % 18446744073709551616 = 0 then 0
+            else
+              2 ^ 64 - 2 ^ (64 - (18446744073709551552 + bits.toNat) % 18446744073709551616)))) :
+    (khi &&& mhi = hi &&& mhi ∧ klo &&& mlo = lo &&& mlo) ↔
+      prefixMatches 128 (hi.toNat * 2 ^ 64 + lo.toNat) (khi.toNat * 2 ^ 64 + klo.toNat)
+        bits.toNat := by
+  simp only [← UInt64.toNat_inj, UInt64.toNat_and]
+  have hc64 := cidr6_matches_iff hi.toNat lo.toNat khi.toNat klo.toNat bits.toNat
+    ⟨hi.toNat_lt, lo.toNat_lt, khi.toNat_lt, klo.toNat_lt, hbits⟩
+  by_cases hlt64 : bits.toNat < 64
+  · rcases hm with ⟨_, hmhi, hmlo⟩ | ⟨hge, _, _⟩
+    · simp only [hlt64, ↓reduceIte] at hc64
+      simp_all
+    · omega
+  · rcases hm with ⟨hlt, _, _⟩ | ⟨_, hmhi, hmlo⟩
+    · omega
+    · simp only [hlt64, ↓reduceIte] at hc64
+      have h64 : (18446744073709551552 + bits.toNat) % 18446744073709551616 =
+          bits.toNat - 64 := by
+        rw [show 18446744073709551552 + bits.toNat =
+            18446744073709551616 + (bits.toNat - 64) by omega,
+          Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
+      simp_all
+
 mp prove addRoute by
   mp_vcgen
   all_goals
-    (try simp only [addRoute.Pre, addRoute.Post, prefixMask.Pre, prefixMask.Post, Bool.false_eq_true,
-      Bool.true_eq_false, Bool.not_eq_true', UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
-      UInt64.toNat_sub, UInt64.reduceToNat, Scalar.toNat_u64, Scalar.bound_u64, decide_eq_true_eq,
-      sizeMax] at *)
+    try
+      simp only [addRoute.Pre, addRoute.Post, prefixMask.Pre, prefixMask.Post, Bool.false_eq_true,
+        Bool.true_eq_false, Bool.not_eq_true', UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
+        UInt64.toNat_sub, UInt64.reduceToNat, Scalar.toNat_u64, Scalar.bound_u64, decide_eq_true_eq,
+        sizeMax] at *
+  all_goals try exact True.intro
+  all_goals try omega
   all_goals
-    first
-    | done
-    | exact True.intro
-    | omega
-    | (refine ⟨⟨False.elim, fun ⟨_, _⟩ => by grind⟩, fun _ => by simp, False.elim⟩)
-    | (first
-      | (cases v6 <;> simp_all; done)
-      | {
-        have hc : t.count.toNat < 64 := by omega
-        have hcount : (t.count + 1).toNat = t.count.toNat + 1 := by simp [UInt64.toNat_add]; omega
-        refine ⟨⟨fun _ => ⟨hc, ?_⟩, fun _ => by simp⟩, False.elim, fun _ => ?_⟩
-        · first | (left; grind) | (right; grind)
-        · refine ⟨_, routes_toList_append _ _ hc hcount fun j hj => ?_, ?_, ?_, ?_, ?_⟩
-          · have hne : t.count.toNat ≠ j := by omega
-            simp only [Routes.entry, Fin.getElem_fin, Vector.getElem_set, hne, ↓reduceIte]
-          · simp [Routes.entry, Vector.getElem_set_self]
-          · simp [Routes.entry, Vector.getElem_set_self]
-          · simp [Routes.entry, Vector.getElem_set_self]
-          · constructor
-            · intro hv6
-              first
-              | (exfalso; simp_all; done)
-              | (refine ⟨by simp_all [Routes.entry, Vector.getElem_set_self],
-                  by simp_all [Routes.entry, Vector.getElem_set_self], fun k hkv6 => ?_⟩
-                 simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
-                   hv6, hkv6, true_and, ← UInt64.toNat_inj, UInt64.toNat_and, UInt64.toNat_shiftRight,
-                   Nat.shiftRight_eq_div_pow]
-                 have hdiv := topMask64_div_32 bits.toNat (by omega)
-                 simp_all [and_topMask_eq_iff 32 lo.toNat k.lo.toNat bits.toNat (by omega)])
-            · intro hv6 k hkv6
-              first
-              | (exfalso; simp_all; done)
-              | (simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
-                   hv6, hkv6, true_and, ← UInt64.toNat_inj, UInt64.toNat_and]
-                 have hc64 := cidr6_matches_iff hi.toNat lo.toNat k.hi.toNat k.lo.toNat bits.toNat
-                   hi.toNat_lt lo.toNat_lt k.hi.toNat_lt k.lo.toNat_lt (by omega)
-                 by_cases hlt64 : bits.toNat < 64
-                 · first | omega | (rw [if_pos hlt64] at hc64; simp_all)
-                 · first | omega | (
-                     rw [if_neg hlt64] at hc64
-                     have h64 : (18446744073709551552 + bits.toNat) % 18446744073709551616 =
-                         bits.toNat - 64 := by
-                       rw [show 18446744073709551552 + bits.toNat =
-                           18446744073709551616 + (bits.toNat - 64) by omega,
-                         Nat.add_mod_left, Nat.mod_eq_of_lt (by omega)]
-                     simp_all))
-      })
+    try exact ⟨⟨False.elim, fun ⟨_, _⟩ => by grind⟩, fun _ => by simp, False.elim⟩
+  all_goals
+    try (
+      cases v6 <;> simp_all
+      done)
+  all_goals
+    have hc : t.count.toNat < 64 := by omega
+    have hcount : (t.count + 1).toNat = t.count.toNat + 1 := by
+      simp [UInt64.toNat_add]
+      omega
+    refine ⟨⟨fun _ => ⟨hc, ?_⟩, fun _ => by simp⟩, False.elim, fun _ => ?_⟩
+    · try (
+        left
+        grind)
+      try (
+        right
+        grind)
+    · refine ⟨_, routes_toList_append _ _ hc hcount fun j hj => ?_, ?_, ?_, ?_, ?_⟩
+      · have hne : t.count.toNat ≠ j := by omega
+        simp only [Routes.entry, Fin.getElem_fin, Vector.getElem_set, hne, ↓reduceIte]
+      · simp [Routes.entry, Vector.getElem_set_self]
+      · simp [Routes.entry, Vector.getElem_set_self]
+      · simp [Routes.entry, Vector.getElem_set_self]
+      · constructor
+        · intro hv6
+          try (
+            exfalso
+            simp_all
+            done)
+          try
+            refine ⟨by simp_all [Routes.entry, Vector.getElem_set_self],
+              by simp_all [Routes.entry, Vector.getElem_set_self], fun k hkv6 => ?_⟩
+            simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
+              hv6, hkv6, true_and, ← UInt64.toNat_inj, UInt64.toNat_and, UInt64.toNat_shiftRight,
+              Nat.shiftRight_eq_div_pow]
+            have hdiv := topMask64_div_32 bits.toNat (by omega)
+            simp_all [and_topMask_eq_iff 32 lo.toNat k.lo.toNat bits.toNat (by omega)]
+        · intro hv6 k hkv6
+          try (
+            exfalso
+            simp_all
+            done)
+          try
+            simp only [Route.Matches, Routes.entry, Fin.getElem_fin, Vector.getElem_set_self,
+              hv6, hkv6, true_and]
+            exact addRoute_v6_matches (by omega)
+              (by try exact Or.inl ⟨by omega, by assumption, rfl⟩
+                  try exact Or.inr ⟨by omega, rfl, by assumption⟩)
 
 /-! ## Looking an address up -/
 
+/-- Witness that index `i` is the best matching route found among the first `n` entries of `t`.
+This is proof-only evidence. -/
+public structure ScannedHit (t : Routes) (k : Key) (n : Nat) (best bestBits : UInt64)
+    (i : Nat) : Prop where
+  /-- `i` is in bounds of `t.toList` -/
+  inBounds : i < t.toList.length
+  /-- `i` lies before the scan frontier `n` -/
+  beforeN : i < n
+  /-- the route at `i` matches `k` -/
+  matchesKey : t.toList[i].Matches k
+  /-- every matching route before `n` has prefix length at most `t.toList[i].bits` -/
+  maximal : ∀ j (hj : j < t.toList.length), j < n → t.toList[j].Matches k →
+    t.toList[j].bits ≤ t.toList[i].bits
+  /-- every earlier matching route has strictly shorter prefix length -/
+  earliest : ∀ j (hj : j < i), t.toList[j].Matches k → t.toList[j].bits < t.toList[i].bits
+  /-- `best` holds the peer of route `i` -/
+  peerEq : best.toNat = t.toList[i].peer
+  /-- `bestBits` holds the prefix length of route `i` -/
+  bitsEq : bestBits.toNat = t.toList[i].bits
+
 /-- What the scan of the first `n` entries has found: no route among them holds `k` and the peer
-is `noPeer`, or `best` and `bestBits` are the peer and prefix length of the route at some index
-`i` before `n` that holds `k`, has the longest prefix among them, and is the first such. This is
-the loop invariant of `lookup`, over the table's model. -/
-@[expose] public def Scanned (t : Routes) (k : Key) (n : Nat) (found : Bool) (best bestBits : UInt64) :
-    Prop :=
+is `noPeer`, or `best` and `bestBits` record a `ScannedHit` before `n`. This is the loop invariant
+of `lookup`, over the table's model. -/
+@[expose] public def Scanned (t : Routes) (k : Key) (n : Nat) (found : Bool)
+    (best bestBits : UInt64) : Prop :=
   (found = false → best.toNat = noPeer ∧
     ∀ j (hj : j < t.toList.length), j < n → ¬ t.toList[j].Matches k) ∧
-  (found = true → ∃ i, ∃ hi : i < t.toList.length, i < n ∧ t.toList[i].Matches k ∧
-    (∀ j (hj : j < t.toList.length), j < n → t.toList[j].Matches k →
-      t.toList[j].bits ≤ t.toList[i].bits) ∧
-    (∀ j (hj : j < i), t.toList[j].Matches k → t.toList[j].bits < t.toList[i].bits) ∧
-    best.toNat = t.toList[i].peer ∧ bestBits.toNat = t.toList[i].bits)
+  (found = true → ∃ i, ScannedHit t k n best bestBits i)
+
+/-- Current lookup scan state passed to `scanned_take` and `scanned_skip`. This is proof-only
+data. -/
+private structure ScanState where
+  /-- the route table being scanned -/
+  routes : Routes
+  /-- the address key being looked up -/
+  key : Key
+  /-- the number of entries scanned so far -/
+  idx : Nat
+  /-- whether any matching entry has been found -/
+  found : Bool
+  /-- the peer slot of the best matching entry so far -/
+  best : UInt64
+  /-- the prefix length of the best matching entry so far -/
+  bestBits : UInt64
 
 /-- The table's model has an entry for each entry in use, at most 64. -/
 @[simp] public theorem Routes.length_toList (t : Routes) :
@@ -467,59 +562,86 @@ the loop invariant of `lookup`, over the table's model. -/
 theorem scanned_zero (t : Routes) (k : Key) : Scanned t k 0 false 255 0 :=
   ⟨fun _ => ⟨rfl, fun _ _ h => absurd h (Nat.not_lt_zero _)⟩, fun h => absurd h (by simp)⟩
 
+/-- Evidence that the route at `st.idx` is active, matches `st.key`, and improves the best prefix
+found so far. This is proof-only evidence. -/
+private structure TakeRouteStep (st : ScanState) (hn : st.idx < 64) : Prop where
+  /-- the entry index is below the active route count -/
+  inUse : st.idx < st.routes.count.toNat
+  /-- the entry matches the lookup key -/
+  matchesKey : (st.routes.entry ⟨st.idx, hn⟩).Matches st.key
+  /-- either no route was found yet or this entry has a strictly longer prefix -/
+  longer : st.found = false ∨ st.bestBits.toNat < (st.routes.entry ⟨st.idx, hn⟩).bits
+
 /-- An entry in use that holds `k` with a longer prefix than the best so far, or the first that
-holds it, becomes the best. -/
-theorem scanned_take {t : Routes} {k : Key} {n : Nat} {found : Bool} {best bestBits : UInt64}
-    (inv : Scanned t k n found best bestBits) (hn : n < 64) (inUse : n < t.count.toNat)
-    (holds : (t.entry ⟨n, hn⟩).Matches k)
-    (longer : found = false ∨ bestBits.toNat < (t.entry ⟨n, hn⟩).bits) :
-    Scanned t k (n + 1) true t.peer[n] t.bits[n] := by
-  have hlen : n < t.toList.length := by simp; omega
-  refine ⟨fun h => absurd h (by simp), fun _ => ⟨n, hlen, by omega, ?_, ?_, ?_, ?_, ?_⟩⟩
-  · simpa using holds
-  · -- a route before `n` that holds `k` is no longer than the best, which is shorter than `n`
-    intro j hj hjn hm
+holds it, becomes the best. Proved by splitting on `st.found` and comparing prefix lengths. -/
+private theorem scanned_take (st : ScanState) (hn : st.idx < 64)
+    (inv : Scanned st.routes st.key st.idx st.found st.best st.bestBits)
+    (hstep : TakeRouteStep st hn) :
+    Scanned st.routes st.key (st.idx + 1) true st.routes.peer[st.idx] st.routes.bits[st.idx] := by
+  have inUse := hstep.inUse
+  have holds := hstep.matchesKey
+  have longer := hstep.longer
+  have hlen : st.idx < st.routes.toList.length := by
+    simp
+    omega
+  refine ⟨fun h => absurd h (by simp), fun _ => ⟨st.idx, ?_⟩⟩
+  refine ⟨hlen, by omega, by simpa using holds, ?_, ?_, by simp [Routes.entry], by simp [Routes.entry]⟩
+  · intro j hj hjn hm
     rcases Nat.lt_succ_iff_lt_or_eq.mp hjn with hjn | rfl
-    · cases found with
-      | false => exact absurd hm (inv.1 rfl |>.2 j hj hjn)
+    · cases hfound : st.found with
+      | false =>
+        rw [hfound] at inv
+        exact absurd hm (inv.1 rfl |>.2 j hj hjn)
       | true =>
-        obtain ⟨i, hi, -, -, all, -, -, hbits⟩ := inv.2 rfl
-        have := all j hj hjn hm
-        have := longer.resolve_left (by simp)
-        simp only [Routes.getElem_toList, Routes.entry] at *
+        rw [hfound] at inv longer
+        obtain ⟨i, hit⟩ := inv.2 rfl
+        have hall := hit.maximal j hj hjn hm
+        have hbits := hit.bitsEq
+        have hlt := longer.resolve_left (by simp)
+        simp only [Routes.getElem_toList, Routes.entry] at hall hbits hlt ⊢
         omega
     · exact Nat.le_refl _
   · intro j hjn hm
-    have hj : j < t.toList.length := by omega
-    cases found with
-    | false => exact absurd hm (inv.1 rfl |>.2 j hj hjn)
+    have hj : j < st.routes.toList.length := by omega
+    cases hfound : st.found with
+    | false =>
+      rw [hfound] at inv
+      exact absurd hm (inv.1 rfl |>.2 j hj hjn)
     | true =>
-      obtain ⟨i, hi, -, -, all, -, -, hbits⟩ := inv.2 rfl
-      have := all j hj (by omega) hm
-      have := longer.resolve_left (by simp)
-      simp only [Routes.getElem_toList, Routes.entry] at *
+      rw [hfound] at inv longer
+      obtain ⟨i, hit⟩ := inv.2 rfl
+      have hall := hit.maximal j hj (by omega) hm
+      have hbits := hit.bitsEq
+      have hlt := longer.resolve_left (by simp)
+      simp only [Routes.getElem_toList, Routes.entry] at hall hbits hlt ⊢
       omega
-  · simp [Routes.entry]
-  · simp [Routes.entry]
 
 /-- An entry that is not in use, does not hold `k`, or holds it with a prefix no longer than the
 best so far's leaves the best as it was. -/
-theorem scanned_skip {t : Routes} {k : Key} {n : Nat} {found : Bool} {best bestBits : UInt64}
-    (inv : Scanned t k n found best bestBits) (hn : n < 64)
-    (skip : n < t.count.toNat → (t.entry ⟨n, hn⟩).Matches k →
-      found = true ∧ (t.entry ⟨n, hn⟩).bits ≤ bestBits.toNat) :
-    Scanned t k (n + 1) found best bestBits := by
+private theorem scanned_skip (st : ScanState) (hn : st.idx < 64)
+    (inv : Scanned st.routes st.key st.idx st.found st.best st.bestBits)
+    (skip : st.idx < st.routes.count.toNat → (st.routes.entry ⟨st.idx, hn⟩).Matches st.key →
+      st.found = true ∧ (st.routes.entry ⟨st.idx, hn⟩).bits ≤ st.bestBits.toNat) :
+    Scanned st.routes st.key (st.idx + 1) st.found st.best st.bestBits := by
   refine ⟨fun h => ⟨(inv.1 h).1, fun j hj hjn hm => ?_⟩, fun h => ?_⟩
   · rcases Nat.lt_succ_iff_lt_or_eq.mp hjn with hjn | rfl
     · exact (inv.1 h).2 j hj hjn hm
-    · have := skip (by simp at hj; omega) (by simpa using hm)
-      simp [h] at this
-  · obtain ⟨i, hi, hin, hm, all, first, hpeer, hbits⟩ := inv.2 h
-    refine ⟨i, hi, by omega, hm, fun j hj hjn hmj => ?_, first, hpeer, hbits⟩
+    · have huse : st.idx < st.routes.count.toNat := by
+        simp at hj
+        omega
+      have hs := skip huse (by simpa using hm)
+      simp [h] at hs
+  · obtain ⟨i, hit⟩ := inv.2 h
+    refine ⟨i, hit.inBounds, Nat.lt_succ_of_lt hit.beforeN, hit.matchesKey, fun j hj hjn hmj => ?_,
+      hit.earliest, hit.peerEq, hit.bitsEq⟩
     rcases Nat.lt_succ_iff_lt_or_eq.mp hjn with hjn | rfl
-    · exact all j hj hjn hmj
-    · have := (skip (by simp at hj; omega) (by simpa using hmj)).2
-      simp only [Routes.getElem_toList, Routes.entry] at *
+    · exact hit.maximal j hj hjn hmj
+    · have huse : st.idx < st.routes.count.toNat := by
+        simp at hj
+        omega
+      have hle := (skip huse (by simpa using hmj)).2
+      have hbits := hit.bitsEq
+      simp only [Routes.getElem_toList, Routes.entry] at hle hbits ⊢
       omega
 
 /-- The scan of every entry gives the contract of `lookup`: nothing found, or the peer of the
@@ -532,10 +654,18 @@ theorem lookup_of_scanned {t : Routes} {k : Key} {found : Bool} {best bestBits :
   | false =>
     refine Or.inl ⟨(inv.1 rfl).1, fun r hr hm => ?_⟩
     obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hr
-    exact (inv.1 rfl).2 j hj (by simp at hj; omega) hm
+    have hj64 : j < 64 := by
+      simp at hj
+      omega
+    exact (inv.1 rfl).2 j hj hj64 hm
   | true =>
-    obtain ⟨i, hi, -, hm, all, first, hpeer, -⟩ := inv.2 rfl
-    exact Or.inr ⟨i, hi, ⟨hi, hm, fun j hj => all j hj (by simp at hj; omega), first⟩, hpeer⟩
+    obtain ⟨i, hit⟩ := inv.2 rfl
+    refine Or.inr ⟨i, hit.inBounds, ⟨hit.inBounds, hit.matchesKey, fun j hj => ?_, hit.earliest⟩,
+      hit.peerEq⟩
+    have hj64 : j < 64 := by
+      simp at hj
+      omega
+    exact hit.maximal j hj hj64
 
 -- The slot of the peer whose network holds `k` with the longest prefix, the first such in the
 -- table, or `noPeer` when no network holds it.
@@ -562,8 +692,11 @@ mp prove lookup by
   mp_case loop_step.i.then.then.then.then.then.then loop_step.i.then.then.then.then.else.then =>
     obtain ⟨rfl, -⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton]
-    refine scanned_take hinv (by omega) ?_ ?_ ?_
-    · simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat'] at h_then
+    refine scanned_take ⟨t, k, pref.length, found', best', bestBits'⟩ (by
+      dsimp only
+      omega) hinv ⟨?_, ?_, ?_⟩
+    · dsimp only
+      simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat'] at h_then
       omega
     · simp only [beq_iff_eq] at *
       exact ⟨by simpa [Routes.entry] using h_then_2, by simpa [Routes.entry] using h_then_3,
@@ -574,21 +707,30 @@ mp prove lookup by
     obtain ⟨rfl, hlen⟩ := Range.split_usize hsplit
     clear hsplit
     simp only [List.length_append, List.length_singleton]
-    first
-      | (exfalso; simp only [not_true_eq_false, Bool.false_eq_true] at *; done)
-      | (exfalso; omega)
-      | refine scanned_skip hinv (by omega) fun inUse holds => ?_
-        simp only [Route.Matches, Routes.entry, Fin.getElem_fin] at holds ⊢
-        simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', beq_iff_eq,
-          Bool.not_eq_true', Bool.not_eq_false] at *
-        first
-          | omega
-          | exact ⟨by assumption, by omega⟩
-          | simp_all
+    all_goals try (
+      exfalso
+      simp only [not_true_eq_false, Bool.false_eq_true] at *
+      done)
+    all_goals try (
+      exfalso
+      omega)
+    all_goals
+      refine scanned_skip ⟨t, k, pref.length, found', best', bestBits'⟩ (by
+        dsimp only
+        omega) hinv fun inUse holds => ?_
+      simp only [Route.Matches, Routes.entry, Fin.getElem_fin] at holds ⊢
+      simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.toNat_ofNat', beq_iff_eq,
+        Bool.not_eq_true', Bool.not_eq_false] at *
+    all_goals try omega
+    all_goals try exact ⟨by assumption, by omega⟩
+    all_goals try simp_all
   mp_case loop_exit =>
     simp only [lookup.Post, length_range_usize] at *
     exact lookup_of_scanned hinv
-  all_goals (have := Range.split_usize ‹_ = _ ++ _ :: _›; simp only [sizeMax] at *; omega)
+  all_goals
+    have := Range.split_usize ‹_ = _ ++ _ :: _›
+    simp only [sizeMax] at *
+    omega
 
 /-! ## The addresses of a packet -/
 
@@ -653,19 +795,24 @@ private theorem or_shift_mul (k s a b : Nat) (hb : b < 2 ^ k) :
     rw [Nat.mul_comm a (2 ^ k), Nat.testBit_two_pow_mul_add _ hb]
     by_cases hik : i - s < k
     · have h0 : (2 ^ k * a).testBit (i - s) = false := by
-        rw [Nat.testBit_two_pow_mul]; simp [show ¬(k ≤ i - s) by omega]
+        rw [Nat.testBit_two_pow_mul]
+        simp [show ¬(k ≤ i - s) by omega]
       simp [hik, h0]
     · have hbi : b.testBit (i - s) = false :=
         Nat.testBit_lt_two_pow (Nat.lt_of_lt_of_le hb (Nat.pow_le_pow_right (by omega) (by omega)))
       have h0 : (2 ^ k * a).testBit (i - s) = a.testBit (i - s - k) := by
-        rw [Nat.testBit_two_pow_mul]; simp [show k ≤ i - s by omega]
+        rw [Nat.testBit_two_pow_mul]
+        simp [show k ≤ i - s by omega]
       simp [hik, hbi, h0]
   · simp [his]
 
 private theorem be32_bitwise (a b c d : UInt8) :
     ((a.toUInt64 <<< 24) ||| (b.toUInt64 <<< 16) ||| (c.toUInt64 <<< 8) ||| d.toUInt64).toNat =
       a.toNat * 2 ^ 24 + b.toNat * 2 ^ 16 + c.toNat * 2 ^ 8 + d.toNat := by
-  have ha := a.toNat_lt; have hb := b.toNat_lt; have hc := c.toNat_lt; have hd := d.toNat_lt
+  have ha := a.toNat_lt
+  have hb := b.toNat_lt
+  have hc := c.toNat_lt
+  have hd := d.toNat_lt
   simp only [UInt64.toNat_or, UInt64.toNat_shiftLeft, UInt8.toNat_toUInt64,
     Nat.shiftLeft_eq, UInt64.reduceToNat,
     Nat.mod_eq_of_lt (show a.toNat * 2 ^ 24 < 2 ^ 64 by omega),
@@ -701,7 +848,7 @@ mp prove be32At by
       simp [List.getD_eq_getElem?_getD, hk]
     rw [hget pos (by omega), hget (pos + 1) (by omega),
       hget (pos + 2) (by omega), hget (pos + 3) (by omega)]
-    exact be32_bitwise _ _ _ _
+    apply be32_bitwise
   all_goals first | done | exact True.intro | omega
 
 -- The big-endian number of the eight bytes at `pos` of `pkt`.
@@ -763,11 +910,19 @@ mp def isV4 (pkt : &Arr UInt8 2048) (len : usize)
 mp prove isV4 by
   mp_vcgen
   all_goals
-    (try simp only [isV4.Pre, isV4.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
-      UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *)
-    first | done | exact True.intro | omega |
-      (rw [false_iff]; rintro ⟨_, _⟩; omega) |
-      (simp only [true_iff]; exact ⟨by omega, by omega⟩)
+    try
+      simp only [isV4.Pre, isV4.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
+        UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+      rw [false_iff]
+      rintro ⟨_, _⟩
+      omega)
+  all_goals
+    simp only [true_iff]
+    exact ⟨by omega, by omega⟩
 
 -- Whether the packet of `len` bytes in `pkt` is an IPv6 packet: its version is 6 and it holds a
 -- header of 40 bytes.
@@ -779,11 +934,19 @@ mp def isV6 (pkt : &Arr UInt8 2048) (len : usize)
 mp prove isV6 by
   mp_vcgen
   all_goals
-    (try simp only [isV6.Pre, isV6.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
-      UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *)
-    first | done | exact True.intro | omega |
-      (rw [false_iff]; rintro ⟨_, _⟩; omega) |
-      (simp only [true_iff]; exact ⟨by omega, by omega⟩)
+    try
+      simp only [isV6.Pre, isV6.Post, UInt8.le_iff_toNat_le, UInt8.lt_iff_toNat_lt,
+        UInt8.reduceToNat, Bool.false_eq_true, decide_eq_true_eq] at *
+  all_goals try exact True.intro
+  all_goals try omega
+  all_goals
+    try (
+      rw [false_iff]
+      rintro ⟨_, _⟩
+      omega)
+  all_goals
+    simp only [true_iff]
+    exact ⟨by omega, by omega⟩
 
 -- The destination address of the packet of `len` bytes in `pkt` into `k`: false, with `k` as it
 -- was, when the packet is neither an IPv4 nor an IPv6 packet.
