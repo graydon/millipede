@@ -1356,8 +1356,7 @@ public def bitsOfNats (bytes : List Nat) : List Bool :=
 
 /-- `bitsOfNats` distributes over list concatenation. -/
 public theorem bitsOfNats_append (a b : List Nat) :
-    bitsOfNats (a ++ b) = bitsOfNats a ++ bitsOfNats b := by
-  simp [bitsOfNats]
+    bitsOfNats (a ++ b) = bitsOfNats a ++ bitsOfNats b := by simp [bitsOfNats]
 
 /-- Mapping `UInt8.toNat` and applying `bitsOfNats` agrees with `BitBuf.bytesBits`. -/
 public theorem bitsOfNats_map (bytes : List UInt8) :

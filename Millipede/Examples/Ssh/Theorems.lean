@@ -1046,8 +1046,8 @@ public def ReachedAuthAt (ctx : SshServerHeadlineCtx) (wInit wPre : List Event) 
 /-- Proof witness that `s : TraceSplit3` decomposes `w` into startup `Args.ReadsFile` events,
 pre-auth `PreAuthFsSafe` events (excluding all 13 FS externs), and a post-auth suffix gated by
 `ReachedAuthAt ctx s.wInit s.wPre`. -/
-public abbrev PreAuthConfinementOk (ctx : SshServerHeadlineCtx) (w : List Event)
-    (s : TraceSplit3) : Prop :=
+public abbrev PreAuthConfinementOk (ctx : SshServerHeadlineCtx) (w : List Event) (s : TraceSplit3) :
+    Prop :=
   GatedPhaseSplit3Ok Args.ReadsFile PreAuthFsSafe (ReachedAuthAt ctx) w s
 
 /-- Whole-trace pre-auth confinement predicate for `ctx` and trace `w`. -/
@@ -1442,8 +1442,8 @@ public theorem sshServer_headline_preAuth_no_fs (ctx : SshServerHeadlineCtx) :
     exact ⟨hFound, rfl⟩
   obtain ⟨hLastPair, hWorld⟩ :=
     WorldStepInv.starN
-      ⟨ctx.sourceSem,
-        fun s => SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ preAuthAtState ctx s,
+      ⟨ctx.sourceSem, fun s =>
+        SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ preAuthAtState ctx s,
         Reactor.State.world, fun hk hs => preAuth_step_keeps ctx hk hs⟩
       hAtStart reaches
   dsimp only at hLastPair hWorld
@@ -1467,9 +1467,8 @@ public theorem sshServer_headline_preAuth_no_fs (ctx : SshServerHeadlineCtx) :
 to any of the 13 FS externs, with no unconstrained suffix). -/
 public theorem sshServer_headline_unauthenticated_no_fs (ctx : SshServerHeadlineCtx)
     (hNoAuth : ∀ wInit wPre, ¬ReachedAuthAt ctx wInit wPre) :
-    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → PreAuthOnlyTrace trace :=
-  fun trace htr =>
-    (sshServer_headline_preAuth_no_fs ctx trace htr).toPhaseSplit2_of_noGate hNoAuth
+    ∀ trace, ctx.machine.PrefixTraces ctx.start trace → PreAuthOnlyTrace trace := fun trace htr =>
+  (sshServer_headline_preAuth_no_fs ctx trace htr).toPhaseSplit2_of_noGate hNoAuth
 
 /-- Running state data for whole-trace jailed confinement under `RunHasJailRoot ctx`. This is
 proof-only data. -/
@@ -1630,8 +1629,8 @@ public theorem sshServer_headline_jailed_fs_only (ctx : SshServerHeadlineCtx)
     exact ⟨hFound, rfl⟩
   obtain ⟨hLastPair, hWorld⟩ :=
     WorldStepInv.starN
-      ⟨ctx.sourceSem,
-        fun s => SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ jailedAtState s,
+      ⟨ctx.sourceSem, fun s =>
+        SourceObligations.AtState ctx.toolchain sshServer ctx.specs s ∧ jailedAtState s,
         Reactor.State.world, fun hk hs => jailed_step_keeps ctx hRoot hk hs⟩
       hAtStart reaches
   dsimp only at hLastPair hWorld
@@ -2488,9 +2487,8 @@ public theorem sshClient_headline_hostkey_pinned_before_auth (ctx : SshClientHea
     exact ⟨hFound, rfl⟩
   obtain ⟨hLastPair, hWorld⟩ :=
     WorldStepInv.starN
-      ⟨ctx.sourceSem,
-        fun s =>
-          SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
+      ⟨ctx.sourceSem, fun s =>
+        SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
         Reactor.State.world, fun hk hs => clientPreAuth_step_keeps ctx hk hs⟩
       hAtStart reaches
   dsimp only at hLastPair hWorld
@@ -2519,7 +2517,7 @@ public theorem sshClient_headline_unpinned_no_tty_poll_or_fs (ctx : SshClientHea
     (hNoPin : ∀ wInit wPre, ¬ClientReachedHostPinAt ctx wInit wPre) :
     ∀ trace, ctx.machine.PrefixTraces ctx.start trace → ClientPreAuthOnlyTrace trace :=
   fun trace htr =>
-    (sshClient_headline_hostkey_pinned_before_auth ctx trace htr).toPhaseSplit2_of_noGate hNoPin
+  (sshClient_headline_hostkey_pinned_before_auth ctx trace htr).toPhaseSplit2_of_noGate hNoPin
 
 /-- Once `sshClient` enters an active post-KEX phase (`≥ .userAuth`), `ClientPhaseStep` never
 reverts to a plaintext active phase (`.init` or `.bannerExchanged`).
@@ -2862,9 +2860,8 @@ public theorem sshClient_headline_postAuth_aead_active (ctx : SshClientHeadlineC
   · intro rInit r hSplit hPostAuth
     have hReach := hSplit.initReach.trans hSplit.midReach
     let inv : WorldStepInv :=
-      ⟨ctx.sourceSem,
-        fun s =>
-          SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
+      ⟨ctx.sourceSem, fun s =>
+        SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
         Reactor.State.world, fun hk hs => clientPreAuth_step_keeps ctx hk hs⟩
     obtain ⟨hPair, _⟩ := inv.starN (client_sourceStart_preAuth ctx) hReach
     obtain ⟨d, hd⟩ := hPair.2
@@ -2884,9 +2881,8 @@ public theorem sshClient_headline_postAuth_aead_active (ctx : SshClientHeadlineC
   · intro rInit rPin rNext hSplit hActPin
     have hInitAndPin := hSplit.initReach.trans hSplit.pinReach
     let inv : WorldStepInv :=
-      ⟨ctx.sourceSem,
-        fun s =>
-          SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
+      ⟨ctx.sourceSem, fun s =>
+        SourceObligations.AtState ctx.toolchain sshClient ctx.specs s ∧ clientPreAuthAtState ctx s,
         Reactor.State.world, fun hk hs => clientPreAuth_step_keeps ctx hk hs⟩
     obtain ⟨hPinPair, _⟩ := inv.starN (client_sourceStart_preAuth ctx) hInitAndPin
     obtain ⟨dPin, hdPin⟩ := hPinPair.2

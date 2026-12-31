@@ -146,7 +146,8 @@ public structure SliceCopyHyp {α : Type} {n : Nat} (dst : Vector α n) (src : L
 /-- Advancing a byte-copy loop by one index appends `src[i]` to the copied prefix. Proved by
 combining `take_set_succ` with `List.take_succ_eq_append_getElem`. -/
 public theorem slice_copy_step {α : Type} {n i : Nat} {dst : Vector α n} {src : List α} {x : α}
-    (h : SliceCopyHyp dst src i x) : (dst.set i x h.dstLt).toList.take (i + 1) = src.take (i + 1) := by
+    (h : SliceCopyHyp dst src i x) :
+    (dst.set i x h.dstLt).toList.take (i + 1) = src.take (i + 1) := by
   rw [take_set_succ dst x h.dstLt, h.prefixEq, h.elemEq, List.take_succ_eq_append_getElem h.srcLt]
 
 end Millipede.Lib.Proof

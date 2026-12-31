@@ -19,11 +19,9 @@ transport across equal backing buffers.
 - Combinators: `wireTag`, `wireLengthPrefixed`, `wireSeq`, `CodecIso`, `wireMapIso`
 - `Parser` reduction and inversion: `bindP_some`, `bindP_guard_true`, `within_tag_eq`,
   `bindP_eq_some`, `seqRightP_eq_some`, `mapP_eq_some`, `guardP_eq_some`, `pureP_eq_some`
-- `Window` and `Slice` transport bundles: `WindowBounds`, `WindowSpanEq`, `SliceWindowEq`,
-  `TakeReaderOffsets`, `Be4TransportEq`, `ReaderEqWitness`
-- `Window` and `Slice` transport lemmas: `slice_len_eq`, `window_bounds_eq`,
-  `window_sub_bounds_eq`, `window_sub_bounds_via`, `window_sub_bounds_chain`, `window_vec_bounds`,
-  `window_sub_vec_bounds`, `take_len_eq`, `take_reader_rest_raw`, `lp_err_none`,
+- `Window` and `Slice` transport bundles: `SliceWindowEq`, `TakeReaderOffsets`, `Be4TransportEq`,
+  `ReaderEqWitness`
+- `Window` and `Slice` transport lemmas: `take_len_eq`, `take_reader_rest_raw`, `lp_err_none`,
   `lp_err_transport`, `parser_rest_transport`, `be4_rest_transport`, `readerEq_rest_eq`,
   `readerEq_rest_ne`
 -/
@@ -184,24 +182,6 @@ public theorem pureP_eq_some {α : Type} {a v : α} {bs r : List UInt8} :
 
 /-! ## `Window`, `Slice`, and `Parser` transport lemmas -/
 
-/-- Ordered sub-window bounds `lo ≤ uLo ≤ uHi ≤ hi ≤ 2^32 - 1`. This is proof-only evidence. -/
-public structure WindowBounds (lo uLo uHi hi : Nat) : Prop where
-  /-- Lower bound `lo ≤ uLo`. -/
-  loLe : lo ≤ uLo
-  /-- Interval ordering `uLo ≤ uHi`. -/
-  leHi : uLo ≤ uHi
-  /-- Upper bound `uHi ≤ hi`. -/
-  hiLe : uHi ≤ hi
-  /-- 32-bit `usize` ceiling `hi ≤ 2^32 - 1`. -/
-  hiMax : hi ≤ 4294967295
-
-/-- Equality of two window endpoint pairs `(wlo, whi) = (rlo, rhi)`. This is proof-only evidence. -/
-public structure WindowSpanEq (wlo whi rlo rhi : Nat) : Prop where
-  /-- Lower endpoints agree. -/
-  loEq : wlo = rlo
-  /-- Upper endpoints agree. -/
-  hiEq : whi = rhi
-
 /-- Equality of backing slices and window endpoints for parser transport. This is proof-only
 evidence. -/
 public structure SliceWindowEq (x rData : Slice UInt8) (wlo whi rlo rhi : Nat) : Prop where
@@ -255,76 +235,6 @@ public structure ReaderEqWitness (s lit : Slice UInt8) (ulo uhi vlo vhi : Nat) (
   hiEq : uhi = vhi
   /-- Literal slice equals `target`. -/
   litEq : lit.toList = target
-
-/-- Equal slice lists have equal lengths paired with `Nat.le_refl`. Delegates to
-`Codec.slice_len_eq_pair`. -/
-public theorem slice_len_eq {α : Type} {a b : Slice α} (h : a.toList = b.toList) :
-    b.toList.length ≤ b.toList.length ∧ a.toList.length = b.toList.length :=
-  slice_len_eq_pair h
-
-/-- Transfer `Window 0 a.length` bounds to a slice `b` with `b.toList = a.toList`. -/
-public theorem window_bounds_eq {α : Type} {a b : Slice α} (w : Window 0 a.toList.length)
-    (h : b.toList = a.toList) : WindowBounds 0 w.lo w.hi b.toList.length := by
-  have hw := w.inside
-  have hlen : b.toList.length = a.toList.length := congrArg List.length h
-  have hb := b.bounded
-  simp only [sizeMax_eq] at hw hb
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
-/-- Transfer nested `Window r.lo r.hi` bounds to an equal slice `b`. -/
-public theorem window_sub_bounds_eq {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window r.lo r.hi) (h : b.toList = a.toList) :
-    WindowBounds 0 w.lo w.hi b.toList.length := by
-  have hr := r.inside
-  have hw := w.inside
-  have hlen : b.toList.length = a.toList.length := congrArg List.length h
-  have hb := b.bounded
-  simp only [sizeMax_eq] at hr hw hb
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
-/-- Transfer sub-window `u : Window w.lo w.hi` bounds across equal endpoints `w = r`. -/
-public theorem window_sub_bounds_via {α : Type} {a b : Slice α} (r : Window 0 a.toList.length)
-    (w : Window 0 b.toList.length) (u : Window w.lo w.hi) (heq : WindowSpanEq w.lo w.hi r.lo r.hi) :
-    WindowBounds r.lo u.lo u.hi r.hi := by
-  have hr := r.inside
-  have hu := u.inside
-  have hlo := heq.loEq
-  have hhi := heq.hiEq
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hu.2.1, by omega, by omega⟩
-
-/-- Transfer sub-window `u : Window lo hi` bounds across a two-step chain `r → w' → [lo, hi]`. -/
-public theorem window_sub_bounds_chain {a : Slice UInt8} {lo hi : Nat}
-    (r : Window 0 a.toList.length) (u : Window lo hi) (w' : Window r.lo r.hi)
-    (heq : WindowSpanEq lo hi w'.lo w'.hi) : WindowBounds r.lo u.lo u.hi r.hi := by
-  have hr := r.inside
-  have hw' := w'.inside
-  have hu := u.inside
-  have hlo := heq.loEq
-  have hhi := heq.hiEq
-  simp only [sizeMax_eq] at hr
-  exact ⟨by omega, hu.2.1, by omega, by omega⟩
-
-/-- Transfer `Window 0 s.length` bounds to a slice `x` backed by `Vector α s.length`. -/
-public theorem window_vec_bounds {α : Type} {s x : Slice α} (w : Window 0 s.toList.length)
-    (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    WindowBounds 0 w.lo w.hi x.toList.length := by
-  have hw := w.inside
-  have hlen : x.toList.length = s.toList.length := (congrArg List.length h).trans v.length_toList
-  have hx := x.bounded
-  simp only [sizeMax_eq] at hw hx
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
-
-/-- Transfer nested `Window r.lo r.hi` bounds to a slice `x` backed by `Vector α s.length`. -/
-public theorem window_sub_vec_bounds {α : Type} {s x : Slice α} (r : Window 0 s.toList.length)
-    (w : Window r.lo r.hi) (v : Vector α s.toList.length) (h : x.toList = v.toList) :
-    WindowBounds 0 w.lo w.hi x.toList.length := by
-  have hr := r.inside
-  have hw := w.inside
-  have hlen : x.toList.length = s.toList.length := (congrArg List.length h).trans v.length_toList
-  have hx := x.bounded
-  simp only [sizeMax_eq] at hr hw hx
-  exact ⟨Nat.zero_le _, hw.2.1, by omega, by omega⟩
 
 /-- Length of a sub-slice produced by `takeReader`. -/
 public theorem take_len_eq {α : Type} {xs ys : List α} {lo n : Nat}
