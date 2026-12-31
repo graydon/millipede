@@ -140,10 +140,9 @@ public theorem checkMode_letIn {ce : CheckEnv} {ty : Ty} {bound body : Exp} {out
   · rename_i label hl
     obtain ⟨cd, hlabel, h⟩ := bind_eq_ok h
     refine .byRef cd.1 cd.2 (by rw [hl, hlabel]) ?_
-    split at h <;>
-      first
-      | cases h
-      | exact unbind_ok h
+    split at h
+    · cases h
+    · exact unbind_ok h
   · rename_i hl
     obtain ⟨b, hb, h⟩ := bind_eq_ok h
     obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -264,7 +263,7 @@ public inductive LoopExitBranch (ce : CheckEnv) (body : Exp) (out bodyOut : Out)
   /-- the inner counter is public and the body was re-checked under a secret counter -/
   |
   recheck (o' : Out) (innerFalse : (ce.pc || bounds.left.isSecret || bounds.right.isSecret) = false)
-    (rechecked : (ce.enter true).check body = .ok o')
+    (bodyExit : bodyOut.exit = true) (rechecked : (ce.enter true).check body = .ok o')
     (outEq : out = .at ce.pc (.leaf false) o'.exit)
 
 /-- Evidence unpacked from a checked `loop`. This is proof-only evidence. -/
@@ -293,7 +292,8 @@ public theorem checkMode_loop {ce : CheckEnv} {hd : LoopHead} {body : Exp} {out 
   · obtain ⟨o', ho', h⟩ := bind_eq_ok h
     exact
       ⟨⟨llo, lhi⟩, o,
-        ⟨hll, hlh, unbind_ok ho, .recheck o' (by simp_all) (unbind_ok ho') (Except.ok.inj h).symm⟩⟩
+        ⟨hll, hlh, unbind_ok ho,
+          .recheck o' (by simp_all) (by simp_all) (unbind_ok ho') (Except.ok.inj h).symm⟩⟩
   · exact
       ⟨⟨llo, lhi⟩, o,
         ⟨hll, hlh, unbind_ok ho,
@@ -348,7 +348,7 @@ public theorem checkMode_exit {ce : CheckEnv} {e : Exp} {out : Out} (leaves : e 
   all_goals exact ⟨fun e => by simp_all, (Except.ok.inj h).symm⟩
 
 /-- Evidence unpacked from `ce.checkArms (.cons e es) = .ok out`. This is proof-only evidence. -/
-public structure ConsOk (ce : CheckEnv) (e : Exp) (es : ExpList) (out o os : Out) : Prop where
+private structure ConsOk (ce : CheckEnv) (e : Exp) (es : ExpList) (out o os : Out) : Prop where
   /-- the head arm checks to `o` -/
   headOk : ce.check e = .ok o
   /-- the tail arms check to `os` -/
@@ -357,16 +357,25 @@ public structure ConsOk (ce : CheckEnv) (e : Exp) (es : ExpList) (out o os : Out
   outEq : out = ⟨o.tree.join os.tree, o.exit || os.exit⟩
 
 /-- Inversion lemma for `checkArmsMode` on `.cons`. -/
-public theorem checkArmsMode_cons {ce : CheckEnv} {e : Exp} {es : ExpList} {out : Out}
+private theorem checkArmsMode_cons {ce : CheckEnv} {e : Exp} {es : ExpList} {out : Out}
     (h : ce.checkArms (.cons e es) = .ok out) : ∃ o os, ConsOk ce e es out o os := by
   simp only [CheckEnv.checkArms, checkArmsMode] at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
   obtain ⟨os, hos, h⟩ := bind_eq_ok h
   exact ⟨o, os, ⟨ho, hos, (Except.ok.inj h).symm⟩⟩
 
+/-- An arm lookup at index `idx` inside an expression list `arms`. This is data. -/
+public structure ArmSite where
+  /-- the arm list -/
+  arms : ExpList
+  /-- the zero-based arm index -/
+  idx : Nat
+  /-- the arm expression at `idx` -/
+  arm : Exp
+
 /-- Evidence that an arm at index `k` checks to `o` whose agreement and exit flow into `out`. This
 is proof-only evidence. -/
-private structure ArmCheckedAt (ce : CheckEnv) (arm : Exp) (out o : Out) : Prop where
+public structure ArmCheckedAt (ce : CheckEnv) (arm : Exp) (out o : Out) : Prop where
   /-- `arm` checks to `o` -/
   armOk : ce.check arm = .ok o
   /-- agreement at `o.tree` implies agreement at `out.tree` -/
@@ -374,34 +383,78 @@ private structure ArmCheckedAt (ce : CheckEnv) (arm : Exp) (out o : Out) : Prop 
   /-- an early exit of `arm` implies an early exit of `out` -/
   exitImp : o.exit = true → out.exit = true
 
-/-- Extracting arm `k` from a checked `ExpList` yields a checked arm whose outcome flows into
-`out`. -/
-private theorem checkArmsMode_armAt {ce : CheckEnv} :
-    ∀ {arms : ExpList} {k : Nat} {arm : Exp} {out : Out},
-      ce.checkArms arms = .ok out → arms.armAt k = some arm → ∃ o, ArmCheckedAt ce arm out o
-  | .nil, _, _, _, _, hat => by cases hat
-  | .cons _ _, 0, _, _, h, hat => by
-    cases hat
-    obtain ⟨o, os, ok⟩ := checkArmsMode_cons h
-    rw [ok.outEq]
-    exact
-      ⟨o,
-        ⟨ok.headOk, fun _ _ hv => ValAgree.mono (LabelTree.le_join_left o.tree os.tree) hv, fun e =>
-          by simp [e]⟩⟩
-  | .cons _ _, _ + 1, _, _, h, hat => by
-    obtain ⟨o, os, ok⟩ := checkArmsMode_cons h
-    obtain ⟨oa, aok⟩ := checkArmsMode_armAt ok.tailOk hat
-    rw [ok.outEq]
-    exact
-      ⟨oa,
-        ⟨aok.armOk, fun v₁ v₂ hv =>
-          ValAgree.mono (LabelTree.le_join_right o.tree os.tree) (aok.agree v₁ v₂ hv), fun e => by
-          simp [aok.exitImp e]⟩⟩
+/-- Extracting arm `s.idx` from a checked `ExpList` yields a checked arm whose outcome flows into
+`out`, proved by structural induction on `s.arms` using `LabelTree.le_join_left` and
+`LabelTree.le_join_right`. -/
+public theorem checkArmsMode_armAt {ce : CheckEnv} {s : ArmSite} {out : Out}
+    (h : ce.checkArms s.arms = .ok out) (hat : s.arms.armAt s.idx = some s.arm) :
+    ∃ o, ArmCheckedAt ce s.arm out o := by
+  rcases s with ⟨arms, k, arm⟩
+  induction k generalizing arms out with
+  | zero =>
+    cases arms with
+    | nil => cases hat
+    | cons hd tl =>
+      obtain rfl : hd = arm := Option.some.inj hat
+      obtain ⟨o, os, ok⟩ := checkArmsMode_cons h
+      rw [ok.outEq]
+      exact
+        ⟨o,
+          ⟨ok.headOk, fun _ _ hv => ValAgree.mono (LabelTree.le_join_left o.tree os.tree) hv,
+            fun e => by simp [e]⟩⟩
+  | succ k ih =>
+    cases arms with
+    | nil => cases hat
+    | cons hd tl =>
+      obtain ⟨o, os, ok⟩ := checkArmsMode_cons h
+      obtain ⟨oa, aok⟩ := ih tl ok.tailOk hat
+      rw [ok.outEq]
+      exact
+        ⟨oa,
+          ⟨aok.armOk, fun v₁ v₂ hv =>
+            ValAgree.mono (LabelTree.le_join_right o.tree os.tree) (aok.agree v₁ v₂ hv), fun e => by
+            simp [aok.exitImp e]⟩⟩
+
+/-- When `arms.armAt k = some arm`, evaluating arm `k` equals evaluating `arm`, proved by structural
+induction on `arms`. -/
+public theorem armAt_evalArm {ctx : Ctx} {st : State} :
+    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
+      arms.armAt k = some arm → arms.evalArm ctx k st = arm.eval ctx st
+  | .nil, _, _, h => by cases h
+  | .cons _ _, 0, _, h => by
+    cases h
+    rfl
+  | .cons _ tail, k + 1, _, h => armAt_evalArm (arms := tail) (k := k) h
+
+/-- When `arms.armAt k = some arm`, the visits of arm `k` equal the visits of `arm`, proved by
+structural induction on `arms`. -/
+public theorem armAt_visitArm {ctx : Ctx} {st : State} :
+    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
+      arms.armAt k = some arm →
+        Borrow.NoAlias.visitArm ctx arms k st = Borrow.NoAlias.visits ctx arm st
+  | .nil, _, _, h => by cases h
+  | .cons _ _, 0, _, h => by
+    cases h
+    rfl
+  | .cons _ tail, k + 1, _, h => armAt_visitArm (arms := tail) (k := k) h
+
+/-- Every call site inside arm `k` of `arms` appears in `Lower.callSites.armSites arms`, proved by
+structural induction on `arms`. -/
+public theorem armAt_callSites :
+    ∀ {arms : ExpList} {k : Nat} {arm : Exp},
+      arms.armAt k = some arm → ∀ s ∈ Lower.callSites arm, s ∈ Lower.callSites.armSites arms
+  | .nil, _, _, h => by cases h
+  | .cons _ _, 0, _, h => by
+    cases h
+    exact fun _ m => List.mem_append_left _ m
+  | .cons _ tail, k + 1, _, h => fun s m =>
+    List.mem_append_right _ (armAt_callSites (arms := tail) (k := k) h s m)
 
 /-! ## Labels the check gives -/
 
-/-- What the check gives any term it accepts: a value label at least the program counter, and an
-early exit under a secret program counter only when the result is secret. This is a `Prop`. -/
+/-- Invariants the check gives any term it accepts, requiring the value label to be at least the
+program counter and any early exit under a secret program counter to have a secret result. This is
+a `Prop`. -/
 public structure Bounded (scope : Scope) (pc : Bool) (out : Out) : Prop where
   /-- the value is secret under a secret program counter -/
   value : pc = true → out.tree.allSecret = true
@@ -434,7 +487,7 @@ private theorem bounded_of_loop {ce : CheckEnv} {hd : LoopHead} {body : Exp}
   | quiet outEq _ =>
     rw [outEq]
     exact Bounded.at (ih _ _ ok.bodyOk).exit
-  | recheck _ _ rechecked outEq =>
+  | recheck _ _ _ rechecked outEq =>
     rw [outEq]
     exact Bounded.at (ih _ _ rechecked).exit
 
@@ -745,69 +798,79 @@ public structure RefBoundSite where
   /-- the outcome of evaluating `bound` -/
   res : Outcome
 
-/-- Components of a `.slice` expression bound by `refBound`. This is data. -/
-public structure SliceBound where
-  /-- whether the slice is exclusive -/
-  isMut : Bool
-  /-- the source place being sliced -/
-  place : Place
-  /-- the lower bound atom -/
-  lo : Atom
-  /-- the upper bound atom -/
-  hi : Atom
+/-- Classification of the four expression forms accepted by `refBound`. This is proof-only
+evidence. -/
+public inductive RefBoundCase (cells : List Cell) (bound : Exp) (cell : Cell) : Prop where
+  /-- direct borrow of a place whose index is public whenever the tree is not all-secret -/
+  |
+  borrow (ex : Bool) (p : Place) (l : PlaceLabel) (eq : bound = .borrow ex p)
+    (placeOk : placeLabel cells p = .ok l) (idxPub : l.tree.allSecret = false → l.index = false)
+    (cellEq : cell = ⟨l.tree, true⟩)
+  /-- slice of a place with public bounds and leaf element label -/
+  |
+  slice (x : Bool) (p : Place) (lo hi : Atom) (l : PlaceLabel) (sec : Bool)
+    (eq : bound = .slice x p lo hi) (viewOk : viewPlace cells p = .ok l)
+    (loOk : ∃ llo, atomLabel cells lo = .ok llo ∧ llo.isSecret = false)
+    (hiOk : ∃ lhi, atomLabel cells hi = .ok lhi ∧ lhi.isSecret = false)
+    (idxPub : l.tree.allSecret = false → l.index = false) (treeEq : l.tree = .leaf sec)
+    (cellEq : cell = ⟨.leaf sec, true⟩)
+  /-- forwarding a reference variable atom -/
+  |
+  atomVar (idx : Nat) (eq : bound = .atom (.var idx)) (cellAt : cells[idx]? = some cell)
+    (isRef : cell.ref = true)
+  /-- reading a reference variable cell -/
+  |
+  readVar (idx : Nat) (eq : bound = .read (.var idx)) (cellAt : cells[idx]? = some cell)
+    (isRef : cell.ref = true)
 
-/-- A variable accepted by `refBound` holds a value satisfying `CellOk` for the new binding. -/
-private theorem refBound_var {cells : List Cell} {st : State} {cell : Cell}
-    (holds : Holds cells st) :
-    ∀ {direct idx v},
-      refBound cells (.atom (.var idx)) = some (.ok (cell, direct)) →
-        st.cells[idx]? = some v → CellOk (cell :: cells) 0 cell v := by
-  intro direct idx v h hv
-  dsimp only [refBound] at h
-  split at h <;> try simp only [reduceCtorEq] at h
-  rename_i c hc
-  split at h
-  · have hok := Prod.mk.inj (Except.ok.inj (Option.some.inj h))
-    rw [← hok.1]
-    obtain ⟨target, rt⟩ := (holds.cell idx c v hc hv).2 ‹_›
-    exact CellOk.top ‹_› ⟨target.path, rt.points, rt.liesIn⟩
-  · simp at h
-
-/-- Slice case of `refBound_run`. -/
-private theorem refBound_run_slice {s : RefBoundSite} {sb : SliceBound}
-    (hb : s.bound = .slice sb.isMut sb.place sb.lo sb.hi)
-    (h : refBound s.cells s.bound = some (.ok (s.cell, s.direct))) (holds : Holds s.cells s.st)
-    (ev : s.bound.eval s.ctx s.st = some s.res) :
-    ∃ v, s.res = .value v s.st.tick ∧ CellOk (s.cell :: s.cells) 0 s.cell v := by
-  rw [hb] at h ev
-  obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  obtain ⟨_, -, h⟩ := bind_eq_ok h
-  dsimp only at h
-  split at h <;> try cases h
-  cases ht : l.tree with
-  | node _ _ => simp [ht, refuse] at h
-  | leaf _ =>
-    simp only [ht] at h
-    split at h <;> try cases h
-    rw [← (Prod.mk.inj (Except.ok.inj h)).1]
-    simp only [Exp.eval] at ev
-    split at ev <;> try simp only [reduceCtorEq] at ev
-    rename_i path _ _ hpath _ _
-    split at ev <;> try simp only [reduceCtorEq] at ev
-    all_goals
-      rename_i got
-      split at ev <;> try simp only [reduceCtorEq] at ev
-      have hv := holds.view (q := ⟨s.ctx.width, sb.place, l, path⟩) hl hpath got
-      first
-      |
-        exact
-          ⟨_, (Option.some.inj ev).symm,
-            CellOk.top rfl ⟨path, rfl, by simpa [← ht] using hv.1 _ rfl⟩⟩
-      |
-        exact
-          ⟨_, (Option.some.inj ev).symm,
-            CellOk.top rfl ⟨_, rfl, by simpa [← ht] using hv.2 _ _ _ rfl⟩⟩
+/-- Classifies every succeeding `refBound` check into one of the four `RefBoundCase` forms by
+splitting on the syntax of `bound` and inverting `refBound`. -/
+public theorem refBound_cases {cells : List Cell} {bound : Exp} {cell : Cell}
+    {direct : Option (Nat × List Nat)} (h : refBound cells bound = some (.ok (cell, direct))) :
+    RefBoundCase cells bound cell := by
+  have ofVar {idx : Nat} (hv : refBound cells (.atom (.var idx)) = some (.ok (cell, direct))) :
+    cells[idx]? = some cell ∧ cell.ref = true := by
+    dsimp only [refBound] at hv
+    split at hv <;> try cases hv
+    split at hv <;> cases hv
+    exact ⟨‹_›, ‹_›⟩
+  match bound with
+  | .borrow ex p =>
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
+    split at h
+    · cases h
+    exact
+      .borrow ex p l rfl hl (fun nas => by cases hi : l.index <;> simp_all)
+        (Prod.mk.inj (Except.ok.inj h)).1.symm
+  | .slice x p lo hi =>
+    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
+    obtain ⟨llo, hlo, h⟩ := bind_eq_ok h
+    obtain ⟨lhi, hhi, h⟩ := bind_eq_ok h
+    dsimp only at h
+    split at h
+    · cases h
+    have hb : llo.isSecret = false ∧ lhi.isSecret = false := by
+      cases h1 : llo.isSecret <;> cases h2 : lhi.isSecret <;> simp_all
+    cases ht : l.tree with
+    | node _ _ => simp [ht, refuse] at h
+    | leaf s =>
+      simp only [ht] at h
+      split at h
+      · cases h
+      exact
+        .slice x p lo hi l s rfl hl ⟨llo, hlo, hb.1⟩ ⟨lhi, hhi, hb.2⟩
+          (fun nas => by cases hi : l.index <;> simp_all [LabelTree.allSecret]) ht
+          (congrArg Prod.fst (Except.ok.inj h)).symm
+  | .atom (.var idx) =>
+    obtain ⟨hc, hr⟩ := ofVar h
+    exact .atomVar idx rfl hc hr
+  | .read (.var idx) =>
+    obtain ⟨hc, hr⟩ := ofVar h
+    exact .readVar idx rfl hc hr
+  | .atom (.lit ..) | .atom .unit | .read (.field ..) | .read (.index ..) | .read (.deref ..) |
+    .bin .. | .checked .. | .un .. | .borrow2 .. | .len .. | .mk .. | .ctor .. | .call .. |
+    .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. | .brk |
+    .cont | .ret .. => cases h
 
 /-- A term that `refBound` recognises gives, without changing the store, a reference or slice into
 a cell that holds no reference and has the label `refBound` gives. -/
@@ -815,38 +878,45 @@ public theorem refBound_run {s : RefBoundSite}
     (h : refBound s.cells s.bound = some (.ok (s.cell, s.direct))) (holds : Holds s.cells s.st)
     (ev : s.bound.eval s.ctx s.st = some s.res) :
     ∃ v, s.res = .value v s.st.tick ∧ CellOk (s.cell :: s.cells) 0 s.cell v := by
-  match hb : s.bound with
-  | .borrow _ p =>
-    rw [hb] at h ev
-    obtain ⟨l, hl, h⟩ := bind_eq_ok (Option.some.inj h)
-    split at h
-    · cases h
-    · obtain ⟨path, hpath, hres⟩ := Option.map_eq_some_iff.mp ev
-      rw [← (Prod.mk.inj (Except.ok.inj h)).1]
+  have fromCell {idx : Nat} {v : Val} (hc : s.cells[idx]? = some s.cell) (hr : s.cell.ref = true)
+    (hv : s.st.cells[idx]? = some v) : CellOk (s.cell :: s.cells) 0 s.cell v := by
+    obtain ⟨target, rt⟩ := (holds.cell idx s.cell v hc hv).2 hr
+    exact CellOk.top hr ⟨target.path, rt.points, rt.liesIn⟩
+  cases refBound_cases h with
+  | borrow ex p l eq hl _ hcell =>
+    rw [eq] at ev
+    obtain ⟨path, hpath, hres⟩ := Option.map_eq_some_iff.mp ev
+    rw [hcell]
+    exact
+      ⟨_, hres.symm,
+        CellOk.top rfl ⟨path, rfl, holds.resolve (q := ⟨s.ctx.width, p, l, path⟩) ⟨hl, hpath⟩⟩⟩
+  | slice x p lo hi l sec eq hl _ _ _ ht hcell =>
+    rw [eq] at ev
+    rw [hcell]
+    simp only [Exp.eval] at ev
+    split at ev <;> try simp only [reduceCtorEq] at ev
+    rename_i path _ _ hpath _ _
+    split at ev <;> try simp only [reduceCtorEq] at ev
+    · rename_i got
+      split at ev <;> try simp only [reduceCtorEq] at ev
+      have hv := holds.view (q := ⟨s.ctx.width, p, l, path⟩) hl hpath got
       exact
-        ⟨_, hres.symm,
-          CellOk.top rfl ⟨path, rfl, holds.resolve (q := ⟨s.ctx.width, p, l, path⟩) ⟨hl, hpath⟩⟩⟩
-  | .slice x p lo hi => exact refBound_run_slice (sb := ⟨x, p, lo, hi⟩) hb h holds ev
-  | .atom (.var idx) | .read (.var idx) =>
-    rw [hb] at h ev
-    first
-    | ( dsimp only [Exp.eval] at ev
-        split at ev <;> try simp only [reduceCtorEq] at ev
-        rename_i _ hpath
-        simp only [Place.resolve] at hpath
-        split at hpath <;> cases hpath
-        rename_i lt
-        obtain ⟨v, hv, hres⟩ := Option.map_eq_some_iff.mp ev
-        rw [get_var lt] at hv
-        exact ⟨v, hres.symm, refBound_var holds h hv⟩)
-    | ( obtain ⟨v, hv, hres⟩ := Option.map_eq_some_iff.mp ev
-        exact ⟨v, hres.symm, refBound_var holds h hv⟩)
-  | .atom (.lit ..) | .atom .unit | .bin .. | .checked .. | .un .. | .read (.field ..) |
-    .read (.index ..) | .read (.deref ..) | .borrow2 .. | .len .. | .mk .. | .ctor .. | .call .. |
-    .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. | .brk |
-    .cont | .ret .. =>
-    rw [hb] at h
-    cases h
+        ⟨_, (Option.some.inj ev).symm, CellOk.top rfl ⟨path, rfl, by simpa [ht] using hv.1 _ rfl⟩⟩
+    · rename_i got
+      split at ev <;> try simp only [reduceCtorEq] at ev
+      have hv := holds.view (q := ⟨s.ctx.width, p, l, path⟩) hl hpath got
+      exact
+        ⟨_, (Option.some.inj ev).symm, CellOk.top rfl ⟨_, rfl, by simpa [ht] using hv.2 _ _ _ rfl⟩⟩
+  | atomVar idx eq hc hr =>
+    rw [eq] at ev
+    obtain ⟨v, hv, hres⟩ := Option.map_eq_some_iff.mp ev
+    exact ⟨v, hres.symm, fromCell hc hr hv⟩
+  | readVar idx eq hc hr =>
+    rw [eq] at ev
+    have lt := Nat.lt_of_lt_of_eq (List.getElem?_eq_some_iff.mp hc).1 holds.length.symm
+    simp only [Exp.eval, Place.resolve, lt, ite_true, get_var lt] at ev
+    obtain ⟨v, hv, hres⟩ := Option.map_eq_some_iff.mp ev
+    exact ⟨v, hres.symm, fromCell hc hr hv⟩
 
 /-! ## Loop iteration confinement via `Exp.iterate_inv` -/
 
@@ -955,27 +1025,60 @@ public structure CallLabelOk (s : CallLabelSite) (info : CallLabelInfo) : Prop w
 public theorem callLabel_ok {s : CallLabelSite}
     (h : callLabel s.labels s.cells s.pc s.callee s.sig s.args = .ok s.value) :
     ∃ info : CallLabelInfo, CallLabelOk s info := by
-  simp only [callLabel] at h
-  rcases hown : s.labels s.callee with _ | own <;> simp only [hown] at h
-  · cases h
-  obtain ⟨ls, hls, h⟩ := bind_eq_ok h
-  repeat' split at h
-  all_goals
-    first
-    | cases h
-    | ( obtain ⟨_, hw, h⟩ := bind_eq_ok h
-        exact
-          ⟨⟨own, ls⟩,
-            ⟨hown, hls, fun ne => by
-              first
-              | exact (ne _ rfl).elim
-              |
-                (cases hfix :
-                      (own.paramTreesList.all (·.fixed) && own.resTree.fixed &&
-                        (own.paramTreesList == own.params.map SigLabelTree.leaf) &&
-                        (own.resTree == .leaf own.result)) <;>
-                    simp_all),
-              by simp_all, by simp_all, fun _ => by simp_all, hw, (Except.ok.inj h).symm⟩⟩)
+  cases s with
+  | mk labels cells pc callee sig args
+    value =>
+    simp only [callLabel] at h
+    rcases hown : labels callee with _ | own <;> simp only [hown] at h
+    · cases h
+    obtain ⟨ls, hls, h⟩ := bind_eq_ok h
+    have hfix :
+      (∀ sym, callee = .fn sym → False) →
+        (own.paramTreesList.all (·.fixed) && own.resTree.fixed &&
+            (own.paramTreesList == own.params.map SigLabelTree.leaf) &&
+            (own.resTree == .leaf own.result)) =
+          true := by
+      intro ne
+      cases callee with
+      | fn sym => exact (ne sym rfl).elim
+      | externC _
+      | syscall _ =>
+        simp only at h
+        split at h
+        · cases h
+        · cases hval :
+              (own.paramTreesList.all (·.fixed) && own.resTree.fixed &&
+                (own.paramTreesList == own.params.map SigLabelTree.leaf) &&
+                (own.resTree == .leaf own.result)) <;>
+            simp_all
+    have h' :
+      (if !slicesFit own.slices sig.params then
+          refuse "a callee's labels do not say which parameters are slices"
+        else
+          if !flowsAll ls (own.paramTreesList.map (·.at (instOf own.paramTreesList ls))) then
+            refuse "an argument does not flow to its parameter"
+          else
+            if reachesWorld callee own && pc then
+              refuse "a call that reaches the world is made under a secret condition"
+            else do
+              writesOk pc sig.params args ls
+                  (finalLabels callee own sig.params (instOf own.paramTreesList ls))
+              pure (own.resTree.at (instOf own.paramTreesList ls))) =
+        .ok value := by
+      cases callee <;> simp only at h <;> split at h
+      all_goals try cases h
+      all_goals exact h
+    split at h'
+    · cases h'
+    split at h'
+    · cases h'
+    split at h'
+    · cases h'
+    obtain ⟨_, hw, hok⟩ := bind_eq_ok h'
+    exact
+      ⟨⟨own, ls⟩,
+        ⟨hown, hls, hfix, by simp_all, by simp_all, fun _ => by simp_all, hw,
+          (Except.ok.inj hok).symm⟩⟩
 
 /-- Every argument position accepted by `argLabels` has a matching `argLabel` result. -/
 public theorem argLabels_getElem {cells : List Cell} :
@@ -1214,48 +1317,90 @@ public theorem Holds.writeArg {cells : List Cell} {st st' : State} {w : WriteArg
     · exact old x (List.mem_of_mem_drop hx)
   · cases written
 
-/-- Evidence that an exclusive call argument `v` targets a non-reference cell at `(tree, path)` in
-`cells` that is secret whenever `pc = true`. This is proof-only evidence. -/
-private structure WriteArgTarget (cells : List Cell) (pc : Bool) (v : Val) (tree : LabelTree)
-    (path : Path) : Prop where
-  /-- `v` targets `path` -/
-  points : v.target = some path
-  /-- `path` lies in a non-reference cell of label `tree` -/
-  lies : LiesIn cells path tree
-  /-- under a secret program counter, the target cell is all-secret -/
-  secret : pc = true → tree.allSecret = true
+/-- Premises for `Holds.writeBack`. This is proof-only evidence. -/
+private structure WriteBackOk (ce : CheckEnv) (tys : List Ty) (vals finals : List Val)
+    (st : State) : Prop where
+  /-- the store holds `ce.cells` before write-back -/
+  holds : Holds ce.cells st
+  /-- each exclusive argument write keeps `Holds` and preserves public cells under secret `pc` -/
+  step :
+    ∀ (i : Nat) (ty : Ty) (v f : Val) (s₁ s₂ : State),
+      tys[i]? = some ty →
+        ty.isExclusive = true →
+        vals[i]? = some v →
+        refFree f = true →
+        Holds ce.cells s₁ →
+        s₁.writeArg v f = some s₂ → Holds ce.cells s₂ ∧ (ce.pc = true → Keeps ce.cells s₁ s₂)
+  /-- every final value returned by the callee holds no reference -/
+  free : ∀ f ∈ finals, refFree f = true
 
-/-- Writing back final values without references through exclusive arguments that point into cells
-that hold none keeps the store, and keeps the public cells when, under a secret program counter,
-every such cell is secret. -/
-private theorem Holds.writeBack {cells : List Cell} {pc : Bool} :
-    ∀ {tys : List Ty} {vals finals : List Val} {st st' : State},
-      Holds cells st →
-        (∀ (i : Nat) (ty : Ty) (v : Val),
-          tys[i]? = some ty →
-            ty.isExclusive = true →
-            vals[i]? = some v → ∃ l path, WriteArgTarget cells pc v l path) →
-        (∀ f ∈ finals, refFree f = true) →
-        st.writeBack tys vals finals = some st' → Holds cells st' ∧ (pc = true → Keeps cells st st')
-  | [], [], [], st, _, h, _, _, w => by
+/-- Writing back final values without references through exclusive arguments keeps the store, and
+keeps the public cells when each exclusive write does under a secret program counter. -/
+private theorem Holds.writeBack {ce : CheckEnv} {tys : List Ty} {vals finals : List Val}
+    {st st' : State} (ok : WriteBackOk ce tys vals finals st)
+    (w : st.writeBack tys vals finals = some st') :
+    Holds ce.cells st' ∧ (ce.pc = true → Keeps ce.cells st st') := by
+  match tys, vals, finals with
+  | [], [], [] =>
     cases w
-    exact ⟨h, fun _ => Keeps.refl cells st⟩
-  | ty :: tys, v :: vs, finals, st, st', h, args, free, w => by
+    exact ⟨ok.holds, fun _ => Keeps.refl ce.cells st⟩
+  | ty :: tys, v :: vs, finals =>
     simp only [State.writeBack] at w
-    have later := fun i t u ht ex hu => args (i + 1) t u ht ex hu
+    have later := fun i t u f s₁ s₂ ht ex hu => ok.step (i + 1) t u f s₁ s₂ ht ex hu
     split at w
     · split at w <;> try cases w
       split at w <;> try cases w
       rename_i final _ _ _ hw
-      obtain ⟨l, path, tgt⟩ := args 0 ty v rfl ‹_› rfl
       have one :=
-        h.writeArg (w := ⟨v, final, path, l⟩)
-          ⟨tgt.points, tgt.lies, free final (List.mem_cons_self ..)⟩ hw
-      have two := Holds.writeBack one.1 later (fun f hf => free f (List.mem_cons_of_mem _ hf)) w
-      exact ⟨two.1, fun e => (one.2 (tgt.secret e)).trans (two.2 e)⟩
-    · exact Holds.writeBack h later free w
-  | [], [], _ :: _, _, _, _, _, _, w | [], _ :: _, _, _, _, _, _, _, w | _ :: _, [], _, _, _, _, _,
-    _, w => by cases w
+        ok.step 0 ty v final st _ rfl ‹_› rfl (ok.free final (List.mem_cons_self ..)) ok.holds hw
+      have two :=
+        Holds.writeBack (ce := ce) ⟨one.1, later, fun f hf => ok.free f (List.mem_cons_of_mem _ hf)⟩
+          w
+      exact ⟨two.1, fun e => (one.2 e).trans (two.2 e)⟩
+    · exact Holds.writeBack (ce := ce) ⟨ok.holds, later, ok.free⟩ w
+  | [], [], _ :: _ | [], _ :: _, _ | _ :: _, [], _ => cases w
+
+/-- Intermediate values produced by evaluating a Core `.call` expression. This is data. -/
+public structure EvalCallResult where
+  /-- the evaluated argument values -/
+  vals : List Val
+  /-- the values passed across the call boundary -/
+  passed : List Val
+  /-- the callee's result and final values -/
+  res : CallResult
+  /-- the store after write-back -/
+  stAfter : State
+
+/-- Evidence linking `EvalCallResult` to `(Exp.call hd.callee hd.sig hd.args).eval ctx st = some r`.
+This is proof-only evidence. -/
+public structure EvalCallOk (ctx : Ctx) (hd : CallHead) (st : State) (r : Outcome)
+    (ev : EvalCallResult) : Prop where
+  /-- `hd.args` evaluate to `ev.vals` -/
+  valsEq : hd.args.mapM (Atom.eval ctx.width st.cells) = some ev.vals
+  /-- passing `ev.vals` yields `ev.passed` -/
+  passedEq : st.passArgs hd.sig.params ev.vals = some ev.passed
+  /-- invoking `hd.callee` yields `ev.res` -/
+  callEq : ctx.call hd.callee hd.sig ev.passed st.world = some ev.res
+  /-- writing back `ev.res.finals` produces `ev.stAfter` -/
+  writeEq : st.writeBack hd.sig.params ev.vals ev.res.finals = some ev.stAfter
+  /-- the final outcome equals `ev.res.result` with `ev.stAfter.cells`, `ev.res.world`, and ticked
+  steps -/
+  outEq :
+    r =
+      .value ev.res.result
+        { cells := ev.stAfter.cells, world := ev.res.world, steps := st.steps + 1 }
+
+/-- A successful evaluation of `.call` decomposes into argument evaluation, passing, call
+invocation, and write-back by splitting each `Option` bind in `Exp.eval`. -/
+public theorem evalCall_some {ctx : Ctx} {hd : CallHead} {st : State} {r : Outcome}
+    (ev : (Exp.call hd.callee hd.sig hd.args).eval ctx st = some r) :
+    ∃ res : EvalCallResult, EvalCallOk ctx hd st r res := by
+  dsimp only [Exp.eval] at ev
+  split at ev <;> try cases ev
+  split at ev <;> try cases ev
+  split at ev <;> try cases ev
+  obtain ⟨st', hw, rfl⟩ := Option.map_eq_some_iff.mp ev
+  exact ⟨⟨_, _, _, st'⟩, ⟨‹_›, ‹_›, ‹_›, hw, rfl⟩⟩
 
 /-! ## Single-run soundness via `Core.Exp.eval_hoare` -/
 
@@ -1369,72 +1514,78 @@ private theorem leaf_run {ctx : Ctx} {ce : CheckEnv} {e : Exp} {st : State} {out
   | .call .. | .letIn .. | .assign .. | .seq .. | .ite .. | .matchEnum .. | .switch .. | .loop .. =>
     exact leaf.elim
 
-/-- Premises for the call case of `runMode`. This is proof-only evidence. -/
-private structure CallRunPremises (env : Oracle → Env) (width : Width) (o : Oracle) (ce : CheckEnv)
-    (hd : CallHead) (out : Out) (st st' : State) (vals passed : List Val) (r : CallResult) :
-    Prop where
-  /-- the call expression checks to `out` -/
-  checked : ce.check (.call hd.callee hd.sig hd.args) = .ok out
-  /-- the starting store satisfies `Holds` -/
-  holds : Holds ce.cells st
-  /-- `hd.args` evaluate to `vals` -/
-  valsEq : hd.args.mapM (Atom.eval width st.cells) = some vals
-  /-- passing `vals` yields `passed` -/
-  passedEq : st.passArgs hd.sig.params vals = some passed
-  /-- invoking `hd.callee` yields `r` -/
-  callEq : (⟨width, env o, o⟩ : Ctx).call hd.callee hd.sig passed st.world = some r
-  /-- writing back `r.finals` produces `st'` -/
-  writeEq : st.writeBack hd.sig.params vals r.finals = some st'
+/-- Execution inputs and outcome for `call_run`. This is data. -/
+private structure CallRunSite where
+  /-- target word width -/
+  width : Width
+  /-- oracle used during the run -/
+  oracle : Oracle
+  /-- checking environment at the call -/
+  ce : CheckEnv
+  /-- call head -/
+  hd : CallHead
+  /-- checked outcome -/
+  out : Out
+  /-- starting store -/
+  st : State
+  /-- resulting outcome -/
+  res : Outcome
+  /-- decomposed call evaluation result -/
+  ev : EvalCallResult
 
 /-- Call expression case of `runMode`. -/
-private theorem call_run {env : Oracle → Env} {width : Width} {o : Oracle} {ce : CheckEnv}
-    (envOk : EnvLabelled ce.scope.labels env) :
-    ∀ {hd : CallHead} {out : Out} {st st' : State} {vals passed : List Val} {result : CallResult},
-      CallRunPremises env width o ce hd out st st' vals passed result →
-        Ran ⟨ce.cells, ce.pc, out⟩ st
-          (.value result.result
-            { st' with
-              world := result.world, steps := st.steps + 1 }) := by
-  intro hd out st st' vals passed result p
-  obtain ⟨value, hl, rfl⟩ := checkMode_call (hd := hd) p.checked
-  obtain ⟨info, ok⟩ :=
-    callLabel_ok (s := ⟨ce.scope.labels, ce.cells, ce.pc, hd.callee, hd.sig, hd.args, value⟩) hl
+private theorem call_run {env : Oracle → Env} {s : CallRunSite}
+    (envOk : EnvLabelled s.ce.scope.labels env)
+    (checked : s.ce.check (.call s.hd.callee s.hd.sig s.hd.args) = .ok s.out)
+    (holds : Holds s.ce.cells s.st)
+    (ok : EvalCallOk ⟨s.width, env s.oracle, s.oracle⟩ s.hd s.st s.res s.ev) :
+    Ran ⟨s.ce.cells, s.ce.pc, s.out⟩ s.st s.res := by
+  obtain ⟨value, hl, hout⟩ := checkMode_call (hd := s.hd) checked
+  rw [hout]
+  obtain ⟨info, cok⟩ :=
+    callLabel_ok (s :=
+      ⟨s.ce.scope.labels, s.ce.cells, s.ce.pc, s.hd.callee, s.hd.sig, s.hd.args, value⟩) hl
   have each :=
-    p.holds.args (d := ⟨ce.cells, st, width, hd.sig.params, hd.args, vals, info.argTrees⟩) p.valsEq
-      ok.argsOk
+    holds.args (d :=
+      ⟨s.ce.cells, s.st, s.width, s.hd.sig.params, s.hd.args, s.ev.vals, info.argTrees⟩) ok.valsEq
+      cok.argsOk
   have passedFree :=
-    p.holds.passArgs (d := ⟨hd.sig.params, vals, passed⟩)
+    holds.passArgs (d := ⟨s.hd.sig.params, s.ev.vals, s.ev.passed⟩)
       (fun i ty v hty hv => by
         obtain ⟨res, aok⟩ := each i ty v hty hv
         exact
           ⟨fun e => by
             obtain ⟨pt, pts, lies⟩ := aok.byRef e
             exact ⟨⟨pt, res.label⟩, pts, lies⟩, aok.byVal⟩)
-      p.passedEq
-  have back : refFree result.result = true ∧ ∀ f ∈ result.finals, refFree f = true := by
-    have hcall := p.callEq
-    cases hcal : hd.callee <;> rw [hcal] at hcall
-    · exact envOk.refFree _ o _ st.world result passedFree hcall
-    all_goals exact callExtern_refFree ⟨_, _, hd.sig, _, st.world⟩ (by simpa [Ctx.call] using hcall)
+      ok.passedEq
+  have back : refFree s.ev.res.result = true ∧ ∀ f ∈ s.ev.res.finals, refFree f = true := by
+    have hcall := ok.callEq
+    cases hcal : s.hd.callee <;> rw [hcal] at hcall
+    · exact envOk.refFree _ s.oracle _ s.st.world s.ev.res passedFree hcall
+    all_goals
+      exact callExtern_refFree ⟨_, _, s.hd.sig, _, s.st.world⟩ (by simpa [Ctx.call] using hcall)
   have written :=
-    p.holds.writeBack (pc := ce.pc)
-      (fun i ty v hty ex hv => by
+    Holds.writeBack (ce := s.ce)
+      ⟨holds, fun i ty v f s₁ s₂ hty ex hv hfree hs₁ hwa => by
         obtain ⟨res, aok⟩ := each i ty v hty hv
         obtain ⟨pt, pts, lies⟩ := aok.byRef (isByRef_of_isExclusive ex)
+        have hwa' := hs₁.writeArg (w := ⟨v, f, pt, res.label⟩) ⟨pts, lies, hfree⟩ hwa
         exact
-          ⟨res.label, pt,
-            ⟨pts, lies, fun e =>
-              writesOk_secret (by simpa [e] using ok.writes) i ty res.label hty ex aok.labelEq⟩⟩)
-      back.2 p.writeEq
+          ⟨hwa'.1, fun e =>
+            hwa'.2
+              (writesOk_secret (by simpa [e] using cok.writes) i ty res.label hty ex aok.labelEq)⟩,
+        back.2⟩
+      ok.writeEq
+  rw [ok.outEq]
   refine
     ⟨⟨written.1.length, written.1.cell⟩, back.1, fun e =>
       ⟨(written.2 e).length, (written.2 e).same, ?_⟩, nofun⟩
-  have quiet := ok.quiet e
-  cases hcal : hd.callee <;> rw [hcal] at quiet <;> try cases quiet
-  have hfound := ok.found
-  have hcall := p.callEq
+  have quiet := cok.quiet e
+  cases hcal : s.hd.callee <;> rw [hcal] at quiet <;> try cases quiet
+  have hfound := cok.found
+  have hcall := ok.callEq
   rw [hcal] at hcall hfound
-  exact envOk.keeps _ info.own o _ st.world result hfound quiet hcall
+  exact envOk.keeps _ info.own s.oracle _ s.st.world s.ev.res hfound quiet hcall
 
 /-- Execution inputs and outcome for `runMode`. This is data. -/
 public structure RunSite where
@@ -1458,80 +1609,120 @@ private abbrev RanPost (scope : Scope) (e : Exp) (st : State) (r : Outcome) : Pr
   ∀ (ce : CheckEnv) (out : Out),
     ce.scope = scope → ce.check e = .ok out → Holds ce.cells st → Ran ⟨ce.cells, ce.pc, out⟩ st r
 
-/-- Common checking and store premises for a `RanPost` step. This is proof-only evidence. -/
-private structure RanPremises (scope : Scope) (e : Exp) (st : State) (ce : CheckEnv) (out : Out) :
-    Prop where
-  /-- `ce.scope` matches `scope` -/
-  scopeEq : ce.scope = scope
-  /-- `e` checks to `out` under `ce` -/
-  checked : ce.check e = .ok out
-  /-- `st` satisfies `Holds` at `ce.cells` -/
-  holds : Holds ce.cells st
+/-- Context shared across `evalRules_ran` step helpers. This is data. -/
+private structure RanStepCtx where
+  /-- execution context -/
+  ctx : Ctx
+  /-- label checking scope -/
+  scope : Scope
 
-/-- Evaluation steps for the normal `letIn` branch of `evalRules_ran`. This is proof-only
-evidence. -/
-private structure LetInSteps (ctx : Ctx) (bound body : Exp) (st st1 : State) (v : Val)
-    (o : Outcome) : Prop where
-  /-- `bound` evaluates normally to `v` and `st1` -/
-  evBound : bound.eval ctx st.tick = some ⟨.normal v, st1⟩
-  /-- `body` evaluates to `o` after pushing `v` -/
-  evBody : body.eval ctx (st1.push v) = some o
+/-- Step data for `letIn_step_ran`. This is data. -/
+private structure LetInStepSite where
+  /-- declared binding type -/
+  ty : Ty
+  /-- bound initializer expression -/
+  bound : Exp
+  /-- body expression -/
+  body : Exp
+  /-- starting store -/
+  st : State
+  /-- store after evaluating `bound` -/
+  st1 : State
+  /-- value returned by `bound` -/
+  val : Val
+  /-- body outcome before popping the bound cell -/
+  out : Outcome
 
 /-- `letIn` normal-evaluation step of `evalRules_ran`. -/
-private theorem letIn_step_ran {ctx : Ctx} {scope : Scope} {ty : Ty} {bound body : Exp}
-    (ihB : ∀ {s r}, bound.eval ctx s = some r → RanPost scope bound s r)
-    (ihBody : ∀ {s r}, body.eval ctx s = some r → RanPost scope body s r) :
-    ∀ {st st1 : State} {v : Val} {o : Outcome} {ce : CheckEnv} {out : Out},
-      LetInSteps ctx bound body st st1 v o →
-        RanPremises scope (.letIn ty bound body) st ce out →
-        Ran ⟨ce.cells, ce.pc, out⟩ st o.pop := by
-  intro st st1 v o ce out stps p
-  cases checkMode_letIn p.checked with
+private theorem letIn_step_ran {rc : RanStepCtx} {s : LetInStepSite}
+    (evB : s.bound.eval rc.ctx s.st.tick = some ⟨.normal s.val, s.st1⟩)
+    (postB : RanPost rc.scope s.bound s.st.tick ⟨.normal s.val, s.st1⟩)
+    (postBody : RanPost rc.scope s.body (s.st1.push s.val) s.out) :
+    RanPost rc.scope (.letIn s.ty s.bound s.body) s.st s.out.pop := by
+  intro ce out hsc h holds
+  cases checkMode_letIn h with
   | byRef cell direct refOk
     bodyOk =>
     obtain ⟨_, hw, top⟩ :=
-      refBound_run (s := ⟨ce.cells, bound, cell, direct, ctx, st.tick, _⟩) refOk p.holds.tick
-        stps.evBound
-    dsimp only at hw
-    cases hw
+      refBound_run (s := ⟨ce.cells, s.bound, cell, direct, rc.ctx, s.st.tick, _⟩) refOk holds.tick
+        evB
+    simp only [Outcome.value, Outcome.mk.injEq, Signal.normal.injEq] at hw
+    obtain ⟨hwv, hws⟩ := hw
+    rw [hwv, hws] at postBody
     exact
-      (ihBody stps.evBody (ce.push cell (refBoundMode ce.cells ce.mode bound)) out p.scopeEq bodyOk
-            (p.holds.tick.tick.push top)).pop.sub
-        rfl (fun _ => (Keeps.tick ce.cells st).trans (Keeps.tick ce.cells _)) id (fun _ e => e)
+      (postBody (ce.push cell (refBoundMode ce.cells ce.mode s.bound)) out hsc bodyOk
+            (holds.tick.tick.push top)).pop.sub
+        rfl (fun _ => (Keeps.tick ce.cells s.st).trans (Keeps.tick ce.cells _)) id (fun _ e => e)
   | byVal b o' t ok =>
     rw [ok.outEq]
-    have one := ihB stps.evBound ce b p.scopeEq ok.boundOk p.holds.tick
+    have one := postB ce b hsc ok.boundOk holds.tick
     have bodyRan :=
-      ihBody stps.evBody ((ce.raise b.exit).push ⟨t, false⟩ ty.isArr) o' p.scopeEq ok.bodyOk
+      postBody ((ce.raise b.exit).push ⟨t, false⟩ s.ty.isArr) o' hsc ok.bodyOk
         (one.holds.push ⟨fun _ => one.free, nofun⟩)
     exact
       (bodyRan.pop (re := ⟨ce.cells, ce.pc || b.exit, o'⟩)).sub rfl
-        (fun e => (Keeps.tick ce.cells st).trans (one.keeps e)) (by simp_all) (by simp_all [Out.at])
+        (fun e => (Keeps.tick ce.cells s.st).trans (one.keeps e)) (by simp_all)
+        (by simp_all [Out.at])
 
-/-- Evaluation steps for the normal `assign` branch of `evalRules_ran`. This is proof-only
-evidence. -/
-private structure AssignSteps (ctx : Ctx) (p : Place) (rhs : Exp) (st st1 st2 : State) (v : Val)
-    (path : Path) : Prop where
-  /-- `rhs` evaluates normally to `v` and `st1` -/
-  evRhs : rhs.eval ctx st.tick = some ⟨.normal v, st1⟩
-  /-- `p` resolves to `path` in `st1` -/
-  pathEq : p.resolve ctx.width st1 = some path
-  /-- writing `v` at `path` produces `st2` -/
-  setEq : st1.set path v = some st2
+/-- Step data for `letInEarly_step_ran`. This is data. -/
+private structure LetInEarlySite where
+  /-- declared binding type -/
+  ty : Ty
+  /-- bound initializer expression -/
+  bound : Exp
+  /-- body expression -/
+  body : Exp
+  /-- starting store -/
+  st : State
+  /-- early-exit outcome of `bound` -/
+  out : Outcome
+
+/-- `letIn` early-exit step of `evalRules_ran`. -/
+private theorem letInEarly_step_ran {rc : RanStepCtx} {s : LetInEarlySite}
+    (evB : s.bound.eval rc.ctx s.st.tick = some s.out) (notNorm : ∀ v, s.out.signal ≠ .normal v)
+    (postB : RanPost rc.scope s.bound s.st.tick s.out) :
+    RanPost rc.scope (.letIn s.ty s.bound s.body) s.st s.out := by
+  intro ce out hsc h holds
+  cases checkMode_letIn h with
+  | byRef cell direct refOk
+    _ =>
+    obtain ⟨w, hw, -⟩ :=
+      refBound_run (s := ⟨ce.cells, s.bound, cell, direct, rc.ctx, s.st.tick, s.out⟩) refOk
+        holds.tick evB
+    exact (notNorm w (by simpa [Outcome.value] using congrArg Outcome.signal hw)).elim
+  | byVal b _ _ ok =>
+    rw [ok.outEq]
+    exact (postB ce b hsc ok.boundOk holds.tick).subTick rfl id (by simp_all [Out.at])
+
+/-- Step data for `assign_step_ran`. This is data. -/
+private structure AssignStepSite where
+  /-- target place -/
+  place : Place
+  /-- right-hand side expression -/
+  rhs : Exp
+  /-- starting store -/
+  st : State
+  /-- store after evaluating `rhs` -/
+  st1 : State
+  /-- store after writing to `place` -/
+  st2 : State
+  /-- value returned by `rhs` -/
+  val : Val
+  /-- resolved target path -/
+  path : Path
 
 /-- `assign` normal-evaluation step of `evalRules_ran`. -/
-private theorem assign_step_ran {ctx : Ctx} {scope : Scope} {p : Place} {rhs : Exp}
-    (ihRhs : ∀ {s r}, rhs.eval ctx s = some r → RanPost scope rhs s r) :
-    ∀ {st st1 st2 : State} {v : Val} {path : Path} {ce : CheckEnv} {out : Out},
-      AssignSteps ctx p rhs st st1 st2 v path →
-        RanPremises scope (.assign p rhs) st ce out →
-        Ran ⟨ce.cells, ce.pc, out⟩ st (.value .unit st2) := by
-  intro st st1 st2 v path ce out stps pre
-  obtain ⟨r', l, ok⟩ := checkMode_assign pre.checked
+private theorem assign_step_ran {rc : RanStepCtx} {s : AssignStepSite}
+    (postRhs : RanPost rc.scope s.rhs s.st.tick ⟨.normal s.val, s.st1⟩)
+    (hpath : s.place.resolve rc.ctx.width s.st1 = some s.path)
+    (hset : s.st1.set s.path s.val = some s.st2) :
+    RanPost rc.scope (.assign s.place s.rhs) s.st (.value .unit s.st2) := by
+  intro ce out hsc h holds
+  obtain ⟨r', l, ok⟩ := checkMode_assign h
   rw [ok.outEq]
-  have one := ihRhs stps.evRhs ce r' pre.scopeEq ok.rhsOk pre.holds.tick
-  have lies := one.holds.resolve (q := ⟨ctx.width, p, l, path⟩) ⟨ok.placeOk, stps.pathEq⟩
-  have written := one.holds.set lies one.free stps.setEq
+  have one := postRhs ce r' hsc ok.rhsOk holds.tick
+  have lies := one.holds.resolve (q := ⟨rc.ctx.width, s.place, l, s.path⟩) ⟨ok.placeOk, hpath⟩
+  have written := one.holds.set lies one.free hset
   exact
     ⟨written.1, rfl, fun e =>
       (Keeps.tick ce.cells _).trans
@@ -1542,91 +1733,100 @@ private theorem assign_step_ran {ctx : Ctx} {scope : Scope} {p : Place} {rhs : E
               ok.flows))),
       nofun⟩
 
-/-- Evaluation steps for the `matchEnum` branch of `evalRules_ran`. This is proof-only evidence. -/
-private structure MatchEnumSteps (ctx : Ctx) (p : Place) (arms : ExpList) (st : State) (path : Path)
-    (tag : Nat) (payload : Val) (arm : Exp) (r : Outcome) : Prop where
-  /-- `p` resolves to `path` in `st` -/
-  pathEq : p.resolve ctx.width st = some path
-  /-- reading `path` yields `.enum tag payload` -/
-  getEq : st.get path = some (.enum tag payload)
-  /-- arm `tag` of `arms` is `arm` -/
-  armEq : arms.armAt tag = some arm
-  /-- `arm` evaluates to `r` after pushing `payload` -/
-  evArm : arm.eval ctx (st.tick.push payload) = some r
+/-- Step data for `matchEnum_step_ran`. This is data. -/
+private structure MatchEnumStepSite where
+  /-- scrutinee place -/
+  place : Place
+  /-- matched arm lookup -/
+  arm : ArmSite
+  /-- starting store -/
+  st : State
+  /-- resolved scrutinee path -/
+  path : Path
+  /-- scrutinee payload value -/
+  payload : Val
+  /-- arm outcome before popping the payload cell -/
+  res : Outcome
 
 /-- `matchEnum` step of `evalRules_ran`. -/
-private theorem matchEnum_step_ran {ctx : Ctx} {scope : Scope} {p : Place} {arms : ExpList}
-    {arm : Exp} (ihArm : ∀ {s o}, arm.eval ctx s = some o → RanPost scope arm s o) :
-    ∀ {st : State} {path : Path} {tag : Nat} {payload : Val} {r : Outcome} {ce : CheckEnv}
-      {out : Out},
-      MatchEnumSteps ctx p arms st path tag payload arm r →
-        RanPremises scope (.matchEnum p arms) st ce out → Ran ⟨ce.cells, ce.pc, out⟩ st r.pop := by
-  intro st path tag payload r ce out stps pre
-  obtain ⟨l, o', ok⟩ := checkMode_matchEnum pre.checked
+private theorem matchEnum_step_ran {rc : RanStepCtx} {s : MatchEnumStepSite}
+    (hpath : s.place.resolve rc.ctx.width s.st = some s.path)
+    (got : s.st.get s.path = some (.enum s.arm.idx s.payload))
+    (hat : s.arm.arms.armAt s.arm.idx = some s.arm.arm)
+    (postArm : RanPost rc.scope s.arm.arm (s.st.tick.push s.payload) s.res) :
+    RanPost rc.scope (.matchEnum s.place s.arm.arms) s.st s.res.pop := by
+  intro ce out hsc h holds
+  obtain ⟨l, o', ok⟩ := checkMode_matchEnum h
   rw [ok.outEq]
-  obtain ⟨oa, aok⟩ := checkArmsMode_armAt ok.armsOk stps.armEq
-  have lies := pre.holds.resolve (q := ⟨ctx.width, p, l, path⟩) ⟨ok.scrutOk, stps.pathEq⟩
-  have free := pre.holds.get_free (pr := ⟨path, l.tree, .enum tag payload⟩) lies stps.getEq
+  obtain ⟨oa, aok⟩ := checkArmsMode_armAt (s := s.arm) ok.armsOk hat
+  have lies := holds.resolve (q := ⟨rc.ctx.width, s.place, l, s.path⟩) ⟨ok.scrutOk, hpath⟩
+  have free := holds.get_free (pr := ⟨s.path, l.tree, .enum s.arm.idx s.payload⟩) lies got
   dsimp only [Borrow.NoAlias.refFree, pointsBelow] at free
   have armRan :=
-    ihArm stps.evArm (ce.enter (ce.pc || l.tree.isSecret || l.index)) oa pre.scopeEq aok.armOk
-      (pre.holds.tick.push ⟨fun _ => free, nofun⟩)
+    postArm (ce.enter (ce.pc || l.tree.isSecret || l.index)) oa hsc aok.armOk
+      (holds.tick.push ⟨fun _ => free, nofun⟩)
   exact
     (armRan.pop (re := ⟨ce.cells, ce.pc || l.tree.isSecret || l.index, oa⟩)).subTick rfl
       (by simp_all) fun e x => by
       have := aok.exitImp x
       simp_all [Out.at]
 
+/-- Step data for `loop_step_ran`. This is data. -/
+private structure LoopStepSite where
+  /-- loop header -/
+  hd : LoopHead
+  /-- loop body expression -/
+  body : Exp
+  /-- starting store -/
+  st : State
+  /-- evaluated lower bound -/
+  loVal : Nat
+  /-- evaluated upper bound -/
+  hiVal : Nat
+  /-- final loop outcome -/
+  res : Outcome
+
 /-- `loop` step of `evalRules_ran`. -/
-private theorem loop_step_ran {ctx : Ctx} {scope : Scope} {hd : LoopHead} {body : Exp}
-    (ihBody : ∀ {s o}, body.eval ctx s = some o → RanPost scope body s o) :
-    ∀ {st : State} {loVal hiVal : Nat} {r : Outcome} {ce : CheckEnv} {out : Out},
-      Exp.iterate (fun i s => (body.eval ctx (s.push (.scalar hd.ty i))).map Outcome.pop)
-            (hiVal - loVal) loVal st.tick =
-          some r →
-        RanPremises scope (.loop hd.ty hd.lo hd.hi hd.limit body) st ce out →
-        Ran ⟨ce.cells, ce.pc, out⟩ st r := by
-  intro st loVal hiVal r ce out evIter pre
-  obtain ⟨bounds, o', ok⟩ := checkMode_loop (hd := hd) pre.checked
+private theorem loop_step_ran {rc : RanStepCtx} {s : LoopStepSite}
+    (ihBody : ∀ {st' o}, s.body.eval rc.ctx st' = some o → RanPost rc.scope s.body st' o)
+    (evIter :
+      Exp.iterate (fun i st' => (s.body.eval rc.ctx (st'.push (.scalar s.hd.ty i))).map Outcome.pop)
+          (s.hiVal - s.loVal) s.loVal s.st.tick =
+        some s.res) :
+    RanPost rc.scope (.loop s.hd.ty s.hd.lo s.hd.hi s.hd.limit s.body) s.st s.res := by
+  intro ce out hsc h holds
+  obtain ⟨bounds, o', ok⟩ := checkMode_loop (hd := s.hd) h
   let innerPc := ce.pc || bounds.left.isSecret || bounds.right.isSecret
   have ran :=
     iterate_ran (re := ⟨ce.cells, innerPc, o'⟩)
-      (fun i s r' held step => by
+      (fun i st' r' held step => by
         obtain ⟨r'', ran, rfl⟩ := Option.map_eq_some_iff.mp step
         exact
-          (ihBody ran (ce.enter innerPc) o' pre.scopeEq ok.bodyOk
-              (held.push ⟨fun _ => rfl, nofun⟩)).pop)
-      (hiVal - loVal) loVal st.tick r pre.holds.tick evIter
+          (ihBody ran (ce.enter innerPc) o' hsc ok.bodyOk (held.push ⟨fun _ => rfl, nofun⟩)).pop)
+      (s.hiVal - s.loVal) s.loVal s.st.tick s.res holds.tick evIter
   refine ran.subTick rfl (fun e => by simp_all [innerPc]) fun e x => ?_
   cases ok.exitBranch with
   | quiet outEq _ =>
     rw [outEq]
     simp_all [Out.at, innerPc]
-  | recheck _ off _ _ => simp_all [Out.at, innerPc]
+  | recheck _ off _ _ _ => simp_all [Out.at, innerPc]
 
 /-- Structural Hoare rules establishing `Ran` for every `Core.Exp.eval` constructor. -/
 private theorem evalRules_ran {scope : Scope} {env : Oracle → Env} (width : Width) (o : Oracle)
     (envOk : EnvLabelled scope.labels env) : EvalRules ⟨width, env o, o⟩ (RanPost scope)
     where
   leaf hleaf ev ce out _ h holds := leaf_run hleaf h holds ev
-  call hvals hpass hcall hwb ce out hsc h holds :=
-    call_run (by rwa [hsc]) (hd := ⟨_, _, _⟩) ⟨h, holds, hvals, hpass, hcall, hwb⟩
-  letIn ihB ihBody evB evBody ce out hsc h holds :=
-    letIn_step_ran ihB ihBody ⟨evB, evBody⟩ ⟨hsc, h, holds⟩
-  letInEarly ihB evB notNorm ce out hsc h holds := by
-    cases checkMode_letIn h with
-    | byRef cell direct refOk
-      _ =>
-      obtain ⟨_, hw, -⟩ :=
-        refBound_run (s := ⟨ce.cells, _, cell, direct, _, _, _⟩) refOk holds.tick evB
-      dsimp only at hw
-      cases hw
-      exact (notNorm _ rfl).elim
-    | byVal b _ _ ok =>
-      rw [ok.outEq]
-      exact (ihB evB ce b hsc ok.boundOk holds.tick).subTick rfl id (by simp_all [Out.at])
-  assign ihRhs evRhs hpath hset ce out hsc h holds :=
-    assign_step_ran ihRhs ⟨evRhs, hpath, hset⟩ ⟨hsc, h, holds⟩
+  call {callee sig args st vals passed res stAfter} hvals hpass hcall hwb ce out hsc h holds :=
+    call_run (s := ⟨width, o, ce, ⟨callee, sig, args⟩, out, st, _, ⟨vals, passed, res, stAfter⟩⟩)
+      (by rwa [hsc]) h holds ⟨hvals, hpass, hcall, hwb, rfl⟩
+  letIn {ty bound body st v st1 outR} ihB ihBody evB evBody :=
+    letIn_step_ran (rc := ⟨_, _⟩) (s := ⟨ty, bound, body, st, st1, v, outR⟩) evB (ihB evB)
+      (ihBody evBody)
+  letInEarly {ty bound body st outR} ihB evB notNorm :=
+    letInEarly_step_ran (rc := ⟨_, _⟩) (s := ⟨ty, bound, body, st, outR⟩) evB notNorm (ihB evB)
+  assign {place rhs st v st1 path st2} ihRhs evRhs hpath hset :=
+    assign_step_ran (rc := ⟨_, _⟩) (s := ⟨place, rhs, st, st1, st2, v, path⟩) (ihRhs evRhs) hpath
+      hset
   assignEarly ihRhs evRhs _ ce out hsc h holds := by
     obtain ⟨r', _, ok⟩ := checkMode_assign h
     rw [ok.outEq]
@@ -1654,25 +1854,25 @@ private theorem evalRules_ran {scope : Scope} {env : Oracle → Env} (width : Wi
     exact
       (ihE evE (ce.raise lc.isSecret) outs.right hsc ok.elseOk holds.tick).subTick rfl (by simp_all)
         (by simp_all [Out.at])
-  matchEnum ihArm hpath got hat evArm ce out hsc h holds :=
-    matchEnum_step_ran ihArm ⟨hpath, got, hat, evArm⟩ ⟨hsc, h, holds⟩
-  switchCase ihArm _ _ hat evArm ce out hsc h holds := by
-    obtain ⟨la, outs, ok⟩ := checkMode_switch (hd := ⟨_, _⟩) h
+  matchEnum {place arms st path tag payload arm res} ihArm hpath got hat evArm :=
+    matchEnum_step_ran (rc := ⟨_, _⟩) (s := ⟨place, ⟨arms, tag, arm⟩, st, path, payload, res⟩) hpath
+      got hat (ihArm evArm)
+  switchCase {scrut cases arms dflt st n k arm res} ihArm _ _ hat evArm ce out hsc h holds := by
+    obtain ⟨la, outs, ok⟩ := checkMode_switch (hd := ⟨scrut, cases⟩) h
     rw [ok.outEq]
-    obtain ⟨oarm, aok⟩ := checkArmsMode_armAt ok.armsOk hat
+    obtain ⟨oarm, aok⟩ := checkArmsMode_armAt (s := ⟨arms, k, arm⟩) ok.armsOk hat
     exact
       (ihArm evArm (ce.raise la.isSecret) oarm hsc aok.armOk holds.tick).subTick rfl (by simp_all)
-        fun e x => by
-        have := aok.exitImp x
-        simp_all [Out.at]
+        fun _ x => by simp [Out.at, aok.exitImp x]
   switchDefault ihDflt _ _ evDflt ce out hsc h holds := by
     obtain ⟨la, outs, ok⟩ := checkMode_switch (hd := ⟨_, _⟩) h
     rw [ok.outEq]
     exact
       (ihDflt evDflt (ce.raise la.isSecret) outs.right hsc ok.dfltOk holds.tick).subTick rfl
         (by simp_all) (by simp_all [Out.at])
-  loop ihBody _ _ _ evIter ce out hsc h holds :=
-    loop_step_ran (hd := ⟨_, _, _, _⟩) ihBody evIter ⟨hsc, h, holds⟩
+  loop {ty lo hi limit body st loVal hiVal res} ihBody _ _ _ evIter :=
+    loop_step_ran (rc := ⟨_, _⟩) (s := ⟨⟨ty, lo, hi, limit⟩, body, st, loVal, hiVal, res⟩) ihBody
+      evIter
 
 /-- In an environment whose functions meet `EnvLabelled`, a run of a term that Core's label check
 accepts, from a store that holds what the labels `s.ce.cells` say, ends in a store that holds what
