@@ -630,14 +630,26 @@ private theorem stored_place_mem {a o : Nat} (inv : Inv run scope alloc st fst�
     exact inv'
   · rwa [at_ pos]
 
+/-- Preconditions for updating a root non-memory cell in place in `stored_place_root`. This is
+proof-only evidence. -/
+private structure RootStoreReq (run : Run width) (scope : Scope) (fst : Flat.State width.bits)
+    (path : Path) (c : Cell) (v : Val) : Prop where
+  /-- the path targets the root cell directly -/
+  selNil : path.sel = []
+  /-- the cell at `path.root` is `c` -/
+  cellAt : cellAt (cellsOf run scope) path.root = some c
+  /-- the updated Flat state holds `v` in `c` -/
+  holds : Holds width (homeIn run scope) fst c v
+  /-- `v` contains no references above scope `0` -/
+  down : pointsBelow 0 v = true
+
 /-- Updates a root non-memory cell in place when only slots in `c.slots` and fresh temporaries
 changed, keeping memory, `dataAddr`, world, and cost unchanged. -/
 private theorem stored_place_root {c : Cell} (inv : Inv run scope alloc st fst₀)
-    (hRootAt : path.sel = [] ∧ cellAt (cellsOf run scope) path.root = some c)
-    (hHolds : Holds width (homeIn run scope) fst c v ∧ pointsBelow 0 v = true)
+    (req : RootStoreReq run scope fst path c v)
     (hFr : FramePreserved ⟨fun m => m ∈ c.slots ∨ alloc.nextSlot ≤ m, false⟩ 0 fst₀ fst) :
     ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
-  obtain ⟨old, hRoot⟩ := cell_of_cellAt inv hRootAt.2 v
+  obtain ⟨old, hRoot⟩ := cell_of_cellAt inv req.cellAt v
   have hLt := hRoot.lt
   have below :
     ∀ m, m ∈ (cellsOf run scope).flatMap Cell.slots ∨ m ∈ hiddenSlots scope → m < alloc.nextSlot :=
@@ -646,7 +658,7 @@ private theorem stored_place_root {c : Cell} (inv : Inv run scope alloc st fst�
     ⟨_,
       hRoot.setEq _
         (by
-          rw [hRootAt.1]
+          rw [req.selNil]
           rfl),
       inv.update
         ⟨by omega, hRoot.cellAt, fun m hm notIn =>
@@ -656,27 +668,15 @@ private theorem stored_place_root {c : Cell} (inv : Inv run scope alloc st fst�
               rcases hOr with hIn | hGe
               · exact notIn hIn
               · omega),
-          .inl (hFr.mem rfl), hFr.dataAddr, hFr.world, by simpa using hFr.cost, hHolds.1,
-          pointsBelow_mono (Nat.zero_le _) _ hHolds.2⟩⟩
+          .inl (hFr.mem rfl), hFr.dataAddr, hFr.world, by simpa using hFr.cost, req.holds,
+          pointsBelow_mono (Nat.zero_le _) _ req.down⟩⟩
 
-/-- Shared helper for `.slot n` and `.pair n` destinations in `stored_place`: verifies
-`pointsBelow 0 v = true` for a scalar cell and delegates to `stored_place_root`. -/
-private theorem stored_place_scalar {c : Cell} {s : Scalar} (inv : Inv run scope alloc st fst₀)
-    (hCell : path.sel = [] ∧ cellAt (cellsOf run scope) path.root = some c)
-    (hHolds : c.ty = .scalar s ∧ Holds width (homeIn run scope) fst ⟨.scalar s, c.place, true⟩ v)
-    (hFr : FramePreserved ⟨fun m => m ∈ c.slots ∨ alloc.nextSlot ≤ m, false⟩ 0 fst₀ fst) :
-    ∃ st', st.set path v = some st' ∧ Inv run scope alloc st' fst := by
-  have hDown : pointsBelow 0 v = true := by
-    have hH := hHolds.2
-    cases hPl : c.place <;> cases v <;> simp [Holds, hPl, wordOf, Ty.encodeIn, Ty.encode] at hH
-    all_goals rfl
-  exact
-    stored_place_root inv hCell
-      ⟨by
-        cases c
-        cases hHolds.1
-        exact hHolds.2, hDown⟩
-      hFr
+/-- Any value held by a scalar cell contains no references, so it satisfies `pointsBelow 0`. -/
+private theorem pointsBelow_scalar {place : Place} {s : Scalar}
+    (hHolds : Holds width (homeIn run scope) fst ⟨.scalar s, place, true⟩ v) :
+    pointsBelow 0 v = true := by
+  cases place <;> cases v <;> simp [Holds, wordOf, Ty.encodeIn, Ty.encode] at hHolds
+  all_goals rfl
 
 /-- Pair-slot destination case of `stored_place`. -/
 private theorem stored_place_pair {n : Nat} (inv : Inv run scope alloc st fst₀)
@@ -705,11 +705,13 @@ private theorem stored_place_pair {n : Nat} (inv : Inv run scope alloc st fst₀
       omega
     · subst head
       rfl
+  have hHolds : Holds width (homeIn run scope) fst c v := by
+    cases c
+    cases cTy
+    cases cPlace
+    exact hPair.2
   exact
-    stored_place_scalar inv ⟨destOk.home.1, hc⟩
-      ⟨cTy, by
-        rw [cPlace]
-        exact hPair.2⟩
+    stored_place_root inv ⟨destOk.home.1, hc, hHolds, pointsBelow_scalar hPair.2⟩
       ⟨fun m hNot => by
         simp only [not_or, Nat.not_le] at hNot
         rw [hPair.1.slots m hNot.2]
@@ -719,8 +721,8 @@ private theorem stored_place_pair {n : Nat} (inv : Inv run scope alloc st fst₀
         simpa using hPair.1.cost⟩
 
 /-- Storing a value at a place's home sets the place in Core and keeps `Inv`, using
-`Inv.writePath` for a place in memory and `stored_place_root` / `stored_place_scalar` for a
-slot, pair, or `Unit` variable. -/
+`Inv.writePath` for a place in memory and `stored_place_root` for a slot, pair, or `Unit`
+variable. -/
 public theorem stored_place (inv : Inv run scope alloc st fst₀)
     (destOk : PlaceDest run scope alloc fst₀ ty dest path)
     (stored : Stored (homeIn run scope) alloc ty v fst₀ fst dest) (unit : ty = .unit → v = .unit) :
@@ -746,11 +748,13 @@ public theorem stored_place (inv : Inv run scope alloc st fst₀)
         rfl
       · cases old <;> simp [Holds, hp, cTy] at holdsOld
         omega
+    have hHolds : Holds width (homeIn run scope) fst c v := by
+      cases c
+      cases cTy
+      cases cPlace
+      exact holds
     exact
-      stored_place_scalar inv ⟨destOk.home.1, hc⟩
-        ⟨cTy, by
-          rw [cPlace]
-          exact holds⟩
+      stored_place_root inv ⟨destOk.home.1, hc, hHolds, pointsBelow_scalar holds⟩
         ⟨fun m hNot => by
           simp only [not_or, Nat.not_le] at hNot
           rw [fresh.slots m hNot.2]
@@ -768,7 +772,7 @@ public theorem stored_place (inv : Inv run scope alloc st fst₀)
           rw [← hNoneInfo.2]
           exact isUnit)
     exact
-      stored_place_root inv ⟨destOk.home.1, hc⟩ ⟨by simp [Holds, hNoneInfo.1, isUnit], rfl⟩
+      stored_place_root inv ⟨destOk.home.1, hc, by simp [Holds, hNoneInfo.1, isUnit], rfl⟩
         (stored.toFramePreserved.mono ⟨fun _ => Or.inr, id⟩ rfl)
   | wide _ _ => exact False.elim destOk.home
 

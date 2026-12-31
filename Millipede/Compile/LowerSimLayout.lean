@@ -172,12 +172,11 @@ private theorem partAt_apart {ty t₁ t₂ : Ty} {k₁ k₂ off₁ off₂ : Nat}
     · exact .inl (fieldOffsets_apart pos lt o₁ o₂ _ (TyList.shapes_get width fields k₁ t₁ g₁))
     · exact .inr (fieldOffsets_apart pos lt o₂ o₁ _ (TyList.shapes_get width fields k₂ t₂ g₂))
 
-/-- The place a selection finds lies inside the value, by induction on `sel` using
-`partAt_within`. -/
+/-- The place a selection finds lies inside the value. -/
 public theorem selAddr_within (width : Width) :
     ∀ (sel : List Nat) (ty : Ty) (addr a : Nat) (t : Ty),
       selAddr width ty addr sel = some (a, t) → addr ≤ a ∧ a + t.size width ≤ addr + ty.size width
-  | [], _, _, _, _, h => by
+  | [], ty, addr, a, t, h => by
     simp [selAddr] at h
     obtain ⟨rfl, rfl⟩ := h
     omega

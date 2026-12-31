@@ -12,8 +12,8 @@ its code leaves what `Stored` says when the source holds the value as `SrcAt` sa
 `copy_stored_flat`, `copy_stored`, `toDest_stored`, and `toDestWide_stored` establish destination
 storage for scalar, pair, wide 64-bit, and memory sources. `atomSrc_found`, `atomWide_below`,
 and `atomWide_word` locate atoms in registers or memory, `wordToBytes_reaches` writes a word
-piecewise to memory via `tiledWrite_unrolled`, and `FreshPhase.*` lift wide loads into
-`FreshPhase`.
+piecewise to memory via `tiledWrite_unrolled`, and `FreshPhase.*` lift word loads, 32-to-64 sign
+extensions, and wide atom loads into `FreshPhase`.
 -/
 
 namespace Millipede.Lower.Sim
@@ -1616,8 +1616,8 @@ public theorem wordToBytes_reaches {w : Nat} (site : WordToBytesSite w)
       ⟨ok.bits,
         ⟨fun k hk => by
           simp only [tw, Footprint.freshMem] at hk ⊢
-          omega, id⟩⟩
-      ⟨rfl, rfl, rfl⟩
+          omega, id⟩,
+        rfl, rfl, rfl⟩
       (fun _ _ hFr hK =>
         ⟨(hFr.slots site.dst (Nat.ne_of_lt ok.dstBelow)).trans hK.1,
           (hFr.eval_eq fun m hm => by

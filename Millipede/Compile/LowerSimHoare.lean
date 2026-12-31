@@ -263,12 +263,6 @@ public def blockExit : Flat.Outcome w → Flat.Outcome w
   | .branch (d + 1) st => .branch d st
   | out => out
 
-/-- How a `loop` ends when its body ends with `out`, which is not `br 0`. -/
-@[expose]
-public def loopExit : Flat.Outcome w → Flat.Outcome w
-  | .branch (d + 1) st => .branch d st
-  | out => out
-
 /-- Wrapping a statement that ends with `out` in a `block` ends with `blockExit out`, by case
 analysis on `out`. -/
 public theorem Ends.block {body : Flat.Stmt} (h : Ends ctx body st out) :
@@ -279,62 +273,6 @@ public theorem Ends.block {body : Flat.Stmt} (h : Ends ctx body st out) :
   | branch d _ =>
     cases d <;> exact ⟨by simp [blockExit], fuel + 1, by simp [blockExit, Flat.exec, e]⟩
   | _ => exact ⟨by simp [blockExit], fuel + 1, by simp [blockExit, Flat.exec, e]⟩
-
-/-- When a loop body exits without `br 0`, the loop ends with `loopExit out`. -/
-private theorem loopExit_step {body : Flat.Stmt} (h : Ends ctx body st out)
-    (ne : ∀ st', out ≠ .branch 0 st') : Ends ctx (.loop body) st (loopExit out) := by
-  obtain ⟨fueled, fuel, e⟩ := h
-  cases out with
-  | outOfFuel => exact absurd rfl fueled
-  | branch d _ =>
-    cases d with
-    | zero => exact absurd rfl (ne _)
-    | succ _ => exact ⟨by simp [loopExit], fuel + 1, by simp [loopExit, Flat.exec, e]⟩
-  | _ => exact ⟨by simp [loopExit], fuel + 1, by simp [loopExit, Flat.exec, e]⟩
-
-/-- Bounded-iteration induction helper proving `Ends.loop`. -/
-private theorem Ends.loop_aux {body : Flat.Stmt} (inv : Nat → Flat.State w → Prop)
-    (done : Flat.Outcome w → Prop) (count : Nat)
-    (step :
-      ∀ i st,
-        i ≤ count →
-          inv i st →
-          (i < count ∧ ∃ st', Ends ctx body st (.branch 0 st') ∧ inv (i + 1) st') ∨
-            ∃ out, Ends ctx body st out ∧ (∀ st', out ≠ .branch 0 st') ∧ done out) :
-    ∀ k i st,
-      count - i = k →
-        i ≤ count → inv i st → ∃ out, Ends ctx (.loop body) st (loopExit out) ∧ done out
-  | 0, i, st, _, le, holds => by
-    rcases step i st le holds with hCont | ⟨out, hExit⟩
-    · have := hCont.1
-      omega
-    exact ⟨out, loopExit_step hExit.1 hExit.2.1, hExit.2.2⟩
-  | k + 1, i, st, _, le, holds => by
-    rcases step i st le holds with hCont | ⟨out, hExit⟩
-    · obtain ⟨st', hBodyEnds, next⟩ := hCont.2
-      obtain ⟨_, fuel, e⟩ := hBodyEnds
-      obtain ⟨out, hEnds, ok⟩ :=
-        Ends.loop_aux inv done count step k (i + 1) st' (by omega) (by omega) next
-      obtain ⟨fueled, fuel', e'⟩ := hEnds
-      have hBody := exec_more (input := ⟨ctx, body, st⟩) e (by simp) (Nat.le_max_left fuel fuel')
-      have hLoop :=
-        exec_more (input := ⟨ctx, .loop body, st'⟩) e' fueled (Nat.le_max_right fuel fuel')
-      exact ⟨out, ⟨fueled, max fuel fuel' + 1, by simpa only [Flat.exec, hBody] using hLoop⟩, ok⟩
-    · exact ⟨out, loopExit_step hExit.1 hExit.2.1, hExit.2.2⟩
-
-/-- A `loop` whose body either runs an iteration by `br 0` from `inv i` to `inv (i + 1)` while
-`i < count`, or ends some other way that `done` accepts, ends that way, by induction on
-`count - i`. -/
-public theorem Ends.loop {body : Flat.Stmt} (inv : Nat → Flat.State w → Prop)
-    (done : Flat.Outcome w → Prop) (count : Nat)
-    (step :
-      ∀ i st,
-        i ≤ count →
-          inv i st →
-          (i < count ∧ ∃ st', Ends ctx body st (.branch 0 st') ∧ inv (i + 1) st') ∨
-            ∃ out, Ends ctx body st out ∧ (∀ st', out ≠ .branch 0 st') ∧ done out) :
-    ∀ i st, i ≤ count → inv i st → ∃ out, Ends ctx (.loop body) st (loopExit out) ∧ done out :=
-  fun i st le holds => Ends.loop_aux inv done count step (count - i) i st rfl le holds
 
 /-! ## Explicit write-footprints and frame preservation -/
 
@@ -675,7 +613,8 @@ public theorem FlatSpec.weaken {fp₁ fp₂ : Footprint} {d : Nat} {P Q : Flat.S
   let ⟨st', r⟩ := hSpec st hP
   ⟨st', r.reach, r.frame.mono hLe rfl, r.post⟩
 
-/-- Rewrites the cost delta of a `FlatSpec` along an equality `d₁ = d₂`. -/
+/-- Rewrites the cost delta of a `FlatSpec` along an equality `d₁ = d₂`, by substituting
+`hCost`. -/
 public theorem FlatSpec.castCost {d₁ d₂ : Nat} {P Q : Flat.State w → Prop} {code : Flat.Stmt}
     (hSpec : FlatSpec ctx fp d₁ P code Q) (hCost : d₁ = d₂) : FlatSpec ctx fp d₂ P code Q := by
   subst hCost
@@ -877,28 +816,44 @@ private theorem loopCount_exit_iter {spec : LoopCountSpec w} (req : LoopCountReq
       req.invIndep spec.count cur spec.test _ (Nat.le_refl _) (.inl rfl) hInv.inv,
       (set_slots_ne req.cntNeTest).trans hInv.cnt⟩
 
+/-- Executes a `LoopCountSpec` loop from iteration `i` to `spec.count`, exiting the loop with
+`.branch 0` and preserving `LoopStepInv`. -/
+private theorem loopCount_run {spec : LoopCountSpec w} (req : LoopCountReq spec)
+    {st₀ cur : Flat.State w} {i : Nat} (hi : i ≤ spec.count) (hInv : LoopStepInv spec st₀ i cur) :
+    ∃ st',
+      Ends spec.ctx (.loop spec.bodyStmt) cur (.branch 0 st') ∧
+        LoopStepInv spec st₀ spec.count st' := by
+  by_cases hlt : i < spec.count
+  · obtain ⟨next, hBody, hNextInv⟩ := loopCount_step_iter req hlt hInv
+    obtain ⟨st', hTail, hEndInv⟩ := loopCount_run req (i := i + 1) hlt hNextInv
+    obtain ⟨_, fuel, e⟩ := hBody
+    obtain ⟨fueled, fuel', e'⟩ := hTail
+    have h1 :=
+      exec_more (input := ⟨spec.ctx, spec.bodyStmt, cur⟩) e (by simp) (Nat.le_max_left fuel fuel')
+    have h2 :=
+      exec_more (input := ⟨spec.ctx, .loop spec.bodyStmt, next⟩) e' fueled
+        (Nat.le_max_right fuel fuel')
+    exact ⟨st', ⟨fueled, max fuel fuel' + 1, by simpa only [Flat.exec, h1] using h2⟩, hEndInv⟩
+  · have hEq : i = spec.count := by omega
+    subst hEq
+    obtain ⟨st', hExit, hEndInv⟩ := loopCount_exit_iter req hInv
+    obtain ⟨_, fuel, e⟩ := hExit
+    exact ⟨st', ⟨by simp, fuel + 1, by simp [Flat.exec, e]⟩, hEndInv⟩
+termination_by spec.count - i
+
 /-- Hoare rule for a canonical counted loop executing `spec.body` for `spec.count` iterations,
-by `Ends.loop` and `Ends.block`. -/
+by `loopCount_run` and `Ends.block`. -/
 public theorem FlatSpec.loopCount {spec : LoopCountSpec w} (req : LoopCountReq spec) :
     FlatSpec spec.ctx spec.fp (spec.count * spec.bodyCost)
       (fun st => spec.inv 0 st ∧ st.frame.slots spec.cnt = 0) spec.stmt
       (fun st => spec.inv spec.count st ∧ st.frame.slots spec.cnt = BitVec.ofNat w spec.count) := by
   intro st₀ hInit
-  obtain ⟨out, hLoopEnds, hDone⟩ :=
-    Ends.loop (ctx := spec.ctx) (body := spec.bodyStmt) (LoopStepInv spec st₀)
-      (fun out => ∃ st', out = .branch 1 st' ∧ LoopStepInv spec st₀ spec.count st') spec.count
-      (fun i cur hi hInv => by
-        by_cases hlt : i < spec.count
-        · exact Or.inl ⟨hlt, loopCount_step_iter req hlt hInv⟩
-        · have heq : i = spec.count := by omega
-          subst heq
-          obtain ⟨st', hEnd, hInv'⟩ := loopCount_exit_iter req hInv
-          exact Or.inr ⟨.branch 1 st', hEnd, fun _ => nofun, st', rfl, hInv'⟩)
-      0 st₀ (Nat.zero_le _) ⟨by simpa using FramePreserved.refl spec.fp st₀, hInit.1, hInit.2⟩
-  obtain ⟨st', rfl, hInvEnd⟩ := hDone
+  obtain ⟨st', hLoopEnds, hInvEnd⟩ :=
+    loopCount_run req (Nat.zero_le _)
+      ⟨by simpa using FramePreserved.refl spec.fp st₀, hInit.1, hInit.2⟩
   exact
     ⟨st', by
-      simpa [Reaches, LoopCountSpec.stmt, LoopCountSpec.bodyStmt, blockExit, loopExit] using
+      simpa [Reaches, LoopCountSpec.stmt, LoopCountSpec.bodyStmt, blockExit] using
         (Ends.block hLoopEnds).2,
       hInvEnd.frame, hInvEnd.inv, hInvEnd.cnt⟩
 
@@ -950,7 +905,7 @@ private theorem Tiles.append {wb : Nat} :
     exact h₂
   | (_, _) :: _, _, _, _, _, ⟨ho, hle, h₁⟩, h₂ => ⟨ho, hle, Tiles.append h₁ h₂⟩
 
-/-- A tiling covers a non-negative span (`start ≤ stop`). -/
+/-- A tiling covers a non-negative span from `start` to `stop`. -/
 private theorem Tiles.le {wb : Nat} :
     ∀ {ps : List (Nat × Flat.Width)} {start stop : Nat}, Tiles wb ps start stop → start ≤ stop
   | [], _, _, h => Nat.le_of_eq h
