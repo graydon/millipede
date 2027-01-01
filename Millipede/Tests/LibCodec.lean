@@ -325,15 +325,15 @@ private structure DecodeDemoHyp where
       b_vec.toList.take p = Window.rest x2 w_cp ∧ Window.rest x2 a6 = []
 
 private theorem take_slice_eq_list {s x : Slice UInt8} {lo hi n : Nat}
-    (w : Window lo hi) (hhi : w.hi ≤ s.toList.length)
-    (ht : TakeSlice s x w n) : x.toList = (s.toList.drop w.lo).take n := by
+    (w : Window lo hi) (ht : TakeSlice s x w n) : x.toList = (s.toList.drop w.lo).take n := by
   have hw := w.inside
   have hn := ht.lenLe
   have hse := ht.sliceEq
-  split at hse
-  · rename_i hc
+  by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
+  · rw [ite_eq_left hc] at hse
     simp [hse, hc.1, show n = s.toList.length by omega]
-  · simpa using hse
+  · rw [ite_eq_right hc] at hse
+    simpa using hse
 
 private theorem decode_demo_post (h : DecodeDemoHyp) :
     h.ver < 2 ^ 32 ∧ ∃ n, DecodeDemoOk h.r h.rem h.a_vec h.maxPayload h.ver n := by
@@ -363,8 +363,8 @@ private theorem decode_demo_post (h : DecodeDemoHyp) :
     exact h.hb2.1
   have hbe2_w3 := be4_of_take_eq_some hbe2_tk
   have ⟨_, _, hdrop2⟩ := (be4_eq_some _ _ _).mp hbe2_tk
-  have hx1_eq := take_slice_eq_list h.w3 (by omega) ⟨by omega, h.ht1⟩
-  have hx2_eq := take_slice_eq_list h.w3 (by omega) ⟨by omega, h.ht2⟩
+  have hx1_eq := take_slice_eq_list h.w3 ⟨by omega, h.ht1⟩
+  have hx2_eq := take_slice_eq_list h.w3 ⟨by omega, h.ht2⟩
   have hw1 := h.hw1
   have hw_cp := h.hw_cp
   have hcp := h.hcp
