@@ -1912,10 +1912,19 @@ private theorem sliceSignal_len {path a : Path} {l h s n : Nat} {g : Path → Op
     simp only [Option.some.injEq, Signal.normal.injEq, Val.slice.injEq] at hsig
     exact hsig.2.2.symm
 
-/-- Shared two-run evaluation premises for a `refBound`-accepted expression. This is proof-only
-evidence. -/
-public structure RefBoundEval (env : RelEnv) (sp sp' : Pair State) (ctxs : Pair Ctx) (vp : Pair Val)
-    (width : Width) (bound : Exp) (cell : Cell) (direct : Option (Nat × List Nat)) : Prop where
+/-- Shared two-run evaluation inputs and premises for a `refBound`-accepted expression. This is a
+mix of data (`width`, `bound`, `cell`, `direct`) and proof-only evidence (`width₁`, `width₂`,
+`refOk`, `ev₁`, `ev₂`). -/
+private structure RefBoundEval (env : RelEnv) (sp sp' : Pair State) (ctxs : Pair Ctx)
+    (vp : Pair Val) where
+  /-- target word width shared by both contexts -/
+  width : Width
+  /-- expression accepted by `refBound` -/
+  bound : Exp
+  /-- cell assigned to `bound` by `refBound` -/
+  cell : Cell
+  /-- optional direct target returned by `refBound` -/
+  direct : Option (Nat × List Nat)
   /-- first context width equals `width` -/
   width₁ : ctxs.left.width = width
   /-- second context width equals `width` -/
@@ -1929,55 +1938,61 @@ public structure RefBoundEval (env : RelEnv) (sp sp' : Pair State) (ctxs : Pair 
 
 /-- When `refBound` gives a slice, both runs produce slices of the same length even for a secret
 target because a cut slice uses public bounds and a copy reads the variable's cell. -/
-public theorem Rel.refBound_sliceLen {env : RelEnv} {sp sp' : Pair State} {ctxs : Pair Ctx}
-    {vp : Pair Val} (rel : Rel env sp.left sp.right) :
-    ∀ {width : Width} {bound : Exp} {cell : Cell} {direct : Option (Nat × List Nat)},
-      RefBoundEval env sp sp' ctxs vp width bound cell direct →
-        ∀ a₁ a₂ s₁ s₂ n₁ n₂, vp.left = .slice a₁ s₁ n₁ → vp.right = .slice a₂ s₂ n₂ → n₁ = n₂ := by
-  intro width bound cell direct ev a₁ a₂ s₁ s₂ n₁ n₂ heq₁ heq₂
-  have ev₁ := ev.ev₁
-  have ev₂ := ev.ev₂
-  rcases sp' with ⟨st₁', st₂'⟩
-  dsimp only at ev₁ ev₂
-  rw [heq₁] at ev₁
-  rw [heq₂] at ev₂
-  cases refBound_cases ev.refOk with
-  | borrow _ _ _ eq _ _ _ =>
-    subst eq
-    obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp ev₁
-    cases e
-  | slice x p lo hi _ _ eq _ hlo hhi _ _ _ =>
-    subst eq
-    obtain ⟨llo, hlo, hloP⟩ := hlo
-    obtain ⟨lhi, hhi, hhiP⟩ := hhi
-    have hsig := congrArg (Option.map (·.signal)) ev₁
-    have hsig' := congrArg (Option.map (·.signal)) ev₂
-    rw [slice_signal, ev.width₁, rel.atom_scalar (q := ⟨width, lo, llo⟩) ⟨hlo, hloP⟩,
-      rel.atom_scalar (q := ⟨width, hi, lhi⟩) ⟨hhi, hhiP⟩] at hsig
-    rw [slice_signal, ev.width₂] at hsig'
-    simp only [Option.map_some, Outcome.value] at hsig hsig'
-    cases hr₁ : p.resolve width sp.left <;> cases hr₂ : p.resolve width sp.right <;>
-      cases ha : lo.evalScalar width sp.right.cells .usize <;>
-      cases hb' : hi.evalScalar width sp.right.cells .usize <;>
-      simp only [hr₁, hr₂, ha, hb', sliceSignal, reduceCtorEq] at hsig hsig'
-    exact (sliceSignal_len hsig).trans (sliceSignal_len hsig').symm
-  | atomVar idx eq _ _ =>
-    subst eq
-    obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
-    obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
-    cases e₁
-    cases e₂
-    exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
-  | readVar idx eq hc _ =>
-    subst eq
-    have lt := (List.getElem?_eq_some_iff.mp hc).1
-    rw [eval_read_var (Nat.lt_of_lt_of_eq lt rel.holds₁.length.symm)] at ev₁
-    rw [eval_read_var (Nat.lt_of_lt_of_eq lt rel.holds₂.length.symm)] at ev₂
-    obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
-    obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
-    cases e₁
-    cases e₂
-    exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
+private theorem Rel.refBound_sliceLen {env : RelEnv} {sp sp' : Pair State} {ctxs : Pair Ctx}
+    {vp : Pair Val} (rel : Rel env sp.left sp.right) (ev : RefBoundEval env sp sp' ctxs vp) :
+    match vp.left, vp.right with
+    | .slice _ _ n₁, .slice _ _ n₂ => n₁ = n₂
+    | _, _ => True := by
+  cases heq₁ : vp.left with
+  | slice a₁ s₁ n₁ =>
+    cases heq₂ : vp.right with
+    | slice a₂ s₂ n₂ =>
+      have ev₁ := ev.ev₁
+      have ev₂ := ev.ev₂
+      rcases sp' with ⟨st₁', st₂'⟩
+      dsimp only at ev₁ ev₂
+      rw [heq₁] at ev₁
+      rw [heq₂] at ev₂
+      cases refBound_cases ev.refOk with
+      | borrow _ _ _ eq _ _ _ =>
+        rw [eq] at ev₁
+        obtain ⟨_, _, e⟩ := Option.map_eq_some_iff.mp ev₁
+        cases e
+      | slice x p lo hi _ _ eq _ hlo hhi _ _
+        _ =>
+        rw [eq] at ev₁ ev₂
+        obtain ⟨llo, hlo, hloP⟩ := hlo
+        obtain ⟨lhi, hhi, hhiP⟩ := hhi
+        have hsig := congrArg (Option.map (·.signal)) ev₁
+        have hsig' := congrArg (Option.map (·.signal)) ev₂
+        rw [slice_signal, ev.width₁, rel.atom_scalar (q := ⟨ev.width, lo, llo⟩) ⟨hlo, hloP⟩,
+          rel.atom_scalar (q := ⟨ev.width, hi, lhi⟩) ⟨hhi, hhiP⟩] at hsig
+        rw [slice_signal, ev.width₂] at hsig'
+        simp only [Option.map_some, Outcome.value] at hsig hsig'
+        cases hr₁ : p.resolve ev.width sp.left <;> cases hr₂ : p.resolve ev.width sp.right <;>
+          cases ha : lo.evalScalar ev.width sp.right.cells .usize <;>
+          cases hb' : hi.evalScalar ev.width sp.right.cells .usize <;>
+          simp only [hr₁, hr₂, ha, hb', sliceSignal, reduceCtorEq] at hsig hsig'
+        exact (sliceSignal_len hsig).trans (sliceSignal_len hsig').symm
+      | atomVar idx eq _ _ =>
+        rw [eq] at ev₁ ev₂
+        obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
+        obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
+        cases e₁
+        cases e₂
+        exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
+      | readVar idx eq hc _ =>
+        rw [eq] at ev₁ ev₂
+        have lt := (List.getElem?_eq_some_iff.mp hc).1
+        rw [eval_read_var (Nat.lt_of_lt_of_eq lt rel.holds₁.length.symm)] at ev₁
+        rw [eval_read_var (Nat.lt_of_lt_of_eq lt rel.holds₂.length.symm)] at ev₂
+        obtain ⟨_, hv₁, e₁⟩ := Option.map_eq_some_iff.mp ev₁
+        obtain ⟨_, hv₂, e₂⟩ := Option.map_eq_some_iff.mp ev₂
+        cases e₁
+        cases e₂
+        exact rel.sliceLen idx a₁ a₂ s₁ s₂ n₁ n₂ hv₁ hv₂
+    | _ => trivial
+  | _ => trivial
 
 /-- Any cell returned by `refBound` has `ref = true`. -/
 private theorem refBound_ref {cells : List Cell} {bound : Exp} {cell : Cell}
@@ -2327,10 +2342,11 @@ private theorem letIn_ref_pushRel {cfg : LockCfg} {ep : EvalPair} {hd : LetHead}
         cfg.lc.scope)
       (ep.sp.left.tick.tick.push vp.left) (ep.sp.right.tick.tick.push vp.right) := by
   have relT := ok.hyp.rel.rel.tick
-  have ev :
+  let ev :
     RefBoundEval ((cfg.le.forOpt cfg.lopt).modeEnv cfg.lc.scope).toRel ep.sp.tick ep.sp.tick.tick
-      ⟨cfg.lc.ctx₁, cfg.lc.ctx₂⟩ vp cfg.lc.width hd.bound ok.cell ok.direct :=
-    ⟨rfl, rfl, by cases cfg.lopt <;> exact ok.refOk, hx.1, hx.2⟩
+      ⟨cfg.lc.ctx₁, cfg.lc.ctx₂⟩ vp :=
+    ⟨cfg.lc.width, hd.bound, ok.cell, ok.direct, rfl, rfl, by cases cfg.lopt <;> exact ok.refOk,
+      hx.1, hx.2⟩
   obtain ⟨_, hw₁', top₁⟩ :=
     refBound_run (s := ⟨_, hd.bound, ok.cell, ok.direct, cfg.lc.ctx₁, ep.sp.left.tick, _⟩) ok.refOk
       relT.holds₁ hx.1
@@ -2349,7 +2365,10 @@ private theorem letIn_ref_pushRel {cfg : LockCfg} {ep : EvalPair} {hd : LetHead}
             ok.refOk nas
         rw [hx.1, hx.2] at h'
         simpa [Outcome.value] using h', fun nr =>
-        absurd (refBound_ref ok.refOk) (by simpa using nr), relT.refBound_sliceLen ev⟩
+        absurd (refBound_ref ok.refOk) (by simpa using nr), fun _a₁ _a₂ _s₁ _s₂ _n₁ _n₂ h₁ h₂ => by
+        dsimp only at h₁ h₂
+        have hsl := relT.refBound_sliceLen ev
+        rwa [h₁, h₂] at hsl⟩
       (b := refBoundMode cfg.le.cells cfg.le.mode hd.bound) fun lens hm => by
       cases hopt : cfg.lopt with
       | some _ => simp [hopt] at hm
