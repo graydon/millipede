@@ -1166,7 +1166,7 @@ mp prove validateTermModes by
     have := length_range_usize 512
     exact absurd (modes_budget_contradiction (r' := r') (cur := 512) ⟨by omega, by omega, hact.2, by omega⟩) id
   all_goals first
-    | exact window_nested_sub_eq_bounds r r' _ (by assumption) _ | exact window_nested_sub_eq_bounds r _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds r r' (by assumption) _ | exact window_nested_sub_eq_bounds r _ (by assumption) _
     | (try have := r'.inside
        try have := w.inside
        try have := (‹Window _ _›).inside
@@ -1373,7 +1373,7 @@ mp prove decodePtyBody by
     | exact slice_ofVector_bounds _ (by assumption) | exact window_bounds_of_slice_eq _ (by assumption)
     | exact window_sub_bounds_of_slice_eq _ _ (by assumption) | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | (have := slice_len_eq_pair (by assumption : _ = str1Out.toList)
        have := slice_len_eq_pair (by assumption : _ = str2Out.toList)
        exact ⟨by omega, by omega⟩)
@@ -1441,7 +1441,7 @@ mp prove decodeWindowChangeBody by
     | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | (intro _ hd
        cases hd)
   case post.then => exact ⟨(fun _ h => nomatch h), fun _ => by simp [h_then]⟩
@@ -1792,7 +1792,7 @@ mp prove decodeChannelReqBodyExec by
     | exact slice_bounds_zero_self _ | exact slice_len_eq_pair (by assumption)
     | exact slice_ofVector_bounds _ (by assumption) | exact window_bounds_of_slice_eq _ (by assumption)
     | exact window_sub_bounds_of_slice_eq _ _ (by assumption) | exact window_sub_bounds _ _
-    | exact window_sub_eq_bounds _ _ (by assumption) _ | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_sub_eq_bounds _ _ (by assumption) _ | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | exact fun _ hd => nomatch hd | omega
     | (have := slice_len_eq_pair (by assumption : _ = str1Out.toList)
        have := slice_len_eq_pair (by assumption : _ = str2Out.toList)
@@ -2278,7 +2278,7 @@ mp prove decodeChannelRequestExec by
     | exact slice_len_eq_pair (by assumption) | exact slice_ofVector_bounds _ (by assumption) | exact window_sub_bounds _ _
     | exact fun _ hd => nomatch hd | omega
     | exact window_bounds_of_slice_eq _ (by assumption) | exact window_sub_bounds_of_slice_eq _ _ (by assumption)
-    | exact window_sub_eq_bounds _ _ (by assumption) _ | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_sub_eq_bounds _ _ (by assumption) _ | exact window_nested_sub_eq_bounds _ _ (by assumption) _
   mp_case obligation =>
     exfalso
     try have _ := chan_req_hlt_of_ok (h_readBE4.1.1 _ h_ok_3).2

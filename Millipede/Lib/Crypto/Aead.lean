@@ -1051,7 +1051,7 @@ private theorem aeadSeal_ok_post {key : Vector LE4 8} {nonce : Vector LE4 3}
   have hroom := ev.hroom
   obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key ev.kw ev.hkw
   obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce ev.nw ev.hnw
-  have hso' := Rfc8439.span_read (fun _ => ⟨by omega, by omega⟩) ev.hso
+  have hso' := Rfc8439.span_read ⟨fun _ => ⟨by omega, by omega⟩, ev.hso⟩
   have hct :
     ev.ctv.toList.map UInt8.toNat =
       encryptWords (nats ev.kw) 1 (nats ev.nw) (pt.toList.map UInt8.toNat) := by
@@ -1072,7 +1072,7 @@ private theorem aeadSeal_ok_post {key : Vector LE4 8} {nonce : Vector LE4 3}
     ⟨rfl, by
       simp only [Vector.length_toList]
       omega⟩
-  have hsc' := Rfc8439.span_read hsc_cond ev.hsc
+  have hsc' := Rfc8439.span_read ⟨hsc_cond, ev.hsc⟩
   rw [List.drop_zero, ho1] at hsc'
   have hst_cond :
     pt.toList.length = 0 ∧ 16 = out.toList.length →
@@ -1081,7 +1081,7 @@ private theorem aeadSeal_ok_post {key : Vector LE4 8} {nonce : Vector LE4 3}
     ⟨h.1, by
       simp only [Vector.length_toList]
       omega⟩
-  have hst' := Rfc8439.span_read hst_cond ev.hst
+  have hst' := Rfc8439.span_read ⟨hst_cond, ev.hst⟩
   have hlt : ev.tb.toList.length = 16 := by
     rw [Vector.length_toList]
     change ev.st.toList.length = 16
@@ -1295,7 +1295,7 @@ private theorem aeadOpen_ok_post {key : Vector LE4 8} {nonce : Vector LE4 3}
   obtain ⟨hK, hWK⟩ := Rfc8439.fields_words key ev.kw ev.hkw
   obtain ⟨hN, hWN⟩ := Rfc8439.fields_words nonce ev.nw ev.hnw
   obtain ⟨hWT, hT⟩ := ev.hmac hWK hWN
-  have hso' := Rfc8439.span_read (fun _ => ⟨by omega, by omega⟩) ev.hso
+  have hso' := Rfc8439.span_read ⟨fun _ => ⟨by omega, by omega⟩, ev.hso⟩
   have hw' := Rfc8439.span_write (fun _ => ⟨by omega, by omega⟩) ev.hw
   have hlen : (ev.ptv.toList.map UInt8.toNat).length = ct.toList.length := by
     rw [List.length_map, Vector.length_toList]

@@ -105,10 +105,10 @@ mp prove putExt by
     have hsp1 := Lib.Codec.stickyPut_bytes (b := 255) h_stickyPut.1
     have hs :=
       Lib.Proof.sticky_loop_step
-        (by
+        ⟨by
           simp only [List.length_cons, List.length_nil]
-          omega)
-        hinv hsp1
+          omega,
+          hinv, hsp1⟩
     rw [Lib.Proof.replicate_min_succ (show pref.length < rest / 255 by omega)]
     refine ⟨hs.1, fun h hr => ?_, hs.2.2⟩
     have := hs.2.1 h hr
@@ -124,10 +124,10 @@ mp prove putExt by
     have hsp1 := Lib.Codec.stickyPut_bytes (b := UInt8.ofNat (rest % 255)) h_stickyPut.1
     have hs :=
       Lib.Proof.sticky_loop_step
-        (by
+        ⟨by
           simp only [List.length_cons, List.length_nil]
-          omega)
-        hinv hsp1
+          omega,
+          hinv, hsp1⟩
     simp only [List.length_cons, List.length_nil] at hs
     exact hs
 

@@ -918,16 +918,6 @@ exactly `fmt v` from the front of the input, leaving `tail`. -/
 public def Canonical {α : Type} (p : Parser α) (fmt : Format α) : Prop :=
   ∀ bs v tail, p bs = some (v, tail) → bs = fmt v ++ tail
 
-/-- A canonical parser admits at most one byte representation for any value when no trailing
-bytes remain. -/
-public theorem canonical_unique {α : Type} {p : Parser α} {fmt : Format α}
-    (hc : Canonical p fmt) {b₁ b₂ : List UInt8} {v : α}
-    (h₁ : p b₁ = some (v, [])) (h₂ : p b₂ = some (v, [])) : b₁ = b₂ := by
-  have e₁ := hc b₁ v [] h₁
-  have e₂ := hc b₂ v [] h₂
-  simp only [List.append_nil] at e₁ e₂
-  exact e₁.trans e₂.symm
-
 /-- A parser paired with its canonical byte format. This is a mix of data and proof-only
 evidence. -/
 public structure CanonicalParser (α : Type) where
@@ -938,6 +928,15 @@ public structure CanonicalParser (α : Type) where
   /-- every successful parse consumes `fmt v` from the front of the input -/
   canonical : Canonical parse fmt
 
+/-- A canonical parser admits at most one byte representation for any value when no trailing
+bytes remain. -/
+public theorem canonical_unique {α : Type} (c : CanonicalParser α) {b₁ b₂ : List UInt8} {v : α}
+    (h₁ : c.parse b₁ = some (v, [])) (h₂ : c.parse b₂ = some (v, [])) : b₁ = b₂ := by
+  have e₁ := c.canonical b₁ v [] h₁
+  have e₂ := c.canonical b₂ v [] h₂
+  simp only [List.append_nil] at e₁ e₂
+  exact e₁.trans e₂.symm
+
 /-- Two inputs that parse to the same value under a canonical parser share the exact same
 consumed prefix `c.fmt v`, proved by rewriting both inputs via `c.canonical`. -/
 public theorem canonical_prefix_unique {α : Type} (c : CanonicalParser α) {b₁ b₂ r₁ r₂ : List UInt8}
@@ -946,27 +945,25 @@ public theorem canonical_prefix_unique {α : Type} (c : CanonicalParser α) {b�
   rw [c.canonical b₁ v r₁ h₁, c.canonical b₂ v r₂ h₂, List.take_left, List.take_left]
 
 /-- A canonical parser rejects trailing bytes whenever it succeeds with an empty tail. -/
-public theorem canonical_no_trailing {α : Type} {p : Parser α} {fmt : Format α}
-    (hc : Canonical p fmt) {b extra : List UInt8} {v : α}
-    (h₁ : p b = some (v, [])) (h₂ : p (b ++ extra) = some (v, [])) : extra = [] := by
-  have e₁ := hc b v [] h₁
-  have e₂ := hc (b ++ extra) v [] h₂
+public theorem canonical_no_trailing {α : Type} (c : CanonicalParser α) {b extra : List UInt8}
+    {v : α} (h₁ : c.parse b = some (v, [])) (h₂ : c.parse (b ++ extra) = some (v, [])) :
+    extra = [] := by
+  have e₁ := c.canonical b v [] h₁
+  have e₂ := c.canonical (b ++ extra) v [] h₂
   simp only [List.append_nil] at e₁ e₂
   rw [e₁] at e₂
   simpa using e₂
 
-/-- `within frame p = some v` determines `frame = fmt v` when `p` is canonical. -/
-public theorem canonical_within {α : Type} {p : Parser α} {fmt : Format α}
-    (hc : Canonical p fmt) {frame : List UInt8} {v : α}
-    (h : within frame p = some v) : frame = fmt v := by
-  have hp := (within_some frame p v).mp h
-  simpa using hc frame v [] hp
+/-- `within frame c.parse = some v` determines `frame = c.fmt v` when `c` is canonical. -/
+public theorem canonical_within {α : Type} (c : CanonicalParser α) {frame : List UInt8} {v : α}
+    (h : within frame c.parse = some v) : frame = c.fmt v := by
+  have hp := (within_some frame c.parse v).mp h
+  simpa using c.canonical frame v [] hp
 
-/-- Two frames that parse to the same value via `within` are identical when `p` is canonical. -/
-public theorem canonical_within_unique {α : Type} {p : Parser α} {fmt : Format α}
-    (hc : Canonical p fmt) {f₁ f₂ : List UInt8} {v : α}
-    (h₁ : within f₁ p = some v) (h₂ : within f₂ p = some v) : f₁ = f₂ :=
-  (canonical_within hc h₁).trans (canonical_within hc h₂).symm
+/-- Two frames that parse to the same value via `within` are identical when `c` is canonical. -/
+public theorem canonical_within_unique {α : Type} (c : CanonicalParser α) {f₁ f₂ : List UInt8}
+    {v : α} (h₁ : within f₁ c.parse = some v) (h₂ : within f₂ c.parse = some v) : f₁ = f₂ :=
+  (canonical_within c h₁).trans (canonical_within c h₂).symm
 
 /-- Encoding `decodeBE l` at width `l.length` recovers `l`. -/
 public theorem encodeBE_decodeBE (l : List UInt8) : encodeBE l.length (decodeBE l) = l := by
@@ -1148,11 +1145,11 @@ public theorem canonical_mapP_inv {α β : Type} (c : CanonicalParser α) {f : �
     (hinv : ∀ a, inv (f a) = a) : Canonical (mapP f c.parse) (fun b => c.fmt (inv b)) :=
   canonical_mapP c (fun a => by simp [hinv a])
 
-/-- `seqRightP p q` is canonical when `p` consumes a fixed prefix `pre` and `q` is canonical. -/
-public theorem canonical_seqRightP {α β : Type} {p : Parser α} {q : Parser β}
-    {pre : List UInt8} {fmtQ : Format β}
-    (hp : Canonical p (fun _ => pre)) (hq : Canonical q fmtQ) :
-    Canonical (seqRightP p q) (fun v => pre ++ fmtQ v) := by
+/-- `seqRightP p cq.parse` is canonical when `p` consumes a fixed prefix `pre` and `cq` is
+canonical. -/
+public theorem canonical_seqRightP {α β : Type} {p : Parser α} {pre : List UInt8}
+    (hp : Canonical p (fun _ => pre)) (cq : CanonicalParser β) :
+    Canonical (seqRightP p cq.parse) (fun v => pre ++ cq.fmt v) := by
   intro bs v tail h
   simp only [seqRightP] at h
   cases hp' : p bs with
@@ -1160,7 +1157,7 @@ public theorem canonical_seqRightP {α β : Type} {p : Parser α} {q : Parser β
   | some r =>
     rw [hp'] at h
     have e₁ := hp bs r.1 r.2 hp'
-    have e₂ := hq r.2 v tail h
+    have e₂ := cq.canonical r.2 v tail h
     rw [e₁, e₂, List.append_assoc]
 
 /-- `bindP c.parse (fun a => (f a).parse)` is canonical when `fmt` concatenates the two formats,
@@ -1260,7 +1257,7 @@ public theorem canonical_framed {α : Type} (lenC : CanonicalParser Nat)
         rcases h with ⟨rfl, rfl⟩
         have eLen := lenC.canonical bs p.1 p.2 hl
         have eTake := canonical_take p.1 p.2 q.1 q.2 ht
-        have eFrame : q.1 = innerC.fmt a := canonical_within innerC.canonical hw
+        have eFrame : q.1 = innerC.fmt a := canonical_within innerC hw
         have hlenQ : q.1.length = p.1 := by
           obtain ⟨hle, htk, _⟩ := (take_eq_some p.1 p.2 q.1 q.2).mp ht
           rw [htk, List.length_take, Nat.min_eq_left hle]

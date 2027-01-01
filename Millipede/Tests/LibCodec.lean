@@ -219,98 +219,6 @@ private theorem be4_of_take_eq_some {bs tail : List UInt8} {k v : Nat}
   rw [List.take_take, Nat.min_eq_left (by omega)] at hd
   exact (be4_eq_some _ _ _).mpr ⟨by omega, hd, rfl⟩
 
-private theorem decode_demo_post {r_data out x4 x1 x2 x_out : Slice UInt8}
-    {r : Window 0 r_data.toList.length} {w4 : Window 0 x4.toList.length} {b2 : Window w4.lo w4.hi}
-    {w3 : Window r.lo r.hi} {x3 : Window 0 r_data.toList.length} {rem : Window r.lo r.hi}
-    {w2 : Window 0 x1.toList.length} {b1 : Window w2.lo w2.hi} {w1 : Window 0 r_data.toList.length}
-    {w_cp : Window 0 x2.toList.length} {a6 : Window w_cp.lo w_cp.hi}
-    {b_vec : Vector UInt8 x_out.toList.length} {a_vec : Vector UInt8 out.toList.length}
-    {maxPayload : Nat} {fl ver : UInt64} {p : Nat} (hx4 : x4.toList = r_data.toList)
-    (hw4 : w4.lo = r.lo ∧ w4.hi = r.hi) (hw3 : w3.lo = b2.lo ∧ w3.hi = b2.hi)
-    (hx3 : x3.lo = 0 ∧ x3.hi = w3.lo + fl.toNat - w3.lo)
-    (hrem : rem.lo = w3.lo + fl.toNat ∧ rem.hi = w3.hi) (hw2 : w2.lo = x3.lo ∧ w2.hi = x3.hi)
-    (hw1 : w1.lo = b1.lo ∧ w1.hi = b1.hi) (hw_cp : w_cp.lo = w1.lo ∧ w_cp.hi = w1.hi)
-    (hge4 : ¬fl.toNat < 4) (hmax : ¬maxPayload < fl.toNat - 4) (hlen : ¬w3.hi - w3.lo < fl.toNat)
-    (ht1 :
-      if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length then x1.toList = r_data.toList
-      else x1.toList = (r_data.toList.drop w3.lo).take (w3.lo + fl.toNat - w3.lo))
-    (ht2 :
-      if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length then x2.toList = r_data.toList
-      else x2.toList = (r_data.toList.drop w3.lo).take (w3.lo + fl.toNat - w3.lo))
-    (hout : x_out.toList = out.toList) (ha : a_vec.toList = b_vec.toList)
-    (hb1 : be4 (Window.rest x4 w4) = some (fl.toNat, Window.rest x4 b2) ∧ fl < 2 ^ 32)
-    (hb2 : be4 (Window.rest x1 w2) = some (ver.toNat, Window.rest x1 b1) ∧ ver < 2 ^ 32)
-    (hcp :
-      p = w_cp.hi - w_cp.lo ∧
-        p ≤ x_out.toList.length ∧
-        b_vec.toList.take p = Window.rest x2 w_cp ∧ Window.rest x2 a6 = []) :
-    ver < 2 ^ 32 ∧
-      ∃ n,
-        4 + n ≤ r.hi - r.lo ∧
-          n ≤ maxPayload ∧
-          n ≤ out.toList.length ∧
-          be4 (Window.rest r_data r) = some (4 + n, (Window.rest r_data r).drop 4) ∧
-          be4 ((Window.rest r_data r).drop 4) = some (ver.toNat, (Window.rest r_data r).drop 8) ∧
-          a_vec.toList.take n = ((Window.rest r_data r).drop 8).take n ∧
-          Window.rest r_data rem = (Window.rest r_data r).drop (8 + n) := by
-  have hr := r.inside
-  have hw3i := w3.inside
-  have hrest_r : Window.rest x4 w4 = Window.rest r_data r := window_rest_eq_of_eq w4 r hx4 hw4
-  have hrest_b2 : Window.rest x4 b2 = Window.rest r_data w3 :=
-    window_rest_eq_of_eq b2 w3 hx4 ⟨hw3.1.symm, hw3.2.symm⟩
-  have hbe1 : be4 (Window.rest r_data r) = some (fl.toNat, Window.rest r_data w3) := by
-    rw [← hrest_r, ← hrest_b2]
-    exact hb1.1
-  have ⟨h4_r, _, hdrop1⟩ := (be4_eq_some _ _ _).mp hbe1
-  have hlen_r : (Window.rest r_data r).length = r.hi - r.lo := window_rest_len r (Nat.le_refl _)
-  have hlen_w3 : (Window.rest r_data w3).length = w3.hi - w3.lo := window_rest_len w3 hr.2.2.1
-  have ⟨htk, hrem_eq⟩ := take_reader_rest r w3 x3 rem (by omega) ht1 hx3 hrem
-  have hrest_w2 : Window.rest x1 w2 = Window.rest x1 x3 := window_rest_eq_of_eq w2 x3 rfl hw2
-  have hbe2_tk :
-    be4 ((Window.rest r_data w3).take fl.toNat) = some (ver.toNat, Window.rest x1 b1) := by
-    rw [← htk, ← hrest_w2]
-    exact hb2.1
-  have hbe2_w3 : be4 (Window.rest r_data w3) = some (ver.toNat, (Window.rest r_data w3).drop 4) :=
-    be4_of_take_eq_some hbe2_tk
-  have ⟨_, _, hdrop2⟩ := (be4_eq_some _ _ _).mp hbe2_tk
-  have hx12 : x2.toList = x1.toList := by
-    by_cases hc : w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length
-    · rw [ite_eq_left hc] at ht1 ht2
-      rw [ht1, ht2]
-    · rw [ite_eq_right hc] at ht1 ht2
-      rw [ht1, ht2]
-  have hrest_cp : Window.rest x2 w_cp = Window.rest x1 b1 :=
-    window_rest_eq_of_eq w_cp b1 hx12 ⟨by omega, by omega⟩
-  have hn_eq_p : p = fl.toNat - 4 := by
-    have hlen_b1 : (Window.rest x1 b1).length = b1.hi - b1.lo := by
-      have hx1_len : x1.toList.length = fl.toNat := by
-        by_cases hc : w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length
-        · rw [ite_eq_left hc] at ht1
-          rw [ht1]
-          omega
-        · rw [ite_eq_right hc] at ht1
-          rw [ht1, List.length_take, List.length_drop]
-          omega
-      exact
-        window_rest_len b1
-          (by
-            have hw2i := w2.inside
-            omega)
-    have hlen_d2 : (Window.rest x1 b1).length = fl.toNat - 4 := by
-      rw [hdrop2, List.length_drop, List.length_take, hlen_w3, Nat.min_eq_left (by omega)]
-    omega
-  refine ⟨hb2.2, fl.toNat - 4, ?_, by omega, ?_, ?_, ?_, ?_, ?_⟩
-  · have : (Window.rest r_data w3).length = r.hi - r.lo - 4 := by
-      rw [hdrop1, List.length_drop, hlen_r]
-    omega
-  · rw [← hout]
-    omega
-  · rw [← hdrop1, Nat.add_sub_cancel' (show 4 ≤ fl.toNat by omega)]
-    exact hbe1
-  · rwa [hdrop1, List.drop_drop, show 4 + 4 = 8 by decide] at hbe2_w3
-  · rw [ha, ← hn_eq_p, hcp.2.2.1, hrest_cp, hdrop2, List.drop_take, hdrop1, List.drop_drop, hn_eq_p]
-  · rw [hrem_eq, hdrop1, List.drop_drop, show 4 + fl.toNat = 8 + (fl.toNat - 4) by omega]
-
 -- Exercise tag, line-end, scan, and predicate `Reader` combinators.
 mp def readTagAndScan (r : &mut Reader UInt8) (tagLit : &[UInt8]) : Result Unit usize := do
   try? stripLineEnd (&mut r) 256
@@ -355,7 +263,7 @@ mp prove readTagAndScan by
     | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | exact slice_len_eq_pair (by assumption)
     | exact slice_len_eq_vec _ (by assumption)
     | exact slice_ofVector_bounds _ (by assumption)
@@ -379,7 +287,7 @@ mp prove readAllBE by
     | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | exact slice_len_eq_pair (by assumption)
     | exact slice_len_eq_vec _ (by assumption)
     | exact slice_ofVector_bounds _ (by assumption)
@@ -405,7 +313,7 @@ mp prove readAllLEAndPrefixed by
     | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | exact slice_len_eq_pair (by assumption)
     | exact slice_len_eq_vec _ (by assumption)
     | exact slice_ofVector_bounds _ (by assumption)
@@ -450,7 +358,7 @@ mp prove writeAllSticky by
     | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | exact slice_len_eq_pair (by assumption)
     | exact slice_len_eq_vec _ (by assumption)
     | exact slice_ofVector_bounds _ (by assumption)
@@ -497,7 +405,7 @@ mp prove writeAllPublic by
     | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | exact slice_len_eq_pair (by assumption)
     | exact slice_len_eq_vec _ (by assumption)
     | exact slice_ofVector_bounds _ (by assumption)
@@ -505,7 +413,8 @@ mp prove writeAllPublic by
       exact
         ⟨slice_len_le (by assumption) (by omega), slice_len_le (by assumption) (by omega), by
           decide⟩
-    | (refine ⟨by decide, ?_⟩; omega)
+    | ( refine ⟨by decide, ?_⟩
+        omega)
     | exact add_le_of_slice_eq (by assumption : _ = src.toList) (by omega)
     | ( have h1 := congrArg List.length (by assumption : _ = src.toList)
         exact add4_le_of_slice_eq (by assumption : _ = other.toList) (by omega))
@@ -561,7 +470,7 @@ mp prove writeSecretFrame by
     | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
     | exact window_sub_bounds _ _
     | exact window_sub_eq_bounds _ _ (by assumption) _
-    | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+    | exact window_nested_sub_eq_bounds _ _ (by assumption) _
     | exact slice_len_eq_pair (by assumption)
     | exact slice_len_eq_vec _ (by assumption)
     | exact slice_ofVector_bounds _ (by assumption)
@@ -569,7 +478,8 @@ mp prove writeSecretFrame by
       exact
         ⟨slice_len_le (by assumption) (by omega), slice_len_le (by assumption) (by omega), by
           decide⟩
-    | (refine ⟨by decide, ?_⟩; omega)
+    | ( refine ⟨by decide, ?_⟩
+        omega)
     | exact add_le_of_slice_eq (by assumption : _ = key.toList) (by omega)
     | ( have h1 := congrArg List.length (by assumption : _ = key.toList)
         exact add4_le_of_slice_eq (by assumption : _ = tag.toList) (by omega))
@@ -690,23 +600,23 @@ mp prove parseDemoBanner by
       | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
-      | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact window_nested_sub_eq_bounds _ _ (by assumption) _
       | exact slice_len_eq_pair (by assumption)
       | exact slice_ofVector_bounds _ (by assumption)
       | exact fun _ h => Result.noConfusion h
-      | (intro n hn; cases hn)
+      | ( intro n hn
+          cases hn)
       | ( (try simp only [h_findByte.2.2, Window.start_lo, Window.start_hi] at *)
-          mp_norm; omega)
-      | (mp_norm; omega)
+          mp_norm
+          omega)
+      | ( mp_norm
+          omega)
   case
     post.ok.ok.else.else =>
     try simp only [h_findByte.2.2, Window.start_lo, Window.start_hi] at *
     mp_norm
-    apply take_reader_bounds r w
-    case ht => assumption
-    case hlo => assumption
-    case hhi => assumption
-    case hn => omega
+    refine take_reader_bounds r w ⟨⟨?_, by assumption⟩, by assumption, by assumption⟩
+    omega
   case post.ok.ok.else.else.else.then.else.refl =>
     mp_norm
     omega
@@ -748,12 +658,14 @@ mp prove encodeDemoPacket by
       | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
-      | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact window_nested_sub_eq_bounds _ _ (by assumption) _
       | exact slice_len_eq_pair (by assumption)
       | exact slice_len_eq_vec _ (by assumption)
       | exact slice_ofVector_bounds _ (by assumption)
       | exact add_le_of_slice_eq (by assumption : _ = payload.toList) (by omega)
-      | (exfalso; mp_norm; omega)
+      | ( exfalso
+          mp_norm
+          omega)
       | ( have := payload.bounded
           have hlt : 4 + payload.toList.length < 2 ^ 64 := by omega
           simp only [Nat.mod_eq_of_lt hlt] at *
@@ -793,6 +705,182 @@ public mp def decodeDemoPacket (r : &mut Reader UInt8) (maxPayload : usize)
   try? copyToSlice (&mut frame) (&mut out)
   return ok ver
 
+/-- Decoded demo packet postcondition for payload length `n`. -/
+private abbrev DecodeDemoOk {r_data out : Slice UInt8} (r : Window 0 r_data.toList.length)
+    (rem : Window r.lo r.hi) (a_vec : Vector UInt8 out.toList.length)
+    (maxPayload : Nat) (ver : UInt64) (n : Nat) : Prop :=
+  4 + n ≤ r.hi - r.lo ∧
+    n ≤ maxPayload ∧
+    n ≤ out.toList.length ∧
+    be4 (Window.rest r_data r) = some (4 + n, (Window.rest r_data r).drop 4) ∧
+    be4 ((Window.rest r_data r).drop 4) = some (ver.toNat, (Window.rest r_data r).drop 8) ∧
+    a_vec.toList.take n = ((Window.rest r_data r).drop 8).take n ∧
+    Window.rest r_data rem = (Window.rest r_data r).drop (8 + n)
+
+/-- Bundled slices, windows, and step hypotheses for `decode_demo_post`. This is a mix of data
+and proof-only evidence. -/
+private structure DecodeDemoHyp where
+  /-- input backing slice -/
+  r_data : Slice UInt8
+  /-- output backing slice -/
+  out : Slice UInt8
+  /-- slice passed to the outer length `readBE4` -/
+  x4 : Slice UInt8
+  /-- child slice from `takeReader` for version `readBE4` -/
+  x1 : Slice UInt8
+  /-- child slice from `takeReader` for `copyToSlice` -/
+  x2 : Slice UInt8
+  /-- reborrowed output slice passed to `copyToSlice` -/
+  x_out : Slice UInt8
+  /-- initial reader window -/
+  r : Window 0 r_data.toList.length
+  /-- window passed to the outer `readBE4` -/
+  w4 : Window 0 x4.toList.length
+  /-- window returned by the outer `readBE4` -/
+  b2 : Window w4.lo w4.hi
+  /-- reader window after the outer `readBE4` -/
+  w3 : Window r.lo r.hi
+  /-- child window from `takeReader` -/
+  x3 : Window 0 r_data.toList.length
+  /-- remainder window after `takeReader` -/
+  rem : Window r.lo r.hi
+  /-- window passed to the inner `readBE4` -/
+  w2 : Window 0 x1.toList.length
+  /-- window returned by the inner `readBE4` -/
+  b1 : Window w2.lo w2.hi
+  /-- child window after the inner `readBE4` -/
+  w1 : Window 0 r_data.toList.length
+  /-- window passed to `copyToSlice` -/
+  w_cp : Window 0 x2.toList.length
+  /-- output vector written by `copyToSlice` -/
+  b_vec : Vector UInt8 x_out.toList.length
+  /-- final output vector -/
+  a_vec : Vector UInt8 out.toList.length
+  /-- maximum allowed payload length -/
+  maxPayload : Nat
+  /-- decoded frame length -/
+  fl : UInt64
+  /-- decoded version -/
+  ver : UInt64
+  /-- byte count copied to output -/
+  p : Nat
+  /-- outer `readBE4` slice matches `r_data` -/
+  hx4 : x4.toList = r_data.toList
+  /-- `w4` endpoints match `r` -/
+  hw4 : w4.lo = r.lo ∧ w4.hi = r.hi
+  /-- `w3` endpoints match `b2` -/
+  hw3 : w3.lo = b2.lo ∧ w3.hi = b2.hi
+  /-- `x3` spans `[0, fl)` -/
+  hx3 : x3.lo = 0 ∧ x3.hi = w3.lo + fl.toNat - w3.lo
+  /-- `rem` advances `w3` by `fl` -/
+  hrem : rem.lo = w3.lo + fl.toNat ∧ rem.hi = w3.hi
+  /-- `w2` endpoints match `x3` -/
+  hw2 : w2.lo = x3.lo ∧ w2.hi = x3.hi
+  /-- `w1` endpoints match `b1` -/
+  hw1 : w1.lo = b1.lo ∧ w1.hi = b1.hi
+  /-- `w_cp` endpoints match `w1` -/
+  hw_cp : w_cp.lo = w1.lo ∧ w_cp.hi = w1.hi
+  /-- frame length is at least 4 -/
+  hge4 : ¬fl.toNat < 4
+  /-- payload fits within `maxPayload` -/
+  hmax : ¬maxPayload < fl.toNat - 4
+  /-- frame fits inside `w3` -/
+  hlen : ¬w3.hi - w3.lo < fl.toNat
+  /-- `x1` is the `fl`-byte subslice from `w3` -/
+  ht1 :
+    if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length then x1.toList = r_data.toList
+    else x1.toList = (r_data.toList.drop w3.lo).take (w3.lo + fl.toNat - w3.lo)
+  /-- `x2` is the `fl`-byte subslice from `w3` -/
+  ht2 :
+    if w3.lo = 0 ∧ w3.lo + fl.toNat - w3.lo = r_data.toList.length then x2.toList = r_data.toList
+    else x2.toList = (r_data.toList.drop w3.lo).take (w3.lo + fl.toNat - w3.lo)
+  /-- reborrowed output slice matches `out` -/
+  hout : x_out.toList = out.toList
+  /-- final output vector matches `b_vec` -/
+  ha : a_vec.toList = b_vec.toList
+  /-- outer `readBE4` postcondition -/
+  hb1 : be4 (Window.rest x4 w4) = some (fl.toNat, Window.rest x4 b2) ∧ fl < 2 ^ 32
+  /-- inner `readBE4` postcondition -/
+  hb2 : be4 (Window.rest x1 w2) = some (ver.toNat, Window.rest x1 b1) ∧ ver < 2 ^ 32
+  /-- copied byte count equals the source window length -/
+  hcpLen : p = w_cp.hi - w_cp.lo
+  /-- copied byte count fits within the destination slice -/
+  hcpFits : p ≤ x_out.toList.length
+  /-- destination prefix matches the source window bytes -/
+  hcpPrefix : b_vec.toList.take p = Window.rest x2 w_cp
+
+private theorem take_slice_eq_list {s x : Slice UInt8} {lo hi n : Nat}
+    (w : Window lo hi) (ht : TakeSlice s x w n) : x.toList = (s.toList.drop w.lo).take n := by
+  have hw := w.inside
+  have hn := ht.lenLe
+  have hse := ht.sliceEq
+  by_cases hc : w.lo = 0 ∧ w.lo + n - w.lo = s.toList.length
+  · rw [ite_eq_left hc] at hse
+    simp [hse, hc.1, show n = s.toList.length by omega]
+  · rw [ite_eq_right hc] at hse
+    simpa using hse
+
+private theorem decode_demo_post (h : DecodeDemoHyp) :
+    h.ver < 2 ^ 32 ∧ ∃ n, DecodeDemoOk h.r h.rem h.a_vec h.maxPayload h.ver n := by
+  have hr := h.r.inside
+  have hw3i := h.w3.inside
+  have hge4 := h.hge4
+  have hmax := h.hmax
+  have hlen := h.hlen
+  have hrest_r : Window.rest h.x4 h.w4 = Window.rest h.r_data h.r :=
+    window_rest_eq_of_eq h.w4 h.r ⟨h.hx4, h.hw4⟩
+  have hrest_b2 : Window.rest h.x4 h.b2 = Window.rest h.r_data h.w3 :=
+    window_rest_eq_of_eq h.b2 h.w3 ⟨h.hx4, ⟨h.hw3.1.symm, h.hw3.2.symm⟩⟩
+  have hbe1 : be4 (Window.rest h.r_data h.r) = some (h.fl.toNat, Window.rest h.r_data h.w3) := by
+    rw [← hrest_r, ← hrest_b2]
+    exact h.hb1.1
+  have ⟨h4_r, _, hdrop1⟩ := (be4_eq_some _ _ _).mp hbe1
+  have hlen_r : (Window.rest h.r_data h.r).length = h.r.hi - h.r.lo :=
+    window_rest_len h.r (Nat.le_refl _)
+  have hlen_w3 : (Window.rest h.r_data h.w3).length = h.w3.hi - h.w3.lo :=
+    window_rest_len h.w3 (by omega)
+  have ⟨htk, hrem_eq⟩ := take_reader_rest h.r h.x3 h.w3 h.rem ⟨⟨by omega, h.ht1⟩, h.hx3, h.hrem⟩
+  have hrest_w2 : Window.rest h.x1 h.w2 = Window.rest h.x1 h.x3 :=
+    window_rest_eq_of_eq h.w2 h.x3 ⟨rfl, h.hw2⟩
+  have hbe2_tk :
+    be4 ((Window.rest h.r_data h.w3).take h.fl.toNat) = some (h.ver.toNat, Window.rest h.x1 h.b1) := by
+    rw [← htk, ← hrest_w2]
+    exact h.hb2.1
+  have hbe2_w3 := be4_of_take_eq_some hbe2_tk
+  have ⟨_, _, hdrop2⟩ := (be4_eq_some _ _ _).mp hbe2_tk
+  have hx1_eq := take_slice_eq_list h.w3 ⟨by omega, h.ht1⟩
+  have hx2_eq := take_slice_eq_list h.w3 ⟨by omega, h.ht2⟩
+  have hw1 := h.hw1
+  have hw_cp := h.hw_cp
+  have hcpLen := h.hcpLen
+  have hcpFits := h.hcpFits
+  have hrest_cp : Window.rest h.x2 h.w_cp = Window.rest h.x1 h.b1 :=
+    window_rest_eq_of_eq h.w_cp h.b1 ⟨hx2_eq.trans hx1_eq.symm, ⟨by omega, by omega⟩⟩
+  have hn_eq_p : h.p = h.fl.toNat - 4 := by
+    have hx1_len : h.x1.toList.length = h.fl.toNat := by
+      rw [hx1_eq, List.length_take, List.length_drop]
+      omega
+    have hlen_b1 : (Window.rest h.x1 h.b1).length = h.b1.hi - h.b1.lo :=
+      window_rest_len h.b1
+        (by
+          have := h.w2.inside
+          omega)
+    have hlen_d2 : (Window.rest h.x1 h.b1).length = h.fl.toNat - 4 := by
+      rw [hdrop2, List.length_drop, List.length_take, hlen_w3, Nat.min_eq_left (by omega)]
+    omega
+  refine ⟨h.hb2.2, h.fl.toNat - 4, ?_, by omega, ?_, ?_, ?_, ?_, ?_⟩
+  · have : (Window.rest h.r_data h.w3).length = h.r.hi - h.r.lo - 4 := by
+      rw [hdrop1, List.length_drop, hlen_r]
+    omega
+  · rw [← h.hout]
+    omega
+  · rw [← hdrop1, Nat.add_sub_cancel' (show 4 ≤ h.fl.toNat by omega)]
+    exact hbe1
+  · rwa [hdrop1, List.drop_drop, show 4 + 4 = 8 by decide] at hbe2_w3
+  · rw [h.ha, ← hn_eq_p, h.hcpPrefix, hrest_cp, hdrop2, List.drop_take, hdrop1, List.drop_drop,
+      hn_eq_p]
+  · rw [hrem_eq, hdrop1, List.drop_drop, show 4 + h.fl.toNat = 8 + (h.fl.toNat - 4) by omega]
+
 mp prove decodeDemoPacket by
   mp_vcgen
   all_goals
@@ -814,14 +902,18 @@ mp prove decodeDemoPacket by
       | exact window_start_sub_bounds_of_slice_eq _ _ (by assumption)
       | exact window_sub_bounds _ _
       | exact window_sub_eq_bounds _ _ (by assumption) _
-      | exact window_nested_sub_eq_bounds _ _ _ (by assumption) _
+      | exact window_nested_sub_eq_bounds _ _ (by assumption) _
       | exact slice_len_eq_pair (by assumption)
       | exact slice_ofVector_bounds _ (by assumption)
       | exact fun _ h => Result.noConfusion h
-      | (intro ver hv; cases hv)
-      | (mp_norm; omega)
-      | (mp_norm; exact take_reader_bounds _ _ (by omega) (by assumption) rfl rfl)
-      | (mp_norm; exact take_reader_sub_bounds _ _ _ (by omega) (by omega) (by assumption))
+      | ( intro ver hv
+          cases hv)
+      | ( mp_norm
+          omega)
+      | ( mp_norm
+          exact take_reader_bounds _ _ ⟨⟨by omega, by assumption⟩, rfl, rfl⟩)
+      | ( mp_norm
+          exact take_reader_sub_bounds _ _ _ ⟨⟨by omega, by assumption⟩, by omega⟩)
       | omega
   case obligation.ok =>
     have h := h_readBE4.1.1 _ h_ok
@@ -832,14 +924,20 @@ mp prove decodeDemoPacket by
     omega
   case
     post.ok.else.else.else.ok.ok.refl =>
-    apply
-      decode_demo_post (by assumption) (by assumption) (by assumption) (by assumption)
-        (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)
-        (by assumption) (by assumption) (by assumption) (by assumption) (by assumption)
-        (by assumption)
-    · exact h_readBE4.1.1 _ h_ok
-    · exact h_readBE4_2.1.1 _ h_ok_2
-    · exact h_copyToSlice.1.1 _ h_ok_3
+    have hcpRaw := h_copyToSlice.1.1 _ h_ok_3
+    exact
+      decode_demo_post
+        { r_data := _, out := _, x4 := _, x1 := _, x2 := _, x_out := _,
+          r := _, w4 := _, b2 := _, w3 := _, x3 := _, rem := _, w2 := _, b1 := _,
+          w1 := _, w_cp := _, b_vec := _, a_vec := _, maxPayload := _,
+          fl := _, ver := _, p := _,
+          hx4 := by assumption, hw4 := by assumption, hw3 := by assumption,
+          hx3 := by assumption, hrem := by assumption, hw2 := by assumption,
+          hw1 := by assumption, hw_cp := by assumption, hge4 := by assumption,
+          hmax := by assumption, hlen := by assumption, ht1 := by assumption,
+          ht2 := by assumption, hout := by assumption, ha := by assumption,
+          hb1 := h_readBE4.1.1 _ h_ok, hb2 := h_readBE4_2.1.1 _ h_ok_2,
+          hcpLen := hcpRaw.1, hcpFits := hcpRaw.2.1, hcpPrefix := by grind only }
 
 end Demo
 
@@ -940,21 +1038,21 @@ private def fmtTaggedFrame : Format (Nat × List UInt8) :=
 private theorem canonical_taggedFrameParser : Canonical taggedFrameParser fmtTaggedFrame := by
   unfold taggedFrameParser fmtTaggedFrame
   exact canonical_seqRightP (canonical_tag [0x4d, 0x50])
-    (canonical_pair canonical_be2 (fun _ => canonical_lengthPrefixed 64))
+    ⟨_, _, canonical_pair canonical_be2 (fun _ => canonical_lengthPrefixed 64)⟩
 
 example {b₁ b₂ : List UInt8} {v : Nat × List UInt8}
     (h₁ : taggedFrameParser b₁ = some (v, []))
     (h₂ : taggedFrameParser b₂ = some (v, [])) : b₁ = b₂ :=
-  canonical_unique canonical_taggedFrameParser h₁ h₂
+  canonical_unique ⟨_, _, canonical_taggedFrameParser⟩ h₁ h₂
 
 example {b extra : List UInt8} {v : Nat × List UInt8}
     (h₁ : taggedFrameParser b = some (v, []))
     (h₂ : taggedFrameParser (b ++ extra) = some (v, [])) : extra = [] :=
-  canonical_no_trailing canonical_taggedFrameParser h₁ h₂
+  canonical_no_trailing ⟨_, _, canonical_taggedFrameParser⟩ h₁ h₂
 
 example {f₁ f₂ : List UInt8} {v : Nat}
     (h₁ : within f₁ be4 = some v) (h₂ : within f₂ be4 = some v) : f₁ = f₂ :=
-  canonical_within_unique canonical_be4 h₁ h₂
+  canonical_within_unique ⟨_, _, canonical_be4⟩ h₁ h₂
 
 example {bs tail : List UInt8} {v : Nat}
     (h : Parser.be4 bs = some (v, tail)) : bs = Parser.fmtBE 4 v ++ tail :=

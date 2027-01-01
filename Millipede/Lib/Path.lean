@@ -1686,7 +1686,7 @@ mp prove isValidExt by
         done)
     | mp_arith
 
-private theorem beq_append_singleton (a b : List UInt8) (x y : UInt8) (hl : a.length = b.length) :
+private theorem beq_append_singleton {a b : List UInt8} {x y : UInt8} (hl : a.length = b.length) :
     (a ++ [x] == b ++ [y]) = ((a == b) && (x == y)) := by
   by_cases hab : a = b
   · subst hab
@@ -1733,7 +1733,7 @@ mp prove
     refine ⟨by omega, ?_⟩
     simp only [List.take_add_one, List.getElem?_eq_getElem hlt, List.getElem?_eq_getElem hdrop,
       Option.toList_some]
-    rw [beq_append_singleton _ _ _ _ hlen]
+    rw [beq_append_singleton hlen]
     simp only [hge, hpi] at *
     try simp_all [beq_iff_eq]
   case loop_exit.b =>

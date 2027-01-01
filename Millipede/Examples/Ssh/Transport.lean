@@ -780,13 +780,13 @@ public theorem canonical_packetWireSpec :
 /-- Two wire byte sequences that decode to the same `PacketSpec` are identical. -/
 public theorem packetWireSpec_unique {b₁ b₂ : List UInt8} {p : PacketSpec}
     (h₁ : packetWireSpec b₁ = some p) (h₂ : packetWireSpec b₂ = some p) : b₁ = b₂ :=
-  Parser.canonical_unique canonical_packetWireSpec (v := p) (by simp [h₁]) (by simp [h₂])
+  Parser.canonical_unique ⟨_, _, canonical_packetWireSpec⟩ (v := p) (by simp [h₁]) (by simp [h₂])
 
 /-- `packetWireSpec` rejects any non-empty trailing bytes appended to a valid packet. -/
 public theorem packetWireSpec_no_trailing {b extra : List UInt8} {p : PacketSpec}
     (h₁ : packetWireSpec b = some p) (h₂ : packetWireSpec (b ++ extra) = some p) :
     extra = [] :=
-  Parser.canonical_no_trailing canonical_packetWireSpec (b := b) (v := p)
+  Parser.canonical_no_trailing ⟨_, _, canonical_packetWireSpec⟩ (b := b) (v := p)
     (by simp [h₁]) (by simp [h₂])
 
 /-! ## Transport state machine specification (`transportStepSpec`) -/
@@ -1180,7 +1180,7 @@ private theorem take_reader_bounds_0 {s x : Slice UInt8} {lo hi n : Nat}
         have := s.bounded
         simp only [sizeMax_eq] at this
         exact ⟨Nat.le_refl _, Nat.zero_le _, Nat.le_refl _, this⟩ }
-  Codec.take_reader_bounds r { lo := w.lo, hi := w.hi, inside := w.inside } hn ht hsub.1 hsub.2
+  Codec.take_reader_bounds r { lo := w.lo, hi := w.hi, inside := w.inside } ⟨⟨hn, ht⟩, hsub.1, hsub.2⟩
 
 /-! ## Wire codec implementations -/
 
@@ -1668,7 +1668,7 @@ mp prove parseBanner by
          try simp only [Scalar.bound, Scalar.bound_usize, sizeMax_eq] at *
          omega)
       | exact trivial | exact take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
-      | exact (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption) (by omega)
+      | exact (fun r w ht hn => Codec.take_reader_bounds r w ⟨⟨hn, ht⟩, rfl, rfl⟩) _ _ (by assumption) (by omega)
       | (have := window_lo_hi_max w
          exact ⟨by omega, by omega, by omega, by omega⟩)
       | (have htb := take_reader_bounds_0 _ (by assumption) (by assumption) (by omega)
@@ -1688,10 +1688,10 @@ mp prove parseBanner by
     omega
   all_goals
     have hsp := hpb.align_sp h_findByte.2 (window_rest_eq_pair ⟨by assumption, by assumption, by omega, by omega⟩)
-    try (rw [Codec.window_rest_eq_of_eq _ _ rfl (by assumption), Codec.take_reader_sub _ _ (by assumption) (by assumption) (by omega)] at h_allInRange)
+    try (rw [take_reader_sub_eq _ _ ⟨by assumption, by omega, by omega, by omega⟩] at h_allInRange)
     try (have hdash := h_findByte_2.2
          rw [take_reader_sub_eq _ _ ⟨by assumption, by omega, by omega, by omega⟩] at hdash)
-    try (rw [Codec.window_rest_eq_of_eq _ _ (by assumption) (by assumption), window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption), List.drop_drop] at h_allInRange_2)
+    try (rw [Codec.window_rest_eq_of_eq _ _ ⟨by assumption, by assumption⟩, window_rest_advance_and (by assumption), Codec.take_reader_rem _ _ (by assumption), List.drop_drop] at h_allInRange_2)
   all_goals try exact parseBanner_err_post (by
     first
     | exact hpb.spec_none_zero hsp (by assumption)
@@ -2347,7 +2347,7 @@ mp prove decodePacket by
     fail_if_success show Lean.Order.bot _
     first
       | exact trivial | exact absurd u8_add_one_lt_bound (by assumption)
-      | exact (fun r w ht hn => Codec.take_reader_bounds r w hn ht rfl rfl) _ _ (by assumption) (by omega)
+      | exact (fun r w ht hn => Codec.take_reader_bounds r w ⟨⟨hn, ht⟩, rfl, rfl⟩) _ _ (by assumption) (by omega)
       | exact window_add_bounds _ _ (by omega) | exact window_add_bounds_sub _ _ _ (by omega)
       | omega | grind (splits := 0) only [Slice.bounded, Window.inside, Vector.length_toList, sizeMax_eq])
   all_goals try (

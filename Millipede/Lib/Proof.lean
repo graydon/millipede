@@ -20,20 +20,21 @@ namespace Millipede.Lib.Proof
 
 /-! ## Sticky-writer chaining -/
 
+/-- Sticky-writer append transition from `(ok, out, lo, hi)` to `(ok', out', lo', hi')` appending
+`bytes` when `need` bytes of room suffice, advancing `lo` by `adv`. -/
+public abbrev StickyStep {α : Type} (ok ok' : Bool) (out out' bytes : List α)
+    (lo lo' hi hi' need adv : Nat) : Prop :=
+  (ok' = true → ok = true ∧ out' = out ++ bytes) ∧
+    (ok = true → lo + need ≤ hi → ok' = true ∧ lo' = lo + adv) ∧ hi' = hi
+
 /-- Compose two consecutive sticky-writer operations whose append/room postconditions follow the
-standard `(ok' → ok ∧ out' = out ++ bs) ∧ (ok → lo + bs.length ≤ hi → ok' ∧ lo' = lo + bs.length) ∧ hi' = hi`
-shape. -/
-public theorem sticky_chain {α : Type} {ok ok₁ ok₂ : Bool} {out out₁ out₂ : List α}
-    {lo lo₁ lo₂ hi hi₁ hi₂ : Nat} {b₁ b₂ : List α}
-    (h₁ : (ok₁ = true → ok = true ∧ out₁ = out ++ b₁) ∧
-      (ok = true → lo + b₁.length ≤ hi →
-        ok₁ = true ∧ lo₁ = lo + b₁.length) ∧ hi₁ = hi)
-    (h₂ : (ok₂ = true → ok₁ = true ∧ out₂ = out₁ ++ b₂) ∧
-      (ok₁ = true → lo₁ + b₂.length ≤ hi₁ →
-        ok₂ = true ∧ lo₂ = lo₁ + b₂.length) ∧ hi₂ = hi₁) :
-    (ok₂ = true → ok = true ∧ out₂ = out ++ (b₁ ++ b₂)) ∧
-      (ok = true → lo + (b₁.length + b₂.length) ≤ hi →
-        ok₂ = true ∧ lo₂ = lo + (b₁.length + b₂.length)) ∧ hi₂ = hi := by
+`StickyStep` shape. -/
+public theorem sticky_chain {α : Type} {ok ok₁ ok₂ : Bool} {out out₁ out₂ b₁ b₂ : List α}
+    {lo lo₁ lo₂ hi hi₁ hi₂ : Nat}
+    (h₁ : StickyStep ok ok₁ out out₁ b₁ lo lo₁ hi hi₁ b₁.length b₁.length)
+    (h₂ : StickyStep ok₁ ok₂ out₁ out₂ b₂ lo₁ lo₂ hi₁ hi₂ b₂.length b₂.length) :
+    StickyStep ok ok₂ out out₂ (b₁ ++ b₂) lo lo₂ hi hi₂ (b₁.length + b₂.length)
+      (b₁.length + b₂.length) := by
   refine ⟨fun h => ?_, fun h hroom => ?_, h₂.2.2.trans h₁.2.2⟩
   · obtain ⟨h1, rfl⟩ := h₂.1 h
     obtain ⟨h0, rfl⟩ := h₁.1 h1
@@ -42,24 +43,30 @@ public theorem sticky_chain {α : Type} {ok ok₁ ok₂ : Bool} {out out₁ out�
     obtain ⟨h2, hl2⟩ := h₂.2.1 h1 (by omega)
     exact ⟨h2, by omega⟩
 
+/-- Evidence for advancing a bounded sticky-writer loop invariant by one write step. This is
+proof-only evidence. -/
+public structure StickyLoopStepHyp {α : Type} (ok ok₁ ok₂ : Bool) (out out₁ out₂ b₁ b₂ : List α)
+    (lo lo₁ lo₂ hi hi₁ hi₂ need len₁ : Nat) : Prop where
+  /-- total advance fits within the loop's room requirement `need` -/
+  fits : len₁ + b₂.length ≤ need
+  /-- prior loop invariant -/
+  prefixStep : StickyStep ok ok₁ out out₁ b₁ lo lo₁ hi hi₁ need len₁
+  /-- next single write step -/
+  nextStep : StickyStep ok₁ ok₂ out₁ out₂ b₂ lo₁ lo₂ hi₁ hi₂ b₂.length b₂.length
+
 /-- Advance a sticky-writer loop invariant by one step with a bounded total requirement `need`. -/
-public theorem sticky_loop_step {α : Type} {ok ok₁ ok₂ : Bool} {out out₁ out₂ : List α}
-    {lo lo₁ lo₂ hi hi₁ hi₂ need len₁ : Nat} {b₁ b₂ : List α}
-    (hle : len₁ + b₂.length ≤ need)
-    (h₁ : (ok₁ = true → ok = true ∧ out₁ = out ++ b₁) ∧
-      (ok = true → lo + need ≤ hi → ok₁ = true ∧ lo₁ = lo + len₁) ∧ hi₁ = hi)
-    (h₂ : (ok₂ = true → ok₁ = true ∧ out₂ = out₁ ++ b₂) ∧
-      (ok₁ = true → lo₁ + b₂.length ≤ hi₁ →
-        ok₂ = true ∧ lo₂ = lo₁ + b₂.length) ∧ hi₂ = hi₁) :
-    (ok₂ = true → ok = true ∧ out₂ = out ++ (b₁ ++ b₂)) ∧
-      (ok = true → lo + need ≤ hi →
-        ok₂ = true ∧ lo₂ = lo + (len₁ + b₂.length)) ∧ hi₂ = hi := by
-  refine ⟨fun h => ?_, fun h hroom => ?_, h₂.2.2.trans h₁.2.2⟩
-  · obtain ⟨h1, rfl⟩ := h₂.1 h
-    obtain ⟨h0, rfl⟩ := h₁.1 h1
+public theorem sticky_loop_step {α : Type} {ok ok₁ ok₂ : Bool} {out out₁ out₂ b₁ b₂ : List α}
+    {lo lo₁ lo₂ hi hi₁ hi₂ need len₁ : Nat}
+    (h : StickyLoopStepHyp ok ok₁ ok₂ out out₁ out₂ b₁ b₂ lo lo₁ lo₂ hi hi₁ hi₂ need len₁) :
+    StickyStep ok ok₂ out out₂ (b₁ ++ b₂) lo lo₂ hi hi₂ need (len₁ + b₂.length) := by
+  have hle := h.fits
+  refine ⟨fun hok => ?_, fun hok hroom => ?_, h.nextStep.2.2.trans h.prefixStep.2.2⟩
+  · obtain ⟨h1, rfl⟩ := h.nextStep.1 hok
+    obtain ⟨h0, rfl⟩ := h.prefixStep.1 h1
     exact ⟨h0, List.append_assoc _ _ _⟩
-  · obtain ⟨h1, hl1⟩ := h₁.2.1 h hroom
-    obtain ⟨h2, hl2⟩ := h₂.2.1 h1 (by omega)
+  · obtain ⟨h1, hl1⟩ := h.prefixStep.2.1 hok hroom
+    have hhi₁ := h.prefixStep.2.2
+    obtain ⟨h2, hl2⟩ := h.nextStep.2.1 h1 (by omega)
     exact ⟨h2, by omega⟩
 
 /-! ## Byte-order and list helpers -/

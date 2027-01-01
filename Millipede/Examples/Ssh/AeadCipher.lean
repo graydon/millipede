@@ -253,7 +253,7 @@ public theorem sshChaChaLengthMask_involutive (k1 : List Nat) (seq : Nat) (lenBy
   have hnw : (Rfc8439.leWords (sshNonceNatsBE seq)).length = 3 := by
     simp [Rfc8439.length_leWords, sshNonceNatsBE]
   simp only [sshChaChaLengthMaskSpec, Rfc8439.encrypt]
-  exact Rfc8439.encryptWords_encryptWords _ 0 _ _ hkw hnw
+  exact Rfc8439.encryptWords_encryptWords 0 _ hkw hnw
 
 /-- Pure OpenSSH `chacha20-poly1305@openssh.com` Poly1305 MAC over raw `encLen || ct`
 (without RFC 8439 `pad16` zero-padding or length trailer) using the ChaCha20 block-0 one-time key
@@ -291,7 +291,7 @@ public theorem openSshOpenSpec_sealSpec (key encLen pt : List Nat) (seq : Nat)
   have hnw : (Rfc8439.leWords (sshNonceNatsBE seq)).length = 3 := by
     simp [Rfc8439.length_leWords, sshNonceNatsBE]
   simp only [openSshOpenSpec, ↓reduceIte, Rfc8439.encrypt]
-  exact congrArg some (Rfc8439.encryptWords_encryptWords _ 1 _ _ hkw hnw)
+  exact congrArg some (Rfc8439.encryptWords_encryptWords 1 _ hkw hnw)
 
 /-- Pure OpenSSH `chacha20-poly1305@openssh.com` tag rejection: any mismatched tag returns
 `none`. -/
@@ -959,13 +959,13 @@ private theorem polyBlockNoPad_spec (a : PolyBlockArgs) :
         (limbs a.st.acc + a.t0.toNat + 2 ^ 32 * a.t1.toNat + 2 ^ 64 * a.t2.toNat +
           2 ^ 96 * a.t3.toNat) * limbs a.st.r % Rfc8439.prime := by
   intro h0 h1 h2 h3 h4 r0 r1 r2 r3 r4 s1 s2 s3 s4 d0 d1 d2 d3 d4 e0 acc'
-  have hkl := keyLimbs a.t0 a.t1 a.t2 a.t3 a.ht0 a.ht1 a.ht2 a.ht3
-  have hb0 := hkl.1
-  have hb1 := hkl.2.1
-  have hb2 := hkl.2.2.1
-  have hb3 := hkl.2.2.2.1
-  have hb4 := hkl.2.2.2.2.1
-  have hv := hkl.2.2.2.2.2
+  have hkl := keyLimbs a.t0 a.t1 a.t2 a.t3 ⟨a.ht0, a.ht1, a.ht2, a.ht3⟩
+  have hb0 := hkl.b0
+  have hb1 := hkl.b1
+  have hb2 := hkl.b2
+  have hb3 := hkl.b3
+  have hb4 := hkl.b4
+  have hv := hkl.valEq
   have hc0 := a.hacc.1
   have hc1 := a.hacc.2.1
   have hc2 := a.hacc.2.2.1
@@ -1295,26 +1295,26 @@ private theorem tagUnpack_step (s : TagUnpackStep) :
 private theorem span_read_zero {α : Type} {l x : List α} {len : Nat}
     (h : if True ∧ len = l.length then x = l else x = (l.drop 0).take len) :
     x = (l.drop 0).take len :=
-  Rfc8439.span_read (fun hc => ⟨rfl, by
+  Rfc8439.span_read ⟨fun hc => ⟨rfl, by
     have := hc.2
-    omega⟩) h
+    omega⟩, h⟩
 
 /-- Specialize `Rfc8439.span_read` to slices starting at offset `0` on a `Vector UInt8 4160`. -/
 private theorem span_read_zero_4160 {l : Vector UInt8 4160} {x : List UInt8} {len : Nat}
     (h : if True ∧ len = 4160 then x = l.toList else x = (l.toList.drop 0).take len) :
     x = (l.toList.drop 0).take len :=
-  Rfc8439.span_read (fun hc => ⟨rfl, by
+  Rfc8439.span_read ⟨fun hc => ⟨rfl, by
     have := hc.2
     simp only [Vector.length_toList]
-    omega⟩) h
+    omega⟩, h⟩
 
 /-- Specialize `Rfc8439.span_read` to slices starting at offset `4` on a `Vector UInt8 4160`. -/
 private theorem span_read_off4_4160 {l : Vector UInt8 4160} {x : List UInt8} {len : Nat}
     (h : if 4 = 0 ∧ len = 4160 then x = l.toList else x = (l.toList.drop 4).take len) :
     x = (l.toList.drop 4).take len :=
-  Rfc8439.span_read (fun hc => by
+  Rfc8439.span_read ⟨fun hc => by
     have := hc.1
-    omega) h
+    omega, h⟩
 
 /-- Specialize `Rfc8439.span_write` to slices starting at offset `4` on a `Vector UInt8 4160`. -/
 private theorem span_write_off4_4160 {l : Vector UInt8 4160} {a v : List UInt8} {len hi : Nat}
@@ -2170,14 +2170,44 @@ private mp def sshChaChaXorInPlace (kw : &Arr (Secret UInt64) 8) (nw : &Arr UInt
         buf[off + 2] := buf[off + 2] ^^^ lowByte (w >>> 16)
         buf[off + 3] := buf[off + 3] ^^^ lowByte (w >>> 24)
 
+/-- Close `sshChaChaXorInPlace`'s outer loop exit goal from the finished loop invariant. -/
+private theorem sshChaChaXorInPlace_exit {kw : Vector (Secret UInt64) 8}
+    {nw : Vector (Secret UInt64) 3} {buf bufOut : Vector UInt8 4160} {n : Nat}
+    (hn : n ≤ 4160)
+    (hinv : ∀ m (hm : m < 4160), m < n →
+      (declassify bufOut[m]).toNat =
+        if m < 64 * 65 then
+          (declassify buf[m]).toNat ^^^
+            (Rfc8439.keyStream (Ct.nats kw) 1 (Ct.nats nw) ((n + 63) / 64)).getD m 0
+        else (declassify buf[m]).toNat) :
+    (bufOut.toList.map UInt8.toNat).take n =
+      Rfc8439.encryptWords (Ct.nats kw) 1 (Ct.nats nw) ((buf.toList.map UInt8.toNat).take n) := by
+  have hks_len :
+      (Rfc8439.keyStream (Ct.nats kw) 1 (Ct.nats nw) ((n + 63) / 64)).length =
+        64 * ((n + 63) / 64) :=
+    Rfc8439.length_keyStream 1 _ (by simp [Ct.nats]) (by simp [Ct.nats])
+  apply List.ext_getElem
+  · rw [Rfc8439.length_encryptWords 1 _ (by simp [Ct.nats]) (by simp [Ct.nats])]
+    simp
+  · intro m hm1 hm2
+    have hmn : m < n := by
+      simp only [List.length_take, List.length_map, Vector.length_toList] at hm1
+      omega
+    have hi := hinv m (by omega) hmn
+    rw [ite_eq_left (by omega)] at hi
+    dsimp only [declassify] at hi
+    simp only [List.getElem_take, List.getElem_map, Vector.getElem_toList, Rfc8439.encryptWords,
+      List.getElem_zipWith, List.length_take, List.length_map, Vector.length_toList,
+      Nat.min_eq_left hn] at *
+    rw [hi, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some]
+
 mp prove sshChaChaXorInPlace by
   mp_vcgen
   all_goals
     simp only [sshChaChaXorInPlace.Pre, sshChaChaXorInPlace.Post, chachaState.Pre,
       chachaBlock.Pre, lowByte.Pre, Scalar.toNat_usize, Scalar.bound_usize, Scalar.toNat_u64,
       Scalar.bound_u64, sizeMax, length_range_usize, decide_eq_true_eq] at *
-  case loop_entry.blk =>
-    simp
+  case loop_entry.blk => simp
   case loop_entry.j =>
     simp only [List.length_nil, Nat.mul_zero, Nat.add_zero]
     rw [ite_eq_right (by omega)]
@@ -2186,69 +2216,26 @@ mp prove sshChaChaXorInPlace by
     obtain ⟨rfl, -⟩ := Range.split_usize ‹({ lo := 0, hi := 16 } : Range usize).toList = _›
     intro hkw hnw m hm hmn
     simp only [lowByte.Post, List.length_append, List.length_singleton] at *
-    exact xorWord_step {
-      kw := kw
-      nw := nw
-      st_in := _
-      st := _
-      ks_in := _
-      ks := _
-      bufEntry := _
-      bufCur := _
-      b0 := _
-      b1 := _
-      b2 := _
-      b3 := _
-      n := n
-      blk := pref.length
-      j := pref_j.length
-      m := m
-      hn := h_pre.1
-      hblk := by omega
-      hbase := by omega
-      hj := by omega
-      hm := hm
-      hmn := hmn
-      hkw := hkw
-      hnw := hnw
-      hst := h_chachaState
-      hblk_post := h_chachaBlock
-      hb0 := h_lowByte
-      hb1 := h_lowByte_2
-      hb2 := h_lowByte_3
-      hb3 := h_lowByte_4
-      hinv := hinv hkw hnw
-    }
+    exact xorWord_step
+      { kw, nw, st_in := _, st := _, ks_in := _, ks := _, bufEntry := _, bufCur := _,
+        b0 := _, b1 := _, b2 := _, b3 := _, n, blk := pref.length, j := pref_j.length, m,
+        hn := h_pre.1, hblk := by omega, hbase := by omega, hj := by omega, hm, hmn, hkw, hnw,
+        hst := h_chachaState, hblk_post := h_chachaBlock,
+        hb0 := h_lowByte, hb1 := h_lowByte_2, hb2 := h_lowByte_3, hb3 := h_lowByte_4,
+        hinv := hinv hkw hnw }
   case loop_exit.j =>
     obtain ⟨rfl, -⟩ := Range.split_usize ‹({ lo := 0, hi := 65 } : Range usize).toList = _›
     intro hkw hnw m hm hmn
     simp only [List.length_append, List.length_singleton]
-    have houter : ∀ x (hx : x < 4160), x < n →
-        (declassify (_ : Vector UInt8 4160)[x]).toNat =
-          if x < 64 * pref.length then
-            (declassify buf[x]).toNat ^^^
-              (Rfc8439.keyStream (Ct.nats kw) 1 (Ct.nats nw) ((n + 63) / 64)).getD x 0
-          else (declassify buf[x]).toNat :=
-      ‹Ct.Words (Ct.nats kw) → Ct.Words (Ct.nats nw) → ∀ x (hx : x < 4160), x < n →
-        (declassify (_ : Vector UInt8 4160)[x]).toNat =
-          if x < 64 * pref.length then
-            (declassify buf[x]).toNat ^^^
-              (Rfc8439.keyStream (Ct.nats kw) 1 (Ct.nats nw) ((n + 63) / 64)).getD x 0
-          else (declassify buf[x]).toNat› hkw hnw
-    exact xorBlk_combine {
-      kw := kw
-      nw := nw
-      buf := buf
-      bufMid := _
-      bufEnd := _
-      n := n
-      blk := pref.length
-      m := m
-      hm := hm
-      hmn := hmn
-      houter := houter
-      hinner := hinv hkw hnw
-    }
+    have houter := ‹Ct.Words (Ct.nats kw) → Ct.Words (Ct.nats nw) → ∀ x (hx : x < 4160), x < n →
+      (declassify (_ : Vector UInt8 4160)[x]).toNat =
+        if x < 64 * pref.length then
+          (declassify buf[x]).toNat ^^^
+            (Rfc8439.keyStream (Ct.nats kw) 1 (Ct.nats nw) ((n + 63) / 64)).getD x 0
+        else (declassify buf[x]).toNat› hkw hnw
+    exact xorBlk_combine
+      { kw, nw, buf, bufMid := _, bufEnd := _, n, blk := pref.length, m, hm, hmn, houter,
+        hinner := hinv hkw hnw }
   mp_case loop_step.blk =>
     obtain ⟨rfl, hplt⟩ := Range.split_usize ‹({ lo := 0, hi := 65 } : Range usize).toList = _›
     first
@@ -2260,23 +2247,7 @@ mp prove sshChaChaXorInPlace by
        rw [hi, ite_eq_left (by omega), ite_eq_left (by omega)])
   case loop_exit.blk =>
     intro hkw hnw
-    have hks_len :
-        (Rfc8439.keyStream (Ct.nats kw) 1 (Ct.nats nw) ((n + 63) / 64)).length =
-          64 * ((n + 63) / 64) :=
-      Rfc8439.length_keyStream _ 1 _ _ (by simp [Ct.nats]) (by simp [Ct.nats])
-    apply List.ext_getElem
-    · rw [Rfc8439.length_encryptWords _ 1 _ _ (by simp [Ct.nats]) (by simp [Ct.nats])]
-      simp
-    · intro m hm1 hm2
-      have hmn : m < n := by
-        simp only [List.length_take, List.length_map, Vector.length_toList] at hm1
-        omega
-      have hi := hinv hkw hnw m (by omega) hmn
-      rw [ite_eq_left (by omega)] at hi
-      simp only [List.getElem_take, List.getElem_map, Vector.getElem_toList, Rfc8439.encryptWords,
-        List.getElem_zipWith, List.length_take, List.length_map, Vector.length_toList,
-        Nat.min_eq_left h_pre.1] at *
-      rw [hi, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem (by omega), Option.getD_some]
+    exact sshChaChaXorInPlace_exit h_pre.1 (hinv hkw hnw)
   all_goals
     try have := Range.split_usize ‹({ lo := 0, hi := 65 } : Range usize).toList = _›
     try have := Range.split_usize ‹({ lo := 0, hi := 16 } : Range usize).toList = _›
@@ -2562,7 +2533,7 @@ private theorem OpenSshSealCtx.ptWiden (c : OpenSshSealCtx) :
 private theorem OpenSshSealCtx.ctLen (c : OpenSshSealCtx) :
     (Rfc8439.encrypt (sshKeyNats c.ks.key) 1 (sshNonceNatsBE c.ks.seq.toNat)
       (c.pt.toList.map UInt8.toNat)).length = c.pt.toList.length := by
-  rw [Rfc8439.encrypt, Rfc8439.length_encryptWords _ 1 _ _
+  rw [Rfc8439.encrypt, Rfc8439.length_encryptWords 1 _
     (by
       rw [Rfc8439.length_leWords, sshKeyNats]
       simp)
@@ -2991,7 +2962,7 @@ private theorem sshOpenSshOpen_ok (c : OpenSshOpenOkCtx) :
   rw [c.ctWiden, c.mac.ks.kwEq, c.mac.ks.nwEq] at hxor'
   have hpt_len : (Rfc8439.encrypt (sshKeyNats c.mac.ks.key) 1 (sshNonceNatsBE c.mac.ks.seq.toNat)
       (((c.mac.aeadBuf.toList.map UInt8.toNat).drop 4).take c.mac.pktLen)).length = c.mac.pktLen := by
-    rw [Rfc8439.encrypt, Rfc8439.length_encryptWords _ 1 _ _
+    rw [Rfc8439.encrypt, Rfc8439.length_encryptWords 1 _
       (by
         rw [Rfc8439.length_leWords, sshKeyNats]
         simp)

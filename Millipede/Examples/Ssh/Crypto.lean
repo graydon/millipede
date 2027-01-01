@@ -1504,8 +1504,7 @@ mp prove clientKexParseReply by
   all_goals try simp only [clientKexParseReply.Pre, clientKexParseReply.Post, Codec.readU8.Pre,
     Codec.readLengthPrefixed.Pre, decodeEd25519PubBlobExec.Pre, KexAuth.ctEqBytes.Pre,
     decodeEd25519SigBlob.Pre, Slice.len, Slice.toList_toVector, Slice.toList_ofVector,
-    Vector.length_toList,
-    Nat.zero_add, Nat.sub_zero, Nat.reduceEqDiff, sizeMax,
+    Vector.length_toList, Nat.zero_add, Nat.sub_zero, Nat.reduceEqDiff, sizeMax,
     true_and, and_self, ↓reduceIte] at *
   all_goals try (
     have hxl := congrArg List.length ‹_ = List.take _ _›
@@ -1521,8 +1520,12 @@ mp prove clientKexParseReply by
     simp only [Vector.length_toList] at hxl
     omega)
   all_goals try have := Window.inside ‹_›
-  all_goals try (intro hn; cases hn)
-  all_goals try (exfalso; omega)
+  all_goals try (
+    intro hn
+    cases hn)
+  all_goals try (
+    exfalso
+    omega)
   all_goals try first
     | exact True.intro
     | exact (slice_le_max _).2
@@ -1545,7 +1548,7 @@ mp prove clientKexParseReply by
       intro h
       exact h_else_3 (beq_iff_eq.mpr (UInt64.toNat_inj.mp (by simpa using h)))
     rw [h_ctEqBytes] at hne
-    have hcan := Parser.canonical_within canonical_ed25519PubBlobP (by
+    have hcan := Parser.canonical_within ⟨_, _, canonical_ed25519PubBlobP⟩ (by
       simpa [decodeEd25519PubBlob] using hdec)
     split at hne
     · rw [← List.take_of_length_le (by simp : expectedHostPk.toList.length ≤ 32)]

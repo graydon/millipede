@@ -1912,7 +1912,7 @@ mp prove makeHint by
       intro a b c d h1 h2
       subst h1 h2
       exact ⟨rfl, by split <;> decide⟩
-    refine hcongr _ _ _ _ ?_ ?_
+    apply hcongr
     · exact (‹(_ = _) ∧ _› : (_ = _) ∧ _).1
     · have hv1 : _ = highBitsSpec _ _ ∧ _ := ‹_›
       have hrz : _ = condSubQSpec _ ∧ _ < 8380417 := ‹_›
@@ -2970,6 +2970,92 @@ private theorem norm_bit_ok (r bound : UInt64) (hr : r.toNat < qNat) (hb : bound
   refine ⟨by split <;> simp, ?_⟩
   split <;> omega
 
+/-- Proof-only NTT butterfly layer configuration: valid shape bounds and twiddle table. -/
+private structure NttLayerCfg (zetas : Vector UInt64 256) (shift blocks halfLen : Nat) : Prop where
+  /-- Layer shift is at most 7. -/
+  hshift : shift ≤ 7
+  /-- Butterfly half-length equals `2^shift`. -/
+  hhalf : halfLen = 2 ^ shift
+  /-- Block count equals `2^(7 - shift)`. -/
+  hblocks : blocks = 2 ^ (7 - shift)
+  /-- Twiddle table equals `zetasTab`. -/
+  hzetas : zetas = zetasTab
+
+private theorem NttLayerCfg.toLayerIdx {zetas : Vector UInt64 256} {shift blocks halfLen : Nat}
+    (h : NttLayerCfg zetas shift blocks halfLen) (k : Nat) (hk : k < 128) :
+    LayerIdx shift blocks halfLen k :=
+  mkLayerIdx k ⟨h.hshift, h.hhalf, h.hblocks, hk⟩
+
+/-- Proof-only evidence for one Cooley-Tukey butterfly step in `nttLayer`. -/
+private structure NttLayerStepHyps (a a' : Vector UInt64 256) (zetas : Vector UInt64 256)
+    (shift blocks halfLen k : Nat) (t u1 v1 : UInt64) : Prop where
+  /-- Layer configuration (shape parameters and twiddle table) is valid. -/
+  hcfg : NttLayerCfg zetas shift blocks halfLen
+  /-- Butterfly index `k` is below 128. -/
+  hk : k < 128
+  /-- Current layer invariant holds through `k`. -/
+  hinv : NttLayerInv a a' shift halfLen k
+  /-- Montgomery product `t = montMul v z` postcondition. -/
+  hmont :
+    let lf := hcfg.toLayerIdx k hk
+    montMul.Post (a'[k / halfLen * (2 * halfLen) + k % halfLen + halfLen]'lf.hi1)
+      (zetas[blocks + k / halfLen]'lf.hFwdZ) t
+  /-- Modular addition `u1 = modAdd u t` postcondition. -/
+  hadd :
+    let lf := hcfg.toLayerIdx k hk
+    modAdd.Post (a'[k / halfLen * (2 * halfLen) + k % halfLen]'lf.hi0) t u1
+  /-- Modular subtraction `v1 = modSub u t` postcondition. -/
+  hsub :
+    let lf := hcfg.toLayerIdx k hk
+    modSub.Post (a'[k / halfLen * (2 * halfLen) + k % halfLen]'lf.hi0) t v1
+
+private theorem nttLayer_step_ok {a a' zetas : Vector UInt64 256} {shift blocks halfLen k : Nat}
+    {t u1 v1 : UInt64} (h : NttLayerStepHyps a a' zetas shift blocks halfLen k t u1 v1) :
+    let lf := h.hcfg.toLayerIdx k h.hk
+    NttLayerInv a
+      ((a'.set (k / halfLen * (2 * halfLen) + k % halfLen) u1 lf.hi0).set
+        (k / halfLen * (2 * halfLen) + k % halfLen + halfLen) v1 lf.hi1)
+      shift halfLen (k + 1) := by
+  have hcfg := h.hcfg
+  have lf := hcfg.toLayerIdx k h.hk
+  have hmont := h.hmont
+  have hadd := h.hadd
+  have hsub := h.hsub
+  simp only [montMul.Post, modAdd.Post, modSub.Post] at hmont hadd hsub
+  simp only [hcfg.hzetas] at hmont
+  rw [zetasTab_get _ lf.hFwdZ] at hmont
+  simp only [hcfg.hblocks] at hmont
+  have htEq :=
+    montMul_std_eq t.toNat _ _ _ hmont.2
+      (by
+        unfold zetaMont rNat
+        rfl)
+      hmont.1
+  have ha01 := layer_at_k lf h.hinv
+  have hss : 7 - (7 - shift) = shift := by
+    have := hcfg.hshift
+    omega
+  refine layer_step_ok lf h.hinv ⟨_, _, hadd.2, ?_, hsub.2, ?_⟩
+  · unfold nttLayerSpec polyArrFn
+    have hev := lf.heven0
+    have hbl := lf.hblk0
+    have hi0 := lf.hi0
+    have hi1 := lf.hi1
+    rw [hss, ← hcfg.hhalf]
+    simp only [hev, ↓reduceIte, hbl, hi0, hi1, dite_true]
+    rw [hadd.1, ha01.1, htEq, ha01.2, Nat.add_mod, Nat.mod_mod, ← Nat.add_mod,
+      Nat.mul_comm (a[k / halfLen * (2 * halfLen) + k % halfLen + halfLen]'hi1).toNat]
+  · unfold nttLayerSpec polyArrFn
+    have hod := lf.hodd1
+    have hbl := lf.hblk1
+    have hsb := lf.hsub1
+    have hi0 := lf.hi0
+    have hi1 := lf.hi1
+    rw [hss, ← hcfg.hhalf]
+    simp only [hod, show ¬(1 = 0) from by decide, ↓reduceIte, hbl, hsb, hi0, hi1, dite_true]
+    rw [hsub.1, ha01.1, htEq, ha01.2,
+      Nat.mul_comm (a[k / halfLen * (2 * halfLen) + k % halfLen + halfLen]'hi1).toNat]
+
 section
 
 variable {ℓ : Secrecy}
@@ -2977,8 +3063,7 @@ variable {ℓ : Secrecy}
 -- Single constant-time NTT Cooley-Tukey butterfly layer over `128` disjoint pairs.
 mp def nttLayer (a : &mut Arr (Labeled ℓ UInt64) 256) (zetas : &Arr UInt64 256)
   (shift blocks halfLen : usize) requires
-  PolyValid a ∧
-    shift ≤ 7 ∧ halfLen = 2 ^ shift ∧ blocks = 2 ^ (7 - shift) ∧ zetas = zetasTab ensures
+  PolyValid a ∧ NttLayerCfg zetas shift blocks halfLen ensures
   (∀ j, (hj : j < 256) → (a'[j]'hj).toNat = nttLayerSpec (7 - shift) (polyArrFn a) j) ∧
     PolyValid a' :
   Unit := do
@@ -3008,7 +3093,7 @@ mp prove nttLayer by
     try
       mp_case obligation.loop_step.k =>
         exfalso
-        have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+        have lf := h_pre.2.1.toLayerIdx k (by omega)
         have _ := lf.hhPos
         have _ := lf.h2h
         have _ := lf.hb2h
@@ -3019,56 +3104,23 @@ mp prove nttLayer by
   mp_case loop_entry.k => refine ⟨fun j hj => by simp [kOf], h_pre.1⟩
   mp_case pre.Millipede.Lib.Crypto.MlDsa.montMul =>
     simp only [montMul.Pre]
-    have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+    have lf := h_pre.2.1.toLayerIdx k (by omega)
     refine ⟨hinv.2 _ lf.hi1, ?_⟩
-    rw [h_pre.2.2.2.2.1, zetasTab_get _ lf.hFwdZ]
+    rw [h_pre.2.1.hzetas, zetasTab_get _ lf.hFwdZ]
     exact Nat.mod_lt _ (by decide)
   mp_case pre.Millipede.Lib.Crypto.MlDsa.modAdd =>
     simp only [modAdd.Pre, montMul.Post] at *
-    have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+    have lf := h_pre.2.1.toLayerIdx k (by omega)
     exact ⟨hinv.2 _ lf.hi0, h_montMul.2⟩
   mp_case pre.Millipede.Lib.Crypto.MlDsa.modSub =>
     simp only [modSub.Pre, montMul.Post] at *
-    have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+    have lf := h_pre.2.1.toLayerIdx k (by omega)
     exact ⟨hinv.2 _ lf.hi0, h_montMul.2⟩
   mp_case loop_step.k =>
-    simp only [montMul.Post, modAdd.Post, modSub.Post] at *
     obtain ⟨rfl, _⟩ := hsp
-    have lf := mkLayerIdx pref.length ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
-    rw [h_pre.2.2.2.2.1, zetasTab_get _ lf.hFwdZ, h_pre.2.2.2.1] at h_montMul
-    have htEq :=
-      montMul_std_eq _ _ _ _ h_montMul.2
-        (by
-          unfold zetaMont rNat
-          rfl)
-        h_montMul.1
-    have ⟨ha0, ha1⟩ := layer_at_k lf hinv
-    have hss : 7 - (7 - shift) = shift := by omega
-    refine layer_step_ok lf hinv ⟨_, _, h_modAdd.2, ?_, h_modSub.2, ?_⟩
-    · unfold nttLayerSpec polyArrFn
-      have hev := lf.heven0
-      have hbl := lf.hblk0
-      have hi0 := lf.hi0
-      have hi1 := lf.hi1
-      rw [hss, ← h_pre.2.2.1]
-      simp only [hev, ↓reduceIte, hbl, hi0, hi1, dite_true]
-      rw [h_modAdd.1, ha0, htEq, ha1, Nat.add_mod, Nat.mod_mod, ← Nat.add_mod,
-        Nat.mul_comm
-          (a[pref.length / halfLen * (2 * halfLen) + pref.length % halfLen + halfLen]'hi1).toNat]
-    · unfold nttLayerSpec polyArrFn
-      have hod := lf.hodd1
-      have hbl := lf.hblk1
-      have hsb := lf.hsub1
-      have hi0 := lf.hi0
-      have hi1 := lf.hi1
-      rw [hss, ← h_pre.2.2.1]
-      simp only [hod, show ¬(1 = 0) from by decide, ↓reduceIte, hbl, hsb, hi0, hi1, dite_true]
-      rw [h_modSub.1, ha0, htEq, ha1,
-        Nat.mul_comm
-          (a[pref.length / halfLen * (2 * halfLen) + pref.length % halfLen + halfLen]'hi1).toNat]
-  mp_case
-    loop_exit.k =>
-    have lf := mkLayerIdx 0 ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by decide⟩
+    exact nttLayer_step_ok ⟨h_pre.2.1, by omega, hinv, h_montMul, h_modAdd, h_modSub⟩
+  mp_case loop_exit.k =>
+    have lf := h_pre.2.1.toLayerIdx 0 (by decide)
     refine ⟨fun j hj => ?_, hinv.2⟩
     have hkl := kOf_lt halfLen j lf.hhPos lf.hex hj
     have hinvj := hinv.1 j hj
@@ -3120,7 +3172,7 @@ mp prove ntt by
     have hbnd := hinv.1 (by omega)
     have _ : 2 ^ pref.length ≤ 128 := @Nat.pow_le_pow_right 2 (by decide) _ 7 (by omega)
     have _ : 2 ^ (7 - pref.length) ≤ 128 := @Nat.pow_le_pow_right 2 (by decide) _ 7 (by omega)
-    refine ⟨hinv.2.2, by omega, ?_, ?_, h_make, by omega, by omega, by omega⟩
+    refine ⟨hinv.2.2, ⟨by omega, ?_, ?_, h_make⟩, by omega, by omega, by omega⟩
     · rw [hbnd.1]
       exact hbnd.2.2
     · rw [hbnd.1, show 7 - (7 - pref.length) = pref.length by omega]
@@ -3149,11 +3201,79 @@ mp prove ntt by
             exact hinv.2.1 i hi)
   mp_case loop_exit._s => exact hinv.2
 
+/-- Proof-only evidence for one Gentleman-Sande butterfly step in `invNttLayer`. -/
+private structure InvNttLayerStepHyps (a a' zetas : Vector UInt64 256)
+    (shift blocks halfLen k : Nat) (diff u1 v1 : UInt64) : Prop where
+  /-- Layer configuration (shape parameters and twiddle table) is valid. -/
+  hcfg : NttLayerCfg zetas shift blocks halfLen
+  /-- Butterfly index `k` is below 128. -/
+  hk : k < 128
+  /-- Current layer invariant holds through `k`. -/
+  hinv : InvNttLayerInv a a' shift halfLen k
+  /-- Modular subtraction `diff = modSub v u` postcondition. -/
+  hsub :
+    let lf := hcfg.toLayerIdx k hk
+    modSub.Post (a'[k / halfLen * (2 * halfLen) + k % halfLen + halfLen]'lf.hi1)
+      (a'[k / halfLen * (2 * halfLen) + k % halfLen]'lf.hi0) diff
+  /-- Modular addition `u1 = modAdd u v` postcondition. -/
+  hadd :
+    let lf := hcfg.toLayerIdx k hk
+    modAdd.Post (a'[k / halfLen * (2 * halfLen) + k % halfLen]'lf.hi0)
+      (a'[k / halfLen * (2 * halfLen) + k % halfLen + halfLen]'lf.hi1) u1
+  /-- Montgomery product `v1 = montMul diff z` postcondition. -/
+  hmont :
+    let lf := hcfg.toLayerIdx k hk
+    montMul.Post diff (zetas[2 * blocks - 1 - k / halfLen]'lf.hInvZ) v1
+
+private theorem invNttLayer_step_ok {a a' zetas : Vector UInt64 256} {shift blocks halfLen k : Nat}
+    {diff u1 v1 : UInt64} (h : InvNttLayerStepHyps a a' zetas shift blocks halfLen k diff u1 v1) :
+    let lf := h.hcfg.toLayerIdx k h.hk
+    InvNttLayerInv a
+      ((a'.set (k / halfLen * (2 * halfLen) + k % halfLen) u1 lf.hi0).set
+        (k / halfLen * (2 * halfLen) + k % halfLen + halfLen) v1 lf.hi1)
+      shift halfLen (k + 1) := by
+  have hcfg := h.hcfg
+  have lf := hcfg.toLayerIdx k h.hk
+  have hsub := h.hsub
+  have hadd := h.hadd
+  have hmont := h.hmont
+  simp only [modSub.Post, modAdd.Post, montMul.Post] at hsub hadd hmont
+  simp only [hcfg.hzetas] at hmont
+  rw [zetasTab_get _ lf.hInvZ] at hmont
+  simp only [hcfg.hblocks] at hmont
+  have hmEq :=
+    montMul_std_eq v1.toNat _ _ _ hmont.2
+      (by
+        unfold zetaMont rNat
+        rfl)
+      hmont.1
+  rw [hsub.1, Nat.mul_comm] at hmEq
+  have ha01 := layer_at_k lf h.hinv
+  have hss : 7 - (7 - shift) = shift := by
+    have := hcfg.hshift
+    omega
+  refine layer_step_ok lf h.hinv ⟨_, _, hadd.2, ?_, hmont.2, ?_⟩
+  · unfold invNttLayerSpec polyArrFn
+    have hev := lf.heven0
+    have hi0 := lf.hi0
+    have hi1 := lf.hi1
+    rw [hss, ← hcfg.hhalf]
+    simp only [hev, ↓reduceIte, hi0, hi1, dite_true]
+    rw [hadd.1, ha01.1, ha01.2]
+  · unfold invNttLayerSpec polyArrFn
+    have hod := lf.hodd1
+    have hbl := lf.hblk1
+    have hsb := lf.hsub1
+    have hi0 := lf.hi0
+    have hi1 := lf.hi1
+    rw [hss, ← hcfg.hhalf]
+    simp only [hod, show ¬(1 = 0) from by decide, ↓reduceIte, hbl, hsb, hi0, hi1, dite_true]
+    rw [hmEq, ha01.1, ha01.2, Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod]
+
 -- Single constant-time FIPS 204 `InvNTT` Gentleman-Sande butterfly layer (without `1/256` scaling).
 mp def invNttLayer (a : &mut Arr (Labeled ℓ UInt64) 256) (zetas : &Arr UInt64 256)
   (shift blocks halfLen : usize) requires
-  PolyValid a ∧
-    shift ≤ 7 ∧ halfLen = 2 ^ shift ∧ blocks = 2 ^ (7 - shift) ∧ zetas = zetasTab ensures
+  PolyValid a ∧ NttLayerCfg zetas shift blocks halfLen ensures
   (∀ j, (hj : j < 256) → (a'[j]'hj).toNat = invNttLayerSpec (7 - shift) (polyArrFn a) j) ∧
     PolyValid a' :
   Unit := do
@@ -3183,7 +3303,8 @@ mp prove invNttLayer by
     try
       mp_case obligation.loop_step.k =>
         exfalso
-        have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+        have hcfg := h_pre.2.1
+        have lf := hcfg.toLayerIdx k (by omega)
         have _ := lf.hhPos
         have _ := lf.h2h
         have _ := lf.hb2h
@@ -3192,61 +3313,33 @@ mp prove invNttLayer by
         have _ := lf.hInvZ
         have _ := lf.hInvPos
         have _ : 1 ≤ blocks := by
-          rw [h_pre.2.2.2.1]
+          rw [hcfg.hblocks]
           exact Nat.pow_pos (by decide)
         have _ : blocks ≤ 128 := by
-          rw [h_pre.2.2.2.1]
+          rw [hcfg.hblocks]
+          have := hcfg.hshift
           exact @Nat.pow_le_pow_right 2 (by decide) _ 7 (by omega)
         omega
   mp_case loop_entry.k => refine ⟨fun j hj => by simp [kOf], h_pre.1⟩
   mp_case pre.Millipede.Lib.Crypto.MlDsa.modSub =>
     simp only [modSub.Pre]
-    have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+    have lf := h_pre.2.1.toLayerIdx k (by omega)
     exact ⟨hinv.2 _ lf.hi1, hinv.2 _ lf.hi0⟩
   mp_case pre.Millipede.Lib.Crypto.MlDsa.modAdd =>
     simp only [modAdd.Pre]
-    have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+    have lf := h_pre.2.1.toLayerIdx k (by omega)
     exact ⟨hinv.2 _ lf.hi0, hinv.2 _ lf.hi1⟩
   mp_case pre.Millipede.Lib.Crypto.MlDsa.montMul =>
     simp only [montMul.Pre, modSub.Post] at *
-    have lf := mkLayerIdx k ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
+    have lf := h_pre.2.1.toLayerIdx k (by omega)
     refine ⟨h_modSub.2, ?_⟩
-    rw [h_pre.2.2.2.2.1, zetasTab_get _ lf.hInvZ]
+    rw [h_pre.2.1.hzetas, zetasTab_get _ lf.hInvZ]
     exact Nat.mod_lt _ (by decide)
   mp_case loop_step.k =>
-    simp only [modSub.Post, modAdd.Post, montMul.Post] at *
     obtain ⟨rfl, _⟩ := hsp
-    have lf := mkLayerIdx pref.length ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by omega⟩
-    rw [h_pre.2.2.2.2.1, zetasTab_get _ lf.hInvZ, h_pre.2.2.2.1] at h_montMul
-    have hmEq :=
-      montMul_std_eq _ _ _ _ h_montMul.2
-        (by
-          unfold zetaMont rNat
-          rfl)
-        h_montMul.1
-    rw [h_modSub.1, Nat.mul_comm] at hmEq
-    have ⟨ha0, ha1⟩ := layer_at_k lf hinv
-    have hss : 7 - (7 - shift) = shift := by omega
-    refine layer_step_ok lf hinv ⟨_, _, h_modAdd.2, ?_, h_montMul.2, ?_⟩
-    · unfold invNttLayerSpec polyArrFn
-      have hev := lf.heven0
-      have hi0 := lf.hi0
-      have hi1 := lf.hi1
-      rw [hss, ← h_pre.2.2.1]
-      simp only [hev, ↓reduceIte, hi0, hi1, dite_true]
-      rw [h_modAdd.1, ha0, ha1]
-    · unfold invNttLayerSpec polyArrFn
-      have hod := lf.hodd1
-      have hbl := lf.hblk1
-      have hsb := lf.hsub1
-      have hi0 := lf.hi0
-      have hi1 := lf.hi1
-      rw [hss, ← h_pre.2.2.1]
-      simp only [hod, show ¬(1 = 0) from by decide, ↓reduceIte, hbl, hsb, hi0, hi1, dite_true]
-      rw [hmEq, ha0, ha1, Nat.mul_mod, Nat.mod_mod, ← Nat.mul_mod]
-  mp_case
-    loop_exit.k =>
-    have lf := mkLayerIdx 0 ⟨h_pre.2.1, h_pre.2.2.1, h_pre.2.2.2.1, by decide⟩
+    exact invNttLayer_step_ok ⟨h_pre.2.1, by omega, hinv, h_modSub, h_modAdd, h_montMul⟩
+  mp_case loop_exit.k =>
+    have lf := h_pre.2.1.toLayerIdx 0 (by decide)
     refine ⟨fun j hj => ?_, hinv.2⟩
     have hkl := kOf_lt halfLen j lf.hhPos lf.hex hj
     have hinvj := hinv.1 j hj
@@ -3299,7 +3392,7 @@ mp prove invNttRaw by
     have hbnd := hinv.1 (by omega)
     have _ : 2 ^ pref.length ≤ 128 := @Nat.pow_le_pow_right 2 (by decide) _ 7 (by omega)
     have _ : 2 ^ (7 - pref.length) ≤ 128 := @Nat.pow_le_pow_right 2 (by decide) _ 7 (by omega)
-    refine ⟨hinv.2.2, by omega, ?_, ?_, h_make, by omega, by omega, by omega⟩
+    refine ⟨hinv.2.2, ⟨by omega, ?_, ?_, h_make⟩, by omega, by omega, by omega⟩
     · rw [hbnd.1]
       exact hbnd.2.2
     · rw [hbnd.1]
@@ -3580,6 +3673,40 @@ public mp def polyCheckNorm (a : &Arr (Labeled ℓ UInt64) 256) (bound : UInt64)
     bad := bad ||| (okBit ^^^ 1)
   1 -% bad
 
+private theorem polyCheckNorm_exit {a : Vector UInt64 256} {bound bad' : UInt64}
+    (h01 : bad'.toNat = 0 ∨ bad'.toNat = 1)
+    (hiff :
+      bad'.toNat = 0 ↔
+        ∀ j < 256,
+          min (if h : j < 256 then a[j].toNat else 0)
+              (qNat - if h : j < 256 then a[j].toNat else 0) <
+            bound.toNat) :
+    ((1 - bad').toNat = 0 ∨ (1 - bad').toNat = 1) ∧
+      ((1 - bad').toNat = 1 ↔
+        ∀ j < 256,
+          min (if h : j < 256 then a[j].toNat else 0)
+              (qNat - if h : j < 256 then a[j].toNat else 0) <
+            bound.toNat) := by
+  have hle : bad'.toNat ≤ 1 := by rcases h01 with h0 | h1 <;> omega
+  have h1sub : (1 - bad').toNat = 1 - bad'.toNat := by
+    rw [UInt64.toNat_sub_of_le _ _
+        (UInt64.le_iff_toNat_le.mpr
+          (by
+            rw [show (1 : UInt64).toNat = 1 from rfl]
+            omega)),
+      show (1 : UInt64).toNat = 1 from rfl]
+  refine ⟨?_, ?_⟩
+  · rw [h1sub]
+    rcases h01 with h0 | h1 <;> (try rw [h0]) <;> (try rw [h1]) <;> simp
+  · rw [h1sub]
+    constructor
+    · intro h j hj
+      have hbad0 : bad'.toNat = 0 := by rcases h01 with h0 | h1 <;> omega
+      exact hiff.mp hbad0 j hj
+    · intro hall
+      have hbad0 : bad'.toNat = 0 := hiff.mpr hall
+      omega
+
 mp prove polyCheckNorm by
   intro a bound
   mp_vcgen
@@ -3622,26 +3749,7 @@ mp prove polyCheckNorm by
     · apply hor.2.mpr
       refine ⟨hinv.2.mpr fun j hj => hall j (by omega), _hb.2.mpr ?_⟩
       simpa [hi] using hall i (by omega)
-  mp_case loop_exit.i =>
-    have hle : bad'.toNat ≤ 1 := by rcases hinv.1 with h0 | h1 <;> omega
-    have h1sub : (1 - bad').toNat = 1 - bad'.toNat := by
-      rw [UInt64.toNat_sub_of_le _ _
-          (UInt64.le_iff_toNat_le.mpr
-            (by
-              rw [show (1 : UInt64).toNat = 1 from rfl]
-              omega)),
-        show (1 : UInt64).toNat = 1 from rfl]
-    refine ⟨?_, ?_⟩
-    · rw [h1sub]
-      rcases hinv.1 with h0 | h1 <;> (try rw [h0]) <;> (try rw [h1]) <;> simp
-    · rw [h1sub]
-      constructor
-      · intro h j hj
-        have hbad0 : bad'.toNat = 0 := by rcases hinv.1 with h0 | h1 <;> omega
-        simpa [hj] using (hinv.2.mp hbad0) j hj
-      · intro hall
-        have hbad0 : bad'.toNat = 0 := hinv.2.mpr fun j hj => by simpa [hj] using hall j hj
-        omega
+  mp_case loop_exit.i => exact polyCheckNorm_exit hinv.1 hinv.2
 
 end
 
@@ -3882,6 +3990,37 @@ private theorem nat_and_255_lt (x : Nat) : x &&& 255 < 256 := by
   rw [show (255 : Nat) = 2 ^ 8 - 1 by decide, Nat.and_two_pow_sub_one_eq_mod]
   exact Nat.mod_lt _ (by decide)
 
+/-- Proof-only outer bit-buffer invariant for `packBits` after `n` coefficients. -/
+private structure PackOuterState (a : Vector UInt64 256) (outLen w n outIdx' bits' : Nat)
+    (outList : List UInt8) (acc' : UInt64) : Prop where
+  /-- Buffered bit count is below 8. -/
+  hbits : bits' < 8
+  /-- Emitted bytes plus buffered bits equal `n * w`. -/
+  h8 : 8 * outIdx' + bits' = n * w
+  /-- Accumulator holds only `bits'` active bits. -/
+  hacc : acc'.toNat < 2 ^ bits'
+  /-- Output list length is preserved. -/
+  hlen : outList.length = outLen
+  /-- Emitted bytes plus shifted accumulator equal `bitStream w (polyArrFn a) n`. -/
+  hval :
+    bytesVal (byteAt outList) outIdx' + acc'.toNat * 2 ^ (8 * outIdx') = bitStream w (polyArrFn a) n
+
+/-- Proof-only inner bit-buffer invariant for `packBits` after pushing coefficient `i`. -/
+private structure PackInnerState (a : Vector UInt64 256) (out0 : List UInt8)
+    (w i klen outIdx' bits' : Nat) (outList : List UInt8) (acc' : UInt64) : Prop where
+  /-- Buffered bits fit below `8 + 8 * (3 - klen)`. -/
+  hbits : bits' < 8 + 8 * (3 - klen)
+  /-- Emitted bytes plus buffered bits equal `(i + 1) * w`. -/
+  h8 : 8 * outIdx' + bits' = (i + 1) * w
+  /-- Accumulator holds only `bits'` active bits. -/
+  hacc : acc'.toNat < 2 ^ bits'
+  /-- Output list length is preserved. -/
+  hlen : outList.length = out0.length
+  /-- Emitted bytes plus shifted accumulator equal `bitStream w (polyArrFn a) (i + 1)`. -/
+  hval :
+    bytesVal (byteAt outList) outIdx' + acc'.toNat * 2 ^ (8 * outIdx') =
+      bitStream w (polyArrFn a) (i + 1)
+
 section
 
 variable {ℓ : Secrecy}
@@ -3898,27 +4037,126 @@ public mp def packBits (a : &Arr (Labeled ℓ UInt64) 256) (out : &mut [Labeled 
   let mut outIdx : usize := 0
   for i in 0...<256
       invariant pref _ =>
-      bits' < 8 ∧
-        8 * outIdx' + bits' = pref.length * w ∧
-        acc'.toNat < 2 ^ bits' ∧
-        out'.toList.length = out.toList.length ∧
-        bytesVal (byteAt out'.toList) outIdx' + acc'.toNat * 2 ^ (8 * outIdx') =
-          bitStream w (polyArrFn a) pref.length do
+      PackOuterState a out.toList.length w pref.length outIdx' bits' out'.toList acc' do
     acc := acc ||| (a[i] <<< bits.toUInt64)
     bits := bits + w
     for _k in 0...<3
         invariant kpref _ =>
-        bits' < 8 + 8 * (3 - kpref.length) ∧
-          8 * outIdx' + bits' = (i + 1) * w ∧
-          acc'.toNat < 2 ^ bits' ∧
-          out'.toList.length = out.toList.length ∧
-          bytesVal (byteAt out'.toList) outIdx' + acc'.toNat * 2 ^ (8 * outIdx') =
-            bitStream w (polyArrFn a) (i + 1) do
+        PackInnerState a out.toList w i kpref.length outIdx' bits' out'.toList acc' do
       if 8 ≤ bits then
         out[outIdx] := (acc &&& 255).toUInt8
         acc := acc >>> 8
         bits := bits - 8
         outIdx := outIdx + 1
+
+/-- Proof-only evidence for pushing coefficient `i` into the `packBits` bit buffer. -/
+private structure PackPushHyps (a : Vector UInt64 256) (outLen w i outIdx' bits' : Nat)
+    (outList : List UInt8) (acc' : UInt64) : Prop where
+  /-- Coefficient index is below 256. -/
+  hi : i < 256
+  /-- Bit width `w` is at most 20. -/
+  hw : w ≤ 20
+  /-- Coefficient `a[i]` fits in `w` bits. -/
+  ha_lt : (a[i]'hi).toNat < 2 ^ w
+  /-- Buffered bit count before pushing is below 8. -/
+  hbits : bits' < 8
+  /-- Total bits emitted so far equals `i * w`. -/
+  h8 : 8 * outIdx' + bits' = i * w
+  /-- Accumulator holds only `bits'` active bits. -/
+  hacc : acc'.toNat < 2 ^ bits'
+  /-- Output list length is preserved. -/
+  hlen : outList.length = outLen
+  /-- Emitted bytes plus shifted accumulator equal `bitStream w (polyArrFn a) i`. -/
+  hval :
+    bytesVal (byteAt outList) outIdx' + acc'.toNat * 2 ^ (8 * outIdx') = bitStream w (polyArrFn a) i
+
+private theorem packBits_push_coeff {a : Vector UInt64 256} {w i outIdx' bits' : Nat}
+    {out0 outList : List UInt8} {acc' : UInt64}
+    (h : PackPushHyps a out0.length w i outIdx' bits' outList acc') :
+    PackInnerState a out0 w i 0 outIdx' (bits' + w) outList
+      (acc' ||| (a[i]'h.hi) <<< UInt64.ofNat bits') := by
+  have hi := h.hi
+  have hw := h.hw
+  have ha_lt := h.ha_lt
+  have hbits := h.hbits
+  have h8 := h.h8
+  have hacc := h.hacc
+  have hbw : UInt64.toNat (UInt64.ofNat bits') % 64 = bits' := by
+    simp
+    omega
+  have hsh_lt : (a[i]'hi).toNat * 2 ^ bits' < 2 ^ (bits' + w) := by
+    have hm := Nat.mul_lt_mul_of_pos_right ha_lt (Nat.two_pow_pos bits')
+    rwa [← Nat.pow_add, Nat.add_comm w bits'] at hm
+  have hpow_le : 2 ^ (bits' + w) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
+  have hsh_eq : ((a[i]'hi) <<< UInt64.ofNat bits').toNat = (a[i]'hi).toNat * 2 ^ bits' := by
+    rw [UInt64.toNat_shiftLeft, hbw, Nat.shiftLeft_eq, Nat.mod_eq_of_lt (by omega)]
+  have hacc_eq :
+    (acc' ||| (a[i]'hi) <<< UInt64.ofNat bits').toNat =
+      acc'.toNat + (a[i]'hi).toNat * 2 ^ bits' := by
+    rw [UInt64.toNat_or, hsh_eq, nat_lor_disjoint _ _ _ hacc]
+  have hpow : 2 ^ (bits' + w) = 2 ^ w * 2 ^ bits' := by rw [Nat.add_comm bits' w, Nat.pow_add]
+  have hmul : (a[i]'hi).toNat * 2 ^ bits' + 2 ^ bits' ≤ 2 ^ w * 2 ^ bits' := by
+    have := Nat.mul_le_mul_right (2 ^ bits') ha_lt
+    rwa [Nat.succ_eq_add_one, Nat.add_mul, Nat.one_mul] at this
+  have hp_eq : 2 ^ bits' * 2 ^ (8 * outIdx') = 2 ^ (i * w) := by
+    rw [← Nat.pow_add, Nat.add_comm bits', h8]
+  refine
+    ⟨by omega, by
+      rw [Nat.add_mul, Nat.one_mul]
+      omega, by
+      rw [hacc_eq]
+      omega, h.hlen, ?_⟩
+  rw [hacc_eq, Nat.add_mul, Nat.mul_assoc, hp_eq, ← Nat.add_assoc, h.hval]
+  simp only [bitStream, polyArrFn, dite_eq_left hi, Nat.mod_eq_of_lt ha_lt]
+
+private theorem packBits_emit_byte {a : Vector UInt64 256} {w i klen outIdx' bits' : Nat}
+    {out0 outList : List UInt8} {acc' : UInt64} (hbounds : 8 ≤ bits' ∧ outIdx' < outList.length)
+    (h : PackInnerState a out0 w i klen outIdx' bits' outList acc') :
+    PackInnerState a out0 w i (klen + 1) (outIdx' + 1) (bits' - 8)
+      (outList.set outIdx' (acc' &&& 255).toUInt8) (acc' >>> 8) := by
+  have ⟨h8le, hidx⟩ := hbounds
+  have hbits := h.hbits
+  have h8 := h.h8
+  have hacc := h.hacc
+  have hlt : acc'.toNat / 2 ^ 8 < 2 ^ (bits' - 8) := by
+    rw [Nat.div_lt_iff_lt_mul (by decide), ← Nat.pow_add, show bits' - 8 + 8 = bits' by omega]
+    exact hacc
+  have h256 : (2 ^ 8 : Nat) = 256 := by decide
+  have hm8 : UInt64.toNat 8 % 64 = 8 := by decide
+  have hbyte : ((acc' &&& 255).toUInt8).toNat = acc'.toNat % 256 := by
+    rw [UInt64.toNat_toUInt8, UInt64.toNat_and, show (255 : UInt64).toNat = 2 ^ 8 - 1 by decide,
+      Nat.and_two_pow_sub_one_eq_mod, h256, Nat.mod_mod]
+  have hsum : acc'.toNat % 256 + 256 * (acc'.toNat / 256) = acc'.toNat := by omega
+  have hm :
+    acc'.toNat / 256 * (2 ^ (8 * outIdx') * 256) =
+      (256 * (acc'.toNat / 256)) * 2 ^ (8 * outIdx') := by
+    rw [Nat.mul_comm (2 ^ (8 * outIdx')) 256, ← Nat.mul_assoc, Nat.mul_comm _ 256]
+  refine
+    ⟨by omega, by omega, by
+      simpa only [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow, hm8] using hlt, by
+      simpa only [List.length_set] using h.hlen, ?_⟩
+  rw [UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow, hm8, h256, bytesVal_set_eq _ _ _ hidx,
+    hbyte, show 8 * (outIdx' + 1) = 8 * outIdx' + 8 by omega, Nat.pow_add, h256, hm,
+    Nat.add_assoc (bytesVal (byteAt outList) outIdx'), ← Nat.add_mul, hsum]
+  exact h.hval
+
+private theorem packBits_pre_coeff {a : Vector UInt64 256} {out : Slice UInt8} {w : usize}
+    (h : packBits.Pre a out w) {j : Nat} (hj : j < 256) : (a[j]'hj).toNat < 2 ^ w := by
+  dsimp only [packBits.Pre] at h
+  grind
+
+private theorem packBits_outer_len {a : Vector UInt64 256} {outLen w i n klen oi bi o0 b0 : Nat}
+    {l l0 : List UInt8} {acc acc0 : UInt64} (_hinner : PackInnerState a l0 w i klen oi bi l acc)
+    (houter : PackOuterState a outLen w n o0 b0 l0 acc0) : l0.length = outLen :=
+  houter.hlen
+
+private theorem packBits_inner_exit {a : Vector UInt64 256} {outLen w i outIdx' bits' o0 b0 : Nat}
+    {outList out0 : List UInt8} {acc' a0 : UInt64}
+    (houter : PackOuterState a outLen w i o0 b0 out0 a0)
+    (hinner : PackInnerState a out0 w i 3 outIdx' bits' outList acc') :
+    PackOuterState a outLen w (i + 1) outIdx' bits' outList acc' := by
+  have _ := hinner.hbits
+  exact ⟨by omega, hinner.h8, hinner.hacc, hinner.hlen.trans houter.hlen, hinner.hval⟩
 
 mp prove packBits by
   intro a out w
@@ -3926,6 +4164,10 @@ mp prove packBits by
   mp_case obligation =>
     exfalso
     have := out.bounded
+    try have _ := hinv.hbits
+    try have _ := hinv.h8
+    try have _ := hinv.hlen
+    try have _ := packBits_outer_len hinv (by assumption)
     simp_all [packBits.Pre, Slice.len, sizeMax, Scalar.toNat_usize, Scalar.toNat_u64,
       Scalar.bound_usize]
     all_goals try omega
@@ -3934,122 +4176,62 @@ mp prove packBits by
         try (have hmw : (i + 1) * w ≤ 256 * w := Nat.mul_le_mul_right w (by omega))
         try (have hand : acc'.toNat &&& 255 < 256 := nat_and_255_lt _)
         omega)
-  mp_case loop_entry.i => simp [bytesVal, bitStream]
+  mp_case loop_entry.i => exact ⟨by decide, by simp, by simp, rfl, by simp [bytesVal, bitStream]⟩
   mp_case loop_entry._k =>
     obtain ⟨rfl, _⟩ := Range.split_usize hsplit
+    have hcoeff := packBits_pre_coeff h_pre (j := pref.length) (by omega)
     simp only [packBits.Pre, Scalar.toNat_usize, Scalar.toNat_u64, List.length_nil] at *
-    have ha_lt := h_pre.2.2.2.1 pref.length ‹_›
-    have hbw : UInt64.toNat (UInt64.ofNat bits') % 64 = bits' := by
-      simp
-      omega
-    have hsh_lt : (a[pref.length]).toNat * 2 ^ bits' < 2 ^ (bits' + w) := by
-      have hm := Nat.mul_lt_mul_of_pos_right ha_lt (Nat.two_pow_pos bits')
-      rwa [← Nat.pow_add, Nat.add_comm w bits'] at hm
-    have hpow_le : 2 ^ (bits' + w) ≤ 2 ^ 64 := Nat.pow_le_pow_right (by decide) (by omega)
-    have hsh_eq :
-      (a[pref.length] <<< UInt64.ofNat bits').toNat = (a[pref.length]).toNat * 2 ^ bits' := by
-      rw [UInt64.toNat_shiftLeft, hbw, Nat.shiftLeft_eq, Nat.mod_eq_of_lt (by omega)]
-    have hacc_eq :
-      (acc' ||| a[pref.length] <<< UInt64.ofNat bits').toNat =
-        acc'.toNat + (a[pref.length]).toNat * 2 ^ bits' := by
-      rw [UInt64.toNat_or, hsh_eq, nat_lor_disjoint _ _ _ hinv.2.2.1]
-    have hpow : 2 ^ (bits' + w) = 2 ^ w * 2 ^ bits' := by rw [Nat.add_comm bits' w, Nat.pow_add]
-    have hmul : (a[pref.length]).toNat * 2 ^ bits' + 2 ^ bits' ≤ 2 ^ w * 2 ^ bits' := by
-      have := Nat.mul_le_mul_right (2 ^ bits') ha_lt
-      rwa [Nat.succ_eq_add_one, Nat.add_mul, Nat.one_mul] at this
-    have hp_eq : 2 ^ bits' * 2 ^ (8 * outIdx') = 2 ^ (pref.length * w) := by
-      rw [← Nat.pow_add, Nat.add_comm bits', hinv.2.1]
-    refine
-      ⟨by omega, ?_, by
-        rw [hacc_eq]
-        have := hinv.2.2.1
-        omega, trivial, ?_⟩
-    · rw [Nat.add_mul, Nat.one_mul]
-      omega
-    · rw [hacc_eq, Nat.add_mul, Nat.mul_assoc, hp_eq, ← Nat.add_assoc, hinv.2.2.2.2]
-      simp only [bitStream, polyArrFn, dif_pos ‹pref.length < 256›, Nat.mod_eq_of_lt ha_lt]
+    exact
+      packBits_push_coeff ⟨‹_›, by omega, hcoeff, hinv.hbits, hinv.h8, hinv.hacc, rfl, hinv.hval⟩
   mp_case loop_step._k.then =>
     obtain ⟨_, _⟩ := Range.split_usize hsplit
-    simp only [packBits.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64, UInt64.toNat_and,
-      UInt64.toNat_shiftRight, Nat.shiftRight_eq_div_pow, Vector.toList_set, List.length_append,
-      List.length_singleton, decide_eq_true_eq] at *
-    have hlt : acc'.toNat / 2 ^ 8 < 2 ^ (bits' - 8) := by
-      rw [Nat.div_lt_iff_lt_mul (by decide), ← Nat.pow_add, show bits' - 8 + 8 = bits' by omega]
-      exact hinv.2.2.1
-    have h256 : (2 ^ 8 : Nat) = 256 := by decide
-    have hm8 : UInt64.toNat 8 % 64 = 8 := by decide
-    rw [Nat.zero_add, hm8, h256, bytesVal_set_eq _ _ _ (by omega)]
-    have hbyte : ((acc' &&& 255).toUInt8).toNat = acc'.toNat % 256 := by
-      rw [UInt64.toNat_toUInt8, UInt64.toNat_and, show (255 : UInt64).toNat = 2 ^ 8 - 1 by decide,
-        Nat.and_two_pow_sub_one_eq_mod, h256, Nat.mod_mod]
-    rw [hbyte, show 8 * (outIdx' + 1) = 8 * outIdx' + 8 by omega, Nat.pow_add, h256]
-    have hsum : acc'.toNat % 256 + 256 * (acc'.toNat / 256) = acc'.toNat := by omega
-    refine ⟨by omega, by omega, hlt, by simpa using hinv.2.2.2.1, ?_⟩
-    have hm :
-      acc'.toNat / 256 * (2 ^ (8 * outIdx') * 256) =
-        (256 * (acc'.toNat / 256)) * 2 ^ (8 * outIdx') := by
-      rw [Nat.mul_comm (2 ^ (8 * outIdx')) 256, ← Nat.mul_assoc, Nat.mul_comm _ 256]
-    rw [hm, Nat.add_assoc (bytesVal (byteAt out'.toList) outIdx'), ← Nat.add_mul, hsum]
-    exact hinv.2.2.2.2
+    have _ := hinv.hbits
+    have _ := hinv.h8
+    have _ := hinv.hlen
+    have _ := packBits_outer_len hinv (by assumption)
+    simp only [packBits.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64, Vector.toList_set,
+      List.length_append, List.length_singleton, decide_eq_true_eq, Nat.zero_add] at *
+    exact packBits_emit_byte ⟨by omega, by omega⟩ hinv
   mp_case loop_step._k.else =>
     obtain ⟨_, _⟩ := Range.split_usize hsplit
+    have _ := hinv.hbits
     simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *
-    exact ⟨by omega, hinv.2.1, hinv.2.2.1, hinv.2.2.2.1, hinv.2.2.2.2⟩
+    exact ⟨by omega, hinv.h8, hinv.hacc, hinv.hlen, hinv.hval⟩
   mp_case loop_exit._k =>
     simp only [length_range_usize] at hinv
     obtain ⟨rfl, _⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton]
-    omega
+    exact packBits_inner_exit (by assumption) hinv
   mp_case loop_exit.i =>
     simp only [packBits.Post, length_range_usize] at *
+    have hbits := hinv.hbits
+    have h8 := hinv.h8
+    have hacc := hinv.hacc
+    have hval := hinv.hval
     have hw0 : bits' = 0 ∧ outIdx' = 32 * w := by omega
-    rw [hw0.1] at hinv
-    have ha0 : acc'.toNat = 0 := by
-      have := hinv.2.2.1
-      simp at this
-      exact this
-    have hm := hinv.2.2.2.2
-    rw [hw0.2, ha0, Nat.zero_mul, Nat.add_zero] at hm
-    exact ⟨hm, hinv.2.2.2.1⟩
+    rw [hw0.1] at hacc
+    have ha0 : acc'.toNat = 0 := by simpa using hacc
+    rw [hw0.2, ha0, Nat.zero_mul, Nat.add_zero] at hval
+    exact ⟨hval, hinv.hlen⟩
 
--- Constant-time variable-width bit unpacking (`1 ≤ w ≤ 20`) from `32 * w` bytes to 256
--- coefficients.
-public mp def unpackBits (inp : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt64) 256)
-  (w : usize) requires 1 ≤ w ∧ w ≤ 20 ∧ 32 * w ≤ inp.len ensures
-  (∀ j, (hj : j < 256) → (out'[j]'hj).toNat = unpackBitsSpec w (byteAt inp.toList) j) ∧
-    ∀ j, (hj : j < 256) → (out'[j]'hj).toNat < 2 ^ w :
-  Unit := do
-  let mask : UInt64 := (1 <<< w.toUInt64) -% 1
-  let mut acc : Labeled ℓ UInt64 := 0
-  let mut bits : usize := 0
-  let mut inIdx : usize := 0
-  for i in 0...<256
-      invariant pref _ =>
-      bits' < 8 ∧
-        inIdx' ≤ 32 * w ∧
-        8 * inIdx' = pref.length * w + bits' ∧
-        acc'.toNat < 2 ^ bits' ∧
-        acc'.toNat = bytesVal (byteAt inp.toList) inIdx' / 2 ^ (pref.length * w) ∧
-        ∀ j,
-          (hj : j < 256) →
-            (out'[j]'hj).toNat =
-              if j < pref.length then unpackBitsSpec w (byteAt inp.toList) j
-              else (out[j]'hj).toNat do
-    for _k in 0...<3
-        invariant kpref _ =>
-        i < 256 ∧
-          bits' < w + 8 ∧
-          (w ≤ bits' ∨ 8 * kpref.length ≤ bits') ∧
-          inIdx' ≤ 32 * w ∧
-          8 * inIdx' = i * w + bits' ∧
-          acc'.toNat < 2 ^ bits' ∧ acc'.toNat = bytesVal (byteAt inp.toList) inIdx' / 2 ^ (i * w) do
-      if bits < w then
-        acc := acc ||| (inp[inIdx].toUInt64 <<< bits.toUInt64)
-        bits := bits + 8
-        inIdx := inIdx + 1
-    out[i] := acc &&& mask
-    acc := acc >>> w.toUInt64
-    bits := bits - w
+/-- Proof-only outer loop invariant of `unpackBits` after emitting `n` coefficients. -/
+private structure UnpackOuterState (inp : Slice UInt8) (out outNew : Vector UInt64 256)
+    (w n inIdx' bitsNew : Nat) (accNew : UInt64) : Prop where
+  /-- Remaining buffered bit count is below 8. -/
+  hbits : bitsNew < 8
+  /-- Byte cursor does not exceed `32 * w`. -/
+  hin_le : inIdx' ≤ 32 * w
+  /-- Total bits consumed matches `n * w + bitsNew`. -/
+  h8 : 8 * inIdx' = n * w + bitsNew
+  /-- Shifted accumulator holds at most `bitsNew` active bits. -/
+  hacc_lt : accNew.toNat < 2 ^ bitsNew
+  /-- Shifted accumulator matches the remaining `bytesVal` suffix. -/
+  hacc_eq : accNew.toNat = bytesVal (byteAt inp.toList) inIdx' / 2 ^ (n * w)
+  /-- Emitted prefix of `outNew` matches `unpackBitsSpec`. -/
+  hout :
+    ∀ j (hj : j < 256),
+      (outNew[j]'hj).toNat =
+        if j < n then unpackBitsSpec w (byteAt inp.toList) j else (out[j]'hj).toNat
 
 /-- Proof-only evidence capturing the inner bit-buffer refill invariant of `unpackBits`. -/
 private structure UnpackInnerInv (inp : Slice UInt8) (w i inIdx' bits' klen : Nat) (acc' : UInt64) :
@@ -4068,6 +4250,29 @@ private structure UnpackInnerInv (inp : Slice UInt8) (w i inIdx' bits' klen : Na
   hacc_lt : acc'.toNat < 2 ^ bits'
   /-- Accumulator equals the shifted prefix of `bytesVal`. -/
   hacc_eq : acc'.toNat = bytesVal (byteAt inp.toList) inIdx' / 2 ^ (i * w)
+
+-- Constant-time variable-width bit unpacking (`1 ≤ w ≤ 20`) from `32 * w` bytes to 256
+-- coefficients.
+public mp def unpackBits (inp : &[Labeled ℓ UInt8]) (out : &mut Arr (Labeled ℓ UInt64) 256)
+  (w : usize) requires 1 ≤ w ∧ w ≤ 20 ∧ 32 * w ≤ inp.len ensures
+  (∀ j, (hj : j < 256) → (out'[j]'hj).toNat = unpackBitsSpec w (byteAt inp.toList) j) ∧
+    ∀ j, (hj : j < 256) → (out'[j]'hj).toNat < 2 ^ w :
+  Unit := do
+  let mask : UInt64 := (1 <<< w.toUInt64) -% 1
+  let mut acc : Labeled ℓ UInt64 := 0
+  let mut bits : usize := 0
+  let mut inIdx : usize := 0
+  for i in 0...<256
+      invariant pref _ => UnpackOuterState inp out out' w pref.length inIdx' bits' acc' do
+    for _k in 0...<3
+        invariant kpref _ => UnpackInnerInv inp w i inIdx' bits' kpref.length acc' do
+      if bits < w then
+        acc := acc ||| (inp[inIdx].toUInt64 <<< bits.toUInt64)
+        bits := bits + 8
+        inIdx := inIdx + 1
+    out[i] := acc &&& mask
+    acc := acc >>> w.toUInt64
+    bits := bits - w
 
 /-- Proof-only evidence for absorbing one input byte in `unpackBits`. -/
 private structure UnpackAbsorbHyps (inp : Slice UInt8) (w inIdx' bits' : Nat) : Prop where
@@ -4159,31 +4364,11 @@ private structure UnpackEmitHyps (inp : Slice UInt8) (out out' : Vector UInt64 2
   /-- Buffered bit count fits in a 64-bit word. -/
   hbits_le : bits' ≤ 64
 
-/-- Proof-only outcome capturing the outer loop invariant of `unpackBits` after emitting one
-coefficient. -/
-private structure UnpackOuterState (inp : Slice UInt8) (out outNew : Vector UInt64 256)
-    (w plen inIdx' bitsNew : Nat) (accNew : UInt64) : Prop where
-  /-- Remaining buffered bit count is below 8. -/
-  hbits : bitsNew < 8
-  /-- Byte cursor does not exceed `32 * w`. -/
-  hin_le : inIdx' ≤ 32 * w
-  /-- Total bits consumed matches `(plen + 1) * w + bitsNew`. -/
-  h8 : 8 * inIdx' = (plen + 1) * w + bitsNew
-  /-- Shifted accumulator holds at most `bitsNew` active bits. -/
-  hacc_lt : accNew.toNat < 2 ^ bitsNew
-  /-- Shifted accumulator matches the remaining `bytesVal` suffix. -/
-  hacc_eq : accNew.toNat = bytesVal (byteAt inp.toList) inIdx' / 2 ^ ((plen + 1) * w)
-  /-- Emitted prefix of `outNew` matches `unpackBitsSpec`. -/
-  hout :
-    ∀ j (hj : j < 256),
-      (outNew[j]'hj).toNat =
-        if j < plen + 1 then unpackBitsSpec w (byteAt inp.toList) j else (out[j]'hj).toNat
-
 private theorem unpackBits_emit_coeff {inp : Slice UInt8} {out out' : Vector UInt64 256}
     {w plen inIdx' bits' klen : Nat} {acc' : UInt64}
     (h : UnpackEmitHyps inp out out' w plen inIdx' bits' klen acc') :
-    UnpackOuterState inp out (out'.set plen (acc' &&& (1 <<< UInt64.ofNat w - 1)) h.hinv.hi) w plen
-      inIdx' (bits' - w) (acc' >>> UInt64.ofNat w) := by
+    UnpackOuterState inp out (out'.set plen (acc' &&& (1 <<< UInt64.ofNat w - 1)) h.hinv.hi) w
+      (plen + 1) inIdx' (bits' - w) (acc' >>> UInt64.ofNat w) := by
   have hplen := h.hinv.hi
   have hbits_lt := h.hinv.hbits
   have hk_or := h.hinv.hk_or
@@ -4241,12 +4426,41 @@ private theorem unpackBits_emit_coeff {inp : Slice UInt8} {out out' : Vector UIn
       have : (j < plen + 1) = (j < plen) := propext ⟨fun _ => by omega, fun _ => by omega⟩
       simp [this]
 
+private theorem one_le_shl_u64 {w : Nat} (hw : w ≤ 20) : (1 : UInt64) ≤ 1 <<< UInt64.ofNat w := by
+  have hsh : ((1 : UInt64) <<< UInt64.ofNat w).toNat = 2 ^ w := by
+    have _ := Nat.pow_le_pow_right (by decide : 1 ≤ 2) hw
+    rw [UInt64.toNat_shiftLeft,
+      show (UInt64.ofNat w).toNat % 64 = w from by
+        simp
+        omega,
+      show (1 : UInt64).toNat = 1 by decide, Nat.shiftLeft_eq, Nat.one_mul,
+      Nat.mod_eq_of_lt (by omega)]
+  have hpos : 0 < 2 ^ w := Nat.two_pow_pos w
+  simp [UInt64.le_iff_toNat_le, hsh]
+  omega
+
+private theorem unpackBits_exit_post {inp : Slice UInt8} {out out' : Vector UInt64 256}
+    {w inIdx' bits' : Nat} {acc' : UInt64}
+    (hinv : UnpackOuterState inp out out' w 256 inIdx' bits' acc') :
+    (∀ j, (hj : j < 256) → (out'[j]'hj).toNat = unpackBitsSpec w (byteAt inp.toList) j) ∧
+      ∀ j, (hj : j < 256) → (out'[j]'hj).toNat < 2 ^ w := by
+  refine ⟨fun j hj => by simpa [hj] using hinv.hout j hj, fun j hj => ?_⟩
+  have heq := hinv.hout j hj
+  simp only [hj, ↓reduceIte, unpackBitsSpec] at heq
+  rw [heq]
+  exact Nat.mod_lt _ (Nat.two_pow_pos w)
+
 mp prove unpackBits by
   intro inp out w
   mp_vcgen
   mp_case obligation =>
     exfalso
     have := inp.bounded
+    try have _ := hinv.hi
+    try have _ := hinv.hbits
+    try have _ := hinv.hk_or
+    try have _ := hinv.hin_le
+    try have _ := hinv.h8
     simp_all [unpackBits.Pre, Slice.len, sizeMax, Scalar.toNat_usize, Scalar.toNat_u64,
       Scalar.bound_usize, length_range_usize]
     all_goals
@@ -4256,60 +4470,37 @@ mp prove unpackBits by
         | ( have _hmw : (i + 1) * w ≤ 256 * w := Nat.mul_le_mul_right w (by omega)
             have _ := Nat.add_mul i 1 w
             omega)
-        | ( have _hsh : ((1 : UInt64) <<< UInt64.ofNat w).toNat = 2 ^ w := by
-              have _ := Nat.pow_le_pow_right (by decide : 1 ≤ 2) h_pre.2.1
-              rw [UInt64.toNat_shiftLeft,
-                show (UInt64.ofNat w).toNat % 64 = w from by
-                  simp
-                  omega,
-                show (1 : UInt64).toNat = 1 by decide, Nat.shiftLeft_eq, Nat.one_mul,
-                Nat.mod_eq_of_lt (by omega)]
-            have _hpos : 0 < 2 ^ w := Nat.two_pow_pos w
-            have _hle : (1 : UInt64) ≤ 1 <<< UInt64.ofNat w := by
-              simp [UInt64.le_iff_toNat_le, _hsh]
-              omega
+        | ( have _ := one_le_shl_u64 h_pre.2.1
             omega))
-  mp_case loop_entry.i => simp [bytesVal]
+  mp_case loop_entry.i =>
+    exact ⟨by decide, by omega, by simp, by simp, by simp [bytesVal], fun j hj => by simp⟩
   mp_case loop_entry._k =>
     obtain ⟨rfl, _⟩ := Range.split_usize hsplit
-    exact ⟨by omega, by omega, Or.inr (by simp), hinv.2.1, hinv.2.2.1, hinv.2.2.2.1, hinv.2.2.2.2.1⟩
+    have _ := hinv.hbits
+    exact ⟨by omega, by omega, Or.inr (by simp), hinv.hin_le, hinv.h8, hinv.hacc_lt, hinv.hacc_eq⟩
   mp_case loop_step._k.then =>
     obtain ⟨_, _⟩ := Range.split_usize hsplit
+    have _ := hinv.hi
+    have _ := hinv.hbits
+    have _ := hinv.hin_le
+    have _ := hinv.h8
     simp only [unpackBits.Pre, Slice.len, Scalar.toNat_usize, Scalar.toNat_u64, List.length_append,
       List.length_singleton, decide_eq_true_eq] at *
-    have hres :=
-      unpackBits_absorb_byte (inp := inp) (w := w) (i := i) (inIdx' := inIdx') (bits' := bits')
-        (klen := kpref.length) (acc' := acc')
-        ⟨hinv.1, hinv.2.1, hinv.2.2.1, hinv.2.2.2.1, hinv.2.2.2.2.1, hinv.2.2.2.2.2.1,
-          hinv.2.2.2.2.2.2⟩
-        ⟨by omega, by assumption, by omega, h_pre.2.1⟩
-    exact ⟨hres.hi, hres.hbits, hres.hk_or, hres.hin_le, hres.h8, hres.hacc_lt, hres.hacc_eq⟩
+    exact unpackBits_absorb_byte hinv ⟨by omega, by assumption, by omega, h_pre.2.1⟩
   mp_case loop_step._k.else =>
     obtain ⟨_, _⟩ := Range.split_usize hsplit
     simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *
-    exact
-      ⟨hinv.1, hinv.2.1, Or.inl (by omega), hinv.2.2.2.1, hinv.2.2.2.2.1, hinv.2.2.2.2.2.1,
-        hinv.2.2.2.2.2.2⟩
+    exact ⟨hinv.hi, hinv.hbits, Or.inl (by omega), hinv.hin_le, hinv.h8, hinv.hacc_lt, hinv.hacc_eq⟩
   mp_case loop_exit._k =>
     obtain ⟨rfl, _⟩ := Range.split_usize hsplit
+    have houter := ‹UnpackOuterState inp out out' w pref.length _ _ _›
+    have _ := hinv.hbits
     simp only [unpackBits.Pre, Scalar.toNat_usize, Scalar.toNat_u64, List.length_append,
       List.length_singleton, length_range_usize] at *
-    have hres :=
-      unpackBits_emit_coeff (inp := inp) (out := out) (out' := out') (w := w) (plen := pref.length)
-        (inIdx' := inIdx') (bits' := bits') (klen := 3) (acc' := acc')
-        ⟨⟨hinv.1, hinv.2.1, hinv.2.2.1, hinv.2.2.2.1, hinv.2.2.2.2.1, hinv.2.2.2.2.2.1,
-            hinv.2.2.2.2.2.2⟩,
-          ‹_ ∧ _ ∧ _ ∧ _ ∧ _ ∧ ∀ j, (hj : j < 256) → _›.2.2.2.2.2, h_pre.1, h_pre.2.1, by decide, by
-          omega⟩
-    exact ⟨hres.hbits, hres.hin_le, hres.h8, hres.hacc_lt, hres.hacc_eq, hres.hout⟩
+    exact unpackBits_emit_coeff ⟨hinv, houter.hout, h_pre.1, h_pre.2.1, by decide, by omega⟩
   mp_case loop_exit.i =>
     simp only [unpackBits.Post, length_range_usize] at *
-    exact
-      ⟨fun j hj => by simpa [hj] using hinv.2.2.2.2.2 j hj, fun j hj => by
-        have heq := hinv.2.2.2.2.2 j hj
-        simp only [hj, ↓reduceIte, unpackBitsSpec] at heq
-        rw [heq]
-        exact Nat.mod_lt _ (Nat.two_pow_pos w)⟩
+    exact unpackBits_exit_post hinv
 
 /-- Re-exported 24-round Keccak-f[1600] permutation specification from `Sha3`. -/
 public abbrev keccakF1600Spec :=
@@ -4492,6 +4683,25 @@ public def rejNTTPolySpec (rho : List UInt8) (col row : Nat) : (Nat → Nat) × 
   let res := iterateN rejNTTPolyStep 1024 (List.replicate 256 0, 0, s0)
   (fun j => if j < 256 then (res.1.getD j 0).toNat else 0, res.2.1 == 256)
 
+/-- Proof-only loop invariant for the rejection-sampling loop of `rejNTTPoly`. -/
+private structure RejLoopInv (rho : Slice UInt8) (col row : UInt8) (out' : Vector UInt64 256)
+    (st' : Vector UInt64 25) (cnt' pos' step : Nat) : Prop where
+  /-- Accepted coefficient count does not exceed 256. -/
+  hcnt : cnt' ≤ 256
+  /-- Sponge byte position does not exceed the SHAKE128 rate 168. -/
+  hpos : pos' ≤ 168
+  /-- Output polynomial entries stay canonical modulo `q`. -/
+  hvalid : PolyValid out'
+  /-- Concrete state equals `iterateN rejNTTPolyStep step`. -/
+  hstate :
+    (out'.toList, cnt', ({ st := st'.toList, pos := pos' } : ShakeState)) =
+      iterateN rejNTTPolyStep step
+        (List.replicate 256 0, 0,
+          shakeFinalSpec 168
+            (shakeAbsorbByteSpec 168
+              (shakeAbsorbByteSpec 168 (shakeAbsorbSliceSpec 168 ShakeState.init rho.toList) col)
+              row))
+
 -- FIPS 204 Algorithm 30 `RejNTTPoly`: rejection-sample an NTT polynomial from `rho || col || row`.
 public mp def rejNTTPoly (rho : &[UInt8]) (col row : UInt8) (out : &mut Arr UInt64 256) requires
   rho.len = 32 ensures
@@ -4512,18 +4722,7 @@ public mp def rejNTTPoly (rho : &[UInt8]) (col row : UInt8) (out : &mut Arr UInt
   Sha3.shakeFinal (&mut st) (&mut pos) 168
   let mut cnt : usize := 0
   for _s in 0...<1024
-      invariant pref _ =>
-      cnt' ≤ 256 ∧
-        pos' ≤ 168 ∧
-        PolyValid out' ∧
-        (out'.toList, cnt', ({ st := st'.toList, pos := pos' } : ShakeState)) =
-          iterateN rejNTTPolyStep pref.length
-            (List.replicate 256 0, 0,
-              shakeFinalSpec 168
-                (shakeAbsorbByteSpec 168
-                  (shakeAbsorbByteSpec 168 (shakeAbsorbSliceSpec 168 ShakeState.init rho.toList)
-                    col)
-                  row)) do
+      invariant pref _ => RejLoopInv rho col row out' st' cnt' pos' pref.length do
     if cnt < 256 then
       let b0 := Sha3.shakeSqueezeByte (&mut st) (&mut pos) 168
       let b1 := Sha3.shakeSqueezeByte (&mut st) (&mut pos) 168
@@ -4575,161 +4774,221 @@ private theorem rejNTTPoly_step_lt {out' : Vector UInt64 256} {cnt' step : Nat}
       mt UInt64.lt_iff_toNat_lt.mp (by simpa [qNat, q] using ht)
     rw [ite_eq_right ht, ite_eq_right ht, ite_eq_right ht', ← hcntEq, ← houtEq]
 
+private theorem zero_poly_init_step {out' : Vector UInt64 256} {k : Nat} (hk : k < 256)
+    (hval : ∀ j, (hj : j < 256) → j < k → (out'[j]'hj).toNat < qNat)
+    (htake : out'.toList.take k = List.replicate k 0) :
+    (∀ j, (hj : j < 256) → j < k + 1 → ((out'.set k 0 hk)[j]'hj).toNat < qNat) ∧
+      (out'.set k 0 hk).toList.take (k + 1) = List.replicate (k + 1) 0 := by
+  refine ⟨fun j hj hlt => ?_, ?_⟩
+  · by_cases hjp : j = k
+    · subst hjp
+      simp only [Vector.getElem_set_self]
+      decide
+    · simp only [Vector.getElem_set_ne _ _ (by omega : k ≠ j)]
+      exact hval j hj (by omega)
+  · rw [Vector.toList_set,
+      list_take_set_eq_take_append _ _ _
+        (by
+          simp [Vector.length_toList]
+          omega),
+      htake, ← List.replicate_succ']
+
+private theorem rejNTTPoly_step_done {out' : Vector UInt64 256} {cnt' step : Nat} {s : ShakeState}
+    {init : List UInt64 × Nat × ShakeState} (hge : ¬cnt' < 256)
+    (hstate : (out'.toList, cnt', s) = iterateN rejNTTPolyStep step init) :
+    (out'.toList, cnt', s) = iterateN rejNTTPolyStep (step + 1) init := by
+  rw [iterateN_succ]
+  have hcntEq : cnt' = (iterateN rejNTTPolyStep step init).2.1 := congrArg (fun x => x.2.1) hstate
+  rw [rejNTTPolyStep, ← hcntEq, ite_eq_right hge]
+  simp only [Prod.mk.injEq]
+  exact ⟨congrArg Prod.fst hstate, trivial, congrArg (fun x => x.2.2) hstate⟩
+
+private theorem rejNTTPoly_exit_eq {out' : Vector UInt64 256} {cnt' : Nat} {s : ShakeState}
+    {rho : List UInt8} {col row : UInt8}
+    (hstate :
+      (out'.toList, cnt', s) =
+        iterateN rejNTTPolyStep 1024
+          (List.replicate 256 0, 0,
+            shakeFinalSpec 168
+              (shakeAbsorbByteSpec 168
+                (shakeAbsorbByteSpec 168 (shakeAbsorbSliceSpec 168 ShakeState.init rho) col)
+                row))) :
+    polyArrFn out' = (rejNTTPolySpec rho col.toNat row.toNat).1 ∧
+      (cnt' == 256) = (rejNTTPolySpec rho col.toNat row.toNat).2 := by
+  refine ⟨?_, ?_⟩
+  · have hres1 : out'.toList = (iterateN rejNTTPolyStep 1024 _).1 := congrArg Prod.fst hstate
+    unfold rejNTTPolySpec
+    simp only [UInt8.ofNat_toNat]
+    generalize iterateN rejNTTPolyStep 1024 _ = res at hres1 ⊢
+    funext j
+    by_cases hj : j < 256
+    · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
+      rw [← hres1, vec_getD_eq]
+    · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
+  · have hres2 : cnt' = (iterateN rejNTTPolyStep 1024 _).2.1 := congrArg (fun x => x.2.1) hstate
+    unfold rejNTTPolySpec
+    simp only [UInt8.ofNat_toNat]
+    generalize iterateN rejNTTPolyStep 1024 _ = res at hres2 ⊢
+    rw [← hres2]
+
+/-- Proof-only evidence for an accepted sampling step of `rejNTTPoly`. -/
+private structure RejStepAcceptHyps (out' : Vector UInt64 256) (cnt' step : Nat) (b0 b1 b2 : UInt8)
+    (s0 s1 s2 s3 : ShakeState) (init : List UInt64 × Nat × ShakeState) : Prop where
+  /-- Current coefficient count is below 256. -/
+  hcnt : cnt' < 256
+  /-- Current output entries are canonical modulo `q`. -/
+  hvalid : PolyValid out'
+  /-- State tuple matches `step` iterations of `rejNTTPolyStep`. -/
+  hstate : (out'.toList, cnt', s0) = iterateN rejNTTPolyStep step init
+  /-- First squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb0 : (b0, s1) = shakeSqueezeByteSpec 168 s0
+  /-- Second squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb1 : (b1, s2) = shakeSqueezeByteSpec 168 s1
+  /-- Third squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb2 : (b2, s3) = shakeSqueezeByteSpec 168 s2
+  /-- Sampled 23-bit word is strictly below `q = 8380417`. -/
+  hlt : (rejSampleWord b0 b1 b2).toNat < (8380417 : UInt64).toNat
+
+/-- Proof-only evidence for a rejected sampling step of `rejNTTPoly`. -/
+private structure RejStepRejectHyps (out' : Vector UInt64 256) (cnt' step : Nat) (b0 b1 b2 : UInt8)
+    (s0 s1 s2 s3 : ShakeState) (init : List UInt64 × Nat × ShakeState) : Prop where
+  /-- Current coefficient count is below 256. -/
+  hcnt : cnt' < 256
+  /-- State tuple matches `step` iterations of `rejNTTPolyStep`. -/
+  hstate : (out'.toList, cnt', s0) = iterateN rejNTTPolyStep step init
+  /-- First squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb0 : (b0, s1) = shakeSqueezeByteSpec 168 s0
+  /-- Second squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb1 : (b1, s2) = shakeSqueezeByteSpec 168 s1
+  /-- Third squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb2 : (b2, s3) = shakeSqueezeByteSpec 168 s2
+  /-- Sampled 23-bit word is at least `q = 8380417`. -/
+  hge : ¬(rejSampleWord b0 b1 b2).toNat < (8380417 : UInt64).toNat
+
+private theorem rejNTTPoly_step_accept {out' : Vector UInt64 256} {cnt' step : Nat}
+    {b0 b1 b2 : UInt8} {s0 s1 s2 s3 : ShakeState} {init : List UInt64 × Nat × ShakeState}
+    (h : RejStepAcceptHyps out' cnt' step b0 b1 b2 s0 s1 s2 s3 init) :
+    PolyValid (out'.set cnt' (rejSampleWord b0 b1 b2) h.hcnt) ∧
+      ((out'.set cnt' (rejSampleWord b0 b1 b2) h.hcnt).toList, cnt' + 1, s3) =
+        iterateN rejNTTPolyStep (step + 1) init := by
+  have hlt : (rejSampleWord b0 b1 b2).toNat < qNat := by
+    have hq838 : (8380417 : UInt64).toNat = qNat := by decide
+    simpa only [hq838] using h.hlt
+  have hstep :=
+    rejNTTPoly_step_lt (out' := out') (cnt' := cnt') (step := step)
+      ⟨h.hcnt, h.hstate, h.hsb0, h.hsb1, h.hsb2⟩
+  rw [ite_eq_left hlt, ite_eq_left hlt] at hstep
+  exact ⟨polyValid_set h.hvalid h.hcnt hlt, hstep⟩
+
+private theorem rejNTTPoly_step_reject {out' : Vector UInt64 256} {cnt' step : Nat}
+    {b0 b1 b2 : UInt8} {s0 s1 s2 s3 : ShakeState} {init : List UInt64 × Nat × ShakeState}
+    (h : RejStepRejectHyps out' cnt' step b0 b1 b2 s0 s1 s2 s3 init) :
+    (out'.toList, cnt', s3) = iterateN rejNTTPolyStep (step + 1) init := by
+  have hge : ¬(rejSampleWord b0 b1 b2).toNat < qNat := by
+    have hq838 : (8380417 : UInt64).toNat = qNat := by decide
+    simpa only [hq838] using h.hge
+  have hstep :=
+    rejNTTPoly_step_lt (out' := out') (cnt' := cnt') (step := step)
+      ⟨h.hcnt, h.hstate, h.hsb0, h.hsb1, h.hsb2⟩
+  rw [ite_eq_right hge, ite_eq_right hge] at hstep
+  exact hstep
+
+private theorem slice_len_of_vec_eq {n : Nat} {s : Slice UInt8} {v : Vector UInt8 n}
+    (h : s.toList = Vector.toList v) : s.toList.length = n := by
+  simpa only [Vector.length_toList] using congrArg List.length h
+
+private theorem slice_len_of_slice_eq {s orig : Slice UInt8}
+    (h : s.toList = Vector.toList orig.toVector) : s.toList.length = orig.toList.length :=
+  slice_len_of_vec_eq h
+
+/-- Proof-only evidence for entering the rejection loop of `rejNTTPoly`. -/
+private structure RejEntrySHyps (out' : Vector UInt64 256) (s0 s1 s2 s3 s4 : ShakeState)
+    (rho x : Slice UInt8) (col row : UInt8) : Prop where
+  /-- Zero-initialization loop produced `256` zero bytes. -/
+  hzero : out'.toList.take 256 = List.replicate 256 0
+  /-- Borrowed seed slice equals `rho`. -/
+  hx : x.toList = rho.toList
+  /-- Sponge absorbed `x`. -/
+  habs : s1 = shakeAbsorbSliceSpec 168 s0 x.toList
+  /-- Sponge absorbed `col`. -/
+  hb1 : s2 = shakeAbsorbByteSpec 168 s1 col
+  /-- Sponge absorbed `row`. -/
+  hb2 : s3 = shakeAbsorbByteSpec 168 s2 row
+  /-- Sponge finalized to `s4`. -/
+  hfin : s4 = shakeFinalSpec 168 s3
+
+private theorem rejNTTPoly_entry_s {out' : Vector UInt64 256} {s1 s2 s3 s4 : ShakeState}
+    {rho x : Slice UInt8} {col row : UInt8}
+    (h :
+      RejEntrySHyps out' { st := (Vector.replicate 25 0).toList, pos := 0 } s1 s2 s3 s4 rho x col
+        row) :
+    (out'.toList, 0, s4) =
+      (List.replicate 256 0, 0,
+        shakeFinalSpec 168
+          (shakeAbsorbByteSpec 168
+            (shakeAbsorbByteSpec 168 (shakeAbsorbSliceSpec 168 ShakeState.init rho.toList) col)
+            row)) := by
+  have hzero : out'.toList = List.replicate 256 0 := by
+    have hz := h.hzero
+    rwa [List.take_of_length_le (by simp [Vector.length_toList])] at hz
+  rw [hzero, h.hfin, h.hb2, h.hb1, h.habs, h.hx]
+  rfl
+
 mp prove rejNTTPoly by
   intro rho col row out
   mp_vcgen
   all_goals
     ( have := rho.bounded
+      try have hinvS := ‹RejLoopInv rho col row out' st' cnt' pos' _›
+      try have _ := hinvS.hcnt
+      try have _ := hinvS.hpos
       simp only [rejNTTPoly.Pre, rejNTTPoly.Post, Sha3.shakeAbsorbSlice.Pre,
         Sha3.shakeAbsorbSlice.Post, Sha3.shakeAbsorbByte.Pre, Sha3.shakeAbsorbByte.Post,
         Sha3.shakeFinal.Pre, Sha3.shakeFinal.Post, Sha3.shakeSqueezeByte.Pre,
         Sha3.shakeSqueezeByte.Post, Sha3.shake128Rate, Sha3.shake256Rate, Sha3.maxMsgLen, Slice.len,
         sizeMax, Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize, UInt64.lt_iff_toNat_lt,
-        Nat.zero_add, List.length_nil, length_range_usize] at *
-      all_goals try obtain ⟨rfl, _⟩ := Range.split_usize hsplit
-      all_goals try simp only [decide_eq_true_eq] at *)
-  mp_case loop_entry.p => try simp
-  mp_case obligation.loop_step.p =>
+        UInt8.ofNat_toNat, Nat.zero_add, List.length_nil, length_range_usize] at *
+      try obtain ⟨rfl, _⟩ := Range.split_usize hsplit
+      try simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *)
+  mp_case obligation =>
     exfalso
-    omega
-  mp_case loop_step.p =>
-    refine ⟨fun j hj hlt => ?_, ?_⟩
-    · by_cases hjp : j = pref.length
-      · subst hjp
-        simp only [Vector.getElem_set_self]
-        try decide
-      · simp only [Vector.getElem_set_ne _ _ (by omega : pref.length ≠ j)]
-        exact
-          hinv.1 j hj
-            (by
-              simp only [List.length_append, List.length_singleton] at hlt
-              omega)
-    · simp only [List.length_append, List.length_singleton]
-      rw [Vector.toList_set,
-        list_take_set_eq_take_append _ _ _
-          (by
-            simp [Vector.length_toList]
-            omega),
-        hinv.2, List.replicate_succ, ← List.replicate_succ']
-      try rfl
+    try exact ‹¬_ < _› (by decide)
+    try omega
+  mp_case loop_entry.p => try simp
+  mp_case loop_step.p => exact zero_poly_init_step (by omega) hinv.1 hinv.2
   mp_case
     pre.Millipede.Lib.Crypto.Sha3.shakeAbsorbSlice =>
-    have hx : x.toList = Vector.toList rho.toVector := by assumption
-    rw [hx]
+    rw [(by assumption : x.toList = Vector.toList rho.toVector)]
     simp only [Vector.length_toList, Slice.len]
-    refine ⟨Or.inl trivial, by omega, by omega⟩
+    exact ⟨Or.inl trivial, by omega, by omega⟩
   mp_case loop_entry._s =>
-    refine ⟨by omega, by omega, ?_, ?_⟩
-    · exact fun j hj => hinv.1 j hj (by omega)
-    · have htake : out'.toList.take 256 = out'.toList :=
-        List.take_of_length_le (by simp [Vector.length_toList])
-      have hzero : out'.toList = List.replicate 256 0 := by
-        have hp2 := hinv.2
-        rw [htake] at hp2
-        exact hp2
-      have hx : x.toList = rho.toList := by assumption
-      simp only [ShakeState.init, Sha3.ShakeState.init, Sha3.stateWords, hx, UInt8.ofNat_toNat] at *
-      rw [h_shakeFinal.2, h_shakeAbsorbByte_2.2, h_shakeAbsorbByte.2, h_shakeAbsorbSlice.2]
-      exact congrArg (fun x => (x, 0, _)) hzero
-  mp_case obligation.loop_step._s =>
-    first
-    | ( exfalso
-        omega)
-    | ( exfalso
-        exact ‹¬_ < _› (by decide))
-  mp_case loop_step._s.then.then =>
-    have hinv := ‹cnt' ≤ 256 ∧ _›
-    have hsb0 := h_shakeSqueezeByte.2
-    rw [UInt8.ofNat_toNat] at hsb0
-    have hsb1 := h_shakeSqueezeByte_2.2
-    rw [UInt8.ofNat_toNat] at hsb1
-    have hsb2 := h_shakeSqueezeByte_3.2
-    rw [UInt8.ofNat_toNat] at hsb2
-    have hstep :=
-      rejNTTPoly_step_lt (out' := out') (cnt' := cnt') (step := pref.length)
-        ⟨‹cnt' < 256›, hinv.2.2.2, hsb0, hsb1, hsb2⟩
-    have hq838 : (8380417 : UInt64).toNat = 8380417 := by decide
-    unfold rejSampleWord at hstep
-    rw [ite_eq_left
-        (by
-          simp only [qNat]
-          omega),
-      ite_eq_left
-        (by
-          simp only [qNat]
-          omega)] at hstep
-    refine ⟨by omega, by omega, ?_, ?_⟩
-    · exact
-        polyValid_set hinv.2.2.1 _
-          (by
-            simp only [qNat]
-            omega)
-    · simpa only [List.length_append, List.length_singleton] using hstep
+    exact
+      ⟨by omega, by omega, fun j hj => hinv.1 j hj (by omega),
+        rejNTTPoly_entry_s
+          ⟨hinv.2, by assumption, h_shakeAbsorbSlice.2, h_shakeAbsorbByte.2, h_shakeAbsorbByte_2.2,
+            h_shakeFinal.2⟩⟩
+  mp_case
+    loop_step._s.then.then =>
+    have hres :=
+      rejNTTPoly_step_accept
+        ⟨‹cnt' < 256›, hinvS.hvalid, hinvS.hstate, h_shakeSqueezeByte.2, h_shakeSqueezeByte_2.2,
+          h_shakeSqueezeByte_3.2, h_then_2⟩
+    simpa only [rejSampleWord] using (⟨by omega, by omega, hres.1, hres.2⟩ : RejLoopInv ..)
   mp_case loop_step._s.then.else =>
-    have hinv := ‹cnt' ≤ 256 ∧ _›
-    have hsb0 := h_shakeSqueezeByte.2
-    rw [UInt8.ofNat_toNat] at hsb0
-    have hsb1 := h_shakeSqueezeByte_2.2
-    rw [UInt8.ofNat_toNat] at hsb1
-    have hsb2 := h_shakeSqueezeByte_3.2
-    rw [UInt8.ofNat_toNat] at hsb2
-    have hstep :=
-      rejNTTPoly_step_lt (out' := out') (cnt' := cnt') (step := pref.length)
-        ⟨‹cnt' < 256›, hinv.2.2.2, hsb0, hsb1, hsb2⟩
-    have hq838 : (8380417 : UInt64).toNat = 8380417 := by decide
-    unfold rejSampleWord at hstep
-    rw [ite_eq_right
-        (by
-          simp only [qNat]
-          omega),
-      ite_eq_right
-        (by
-          simp only [qNat]
-          omega)] at hstep
-    refine ⟨by omega, by omega, hinv.2.2.1, ?_⟩
-    simpa only [List.length_append, List.length_singleton] using hstep
+    exact
+      ⟨by omega, by omega, hinvS.hvalid,
+        rejNTTPoly_step_reject
+          ⟨‹cnt' < 256›, hinvS.hstate, h_shakeSqueezeByte.2, h_shakeSqueezeByte_2.2,
+            h_shakeSqueezeByte_3.2, h_else⟩⟩
   mp_case loop_step._s.else =>
-    have hinv := ‹cnt' ≤ 256 ∧ _›
-    refine ⟨by omega, by omega, hinv.2.2.1, ?_⟩
-    simp only [List.length_append, List.length_singleton]
-    rw [iterateN_succ]
-    have hcntEq : cnt' = (iterateN rejNTTPolyStep pref.length _).2.1 :=
-      congrArg (fun x => x.2.1) hinv.2.2.2
-    rw [rejNTTPolyStep, ← hcntEq, ite_eq_right ‹¬cnt' < 256›]
-    simp only [Prod.mk.injEq]
-    exact ⟨congrArg Prod.fst hinv.2.2.2, trivial, congrArg (fun x => x.2.2) hinv.2.2.2⟩
+    exact ⟨by omega, by omega, hinvS.hvalid, rejNTTPoly_step_done ‹¬cnt' < 256› hinvS.hstate⟩
   mp_case loop_exit._s =>
-    have hinv := ‹cnt' ≤ 256 ∧ _›
-    refine ⟨hinv.2.2.1, ?_, ?_⟩
-    · have hres1 : out'.toList = (iterateN rejNTTPolyStep 1024 _).1 := congrArg Prod.fst hinv.2.2.2
-      unfold rejNTTPolySpec
-      simp only [UInt8.ofNat_toNat]
-      generalize iterateN rejNTTPolyStep 1024 _ = res at hres1 ⊢
-      funext j
-      by_cases hj : j < 256
-      · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
-        rw [← hres1, vec_getD_eq]
-      · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
-    · have hres2 : cnt' = (iterateN rejNTTPolyStep 1024 _).2.1 :=
-        congrArg (fun x => x.2.1) hinv.2.2.2
-      unfold rejNTTPolySpec
-      simp only [UInt8.ofNat_toNat]
-      generalize iterateN rejNTTPolyStep 1024 _ = res at hres2 ⊢
-      rw [← hres2]
-      try trivial
-  all_goals
-    ( all_goals try (repeat' refine And.intro ?_ ?_)
-      all_goals try exact trivial
-      all_goals try exact Or.inl trivial
-      all_goals try omega
-      all_goals
-        try (
-            exfalso
-            omega)
-      all_goals
-        try (
-            exfalso
-            exact ‹¬_ < _› (by decide)))
+    have hres := rejNTTPoly_exit_eq hinvS.hstate
+    exact ⟨hinvS.hvalid, hres.1, hres.2⟩
+  all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try exact trivial
+  all_goals try exact Or.inl trivial
+  all_goals omega
 
 def sampleInBallSignsStep (acc : UInt64 × ShakeState × Nat) : UInt64 × ShakeState × Nat :=
   let (signs, s, k) := acc
@@ -4773,6 +5032,27 @@ public def sampleInBallSpec (cTilde : List UInt8) (tau : Nat) : (Nat → Nat) ×
   let res := iterateN sampleInBallStep 512 (List.replicate 256 0, 256 - tau, sr.1, sr.2.1)
   (fun j => if j < 256 then (res.1.getD j 0).toNat else 0, res.2.1 == 256)
 
+/-- Proof-only loop invariant for the Fisher-Yates sampling loop of `sampleInBall`. -/
+private structure SampleLoopInv (cTilde : Slice UInt8) (tau : Nat) (out' : Vector UInt64 256)
+    (st' : Vector UInt64 25) (idx' pos' step : Nat) (signs' : UInt64) : Prop where
+  /-- Current fill index does not exceed 256. -/
+  hidx : idx' ≤ 256
+  /-- Sponge byte position does not exceed the SHAKE256 rate 136. -/
+  hpos : pos' ≤ 136
+  /-- Output polynomial entries stay canonical modulo `q`. -/
+  hvalid : PolyValid out'
+  /-- Concrete state equals `iterateN sampleInBallStep step`. -/
+  hstate :
+    (out'.toList, idx', signs', ({ st := st'.toList, pos := pos' } : ShakeState)) =
+      iterateN sampleInBallStep step
+        (List.replicate 256 0, 256 - tau,
+          (iterateN sampleInBallSignsStep 8
+              (0, shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde.toList),
+                0)).1,
+          (iterateN sampleInBallSignsStep 8
+              (0, shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde.toList),
+                0)).2.1)
+
 -- FIPS 204 Algorithm 29 `SampleInBall`: sample challenge polynomial `c` of weight `tau ≤ 60`.
 public mp def sampleInBall (cTilde : &[UInt8]) (tau : usize) (out : &mut Arr UInt64 256) requires
   tau ≤ 60 ∧ cTilde.len ≤ 64 ensures
@@ -4800,19 +5080,7 @@ public mp def sampleInBall (cTilde : &[UInt8]) (tau : usize) (out : &mut Arr UIn
     signs := signs ||| (b.toUInt64 <<< (k * 8).toUInt64)
   let mut idx : usize := 256 - tau
   for _s in 0...<512
-      invariant pref _ =>
-      idx' ≤ 256 ∧
-        pos' ≤ 136 ∧
-        PolyValid out' ∧
-        (out'.toList, idx', signs', ({ st := st'.toList, pos := pos' } : ShakeState)) =
-          iterateN sampleInBallStep pref.length
-            (List.replicate 256 0, 256 - tau,
-              (iterateN sampleInBallSignsStep 8
-                  (0, shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde.toList),
-                    0)).1,
-              (iterateN sampleInBallSignsStep 8
-                  (0, shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde.toList),
-                    0)).2.1) do
+      invariant pref _ => SampleLoopInv cTilde tau out' st' idx' pos' pref.length signs' do
     if idx < 256 then
       let b := Sha3.shakeSqueezeByte (&mut st) (&mut pos) 136
       let j := b.toUsize
@@ -4863,206 +5131,293 @@ private theorem sampleInBall_step_swap {out' : Vector UInt64 256} {idx' : Nat} {
     · rw [show (8380416 : UInt64) = q - 1 from by decide]
     · rfl
 
+/-- Proof-only evidence for one sign-byte squeeze step of `sampleInBall`. -/
+private structure SampleSignsStepHyps (signs' : UInt64) (s0 s1 : ShakeState) (b : UInt8) (k : Nat)
+    (init : UInt64 × ShakeState × Nat) : Prop where
+  /-- Accumulated sign-state tuple matches `k` iterations. -/
+  hst : (signs', s0, k) = iterateN sampleInBallSignsStep k init
+  /-- Next SHAKE256 squeeze produces `(b, s1)`. -/
+  hsb : (b, s1) = shakeSqueezeByteSpec 136 s0
+
+private theorem sampleInBall_signs_step {signs' : UInt64} {s0 s1 : ShakeState} {b : UInt8} {k : Nat}
+    {init : UInt64 × ShakeState × Nat} (h : SampleSignsStepHyps signs' s0 s1 b k init) :
+    (signs' ||| b.toUInt64 <<< UInt64.ofNat (k * 8), s1, k + 1) =
+      iterateN sampleInBallSignsStep (k + 1) init := by
+  rw [iterateN_succ]
+  have hstEq : s0 = (iterateN sampleInBallSignsStep k init).2.1 := congrArg (fun x => x.2.1) h.hst
+  have hsb := h.hsb
+  rw [hstEq] at hsb
+  simp only [sampleInBallSignsStep, shakeSqueezeByteSpec] at hsb ⊢
+  rw [← congrArg Prod.fst h.hst, ← congrArg (fun x => x.2.2) h.hst, ← hsb]
+
+/-- Proof-only evidence for a rejected byte step (`b > idx'`) of `sampleInBall`. -/
+private structure SampleSkipHyps (coeffs : List UInt64) (idx' step : Nat) (signs' : UInt64)
+    (s0 s1 : ShakeState) (init : List UInt64 × Nat × UInt64 × ShakeState) : Prop where
+  /-- Current index is below 256. -/
+  hidx : idx' < 256
+  /-- Current state tuple matches `step` iterations. -/
+  hst : (coeffs, idx', signs', s0) = iterateN sampleInBallStep step init
+  /-- Squeezed byte exceeds `idx'`. -/
+  hskip : ∃ b : UInt8, ¬b.toNat ≤ idx' ∧ (b, s1) = shakeSqueezeByteSpec 136 s0
+
+private theorem sampleInBall_step_skip {coeffs : List UInt64} {idx' step : Nat} {signs' : UInt64}
+    {s0 s1 : ShakeState} {init : List UInt64 × Nat × UInt64 × ShakeState}
+    (h : SampleSkipHyps coeffs idx' step signs' s0 s1 init) :
+    (coeffs, idx', signs', s1) = iterateN sampleInBallStep (step + 1) init := by
+  obtain ⟨b, hgt, hsb⟩ := h.hskip
+  rw [iterateN_succ, ← h.hst, sampleInBallStep_lt ⟨h.hidx, hsb.symm⟩, ite_eq_right hgt]
+
+/-- Proof-only evidence for an idle step (`idx' ≥ 256`) of `sampleInBall`. -/
+private structure SampleDoneHyps (coeffs : List UInt64) (idx' step : Nat) (signs' : UInt64)
+    (s0 : ShakeState) (init : List UInt64 × Nat × UInt64 × ShakeState) : Prop where
+  /-- Current index has reached 256. -/
+  hge : ¬idx' < 256
+  /-- Current state tuple matches `step` iterations. -/
+  hst : (coeffs, idx', signs', s0) = iterateN sampleInBallStep step init
+
+private theorem sampleInBall_step_done {coeffs : List UInt64} {idx' step : Nat} {signs' : UInt64}
+    {s0 : ShakeState} {init : List UInt64 × Nat × UInt64 × ShakeState}
+    (h : SampleDoneHyps coeffs idx' step signs' s0 init) :
+    (coeffs, idx', signs', s0) = iterateN sampleInBallStep (step + 1) init := by
+  rw [iterateN_succ, ← h.hst, sampleInBallStep, ite_eq_right h.hge]
+
+private theorem sampleInBall_exit_eq {out' : Vector UInt64 256} {idx' tau : Nat} {signs' : UInt64}
+    {s0 : ShakeState} {cTilde : List UInt8}
+    (hst :
+      (out'.toList, idx', signs', s0) =
+        iterateN sampleInBallStep 512
+          (List.replicate 256 0, 256 - tau,
+            (iterateN sampleInBallSignsStep 8
+                (0, shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde), 0)).1,
+            (iterateN sampleInBallSignsStep 8
+                (0, shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde),
+                  0)).2.1)) :
+    polyArrFn out' = (sampleInBallSpec cTilde tau).1 ∧
+      (idx' == 256) = (sampleInBallSpec cTilde tau).2 := by
+  refine ⟨?_, ?_⟩
+  · have hres1 : out'.toList = (iterateN sampleInBallStep 512 _).1 := congrArg Prod.fst hst
+    unfold sampleInBallSpec
+    dsimp only
+    generalize iterateN sampleInBallStep 512 _ = res at hres1 ⊢
+    funext j
+    by_cases hj : j < 256
+    · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
+      rw [← hres1, vec_getD_eq]
+    · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
+  · have hres2 : idx' = (iterateN sampleInBallStep 512 _).2.1 := congrArg (fun x => x.2.1) hst
+    unfold sampleInBallSpec
+    dsimp only
+    generalize iterateN sampleInBallStep 512 _ = res at hres2 ⊢
+    rw [← hres2]
+
+private theorem vec_eq_replicate_256 {v : Vector UInt64 256}
+    (h : v.toList.take 256 = List.replicate 256 0) : v.toList = List.replicate 256 0 := by
+  rwa [List.take_of_length_le (by simp [Vector.length_toList])] at h
+
+private theorem u64_mul8_lt_64 {k : Nat} (hk : k < 8) : (UInt64.ofNat (k * 8)).toNat < 64 := by
+  simp
+  omega
+
+private theorem sampleInBall_entry_s {out' : Vector UInt64 256} {tau : Nat} {signs' : UInt64}
+    {s0 : ShakeState} {init : UInt64 × ShakeState × Nat}
+    (h :
+      out'.toList.take 256 = List.replicate 256 0 ∧
+        (signs', s0, 8) = iterateN sampleInBallSignsStep 8 init) :
+    (out'.toList, 256 - tau, signs', s0) =
+      (List.replicate 256 0, 256 - tau, (iterateN sampleInBallSignsStep 8 init).1,
+        (iterateN sampleInBallSignsStep 8 init).2.1) := by
+  rw [vec_eq_replicate_256 h.1, ← congrArg Prod.fst h.2, ← congrArg (fun x => x.2.1) h.2]
+
+private theorem sampleSignCoeff_branch {signs' coeff : UInt64}
+    (h :
+      ((signs' &&& 1 == 1) = true ∧ coeff = 8380416) ∨ (¬(signs' &&& 1 == 1) = true ∧ coeff = 1)) :
+    coeff = sampleSignCoeff signs' := by
+  unfold sampleSignCoeff
+  rcases h with ⟨ht, rfl⟩ | ⟨hf, rfl⟩
+  · rw [ite_eq_left ht]
+  · rw [ite_eq_right hf]
+
+private theorem sampleInBall_entry_k {s1 s2 : ShakeState} {cTilde x : Slice UInt8}
+    (hx : x.toList = cTilde.toList)
+    (habs :
+      s1 = shakeAbsorbSliceSpec 136 { st := (Vector.replicate 25 0).toList, pos := 0 } x.toList)
+    (hfin : s2 = shakeFinalSpec 136 s1) :
+    ((0 : UInt64), s2, 0) =
+      ((0 : UInt64), shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde.toList),
+        0) := by
+  rw [hfin, habs, hx]
+  rfl
+
+/-- Proof-only evidence for entering the `sampleInBall` rejection loop. -/
+private structure SampleLoopEntryHyps (cTilde : Slice UInt8) (tau pos' : Nat)
+    (out' : Vector UInt64 256) (st' : Vector UInt64 25) (signs' : UInt64) : Prop where
+  /-- Initial index `256 - tau` does not exceed 256. -/
+  hidx : 256 - tau ≤ 256
+  /-- Sponge position is at most 136. -/
+  hpos : pos' ≤ 136
+  /-- Output polynomial is zero-initialized and valid modulo `q`. -/
+  hpoly :
+    (∀ j (hj : j < 256), j < 256 → (out'[j]'hj).toNat < qNat) ∧
+      out'.toList.take 256 = List.replicate 256 0
+  /-- Sign-extraction loop completed 8 iterations. -/
+  hsigns :
+    (signs', { st := st'.toList, pos := pos' }, 8) =
+      iterateN sampleInBallSignsStep 8
+        (0, shakeFinalSpec 136 (shakeAbsorbSliceSpec 136 ShakeState.init cTilde.toList), 0)
+
+private theorem sampleLoopInv_entry {cTilde : Slice UInt8} {tau pos' : Nat}
+    {out' : Vector UInt64 256} {st' : Vector UInt64 25} {signs' : UInt64}
+    (h : SampleLoopEntryHyps cTilde tau pos' out' st' signs') :
+    SampleLoopInv cTilde tau out' st' (256 - tau) pos' 0 signs' :=
+  ⟨h.hidx, h.hpos, fun j hj => h.hpoly.1 j hj (by omega),
+    sampleInBall_entry_s ⟨h.hpoly.2, h.hsigns⟩⟩
+
+/-- Data bundle of sponge states and squeezed byte for one `sampleInBall` iteration. -/
+private structure SampleSqueezeData where
+  /-- Sponge state words before squeezing. -/
+  st : Vector UInt64 25
+  /-- Sponge state words after squeezing. -/
+  st' : Vector UInt64 25
+  /-- Sponge position before squeezing. -/
+  pos : Nat
+  /-- Sponge position after squeezing. -/
+  pos' : Nat
+  /-- Squeezed byte. -/
+  b : UInt8
+
+/-- Proof-only evidence for one accepting swap step of `sampleInBall`. -/
+private structure SampleLoopSwapHyps (cTilde : Slice UInt8) (tau idx' step : Nat)
+    (out' : Vector UInt64 256) (sq : SampleSqueezeData) (signs' coeff : UInt64) : Prop where
+  /-- Loop invariant before this step. -/
+  hinv : SampleLoopInv cTilde tau out' sq.st idx' sq.pos step signs'
+  /-- Current index is below 256. -/
+  hidx : idx' < 256
+  /-- Next sponge position is at most 136. -/
+  hpos : sq.pos' ≤ 136
+  /-- Squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb :
+    (sq.b, { st := sq.st'.toList, pos := sq.pos' }) =
+      shakeSqueezeByteSpec 136 { st := sq.st.toList, pos := sq.pos }
+  /-- Sampled byte is within `[0, idx']`. -/
+  hble : sq.b.toNat ≤ idx'
+  /-- Branch coefficient matches the low sign bit of `signs'`. -/
+  hc : ((signs' &&& 1 == 1) = true ∧ coeff = 8380416) ∨ (¬(signs' &&& 1 == 1) = true ∧ coeff = 1)
+
+private theorem sampleLoopInv_swap {cTilde : Slice UInt8} {tau idx' step : Nat}
+    {out' : Vector UInt64 256} {sq : SampleSqueezeData} {signs' coeff : UInt64}
+    (h : SampleLoopSwapHyps cTilde tau idx' step out' sq signs' coeff) :
+    SampleLoopInv cTilde tau
+      ((out'.set idx' (out'[sq.b.toNat]'(Nat.lt_of_le_of_lt h.hble h.hidx)) h.hidx).set sq.b.toNat
+        coeff (Nat.lt_of_le_of_lt h.hble h.hidx))
+      sq.st' (idx' + 1) sq.pos' (step + 1) (signs' >>> 1) := by
+  have hidx := h.hidx
+  have hs := sampleInBall_step_swap (signs' := signs') ⟨h.hidx, h.hble, h.hinv.hvalid, h.hsb⟩
+  rw [← sampleSignCoeff_branch h.hc] at hs
+  refine ⟨by omega, h.hpos, hs.2.1, ?_⟩
+  rw [iterateN_succ, ← h.hinv.hstate]
+  exact hs.2.2
+
+/-- Proof-only evidence for one rejecting skip step of `sampleInBall`. -/
+private structure SampleLoopSkipHyps (cTilde : Slice UInt8) (tau idx' step : Nat)
+    (out' : Vector UInt64 256) (sq : SampleSqueezeData) (signs' : UInt64) : Prop where
+  /-- Loop invariant before this step. -/
+  hinv : SampleLoopInv cTilde tau out' sq.st idx' sq.pos step signs'
+  /-- Current index is below 256. -/
+  hidx : idx' < 256
+  /-- Next sponge position is at most 136. -/
+  hpos : sq.pos' ≤ 136
+  /-- Sampled byte exceeds `idx'`. -/
+  hgt : ¬sq.b.toNat ≤ idx'
+  /-- Squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb :
+    (sq.b, { st := sq.st'.toList, pos := sq.pos' }) =
+      shakeSqueezeByteSpec 136 { st := sq.st.toList, pos := sq.pos }
+
+private theorem sampleLoopInv_skip {cTilde : Slice UInt8} {tau idx' step : Nat}
+    {out' : Vector UInt64 256} {sq : SampleSqueezeData} {signs' : UInt64}
+    (h : SampleLoopSkipHyps cTilde tau idx' step out' sq signs') :
+    SampleLoopInv cTilde tau out' sq.st' idx' sq.pos' (step + 1) signs' := by
+  have hidx := h.hidx
+  exact
+    ⟨by omega, h.hpos, h.hinv.hvalid,
+      sampleInBall_step_skip ⟨h.hidx, h.hinv.hstate, ⟨_, h.hgt, h.hsb⟩⟩⟩
+
+private theorem sampleLoopInv_bounds {cTilde : Slice UInt8} {tau idx' pos' step : Nat}
+    {out' : Vector UInt64 256} {st' : Vector UInt64 25} {signs' : UInt64}
+    (h : SampleLoopInv cTilde tau out' st' idx' pos' step signs') : idx' ≤ 256 ∧ pos' ≤ 136 :=
+  ⟨h.hidx, h.hpos⟩
+
+private theorem sampleLoopInv_exit {cTilde : Slice UInt8} {tau idx' pos' : Nat}
+    {out out' : Vector UInt64 256} {st' : Vector UInt64 25} {signs' : UInt64}
+    (h : SampleLoopInv cTilde tau out' st' idx' pos' 512 signs') :
+    sampleInBall.Post cTilde tau out (idx' == 256) out' := by
+  have hres := sampleInBall_exit_eq h.hstate
+  exact ⟨h.hvalid, hres.1, hres.2⟩
+
 mp prove sampleInBall by
   intro cTilde tau out
   mp_vcgen
   all_goals
     ( have := cTilde.bounded
+      try have hinvS := ‹SampleLoopInv cTilde tau out' st' idx' pos' _ signs'›
+      try have _ := sampleLoopInv_bounds hinvS
       simp only [sampleInBall.Pre, sampleInBall.Post, Sha3.shakeAbsorbSlice.Pre,
         Sha3.shakeAbsorbSlice.Post, Sha3.shakeFinal.Pre, Sha3.shakeFinal.Post,
         Sha3.shakeSqueezeByte.Pre, Sha3.shakeSqueezeByte.Post, Sha3.shake128Rate, Sha3.shake256Rate,
         Sha3.maxMsgLen, Slice.len, sizeMax, Scalar.toNat_usize, Scalar.toNat_u64,
-        Scalar.bound_usize, Nat.zero_add, List.length_nil, length_range_usize] at *
-      all_goals try obtain ⟨rfl, _⟩ := Range.split_usize hsplit
-      all_goals try simp only [decide_eq_true_eq] at *)
-  mp_case loop_entry.p => try simp
-  mp_case obligation.loop_step.p =>
+        Scalar.bound_usize, UInt8.ofNat_toNat, Nat.zero_add, List.length_nil,
+        length_range_usize] at *
+      try obtain ⟨rfl, _⟩ := Range.split_usize hsplit
+      try simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *)
+  mp_case obligation =>
     exfalso
-    omega
-  mp_case loop_step.p =>
-    refine ⟨fun j hj hlt => ?_, ?_⟩
-    · by_cases hjp : j = pref.length
-      · subst hjp
-        simp only [Vector.getElem_set_self]
-        try decide
-      · simp only [Vector.getElem_set_ne _ _ (by omega : pref.length ≠ j)]
-        exact
-          hinv.1 j hj
-            (by
-              simp only [List.length_append, List.length_singleton] at hlt
-              omega)
-    · simp only [List.length_append, List.length_singleton]
-      rw [Vector.toList_set,
-        list_take_set_eq_take_append _ _ _
-          (by
-            simp [Vector.length_toList]
-            omega),
-        hinv.2, List.replicate_succ, ← List.replicate_succ']
-      try rfl
+    try exact ‹¬_ < _› (by decide)
+    try exact ‹¬(UInt64.ofNat (pref.length * 8)).toNat < 64› (u64_mul8_lt_64 (by omega))
+    try have := UInt8.toNat_lt ‹UInt8›
+    try omega
+  mp_case loop_entry.p => try simp
+  mp_case loop_step.p => exact zero_poly_init_step (by omega) hinv.1 hinv.2
   mp_case
     pre.Millipede.Lib.Crypto.Sha3.shakeAbsorbSlice =>
-    have hx : x.toList = Vector.toList cTilde.toVector := by assumption
-    rw [hx]
-    simp only [Vector.length_toList, Slice.len]
-    refine ⟨Or.inr trivial, by omega, by omega⟩
+    have _ := slice_len_of_vec_eq (by assumption)
+    exact ⟨Or.inr trivial, by omega, by omega⟩
   mp_case loop_entry.k =>
-    refine ⟨by omega, ?_⟩
-    have hx : x.toList = cTilde.toList := by assumption
-    simp only [ShakeState.init, Sha3.ShakeState.init, Sha3.stateWords, hx] at *
-    rw [h_shakeFinal.2, h_shakeAbsorbSlice.2]
-    try rfl
-  mp_case obligation.loop_step.k =>
-    first
-    | ( exfalso
-        omega)
-    | ( exfalso
-        exact
-          absurd
-            (by
-              simp
-              omega : (UInt64.ofNat (pref.length * 8)).toNat < 64)
-            ‹¬_ < _›)
+    exact ⟨by omega, sampleInBall_entry_k (by assumption) h_shakeAbsorbSlice.2 h_shakeFinal.2⟩
   mp_case loop_step.k =>
-    refine ⟨by omega, ?_⟩
-    simp only [List.length_append, List.length_singleton]
-    rw [iterateN_succ]
-    have hst := ‹pos' ≤ 136 ∧ _›.2
-    have hstEq :
-      ({ st := st'.toList, pos := pos' } : ShakeState) =
-        (iterateN sampleInBallSignsStep pref.length _).2.1 :=
-      congrArg (fun x => x.2.1) hst
-    have hsb := h_shakeSqueezeByte.2
-    rw [hstEq] at hsb
-    dsimp only [sampleInBallSignsStep]
-    rw [← congrArg Prod.fst hst, ← congrArg (fun x => x.2.2) hst, ← hsb, UInt8.ofNat_toNat]
-    try rfl
-  mp_case
-    loop_entry._s =>
-    have hinvP := ‹(∀ (j : Nat) (hj : j < 256), j < 256 → out'[j].toNat < qNat) ∧ _›
-    refine ⟨by omega, by omega, fun j hj => hinvP.1 j hj (by omega), ?_⟩
-    have htake : out'.toList.take 256 = out'.toList :=
-      List.take_of_length_le
-        (by
-          simp only [Vector.length_toList]
-          decide)
-    have hzero : out'.toList = List.replicate 256 0 := by
-      have hp2 := hinvP.2
-      rw [htake] at hp2
-      exact hp2
-    have hst := ‹pos' ≤ 136 ∧ _›.2
-    rw [hzero, ← congrArg Prod.fst hst, ← congrArg (fun x => x.2.1) hst]
-    try rfl
-  mp_case obligation.loop_step._s =>
-    first
-    | ( exfalso
-        omega)
-    | ( exfalso
-        exact ‹¬_ < _› (by decide))
-  mp_case loop_step._s.then.then.then =>
-    have hinv := ‹idx' ≤ 256 ∧ _›
-    have hsb' := h_shakeSqueezeByte.2
-    rw [UInt8.ofNat_toNat] at hsb'
-    have hs :=
-      sampleInBall_step_swap (out' := out') (idx' := idx') (signs' := signs')
-        ⟨by
-          dsimp at *
-          omega, by omega, hinv.2.2.1, hsb'⟩
-    unfold sampleSignCoeff at hs
-    rw [ite_eq_left ‹(signs' &&& 1 == 1) = true›] at hs
-    refine ⟨hs.1, by omega, hs.2.1, ?_⟩
-    simp only [List.length_append, List.length_singleton]
-    rw [iterateN_succ, ← hinv.2.2.2]
-    exact hs.2.2
-  mp_case loop_step._s.then.then.else =>
-    have hinv := ‹idx' ≤ 256 ∧ _›
-    have hsb' := h_shakeSqueezeByte.2
-    rw [UInt8.ofNat_toNat] at hsb'
-    have hs :=
-      sampleInBall_step_swap (out' := out') (idx' := idx') (signs' := signs')
-        ⟨by
-          dsimp at *
-          omega, by omega, hinv.2.2.1, hsb'⟩
-    unfold sampleSignCoeff at hs
-    rw [ite_eq_right ‹¬(signs' &&& 1 == 1) = true›] at hs
-    refine ⟨hs.1, by omega, hs.2.1, ?_⟩
-    simp only [List.length_append, List.length_singleton]
-    rw [iterateN_succ, ← hinv.2.2.2]
-    exact hs.2.2
-  mp_case loop_step._s.then.else =>
-    have hinv := ‹idx' ≤ 256 ∧ _›
-    refine ⟨by omega, by omega, hinv.2.2.1, ?_⟩
-    simp only [List.length_append, List.length_singleton]
-    rw [iterateN_succ]
-    have hst := hinv.2.2.2
-    have hidxEq : idx' = (iterateN sampleInBallStep pref.length _).2.1 :=
-      congrArg (fun x => x.2.1) hst
-    have hstEq :
-      ({ st := st'.toList, pos := pos' } : ShakeState) =
-        (iterateN sampleInBallStep pref.length _).2.2.2 :=
-      congrArg (fun x => x.2.2.2) hst
-    have hsb := h_shakeSqueezeByte.2
-    rw [hstEq] at hsb
-    rw [sampleInBallStep_lt
-        ⟨by
-          rw [← hidxEq]
-          exact ‹idx' < 256›, hsb.symm⟩,
-      UInt8.ofNat_toNat, ← hidxEq, ite_eq_right ‹¬UInt8.toNat _ ≤ idx'›, ←
-      congrArg (fun x => x.2.2.1) hst, ← congrArg Prod.fst hst]
-    try rfl
-  mp_case loop_step._s.else =>
-    have hinv := ‹idx' ≤ 256 ∧ _›
-    refine ⟨by omega, by omega, hinv.2.2.1, ?_⟩
-    simp only [List.length_append, List.length_singleton]
-    rw [iterateN_succ]
-    have hst := hinv.2.2.2
-    have hidxEq : idx' = (iterateN sampleInBallStep pref.length _).2.1 :=
-      congrArg (fun x => x.2.1) hst
-    rw [sampleInBallStep, ← hidxEq, ite_eq_right ‹¬idx' < 256›]
-    simp only [Prod.mk.injEq]
+    exact ⟨by omega, sampleInBall_signs_step ⟨‹pos' ≤ 136 ∧ _›.2, h_shakeSqueezeByte.2⟩⟩
+  mp_case loop_entry._s =>
     exact
-      ⟨congrArg Prod.fst hst, trivial, congrArg (fun x => x.2.2.1) hst,
-        congrArg (fun x => x.2.2.2) hst⟩
-  mp_case loop_exit._s =>
-    have hinv := ‹idx' ≤ 256 ∧ _›
-    refine ⟨hinv.2.2.1, ?_, ?_⟩
-    · have hres1 : out'.toList = (iterateN sampleInBallStep 512 _).1 := congrArg Prod.fst hinv.2.2.2
-      unfold sampleInBallSpec
-      dsimp only
-      generalize iterateN sampleInBallStep 512 _ = res at hres1 ⊢
-      funext j
-      by_cases hj : j < 256
-      · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
-        rw [← hres1, vec_getD_eq]
-      · simp only [polyArrFn, hj, ↓reduceDIte, ↓reduceIte]
-    · have hres2 : idx' = (iterateN sampleInBallStep 512 _).2.1 :=
-        congrArg (fun x => x.2.1) hinv.2.2.2
-      unfold sampleInBallSpec
-      dsimp only
-      generalize iterateN sampleInBallStep 512 _ = res at hres2 ⊢
-      rw [← hres2]
-      try trivial
-  all_goals
-    ( all_goals try (repeat' refine And.intro ?_ ?_)
-      all_goals try exact trivial
-      all_goals try exact Or.inr trivial
-      all_goals try omega
-      all_goals
-        try (
-            exfalso
-            omega)
-      all_goals
-        try (
-            exfalso
-            exact ‹¬_ < _› (by decide))
-      all_goals
-        try (
-            exfalso
-            have := UInt8.toNat_lt ‹UInt8›
-            omega))
+      sampleLoopInv_entry
+        ⟨by omega, by omega, ‹(∀ (j : Nat) (hj : j < 256), j < 256 → _) ∧ _›, ‹pos' ≤ 136 ∧ _›.2⟩
+  mp_case loop_step._s.then.then.then =>
+    exact
+      sampleLoopInv_swap (sq := ⟨st', _, pos', _, _⟩)
+        ⟨hinvS, ‹idx' < 256›, h_shakeSqueezeByte.1, h_shakeSqueezeByte.2, h_then_2,
+          Or.inl ⟨h_then_3, rfl⟩⟩
+  mp_case loop_step._s.then.then.else =>
+    exact
+      sampleLoopInv_swap (sq := ⟨st', _, pos', _, _⟩)
+        ⟨hinvS, ‹idx' < 256›, h_shakeSqueezeByte.1, h_shakeSqueezeByte.2, h_then_2,
+          Or.inr ⟨h_else, rfl⟩⟩
+  mp_case loop_step._s.then.else =>
+    exact
+      sampleLoopInv_skip (sq := ⟨st', _, pos', _, _⟩)
+        ⟨hinvS, ‹idx' < 256›, h_shakeSqueezeByte.1, ‹¬UInt8.toNat _ ≤ idx'›, h_shakeSqueezeByte.2⟩
+  mp_case loop_step._s.else =>
+    exact ⟨by omega, by omega, hinvS.hvalid, sampleInBall_step_done ⟨‹¬idx' < 256›, hinvS.hstate⟩⟩
+  mp_case loop_exit._s => exact sampleLoopInv_exit (out := out) hinvS
+  all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try exact trivial
+  all_goals try exact Or.inr trivial
+  all_goals omega
+
+/-- Valid FIPS 204 hint codec dimensions: `1 ≤ k ≤ 8` rows and hint budget `omega ≤ 80`. -/
+public abbrev HintDimsValid (k omega : Nat) : Prop :=
+  1 ≤ k ∧ k ≤ 8 ∧ omega ≤ 80
 
 -- FIPS 204 Algorithm 20 `HintBitPack`: encode `k` hint polynomials into `omega + k` bytes.
 public mp def hintBitPack (h : &[UInt8]) (out : &mut [UInt8]) (k omega : usize) requires
-  1 ≤ k ∧ k ≤ 8 ∧ omega ≤ 80 ∧ k * 256 ≤ h.len ∧ omega + k ≤ out.len ensures
+  HintDimsValid k omega ∧ k * 256 ≤ h.len ∧ omega + k ≤ out.len ensures
   out'.toList.length = out.toList.length : Bool := do
   for p in 0...<min (omega + k) 128
       invariant _ _ => out'.toList.length = out.toList.length do
@@ -5089,14 +5444,14 @@ mp prove hintBitPack by
     try (
         have := h.bounded
         have := out.bounded
-        simp_all [hintBitPack.Pre, hintBitPack.Post, Slice.len, sizeMax, Scalar.toNat_usize,
-          Scalar.bound_usize, Vector.toList_set]
+        simp_all [hintBitPack.Pre, hintBitPack.Post, HintDimsValid, Slice.len, sizeMax,
+          Scalar.toNat_usize, Scalar.bound_usize, Vector.toList_set]
         all_goals try (have := Range.split_usize ‹_ = _ ++ _ :: _›)
         all_goals omega)
 
 -- FIPS 204 Algorithm 21 `HintBitUnpack`: decode and validate `k` canonical hint polynomials.
 public mp def hintBitUnpack (inp : &[UInt8]) (h : &mut [UInt8]) (k omega : usize) requires
-  1 ≤ k ∧ k ≤ 8 ∧ omega ≤ 80 ∧ omega + k ≤ inp.len ∧ k * 256 ≤ h.len ensures
+  HintDimsValid k omega ∧ omega + k ≤ inp.len ∧ k * 256 ≤ h.len ensures
   (∀ p < k * 256, byteAt h'.toList p ≤ 1) ∧ h'.toList.length = h.toList.length : Bool := do
   for p in 0...<2048
       invariant pref _ => ∀ q < k * 256, q < pref.length → byteAt h'.toList q ≤ 1 do
@@ -5135,9 +5490,9 @@ mp prove hintBitUnpack by
       try (
           have := inp.bounded
           have := h.bounded
-          simp only [hintBitUnpack.Pre, hintBitUnpack.Post, Slice.len, sizeMax, Scalar.toNat_usize,
-            Scalar.bound_usize, Nat.zero_add, List.length_append, List.length_singleton,
-            List.length_nil, length_range_usize, Vector.toList_set] at *)
+          simp only [hintBitUnpack.Pre, hintBitUnpack.Post, HintDimsValid, Slice.len, sizeMax,
+            Scalar.toNat_usize, Scalar.bound_usize, Nat.zero_add, List.length_append,
+            List.length_singleton, List.length_nil, length_range_usize, Vector.toList_set] at *)
   try all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize hsplit)
   try all_goals try (simp only [decide_eq_true_eq, Bool.false_eq_true] at *)
   try all_goals try omega
@@ -5624,6 +5979,274 @@ private theorem hintBitCheck_u_exit {inp : Slice UInt8} {k omega idx' : Nat} {ok
     try rw [← hidx] at hz
     exact hz u hu_b hu_a
 
+/-- Proof-only inner-loop invariant of `hintBitCheck` through index `plen`. -/
+private abbrev HintCheckTInv (inp : Slice UInt8) (omega i plen idx' prev' : Nat) (first' ok' : Bool)
+    (hlim : omega + i < inp.len) : Prop :=
+  let hi := min (inp.toVector[omega + i]'hlim).toNat (min plen omega)
+  (first' = true ↔ hi ≤ idx') ∧
+    (first' = false → idx' < hi ∧ prev' = byteAt inp.toList (hi - 1)) ∧
+    (ok' = true ↔
+      HintRowsValid inp.toList omega i ∧
+        ∀ t₁ t₂, idx' ≤ t₁ → t₁ < t₂ → t₂ < hi → byteAt inp.toList t₁ < byteAt inp.toList t₂)
+
+/-- Proof-only evidence for the already-failed `t`-step branch of `hintBitCheck`. -/
+private structure HintCheckTBadHyps (inp : Slice UInt8) (omega i plen idx' prev' : Nat)
+    (first' ok' : Bool) (hlim : omega + i < inp.len) : Prop where
+  /-- Current index is below `omega`. -/
+  hplen_om : plen < omega
+  /-- Current index is below row limit. -/
+  hplen_lim : plen < (inp.toVector[omega + i]'hlim).toNat
+  /-- Current index is at least `idx'`. -/
+  hidx_le : idx' ≤ plen
+  /-- Current index is inside `inp`. -/
+  hlt : plen < inp.toList.length
+  /-- Validity flag `ok'` is already false. -/
+  hnok : ¬ok' = true
+  /-- Current inner invariant holds at `plen`. -/
+  hinv : HintCheckTInv inp omega i plen idx' prev' first' ok' hlim
+
+private theorem hintBitCheck_t_bad {inp : Slice UInt8} {omega i plen idx' prev' : Nat}
+    {first' ok' : Bool} {hlim : omega + i < inp.len}
+    (h : HintCheckTBadHyps inp omega i plen idx' prev' first' ok' hlim) :
+    HintCheckTInv inp omega i (plen + 1) idx'
+      (inp.toVector[plen]'(by simpa [Slice.len] using h.hlt)).toNat false false hlim := by
+  have hplen_om := h.hplen_om
+  have hplen_lim := h.hplen_lim
+  have hidx_le := h.hidx_le
+  have hlt := h.hlt
+  have hpos :
+    (inp.toVector[plen]'(by simpa [Slice.len] using hlt)).toNat = byteAt inp.toList plen := by
+    simp [byteAt, List.getD_eq_getElem?_getD, hlt]
+    rfl
+  have hmin_next : min (inp.toVector[omega + i]'hlim).toNat (min (plen + 1) omega) = plen + 1 := by
+    omega
+  have hinvU := h.hinv
+  dsimp only [HintCheckTInv] at hinvU ⊢
+  rw [eq_false h.hnok, false_iff] at hinvU
+  refine
+    ⟨by
+      simp only [Bool.false_eq_true, false_iff, hmin_next]
+      omega, fun _ =>
+      ⟨by omega, by
+        rw [hmin_next, hpos]
+        rfl⟩,
+      ?_⟩
+  simp only [Bool.false_eq_true, false_iff, hmin_next]
+  rintro ⟨hrows, hstrict⟩
+  exact hinvU.2.2 ⟨hrows, fun t₁ t₂ ht1 ht12 ht2 => hstrict t₁ t₂ ht1 ht12 (by omega)⟩
+
+/-- Proof-only evidence for the pre-start `t`-step branch of `hintBitCheck`. -/
+private structure HintCheckTBeforeHyps (inp : Slice UInt8) (omega i plen idx' prev' : Nat)
+    (first' ok' : Bool) (hlim : omega + i < inp.len) : Prop where
+  /-- Current clamped end equals `plen`. -/
+  hcur : min (inp.toVector[omega + i]'hlim).toNat (min plen omega) = plen
+  /-- Next clamped end equals `plen + 1`. -/
+  hnext : min (inp.toVector[omega + i]'hlim).toNat (min (plen + 1) omega) = plen + 1
+  /-- Current index is strictly before `idx'`. -/
+  hgt : ¬idx' ≤ plen
+  /-- Inner invariant holds at `plen`. -/
+  hinv : HintCheckTInv inp omega i plen idx' prev' first' ok' hlim
+
+private theorem hintBitCheck_t_before {inp : Slice UInt8} {omega i plen idx' prev' : Nat}
+    {first' ok' : Bool} {hlim : omega + i < inp.len}
+    (h : HintCheckTBeforeHyps inp omega i plen idx' prev' first' ok' hlim) :
+    HintCheckTInv inp omega i (plen + 1) idx' prev' first' ok' hlim := by
+  have hcur := h.hcur
+  have hnext := h.hnext
+  have hgt := h.hgt
+  have hinv := h.hinv
+  dsimp only [HintCheckTInv] at hinv ⊢
+  refine ⟨?_, ?_, ?_⟩
+  · rw [hnext]
+    exact
+      ⟨fun _ => by omega, fun _ => by
+        rw [hcur] at hinv
+        exact hinv.1.mpr (by omega)⟩
+  · intro hf
+    rw [hcur] at hinv
+    have hle := hinv.1.mpr (by omega)
+    rw [hle] at hf
+    cases hf
+  · rw [hnext, hinv.2.2, hcur]
+    constructor <;> rintro ⟨hrows, _⟩ <;> exact ⟨hrows, fun t₁ t₂ ht1 ht12 ht2 => by omega⟩
+
+/-- Proof-only evidence for the pre-padding `u`-step branch of `hintBitCheck`. -/
+private structure HintCheckUSkipHyps (inp : Slice UInt8) (k omega plen idx' : Nat) (ok' : Bool) :
+    Prop where
+  /-- Current index is below `omega`. -/
+  hplen : plen < omega
+  /-- Current index is strictly below `idx'`. -/
+  hgt : ¬idx' ≤ plen
+  /-- Validity flag `ok'` is currently true. -/
+  hok : ok' = true
+  /-- Padding-loop invariant holds at `plen`. -/
+  hinvU :
+    ok' = true ↔
+      HintRowsValid inp.toList omega k ∧ ∀ u < min plen omega, idx' ≤ u → byteAt inp.toList u = 0
+
+private theorem hintBitCheck_u_skip {inp : Slice UInt8} {k omega plen idx' : Nat} {ok' : Bool}
+    (h : HintCheckUSkipHyps inp k omega plen idx' ok') :
+    (!(false : Bool)) = true ↔
+      HintRowsValid inp.toList omega k ∧
+        ∀ u < min (plen + 1) omega, idx' ≤ u → byteAt inp.toList u = 0 := by
+  have hplen := h.hplen
+  have hgt := h.hgt
+  have hinvU := h.hinvU
+  simp only [h.hok, true_iff] at hinvU
+  simp only [show min (plen + 1) omega = plen + 1 by omega, Bool.not_false, true_iff]
+  exact ⟨hinvU.1, fun u hu_lt hidx => hinvU.2 u (by omega) hidx⟩
+
+private theorem hintBitCheck_u_bad {inp : Slice UInt8} {k omega plen idx' : Nat} {ok' : Bool}
+    (hplen : plen < omega) (hnok : ¬ok' = true)
+    (hinvU :
+      ok' = true ↔
+        HintRowsValid inp.toList omega k ∧
+          ∀ u < min plen omega, idx' ≤ u → byteAt inp.toList u = 0) :
+    false = true ↔
+      HintRowsValid inp.toList omega k ∧
+        ∀ u < min (plen + 1) omega, idx' ≤ u → byteAt inp.toList u = 0 := by
+  rw [eq_false hnok, false_iff, not_and] at hinvU
+  simp only [show min (plen + 1) omega = plen + 1 by omega, Bool.false_eq_true, false_iff, not_and]
+  exact fun hrows hu => hinvU hrows (fun u hu_lt hidx => hu u (by omega) hidx)
+
+private theorem hintBitCheck_t_first_inv {inp : Slice UInt8} {omega i plen idx_start : Nat}
+    {first' ok' : Bool} (h : HintCheckTFirstHyps inp omega i plen idx_start first' ok') :
+    HintCheckTInv inp omega i (plen + 1) idx_start
+      (inp.toVector[plen]'(by simpa [Slice.len] using h.hplen_len)).toNat false ok'
+      (by simpa [Slice.len] using h.hi_len) := by
+  have hres := hintBitCheck_t_first h
+  simpa only [HintCheckTInv, h.hok, eq_self_iff_true] using
+    And.intro hres.hfirst (And.intro hres.hprev hres.hok)
+
+private theorem hintBitCheck_t_next_inv {inp : Slice UInt8} {omega i plen idx_start prev' : Nat}
+    {first' ok' : Bool} (h : HintCheckTNextHyps inp omega i plen idx_start prev' first' ok') :
+    HintCheckTInv inp omega i (plen + 1) idx_start
+      (inp.toVector[plen]'(by simpa [Slice.len] using h.hplen_len)).toNat false
+      (decide (prev' < (inp.toVector[plen]'(by simpa [Slice.len] using h.hplen_len)).toNat))
+      (by simpa [Slice.len] using h.hi_len) := by
+  have hres := hintBitCheck_t_next h
+  simpa only [HintCheckTInv, eq_self_iff_true, decide_eq_true_eq] using
+    And.intro hres.hfirst (And.intro hres.hprev hres.hok)
+
+private abbrev HintCheckIInv (inp : Slice UInt8) (k omega n idx' : Nat) (ok' : Bool) : Prop :=
+  idx' ≤ omega ∧
+    (ok' = true → idx' = if min n k = 0 then 0 else byteAt inp.toList (omega + min n k - 1)) ∧
+    (ok' = true ↔ HintRowsValid inp.toList omega (min n k))
+
+private theorem hintBitCheck_i_exit_inv {inp : Slice UInt8} {k omega plen idx' : Nat}
+    {ok_outer ok_t : Bool} (h : HintCheckIExitHyps inp k omega plen idx' ok_outer ok_t) :
+    HintCheckIInv inp k omega (plen + 1)
+      (inp.toVector[omega + plen]'(by simpa [Slice.len] using h.hlen)).toNat ok_t := by
+  have hres := hintBitCheck_i_exit h
+  simpa only [HintCheckIInv, hintBitRowStart] using
+    And.intro hres.hidx_le (And.intro hres.hstart hres.hrows)
+
+private theorem hintBitCheck_i_fail_inv {inp : Slice UInt8} {k omega plen idx' : Nat} {ok' : Bool}
+    (h : HintCheckIFailHyps inp k omega plen idx' ok') :
+    HintCheckIInv inp k omega (plen + 1) idx' false := by
+  have hres := hintBitCheck_i_fail h
+  simpa only [HintCheckIInv, hintBitRowStart] using
+    And.intro hres.hidx_le (And.intro hres.hstart hres.hrows)
+
+/-- Proof-only evidence for exiting the inner `t` loop into `HintCheckIInv`. -/
+private structure HintCheckIExitFromInvHyps (inp : Slice UInt8) (k omega plen idx' : Nat)
+    (ok_outer ok_t : Bool) : Prop where
+  /-- Row index is below `k`. -/
+  hplen : plen < k
+  /-- Limit byte index `omega + plen` is inside `inp`. -/
+  hlim_lt : omega + plen < inp.toList.length
+  /-- Parameter `omega` is at most 80. -/
+  homega : omega ≤ 80
+  /-- Prior cursor does not exceed row limit. -/
+  hlim_ge : idx' ≤ (inp.toVector[omega + plen]'(by simpa [Slice.len] using hlim_lt)).toNat
+  /-- Row limit does not exceed `omega`. -/
+  hlim_le : (inp.toVector[omega + plen]'(by simpa [Slice.len] using hlim_lt)).toNat ≤ omega
+  /-- Outer invariant holds at `plen`. -/
+  houter : HintCheckIInv inp k omega plen idx' ok_outer
+  /-- Inner loop exit validity equivalence. -/
+  ht :
+    ok_t = true ↔
+      HintRowsValid inp.toList omega plen ∧
+        ∀ t₁ t₂,
+          idx' ≤ t₁ →
+            t₁ < t₂ →
+            t₂ <
+              min (inp.toVector[omega + plen]'(by simpa [Slice.len] using hlim_lt)).toNat
+                (min 80 omega) →
+            byteAt inp.toList t₁ < byteAt inp.toList t₂
+
+private theorem hintBitCheck_i_exit_from_inv {inp : Slice UInt8} {k omega plen idx' : Nat}
+    {ok_outer ok_t : Bool} (h : HintCheckIExitFromInvHyps inp k omega plen idx' ok_outer ok_t) :
+    HintCheckIInv inp k omega (plen + 1)
+      (inp.toVector[omega + plen]'(by simpa [Slice.len] using h.hlim_lt)).toNat ok_t := by
+  have houter' := h.houter
+  have hplen := h.hplen
+  simp only [HintCheckIInv, Nat.min_eq_left (by omega : plen ≤ k)] at houter'
+  exact
+    hintBitCheck_i_exit_inv
+      ⟨h.hplen, h.hlim_lt, h.homega, by simpa only [hintBitRowStart] using houter'.2.1, houter'.2.2,
+        h.ht, h.hlim_ge, h.hlim_le⟩
+
+private theorem hintBitCheck_i_fail_from_inv {inp : Slice UInt8} {k omega plen idx' : Nat}
+    {ok' : Bool} (hbounds : plen < k ∧ omega + plen < inp.toList.length)
+    (hfail :
+      ¬(idx' ≤ (inp.toVector[omega + plen]'(by simpa [Slice.len] using hbounds.2)).toNat ∧
+          (inp.toVector[omega + plen]'(by simpa [Slice.len] using hbounds.2)).toNat ≤ omega))
+    (houter : HintCheckIInv inp k omega plen idx' ok') :
+    HintCheckIInv inp k omega (plen + 1) idx' false := by
+  have houter' := houter
+  simp only [HintCheckIInv, Nat.min_eq_left (by omega : plen ≤ k)] at houter'
+  exact
+    hintBitCheck_i_fail_inv
+      ⟨hbounds.1, hbounds.2, houter'.1, by simpa only [hintBitRowStart] using houter'.2.1,
+        houter'.2.2, hfail⟩
+
+private theorem hintBitCheck_t_entry {inp : Slice UInt8} {k omega plen idx' : Nat} {ok' : Bool}
+    {hlim : omega + plen < inp.len} (hplen : plen < k)
+    (houter : HintCheckIInv inp k omega plen idx' ok') :
+    HintCheckTInv inp omega plen 0 idx' 0 true ok' hlim := by
+  refine ⟨by simp, by simp, ?_⟩
+  rw [houter.2.2]
+  simp [Nat.min_eq_right (Nat.zero_le _), Nat.min_eq_left (by omega : plen ≤ k)]
+
+private theorem hintBitCheck_u_entry {inp : Slice UInt8} {k omega idx' : Nat} {ok' : Bool}
+    (hk8 : k ≤ 8) (houter : HintCheckIInv inp k omega 8 idx' ok') :
+    ok' = true ↔
+      HintRowsValid inp.toList omega k ∧ ∀ u < min 0 omega, idx' ≤ u → byteAt inp.toList u = 0 := by
+  have h2 := houter.2.2
+  rw [Nat.min_eq_right hk8] at h2
+  rw [h2]
+  simp
+
+private theorem hintBitCheck_t_nop {inp : Slice UInt8} {omega i plen idx' prev' : Nat}
+    {first' ok' : Bool} {hlim : omega + i < inp.len}
+    (hge : (inp.toVector[omega + i]'hlim).toNat ≤ plen)
+    (hinv : HintCheckTInv inp omega i plen idx' prev' first' ok' hlim) :
+    HintCheckTInv inp omega i (plen + 1) idx' prev' first' ok' hlim := by
+  have heq :
+    min (inp.toVector[omega + i]'hlim).toNat (min (plen + 1) omega) =
+      min (inp.toVector[omega + i]'hlim).toNat (min plen omega) := by
+    omega
+  simpa only [HintCheckTInv, heq] using hinv
+
+private theorem hintBitCheck_i_done {inp : Slice UInt8} {k omega plen idx' : Nat} {ok' : Bool}
+    (hge : k ≤ plen ∧ k ≤ 8) (hinv : HintCheckIInv inp k omega plen idx' ok') :
+    HintCheckIInv inp k omega 8 idx' ok' := by
+  simpa only [HintCheckIInv, Nat.min_eq_right hge.1, Nat.min_eq_right hge.2] using hinv
+
+private theorem hintBitCheck_t_done {inp : Slice UInt8} {omega i plen idx' prev' : Nat}
+    {first' ok' : Bool} {hlim : omega + i < inp.len} (hge : omega ≤ plen ∧ omega ≤ 80)
+    (hinv : HintCheckTInv inp omega i plen idx' prev' first' ok' hlim) :
+    HintCheckTInv inp omega i 80 idx' prev' first' ok' hlim := by
+  simpa only [HintCheckTInv, Nat.min_eq_right hge.1, Nat.min_eq_right hge.2] using hinv
+
+private theorem hintBitCheck_u_done {b : List UInt8} {k omega plen idx' : Nat} {ok' : Bool}
+    (hge : omega ≤ plen ∧ omega ≤ 80)
+    (hinv :
+      ok' = true ↔ HintRowsValid b omega k ∧ ∀ v < min plen omega, idx' ≤ v → byteAt b v = 0) :
+    ok' = true ↔ HintRowsValid b omega k ∧ ∀ v < min 80 omega, idx' ≤ v → byteAt b v = 0 := by
+  simpa only [Nat.min_eq_right hge.1, Nat.min_eq_right hge.2] using hinv
+
 mp prove hintBitCheck by
   intro inp k omega
   mp_vcgen
@@ -5631,169 +6254,54 @@ mp prove hintBitCheck by
     try (
         have := inp.bounded
         simp only [hintBitCheck.Pre, hintBitCheck.Post, hintBitValid, hintBitRowStart, Slice.len,
-          sizeMax, Scalar.toNat_usize, Scalar.bound_usize, Nat.zero_add, length_range_usize] at *
+          sizeMax, Scalar.toNat_usize, Scalar.bound_usize, Nat.zero_add, List.length_nil,
+          length_range_usize] at *
         all_goals try obtain ⟨rfl, _⟩ := Range.split_usize hsplit
-        all_goals try simp only [decide_eq_true_eq] at *)
+        all_goals try simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *)
   all_goals try cases ‹false = true›
   all_goals
     try (
         exfalso
         omega)
-  mp_case loop_entry.i =>
-    refine ⟨by omega, fun _ => rfl, ?_⟩
-    simp [HintRowsValid]
-  mp_case loop_step.i.then =>
-    simpa [show min (pref.length + 1) k = k by omega, show min pref.length k = k by omega,
-      show min 8 k = k by omega] using hinv
+  mp_case loop_entry.i => exact ⟨by omega, fun _ => rfl, by simp [HintRowsValid]⟩
+  mp_case loop_step.i.then => exact hintBitCheck_i_done ⟨by omega, by omega⟩ hinv
   mp_case loop_entry.t =>
-    refine ⟨by simp, by simp, ?_⟩
-    rw [hinv.2.2]
-    simp [Nat.min_eq_right (Nat.zero_le _), show min pref.length k = pref.length by omega]
-  mp_case loop_step.t.else.then.then.then =>
-    simpa [show min (pref_t.length + 1) omega = omega by omega,
-      show min pref_t.length omega = omega by omega, show min 80 omega = omega by omega] using hinv
-  mp_case
-    loop_step.t.else.then.then.else.then.then.then.then =>
-    simp only [List.length_append, List.length_singleton]
-    have hres :=
-      hintBitCheck_t_first (inp := inp) (omega := omega) (i := i) (plen := pref_t.length)
-        (idx_start := idx') (first' := first') (ok' := ok')
+    simpa only [HintCheckTInv, eq_self_iff_true] using hintBitCheck_t_entry (by omega) hinv
+  mp_case loop_step.t.else.then.then.then => exact hintBitCheck_t_done ⟨by omega, by omega⟩ hinv
+  mp_case loop_step.t.else.then.then.else.then.then.then.then =>
+    simpa only [HintCheckTInv, ‹ok' = true›, eq_self_iff_true] using
+      hintBitCheck_t_first_inv
         ⟨by omega, by omega, by omega, by omega, by omega, ‹first' = true›, ‹ok' = true›, hinv.1,
           hinv.2.2⟩
-    simpa only [eq_self_iff_true] using And.intro hres.hfirst (And.intro hres.hprev hres.hok)
-  mp_case
-    loop_step.t.else.then.then.else.then.then.then.else =>
-    simp only [List.length_append, List.length_singleton]
-    have hres :=
-      hintBitCheck_t_next (inp := inp) (omega := omega) (i := i) (plen := pref_t.length)
-        (idx_start := idx') (prev' := prev') (first' := first') (ok' := ok')
+  mp_case loop_step.t.else.then.then.else.then.then.then.else =>
+    simpa only [HintCheckTInv, eq_self_iff_true, decide_eq_true_eq] using
+      hintBitCheck_t_next_inv
         ⟨by omega, by omega, by omega, by omega, ‹¬first' = true›, ‹ok' = true›, hinv.2.1, hinv.2.2⟩
-    simpa only [eq_self_iff_true, decide_eq_true_eq] using
-      And.intro hres.hfirst (And.intro hres.hprev hres.hok)
-  mp_case
-    loop_step.t.else.then.then.else.then.then.else =>
-    simp only [List.length_append, List.length_singleton]
-    have hlt : pref_t.length < inp.toList.length := by omega
-    have hpos : inp.toVector[pref_t.length].toNat = byteAt inp.toList pref_t.length := by
-      simp [byteAt, List.getD_eq_getElem?_getD, hlt]
-      rfl
-    have hmin_next :
-      min inp.toVector[omega + i].toNat (min (pref_t.length + 1) omega) = pref_t.length + 1 := by
-      omega
-    have hinvU := hinv
-    rw [eq_false ‹¬ok' = true›, false_iff] at hinvU
-    refine
-      ⟨by
-        simp only [Bool.false_eq_true, false_iff, hmin_next]
-        omega, fun _ =>
-        ⟨by omega, by
-          rw [hmin_next, hpos]
-          rfl⟩,
-        ?_⟩
-    simp only [Bool.false_eq_true, false_iff, hmin_next]
-    rintro ⟨hrows, hstrict⟩
-    exact hinvU.2.2 ⟨hrows, fun t₁ t₂ ht1 ht12 ht2 => hstrict t₁ t₂ ht1 ht12 (by omega)⟩
-  mp_case
-    loop_step.t.else.then.then.else.then.else =>
-    simp only [List.length_append, List.length_singleton]
-    have hmin_eq :
-      min inp.toVector[omega + i].toNat (min (pref_t.length + 1) omega) =
-        min inp.toVector[omega + i].toNat (min pref_t.length omega) := by
-      omega
+  mp_case loop_step.t.else.then.then.else.then.then.else =>
+    simpa only [HintCheckTInv, eq_self_iff_true] using
+      hintBitCheck_t_bad ⟨by omega, by omega, by omega, by omega, ‹¬ok' = true›, hinv⟩
+  mp_case loop_step.t.else.then.then.else.then.else => exact hintBitCheck_t_nop (by omega) hinv
+  mp_case loop_step.t.else.then.then.else.else.else =>
+    exact hintBitCheck_t_before ⟨by omega, by omega, by omega, hinv⟩
+  mp_case loop_exit.t.else.then.then =>
     exact
-      ⟨by
-        rw [hmin_eq]
-        exact hinv.1, fun hf => by
-        rw [hmin_eq]
-        exact hinv.2.1 hf, by
-        rw [hmin_eq]
-        exact hinv.2.2⟩
-  mp_case
-    loop_step.t.else.then.then.else.else.else =>
-    simp only [List.length_append, List.length_singleton]
-    have hmin_cur :
-      min inp.toVector[omega + i].toNat (min pref_t.length omega) = pref_t.length := by omega
-    have hmin_next :
-      min inp.toVector[omega + i].toNat (min (pref_t.length + 1) omega) = pref_t.length + 1 := by
-      omega
-    refine ⟨?_, ?_, ?_⟩
-    · rw [hmin_next]
-      exact
-        ⟨fun _ => by omega, fun _ => by
-          rw [hmin_cur] at hinv
-          exact (hinv.1).mpr (by omega)⟩
-    · intro hf
-      rw [hmin_cur] at hinv
-      have hle := (hinv.1).mpr (by omega)
-      rw [hle] at hf
-      cases hf
-    · rw [hmin_next, hinv.2.2, hmin_cur]
-      constructor <;> rintro ⟨hrows, _⟩ <;> exact ⟨hrows, fun t₁ t₂ ht1 ht12 ht2 => by omega⟩
-  mp_case
-    loop_exit.t.else.then.then =>
-    have hmin_cur : min pref.length k = pref.length := by omega
-    have hinvOuter := ‹idx' ≤ omega ∧ _›
-    simp only [hmin_cur] at hinvOuter
-    have hres :=
-      hintBitCheck_i_exit (inp := inp) (k := k) (omega := omega) (plen := pref.length) (idx' :=
-        idx') (ok_t := ok')
-        ⟨by omega, by omega, by omega, by simpa only [hintBitRowStart] using hinvOuter.2.1,
-          hinvOuter.2.2, hinv.2.2, by omega, by omega⟩
-    simpa only [hintBitRowStart, List.length_append, List.length_singleton] using
-      And.intro hres.hidx_le (And.intro hres.hstart hres.hrows)
-  mp_case
-    loop_step.i.else.then.else =>
-    have hmin_cur : min pref.length k = pref.length := by omega
-    simp only [hmin_cur] at hinv
-    have hres :=
-      hintBitCheck_i_fail (inp := inp) (k := k) (omega := omega) (plen := pref.length) (idx' :=
-        idx') (ok' := ok')
-        ⟨by omega, by omega, hinv.1, by simpa only [hintBitRowStart] using hinv.2.1, hinv.2.2, by
-          omega⟩
-    simpa only [hintBitRowStart, List.length_append, List.length_singleton] using
-      And.intro hres.hidx_le (And.intro hres.hstart hres.hrows)
-  mp_case
-    loop_step.i.else.else.else =>
-    have hmin_cur : min pref.length k = pref.length := by omega
-    simp only [hmin_cur] at hinv
-    have hres :=
-      hintBitCheck_i_fail (inp := inp) (k := k) (omega := omega) (plen := pref.length) (idx' :=
-        idx') (ok' := ok')
-        ⟨by omega, by omega, hinv.1, by simpa only [hintBitRowStart] using hinv.2.1, hinv.2.2, by
-          omega⟩
-    simpa only [hintBitRowStart, List.length_append, List.length_singleton] using
-      And.intro hres.hidx_le (And.intro hres.hstart hres.hrows)
-  mp_case loop_entry.u =>
-    rw [Nat.min_eq_right (by omega : k ≤ 8)] at hinv
-    rw [hinv.2.2]
-    try simp
+      hintBitCheck_i_exit_from_inv
+        ⟨by omega, by omega, by omega, by omega, by omega, ‹idx' ≤ omega ∧ _›, hinv.2.2⟩
+  mp_case loop_step.i.else.then.else loop_step.i.else.else.else =>
+    exact hintBitCheck_i_fail_from_inv ⟨by omega, by omega⟩ (by omega) hinv
+  mp_case loop_entry.u => exact hintBitCheck_u_entry (by omega) hinv
   mp_case loop_step.u.then =>
-    have hu := ‹ok' = true ↔ _›
-    rw [show min pref_t.length omega = omega by omega] at hu
-    rw [show min 80 omega = omega by omega]
-    exact hu
+    exact hintBitCheck_u_done ⟨by omega, by omega⟩ ‹ok' = true ↔ HintRowsValid _ _ k ∧ _›
   mp_case loop_step.u.else.then.then =>
-    simp only [List.length_append, List.length_singleton]
-    exact
-      hintBitCheck_u_step (inp := inp) (k := k) (omega := omega) (plen := pref_t.length) (idx' :=
-        idx') (ok' := ok') ⟨by omega, by omega, by omega, ‹ok' = true›, ‹ok' = true ↔ _›⟩
+    exact hintBitCheck_u_step ⟨by omega, by omega, by omega, ‹ok' = true›, ‹ok' = true ↔ _›⟩
   mp_case loop_step.u.else.then.else =>
-    have hinvU := ‹ok' = true ↔ _›
-    simp only [‹ok' = true›, true_iff] at hinvU
-    simp only [List.length_append, List.length_singleton,
-      show min (pref_t.length + 1) omega = pref_t.length + 1 by omega, Bool.not_false, true_iff]
-    exact ⟨hinvU.1, fun u hu_lt hidx => hinvU.2 u (by omega) hidx⟩
+    exact hintBitCheck_u_skip ⟨by omega, by omega, ‹ok' = true›, ‹ok' = true ↔ _›⟩
   mp_case loop_step.u.else.else =>
-    have hinvU := ‹ok' = true ↔ _›
-    rw [eq_false ‹¬ok' = true›, false_iff, not_and] at hinvU
-    simp only [List.length_append, List.length_singleton,
-      show min (pref_t.length + 1) omega = pref_t.length + 1 by omega, Bool.false_eq_true,
-      false_iff, not_and]
-    exact fun hrows hu => hinvU hrows (fun u hu_lt hidx => hu u (by omega) hidx)
+    exact hintBitCheck_u_bad (by omega) ‹¬ok' = true› ‹ok' = true ↔ _›
   mp_case loop_exit.u =>
     have hinvOuter := ‹idx' ≤ omega ∧ _›
     exact
-      hintBitCheck_u_exit (inp := inp) (k := k) (omega := omega) (idx' := idx') (ok' := ok')
+      hintBitCheck_u_exit
         ⟨by omega, by omega, by omega, ‹ok' = true ↔ _›, hinvOuter.2.1, hinvOuter.2.2⟩
 
 /-- Iterative helper for `hintRowUnpackSpec`. -/
@@ -5856,132 +6364,226 @@ private theorem hintRowUnpackAux_eq_of_le {start lim : Nat} {b : List UInt8} (k 
       rw [ite_eq_right hne]
       exact ih hle'
 
+/-- Loop invariant for the row-unpacking loop of `hintRowUnpack`. -/
+private abbrev HintRowUnpackInv (hRow' : Vector UInt64 256) (start lim : Nat) (b : List UInt8)
+    (t : Nat) : Prop :=
+  (∀ j, (hj : j < 256) → (hRow'[j]'hj).toNat ≤ 1) ∧
+    ∀ j, (hj : j < 256) → (hRow'[j]'hj).toNat = hintRowUnpackAux start lim b t j
+
+private theorem hintRowUnpack_zero_step {hRow' : Vector UInt64 256} {k : Nat} (hk : k < 256)
+    (h1 : ∀ j, (hj : j < 256) → j < k → (hRow'[j]'hj).toNat ≤ 1)
+    (h2 : ∀ j, (hj : j < 256) → j < k → (hRow'[j]'hj).toNat = 0) :
+    (∀ j, (hj : j < 256) → j < k + 1 → ((hRow'.set k 0 hk)[j]'hj).toNat ≤ 1) ∧
+      ∀ j, (hj : j < 256) → j < k + 1 → ((hRow'.set k 0 hk)[j]'hj).toNat = 0 := by
+  refine ⟨fun j hj hlt => ?_, fun j hj hlt => ?_⟩
+  · by_cases hjp : j = k
+    · subst hjp
+      simp only [Vector.getElem_set_self]
+      decide
+    · simp only [Vector.getElem_set_ne _ _ (by omega : k ≠ j)]
+      exact h1 j hj (by omega)
+  · by_cases hjp : j = k
+    · subst hjp
+      simp only [Vector.getElem_set_self]
+      rfl
+    · simp only [Vector.getElem_set_ne _ _ (by omega : k ≠ j)]
+      exact h2 j hj (by omega)
+
+/-- Proof-only evidence for setting one hint entry in `hintRowUnpack`. -/
+private structure HintRowSetHyps (inp : Slice UInt8) (hRow' : Vector UInt64 256)
+    (start lim t : Nat) : Prop where
+  /-- Current index is at least `start`. -/
+  hge : start ≤ t
+  /-- Current index is strictly below `lim`. -/
+  htl : t < lim
+  /-- Current index is inside `inp`. -/
+  hlt : t < inp.toList.length
+  /-- Loop invariant holds at `t`. -/
+  hinv : HintRowUnpackInv hRow' start lim inp.toList t
+
+private theorem hintRowUnpack_t_set {inp : Slice UInt8} {hRow' : Vector UInt64 256}
+    {start lim t : Nat} (h : HintRowSetHyps inp hRow' start lim t) :
+    let pos := (inp.toVector[t]'(by simpa [Slice.len] using h.hlt)).toNat
+    HintRowUnpackInv (hRow'.set pos 1 (UInt8.toNat_lt _)) start lim inp.toList (t + 1) := by
+  have hge := h.hge
+  have htl := h.htl
+  have hlt := h.hlt
+  have hinv := h.hinv
+  have hpos : (inp.toVector[t]'(by simpa [Slice.len] using hlt)).toNat = byteAt inp.toList t := by
+    simp only [byteAt, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt]
+    exact congrArg UInt8.toNat (Vector.getElem_toList ..).symm
+  refine ⟨fun j hj => ?_, fun j hj => ?_⟩
+  · by_cases hjp : j = (inp.toVector[t]'(by simpa [Slice.len] using hlt)).toNat
+    · subst hjp
+      rw [Vector.getElem_set, ite_eq_left rfl]
+      decide
+    · rw [Vector.getElem_set_ne]
+      · exact hinv.1 j hj
+      · intro heq
+        apply hjp
+        rw [← heq]
+  · rw [hintRowUnpackAux]
+    simp only [hpos]
+    by_cases hjp : j = byteAt inp.toList t
+    · rw [ite_eq_left ⟨hge, htl, hjp.symm⟩, Vector.getElem_set, ite_eq_left hjp.symm]
+      decide
+    · rw [Vector.getElem_set_ne,
+        ite_eq_right
+          (by
+            intro h
+            exact hjp h.2.2.symm)]
+      · exact hinv.2 j hj
+      · intro heq
+        exact hjp heq.symm
+
+/-- Proof-only evidence for exiting `hintRowUnpack`. -/
+private structure HintRowExitHyps (inp : Slice UInt8) (hRow' : Vector UInt64 256)
+    (omega rowIdx start lim : Nat) : Prop where
+  /-- Parameter `omega` is at most 80. -/
+  hom : omega ≤ 80
+  /-- Clamped limit does not exceed `omega`. -/
+  hlim_le : lim ≤ omega
+  /-- Clamped start matches specification. -/
+  hs :
+    start =
+      if (if 0 < rowIdx then byteAt inp.toList (omega + rowIdx - 1) else 0) ≤ omega then
+        if 0 < rowIdx then byteAt inp.toList (omega + rowIdx - 1) else 0
+      else omega
+  /-- Clamped limit matches specification. -/
+  hl :
+    lim =
+      if byteAt inp.toList (omega + rowIdx) ≤ omega then byteAt inp.toList (omega + rowIdx)
+      else omega
+  /-- Loop invariant holds after all 80 iterations. -/
+  hinv : HintRowUnpackInv hRow' start lim inp.toList 80
+
+private theorem hintRowUnpack_exit {inp : Slice UInt8} {hRow' : Vector UInt64 256}
+    {omega rowIdx start lim : Nat} (h : HintRowExitHyps inp hRow' omega rowIdx start lim) :
+    (∀ p, (hp : p < 256) → (hRow'[p]'hp).toNat ≤ 1) ∧
+      polyArrFn hRow' = hintRowUnpackSpec inp.toList omega rowIdx := by
+  refine ⟨h.hinv.1, funext fun p => ?_⟩
+  by_cases hp : p < 256
+  · simp only [polyArrFn, hp, ↓reduceDIte, hintRowUnpackSpec]
+    rw [h.hinv.2 p hp, hintRowUnpackAux_eq_of_le omega 80 p h.hlim_le h.hom, h.hs, h.hl]
+  · have hzero : ∀ s l t, hintRowUnpackAux s l inp.toList t p = 0 := by
+      intro s l t
+      induction t with
+      | zero => rfl
+      | succ t ih =>
+        simp only [hintRowUnpackAux]
+        have hlt : byteAt inp.toList t < 256 := UInt8.toNat_lt _
+        rw [ite_eq_right_iff.mpr (by omega)]
+        exact ih
+    simp only [polyArrFn, hp, ↓reduceDIte, hintRowUnpackSpec]
+    exact (hzero _ _ _).symm
+
+private theorem slice_byteAt_eq {inp : Slice UInt8} {idx : Nat} (h : idx < inp.toList.length) :
+    (inp.toVector[idx]'(by simpa [Slice.len] using h)).toNat = byteAt inp.toList idx := by
+  simp only [byteAt, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem h]
+  exact congrArg UInt8.toNat (Vector.getElem_toList ..).symm
+
+private theorem hintRowUnpack_clamp_eq {x y omega : Nat} (hxy : x = y ∨ (¬x ≤ omega ∧ y = omega))
+    (hle : y ≤ omega) : y = if x ≤ omega then x else omega := by
+  split
+  · rcases hxy with rfl | ⟨hn, _⟩
+    · rfl
+    · omega
+  · rcases hxy with rfl | ⟨_, rfl⟩
+    · omega
+    · rfl
+
+private theorem hintRowUnpack_t_nop {hRow' : Vector UInt64 256} {b : List UInt8} {start lim t : Nat}
+    (hskip : ¬(start ≤ t ∧ t < lim)) (hinv : HintRowUnpackInv hRow' start lim b t) :
+    HintRowUnpackInv hRow' start lim b (t + 1) := by
+  refine ⟨hinv.1, fun j hj => ?_⟩
+  rw [hintRowUnpackAux,
+    ite_eq_right
+      (by
+        rintro ⟨h1, h2, _⟩
+        exact hskip ⟨h1, h2⟩)]
+  exact hinv.2 j hj
+
+private theorem hintRowUnpack_t_done {hRow' : Vector UInt64 256} {b : List UInt8}
+    {start lim t : Nat} (hle : lim ≤ t ∧ t ≤ 80) (hinv : HintRowUnpackInv hRow' start lim b t) :
+    HintRowUnpackInv hRow' start lim b 80 :=
+  ⟨hinv.1, fun j hj => by
+    rw [hintRowUnpackAux_eq_of_le t 80 j hle.1 hle.2]
+    exact hinv.2 j hj⟩
+
+private theorem hintRowUnpack_start_clamp {inp : Slice UInt8} {omega rowIdx start : Nat}
+    (hlen : omega + rowIdx < inp.toList.length) (hle : start ≤ omega)
+    (hs :
+      (0 < rowIdx →
+          (inp.toVector[omega + rowIdx -
+                    1]'(by
+                    simpa [Slice.len] using Nat.lt_of_le_of_lt (Nat.sub_le _ _) hlen)).toNat =
+              start ∨
+            (¬(inp.toVector[omega + rowIdx -
+                        1]'(by
+                        simpa [Slice.len] using Nat.lt_of_le_of_lt (Nat.sub_le _ _) hlen)).toNat ≤
+                  omega ∧
+              start = omega)) ∧
+        (¬0 < rowIdx → start = 0)) :
+    start =
+      if (if 0 < rowIdx then byteAt inp.toList (omega + rowIdx - 1) else 0) ≤ omega then
+        if 0 < rowIdx then byteAt inp.toList (omega + rowIdx - 1) else 0
+      else omega := by
+  by_cases hr : 0 < rowIdx
+  · have hst := slice_byteAt_eq (inp := inp) (idx := omega + rowIdx - 1) (by omega)
+    simp only [hr, ↓reduceIte, ← hst]
+    exact hintRowUnpack_clamp_eq (hs.1 hr) hle
+  · simp only [hr, ↓reduceIte]
+    exact hintRowUnpack_clamp_eq (Or.inl (hs.2 hr).symm) hle
+
 mp prove hintRowUnpack by
   intro inp omega rowIdx hRow
   mp_vcgen
-  try
-    all_goals
-      try (
-          have := inp.bounded
-          simp only [hintRowUnpack.Pre, hintRowUnpack.Post, Slice.len, sizeMax, Scalar.toNat_usize,
-            Scalar.bound_usize, Nat.zero_add, List.length_append, List.length_singleton,
-            List.length_nil, length_range_usize, decide_eq_true_eq] at *)
-  try all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize hsplit)
-  try
-    all_goals
+  all_goals
+    ( have := inp.bounded
+      simp only [hintRowUnpack.Pre, hintRowUnpack.Post, Slice.len, sizeMax, Scalar.toNat_usize,
+        Scalar.bound_usize, Nat.zero_add, List.length_append, List.length_singleton,
+        List.length_nil, length_range_usize, decide_eq_true_eq] at *
+      try obtain ⟨rfl, _⟩ := Range.split_usize hsplit
       try (
           have := UInt8.toNat_lt (inp.toVector[pref.length]'‹_›)
-          omega)
-  try all_goals try omega
+          omega))
+  all_goals try cases ‹false = true›
+  all_goals try omega
   mp_case loop_entry.p => refine ⟨fun j hj hlt => by omega, fun j hj hlt => by omega⟩
-  mp_case loop_step.p =>
-    refine ⟨fun j hj hlt => ?_, fun j hj hlt => ?_⟩
-    · by_cases hjp : j = pref.length
-      · subst hjp; simp only [Vector.getElem_set_self]; decide
-      · simp only [Vector.getElem_set_ne _ _ (by omega : pref.length ≠ j)]
-        exact hinv.1 j hj (by omega)
-    · by_cases hjp : j = pref.length
-      · subst hjp; simp only [Vector.getElem_set_self]; rfl
-      · simp only [Vector.getElem_set_ne _ _ (by omega : pref.length ≠ j)]
-        exact hinv.2 j hj (by omega)
+  mp_case loop_step.p => exact hintRowUnpack_zero_step (by omega) hinv.1 hinv.2
   mp_case
     loop_entry.t =>
     have h1st :=
       ‹(∀ j, (hj : j < 256) → j < 256 → (hRow'[j]'hj).toNat ≤ 1) ∧
           (∀ j, (hj : j < 256) → j < 256 → (hRow'[j]'hj).toNat = 0)›
-    refine ⟨fun j hj => h1st.1 j hj (by omega), fun j hj => ?_⟩
-    have h0 := h1st.2 j hj (by omega)
-    try simp only [hintRowUnpackAux, h0]
+    exact
+      ⟨fun j hj => h1st.1 j hj (by omega), fun j hj => by
+        simp [hintRowUnpackAux, h1st.2 j hj (by omega)]⟩
   mp_case
     loop_step.t =>
     have h2nd :=
       ‹(∀ j, (hj : j < 256) → (hRow'[j]'hj).toNat ≤ 1) ∧
           ∀ j, (hj : j < 256) → (hRow'[j]'hj).toNat = hintRowUnpackAux _ _ inp.toList pref.length j›
     first
-    | ( refine ⟨h2nd.1, fun j hj => ?_⟩
-        first
-        | ( rw [hintRowUnpackAux_eq_of_le pref.length 80 j (by omega) (by omega)]
-            exact h2nd.2 j hj)
-        | ( rw [hintRowUnpackAux,
-              ite_eq_right
-                (by
-                  rintro ⟨h1, h2, _⟩; omega)]
-            exact h2nd.2 j hj))
-    | (exfalso; exact Bool.noConfusion ‹false = true›)
-    | ( have hlt : pref.length < inp.toList.length := by omega
-        have hpos : (inp.toVector[pref.length]'hlt).toNat = byteAt inp.toList pref.length := by
-          simp only [byteAt, List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hlt]
-          exact congrArg UInt8.toNat (Vector.getElem_toList ..).symm
-        refine ⟨fun j hj => ?_, fun j hj => ?_⟩
-        · by_cases hjp : j = (inp.toVector[pref.length]'hlt).toNat
-          · subst hjp; rw [Vector.getElem_set, ite_eq_left rfl]; decide
-          · rw [Vector.getElem_set_ne]
-            · exact h2nd.1 j hj
-            · intro heq; apply hjp; rw [← heq]
-        · rw [hintRowUnpackAux]
-          try simp only [hpos]
-          by_cases hjp : j = byteAt inp.toList pref.length
-          · rw [ite_eq_left ⟨by omega, by omega, hjp.symm⟩, Vector.getElem_set,
-              ite_eq_left hjp.symm]
-            try decide
-          · rw [Vector.getElem_set_ne,
-              ite_eq_right
-                (by
-                  intro h; exact hjp h.2.2.symm)]
-            · exact h2nd.2 j hj
-            · intro heq
-              try simp only [Nat.zero_add, hpos] at heq
-              exact absurd heq.symm hjp)
+    | exact hintRowUnpack_t_done ⟨by omega, by omega⟩ h2nd
+    | exact hintRowUnpack_t_nop (by omega) h2nd
+    | exact hintRowUnpack_t_set ⟨by omega, by omega, by omega, h2nd⟩
   mp_case
     loop_exit.t =>
     have h2nd :=
       ‹(∀ j, (hj : j < 256) → (hRow'[j]'hj).toNat ≤ 1) ∧
           ∀ j, (hj : j < 256) → (hRow'[j]'hj).toNat = hintRowUnpackAux _ _ inp.toList 80 j›
-    refine ⟨h2nd.1, funext fun p => ?_⟩
-    by_cases hp : p < 256
-    · have h1 := h2nd.2 p hp
-      have hlim :
-        (inp.toVector[omega + rowIdx]'(by try simp only [Slice.len] at *; omega)).toNat =
-          byteAt inp.toList (omega + rowIdx) := by
-        simp only [byteAt, List.getD_eq_getElem?_getD,
-          List.getElem?_eq_getElem (by omega : omega + rowIdx < inp.toList.length)]
-        exact congrArg UInt8.toNat (Vector.getElem_toList ..).symm
-      try simp only [polyArrFn, hp, ↓reduceDIte, hintRowUnpackSpec]
-      rw [h1, hintRowUnpackAux_eq_of_le omega 80 p (by omega) (by omega)]
-      by_cases hr : 0 < rowIdx
-      · have hstart :
-          (inp.toVector[omega + rowIdx - 1]'(by try simp only [Slice.len] at *; omega)).toNat =
-            byteAt inp.toList (omega + rowIdx - 1) := by
-          simp only [byteAt, List.getD_eq_getElem?_getD,
-            List.getElem?_eq_getElem (by omega : omega + rowIdx - 1 < inp.toList.length)]
-          exact congrArg UInt8.toNat (Vector.getElem_toList ..).symm
-        try simp only [hr, ↓reduceIte, hstart, hlim]
-        by_cases hs : byteAt inp.toList (omega + rowIdx - 1) ≤ omega <;>
-          by_cases hl : byteAt inp.toList (omega + rowIdx) ≤ omega <;>
-          try
-            simp only [hs, hl, ↓reduceIte] <;>
-              first
-              | rfl
-              | (exfalso; omega)
-      · try simp only [hr, ↓reduceIte, hlim]
-        by_cases hl : byteAt inp.toList (omega + rowIdx) ≤ omega <;>
-          try
-            simp only [hl, ↓reduceIte] <;>
-              first
-              | rfl
-              | (exfalso; omega)
-    · have hzero : ∀ s l t, hintRowUnpackAux s l inp.toList t p = 0 := by
-        intro s l t
-        induction t with
-        | zero => rfl
-        | succ t ih =>
-          simp only [hintRowUnpackAux]
-          have hlt : byteAt inp.toList t < 256 := UInt8.toNat_lt _
-          rw [ite_eq_right_iff.mpr (by omega)]
-          exact ih
-      try simp only [polyArrFn, hp, ↓reduceDIte, hintRowUnpackSpec]
-      exact (hzero _ _ _).symm
-  all_goals exfalso; omega
+    have hlim := slice_byteAt_eq (inp := inp) (idx := omega + rowIdx) (by omega)
+    refine
+      hintRowUnpack_exit
+        ⟨by omega, by omega,
+          hintRowUnpack_start_clamp (by omega) (by omega) ⟨fun _ => by omega, fun _ => by omega⟩,
+          ?_, h2nd⟩
+    rw [← hlim]
+    exact hintRowUnpack_clamp_eq (by omega) (by omega)
+  all_goals
+    exfalso
+    omega
 
 /-- Proof-only evidence for the length of a conditionally full sub-slice `[lo, hi)`. -/
 private structure SliceLenIfHyps (P : Prop) [Decidable P] (xs : List UInt8) (n lo hi : Nat)
@@ -6082,7 +6684,10 @@ mp prove polyAddInPlace by
     try
       simp only [polyAddInPlace.Pre, polyAddInPlace.Post, modAdd.Pre, modAdd.Post, PolyValid,
         List.length_append, List.length_singleton, List.length_nil, length_range_usize] at *
-  all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›; try omega)
+  all_goals
+    try (
+        obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+        try omega)
   all_goals try omega
   mp_case loop_entry.i => exact fun j hj => by simp
   mp_case pre.Millipede.Lib.Crypto.MlDsa.modAdd =>
@@ -6115,7 +6720,10 @@ mp prove polySubInPlace by
     try
       simp only [polySubInPlace.Pre, polySubInPlace.Post, modSub.Pre, modSub.Post, PolyValid,
         List.length_append, List.length_singleton, List.length_nil, length_range_usize] at *
-  all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›; try omega)
+  all_goals
+    try (
+        obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+        try omega)
   all_goals try omega
   mp_case loop_entry.i => exact fun j hj => by simp
   mp_case pre.Millipede.Lib.Crypto.MlDsa.modSub =>
@@ -6146,8 +6754,14 @@ mp prove polyShiftL by
       simp only [polyShiftL.Pre, polyShiftL.Post, ctCondSubQ.Pre, ctCondSubQ.Post, PolyLt,
         PolyValid, Scalar.toNat_u64, List.length_append, List.length_singleton, List.length_nil,
         length_range_usize] at *
-  all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›; try omega)
-  all_goals try (exfalso; exact ‹¬UInt64.toNat _ < 64› (by decide))
+  all_goals
+    try (
+        obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+        try omega)
+  all_goals
+    try (
+        exfalso
+        exact ‹¬UInt64.toNat _ < 64› (by decide))
   all_goals try omega
   mp_case loop_entry.i => exact fun j hj => by simp
   mp_case pre.Millipede.Lib.Crypto.MlDsa.ctCondSubQ =>
@@ -6175,11 +6789,13 @@ mp prove polyShiftL by
     by_cases hq : (a[pref.length]'hi).toNat * 2 ^ 13 < qNat
     · simp only [hq, ↓reduceIte, Nat.mod_eq_of_lt hq]
     · have hsub : (a[pref.length]'hi).toNat * 2 ^ 13 - qNat < qNat := by
-        unfold qNat at *; omega
+        unfold qNat at *
+        omega
       rw [ite_eq_right hq,
         Nat.mod_eq_sub_mod
           (by
-            unfold qNat at *; omega),
+            unfold qNat at *
+            omega),
         Nat.mod_eq_of_lt hsub]
   mp_case loop_exit.i => exact polyMap_exit_polyArrFn hinv (fun _ _ => Nat.mod_lt _ (by decide))
 
@@ -6206,7 +6822,10 @@ mp prove unpackOffsetPoly by
         simp only [unpackOffsetPoly.Pre, unpackOffsetPoly.Post, unpackBits.Pre, unpackBits.Post,
           modSub.Pre, modSub.Post, PolyValid, Slice.len, sizeMax, qNat, List.length_append,
           List.length_singleton, List.length_nil, length_range_usize] at *
-        all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›; try omega)
+        all_goals
+          try (
+              obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+              try omega)
         all_goals try omega)
   all_goals try exact trivial
   mp_case
@@ -6254,7 +6873,10 @@ mp prove useHintPoly by
     try
       simp only [useHintPoly.Pre, useHintPoly.Post, useHint.Pre, useHint.Post, PolyLt, PolyValid,
         List.length_append, List.length_singleton, List.length_nil, length_range_usize] at *
-  all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›; try omega)
+  all_goals
+    try (
+        obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+        try omega)
   all_goals try omega
   mp_case loop_entry.i => exact fun j hj => by simp
   mp_case pre.Millipede.Lib.Crypto.MlDsa.useHint =>
@@ -6489,12 +7111,22 @@ public def mlDsaZNormOkSpec (zBytes : List UInt8) (l zBits gamma1 bound : Nat) :
         (gamma1 + qNat - unpackBitsSpec zBits (byteAt (zBytes.drop (j * (32 * zBits)))) idx) % qNat)
       bound
 
+/-- Proof-only valid parameters for `mlDsaCheckZNorm`. -/
+private structure ZNormParams (l zBits gamma1 bound : Nat) : Prop where
+  /-- Column dimension `l ≥ 1`. -/
+  hl1 : 1 ≤ l
+  /-- Column dimension `l ≤ 7`. -/
+  hl7 : l ≤ 7
+  /-- `z` bit width is 18 or 20. -/
+  hzBits : zBits = 18 ∨ zBits = 20
+  /-- `γ₁ < q`. -/
+  hgamma1 : gamma1 < qNat
+  /-- Norm bound does not exceed `(q - 1) / 2`. -/
+  hbound : bound ≤ 4190208
+
 -- Check infinity norm bound `‖z_j‖∞ < bound` over `l` packed `z` polynomials.
 mp def mlDsaCheckZNorm (zBytes : &[UInt8]) (l zBits : usize) (gamma1 bound : UInt64) requires
-  1 ≤ l ∧
-    l ≤ 7 ∧
-    (zBits = 18 ∨ zBits = 20) ∧
-    zBytes.len = l * (32 * zBits) ∧ gamma1 < qNat ∧ bound ≤ 4190208 ensures
+  ZNormParams l zBits gamma1 bound ∧ zBytes.len = l * (32 * zBits) ensures
   result = true ↔ mlDsaZNormOkSpec zBytes.toList l zBits gamma1 bound : Bool := do
   let mut ok : Bool := true
   let mut zj := zeroPoly.make ()
@@ -6514,6 +7146,122 @@ mp def mlDsaCheckZNorm (zBytes : &[UInt8]) (l zBits : usize) (gamma1 bound : UIn
       ok := false
   ok
 
+/-- Loop invariant for `mlDsaCheckZNorm` after `n` polynomials. -/
+private abbrev ZNormLoopInv (zBytes : Slice UInt8) (l zBits : Nat) (gamma1 bound : UInt64)
+    (ok' : Bool) (n : Nat) : Prop :=
+  ok' = true ↔
+    ∀ idx < min n l,
+      polyNormOkSpec
+        (fun p =>
+          (gamma1.toNat + qNat -
+              unpackBitsSpec zBits (byteAt (zBytes.toList.drop (idx * (32 * zBits)))) p) %
+            qNat)
+        bound.toNat
+
+/-- Proof-only evidence for the norm-violation branch of `mlDsaCheckZNorm`. -/
+private structure ZNormStepFailHyps (x zBytes : Slice UInt8) (zj : Vector UInt64 256)
+    (l zBits plen : Nat) (gamma1 bound r : UInt64) : Prop where
+  /-- Current polynomial index is below `l`. -/
+  hplen : plen < l
+  /-- Borrowed sub-slice matches chunk `plen` of `zBytes`. -/
+  hx : x.toList = List.take (32 * zBits) (List.drop (plen * (32 * zBits)) zBytes.toList)
+  /-- `unpackOffsetPoly` pointwise postcondition on `zj`. -/
+  huz :
+    ∀ p < 256,
+      polyArrFn zj p = (gamma1.toNat + qNat - unpackBitsSpec zBits (byteAt x.toList) p) % qNat
+  /-- `polyCheckNorm` postcondition on `zj`. -/
+  hchk : r.toNat = 1 ↔ polyNormOkSpec (polyArrFn zj) bound.toNat
+  /-- Check returned `0` (norm bound exceeded). -/
+  hr0 : r.toNat = 0
+
+private theorem mlDsaCheckZNorm_step_fail {x zBytes : Slice UInt8} {zj : Vector UInt64 256}
+    {l zBits plen : Nat} {gamma1 bound r : UInt64}
+    (h : ZNormStepFailHyps x zBytes zj l zBits plen gamma1 bound r) :
+    ZNormLoopInv zBytes l zBits gamma1 bound false (plen + 1) := by
+  have hplen := h.hplen
+  have hr0 := h.hr0
+  have hfalse :
+    ¬polyNormOkSpec
+        (fun p =>
+          (gamma1.toNat + qNat -
+              unpackBitsSpec zBits (byteAt (zBytes.toList.drop (plen * (32 * zBits)))) p) %
+            qNat)
+        bound.toNat := by
+    intro hnorm
+    have h1 :=
+      h.hchk.mpr
+        (fun p hp => by
+          have h0 := hnorm p hp
+          rw [h.huz p hp, h.hx, unpackBitsSpec_take]
+          exact h0)
+    omega
+  have h2 : min (plen + 1) l = plen + 1 := Nat.min_eq_left (by omega)
+  simp only [ZNormLoopInv, h2, Bool.false_eq_true, false_iff]
+  intro hall
+  exact hfalse (hall plen (by omega))
+
+/-- Proof-only evidence for the norm-passing branch of `mlDsaCheckZNorm`. -/
+private structure ZNormStepOkHyps (x zBytes : Slice UInt8) (zj : Vector UInt64 256)
+    (l zBits plen : Nat) (gamma1 bound r : UInt64) (ok' : Bool) : Prop where
+  /-- Current polynomial index is below `l`. -/
+  hplen : plen < l
+  /-- Borrowed sub-slice matches chunk `plen` of `zBytes`. -/
+  hx : x.toList = List.take (32 * zBits) (List.drop (plen * (32 * zBits)) zBytes.toList)
+  /-- `unpackOffsetPoly` pointwise postcondition on `zj`. -/
+  huz :
+    ∀ p < 256,
+      polyArrFn zj p = (gamma1.toNat + qNat - unpackBitsSpec zBits (byteAt x.toList) p) % qNat
+  /-- `polyCheckNorm` returns `0` or `1`. -/
+  h01 : r.toNat = 0 ∨ r.toNat = 1
+  /-- `polyCheckNorm` postcondition on `zj`. -/
+  hchk : r.toNat = 1 ↔ polyNormOkSpec (polyArrFn zj) bound.toNat
+  /-- Check returned nonzero (`1`). -/
+  hrne : r.toNat ≠ 0
+  /-- Loop invariant holds through `plen`. -/
+  hinv : ZNormLoopInv zBytes l zBits gamma1 bound ok' plen
+
+private theorem mlDsaCheckZNorm_step_ok {x zBytes : Slice UInt8} {zj : Vector UInt64 256}
+    {l zBits plen : Nat} {gamma1 bound r : UInt64} {ok' : Bool}
+    (h : ZNormStepOkHyps x zBytes zj l zBits plen gamma1 bound r ok') :
+    ZNormLoopInv zBytes l zBits gamma1 bound ok' (plen + 1) := by
+  have hplen := h.hplen
+  have hr1 : r.toNat = 1 := by
+    have hne := h.hrne
+    rcases h.h01 with h0 | h1
+    · omega
+    · exact h1
+  have htrue :
+    polyNormOkSpec
+      (fun p =>
+        (gamma1.toNat + qNat -
+            unpackBitsSpec zBits (byteAt (zBytes.toList.drop (plen * (32 * zBits)))) p) %
+          qNat)
+      bound.toNat := by
+    have hnorm' := h.hchk.mp hr1
+    intro p hp
+    have h0 := hnorm' p hp
+    rw [h.huz p hp, h.hx, unpackBitsSpec_take] at h0
+    exact h0
+  have h1 : min plen l = plen := Nat.min_eq_left (by omega)
+  have h2 : min (plen + 1) l = plen + 1 := Nat.min_eq_left (by omega)
+  have hinv := h.hinv
+  simp only [ZNormLoopInv, h1, h2] at hinv ⊢
+  rw [hinv]
+  constructor
+  · intro hall idx hidx
+    by_cases hi : idx = plen
+    · subst hi
+      exact htrue
+    · exact hall idx (by omega)
+  · intro hall idx hidx
+    exact hall idx (by omega)
+
+private theorem stride_range_bounds {plen l stride n : Nat} (hplen : plen < l)
+    (hn : n = l * stride) : plen * stride ≤ (plen + 1) * stride ∧ (plen + 1) * stride ≤ n := by
+  refine ⟨Nat.mul_le_mul_right stride (Nat.le_succ plen), ?_⟩
+  rw [hn]
+  exact Nat.mul_le_mul_right stride (by omega)
+
 mp prove mlDsaCheckZNorm by
   intro zBytes l zBits gamma1 bound
   mp_vcgen
@@ -6521,6 +7269,12 @@ mp prove mlDsaCheckZNorm by
   all_goals
     try (
         have := zBytes.bounded
+        have hzp := h_pre.1
+        have _ := hzp.hl1
+        have _ := hzp.hl7
+        have _ := hzp.hzBits
+        have _ := hzp.hgamma1
+        have _ := hzp.hbound
         simp only [mlDsaCheckZNorm.Pre, mlDsaCheckZNorm.Post, mlDsaZNormOkSpec,
           unpackOffsetPoly.Pre, unpackOffsetPoly.Post, polyCheckNorm.Pre, polyCheckNorm.Post,
           zeroPoly.make.Post, Slice.len, sizeMax, Nat.zero_add, Scalar.toNat_usize,
@@ -6529,119 +7283,43 @@ mp prove mlDsaCheckZNorm by
   mp_case loop_entry.j =>
     simp only [List.length_nil, Nat.zero_min, Nat.not_lt_zero, false_implies, implies_true]
   mp_case loop_step.j.then =>
-    have h1 : min pref.length l = l := Nat.min_eq_right (by omega)
-    have h3 : min 7 l = l := Nat.min_eq_right (by omega)
-    try simp only [h1, h3] at hinv ⊢
-    try exact hinv
+    simpa only [Nat.min_eq_right (by omega : l ≤ pref.length),
+      Nat.min_eq_right (by omega : l ≤ 7)] using hinv
   mp_case
     loop_step.j.else.then =>
     have hx :=
       slice_take_drop_stride x zBytes pref.length (32 * zBits)
         ‹if _ then x.toList = _ else x.toList = _›
-    rcases h_unpackOffsetPoly with ⟨_, huz⟩
-    rcases h_polyCheckNorm with ⟨_, hchk⟩
-    have hfalse :
-      ¬polyNormOkSpec
-          (fun p =>
-            (gamma1.toNat + qNat -
-                unpackBitsSpec zBits (byteAt (zBytes.toList.drop (pref.length * (32 * zBits)))) p) %
-              qNat)
-          bound.toNat := by
-      intro hnorm
-      have h1 :=
-        hchk.mpr
-          (fun p hp => by
-            have h0 := hnorm p hp
-            rw [huz p hp, hx, unpackBitsSpec_take]
-            exact h0)
-      have h0 : r.toNat = 0 := beq_iff_eq.mp ‹(_ == 0) = true›
-      clear hinv huz hx hchk hnorm
-      omega
-    have h2 : min (pref.length + 1) l = pref.length + 1 := Nat.min_eq_left (by omega)
-    simp only [List.length_append, List.length_singleton, h2, Bool.false_eq_true, false_iff]
-    intro h
-    exact hfalse (h pref.length (by omega))
+    simp only [List.length_append, List.length_singleton]
+    exact
+      mlDsaCheckZNorm_step_fail
+        ⟨by omega, hx, h_unpackOffsetPoly.2, h_polyCheckNorm.2, beq_iff_eq.mp ‹(_ == 0) = true›⟩
   mp_case
     loop_step.j.else.else =>
     have hx :=
       slice_take_drop_stride x zBytes pref.length (32 * zBits)
         ‹if _ then x.toList = _ else x.toList = _›
-    rcases h_unpackOffsetPoly with ⟨_, huz⟩
-    rcases h_polyCheckNorm with ⟨h01, hchk⟩
-    have htrue :
-      polyNormOkSpec
-        (fun p =>
-          (gamma1.toNat + qNat -
-              unpackBitsSpec zBits (byteAt (zBytes.toList.drop (pref.length * (32 * zBits)))) p) %
-            qNat)
-        bound.toNat := by
-      have hne0 : r.toNat ≠ 0 := fun h => ‹¬(_ == 0) = true› (beq_iff_eq.mpr h)
-      have hnorm' :=
-        hchk.mp
-          (by
-            clear hinv huz hx hchk; rcases h01 with h01' | h01' <;> omega)
-      intro p hp
-      have h0 := hnorm' p hp
-      rw [huz p hp, hx, unpackBitsSpec_take] at h0
-      exact h0
-    have h1 : min pref.length l = pref.length := Nat.min_eq_left (by omega)
-    have h2 : min (pref.length + 1) l = pref.length + 1 := Nat.min_eq_left (by omega)
-    simp only [List.length_append, List.length_singleton, h2]
-    rw [h1] at hinv
-    rw [hinv]
-    constructor
-    · intro h idx hidx
-      by_cases hi : idx = pref.length
-      · subst hi; exact htrue
-      · exact h idx (by omega)
-    · intro h idx hidx
-      exact h idx (by omega)
-  mp_case loop_exit.j =>
-    have hmin : min 7 l = l := Nat.min_eq_right (by omega)
-    rw [hmin] at hinv
-    exact hinv
+    simp only [List.length_append, List.length_singleton]
+    exact
+      mlDsaCheckZNorm_step_ok
+        ⟨by omega, hx, h_unpackOffsetPoly.2, h_polyCheckNorm.1, h_polyCheckNorm.2, fun h =>
+          ‹¬(_ == 0) = true› (beq_iff_eq.mpr h), hinv⟩
+  mp_case loop_exit.j => rwa [Nat.min_eq_right (by omega : l ≤ 7)] at hinv
   mp_case pre.Millipede.Lib.Crypto.MlDsa.unpackOffsetPoly =>
-    try clear hinv
+    have hzp := h_pre.1
     have _hlen :=
       slice_take_drop_stride_len x zBytes pref.length l (32 * zBits)
-        ⟨h_pre.2.2.2.1.symm, by omega, ‹if _ then x.toList = _ else x.toList = _›⟩
-    refine ⟨?_, ?_, h_pre.2.2.2.2.1, ?_⟩
-    · rcases h_pre.2.2.1 with hzb | hzb <;> omega
-    · rcases h_pre.2.2.1 with hzb | hzb <;> omega
-    · rcases h_pre.2.2.1 with hzb | hzb <;> simp only [hzb] at _hlen ⊢ <;> omega
+        ⟨h_pre.2.1.symm, by omega, ‹if _ then x.toList = _ else x.toList = _›⟩
+    refine ⟨?_, ?_, hzp.hgamma1, ?_⟩ <;> rcases hzp.hzBits with rfl | rfl <;> omega
   mp_case pre.Millipede.Lib.Crypto.MlDsa.polyCheckNorm => exact ⟨h_unpackOffsetPoly.1, by omega⟩
   all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try omega
   all_goals
-    ( try clear hinv
-      try clear h_make
-      try clear r
-      try clear h_unpackOffsetPoly
-      try clear h_polyCheckNorm
-      try exact Nat.mul_le_mul_right (32 * zBits) (Nat.le_succ pref.length)
-      try
-        (exact
-            Nat.le_trans (Nat.mul_le_mul_right (32 * zBits) (by omega : pref.length + 1 ≤ l))
-              (Nat.le_of_eq h_pre.2.2.2.1.symm))
-      try exact absurd (Nat.mul_le_mul_right (32 * zBits) (Nat.le_succ pref.length)) (by assumption)
-      try (
-          have _hle : (pref.length + 1) * (32 * zBits) ≤ zBytes.toList.length := by
-            rw [h_pre.2.2.2.1]
-            exact Nat.mul_le_mul_right (32 * zBits) (by omega)
-          exfalso
-          omega)
-      try (
-          have _hle : pref.length * (32 * zBits) ≤ zBytes.toList.length := by
-            rw [h_pre.2.2.2.1]
-            exact Nat.mul_le_mul_right (32 * zBits) (by omega)
-          exfalso
-          omega)
-      try
-        (exact
-            absurd
-              (And.intro (Nat.mul_le_mul_right (32 * zBits) (Nat.le_succ pref.length))
-                (Nat.le_trans (Nat.mul_le_mul_right (32 * zBits) (by omega : pref.length + 1 ≤ l))
-                  (Nat.le_of_eq h_pre.2.2.2.1.symm)))
-              (by assumption))
+    ( have hsr := stride_range_bounds (by omega : pref.length < l) h_pre.2.1
+      try exact hsr.1
+      try exact hsr.2
+      try exact absurd hsr.1 (by assumption)
+      try exact absurd hsr (by assumption)
       try omega)
 
 private theorem nttSpec_congr (p1 p2 : Nat → Nat) (hp : ∀ k < 256, p1 k = p2 k) (j : Nat)
@@ -6701,22 +7379,40 @@ public def mlDsaVerifyRowSpec (rho pkRow zBytes : List UInt8) (cHat : Nat → Na
   let w1 := fun idx => useHintSpec (hRow idx) (r idx) gamma2
   List.ofFn (fun i : Fin (32 * w1Bits) => UInt8.ofNat (packBitsSpec w1Bits w1 i))
 
+/-- Proof-only valid dimension and buffer bounds for `mlDsaVerifyRow`. -/
+private structure VerifyRowParams
+    (rhoLen pkRowLen zLen hLen w1Len l zBits gamma1 gamma2 omega rowIdx : Nat) : Prop where
+  /-- Seed `ρ` is 32 bytes. -/
+  hrho : rhoLen = 32
+  /-- Packed `t₁` row is 320 bytes. -/
+  hpkRow : pkRowLen = 320
+  /-- Dimension `l ≥ 1`. -/
+  hl1 : 1 ≤ l
+  /-- Dimension `l ≤ 7`. -/
+  hl7 : l ≤ 7
+  /-- Bit width `zBits` is 18 or 20. -/
+  hzBits : zBits = 18 ∨ zBits = 20
+  /-- Packed `z` length equals `l * (32 * zBits)`. -/
+  hzLen : zLen = l * (32 * zBits)
+  /-- `γ₁ < q`. -/
+  hgamma1 : gamma1 < qNat
+  /-- `γ₂` is 95232 or 261888. -/
+  hgamma2 : gamma2 = 95232 ∨ gamma2 = 261888
+  /-- Row index `< 8`. -/
+  hrowIdx : rowIdx < 8
+  /-- Hint budget `ω ≤ 80`. -/
+  homega : omega ≤ 80
+  /-- Hint buffer contains byte `ω + rowIdx`. -/
+  hhLen : omega + rowIdx < hLen
+  /-- Output buffer holds 192 or 128 bytes matching `γ₂`. -/
+  hw1Len : (gamma2 = 95232 ∧ 192 ≤ w1Len) ∨ (gamma2 = 261888 ∧ 128 ≤ w1Len)
+
 -- Reconstruct one row `i` of `w'₁ = UseHint(hᵢ, NTT⁻¹(Aᵢ·ẑ - ĉ·(t₁ᵢ·2^13)^))` and pack it.
 mp def mlDsaVerifyRow (rho pkRow zBytes : &[UInt8]) (cHat : &Arr UInt64 256) (hBytes : &[UInt8])
   (l zBits : usize) (gamma1 gamma2 : UInt64) (omega rowIdx : usize) (w1Out : &mut [UInt8]) requires
-  rho.len = 32 ∧
-    pkRow.len = 320 ∧
-    1 ≤ l ∧
-    l ≤ 7 ∧
-    (zBits = 18 ∨ zBits = 20) ∧
-    zBytes.len = l * (32 * zBits) ∧
-    gamma1 < qNat ∧
-    (gamma2 = 95232 ∨ gamma2 = 261888) ∧
-    PolyValid cHat ∧
-    rowIdx < 8 ∧
-    omega ≤ 80 ∧
-    omega + rowIdx < hBytes.len ∧
-    ((gamma2 = 95232 ∧ 192 ≤ w1Out.len) ∨ (gamma2 = 261888 ∧ 128 ≤ w1Out.len)) ensures
+  VerifyRowParams rho.len pkRow.len zBytes.len hBytes.len w1Out.len l zBits gamma1 gamma2 omega
+      rowIdx ∧
+    PolyValid cHat ensures
   w1Out'.toList.length = w1Out.toList.length ∧
     w1Out'.toList.take (if gamma2 == 95232 then 192 else 128) =
       mlDsaVerifyRowSpec rho.toList pkRow.toList zBytes.toList (polyArrFn cHat) hBytes.toList l
@@ -6889,14 +7585,196 @@ private theorem mlDsaVerifyRow_exit {rho pkRow zBytes hBytes s_h s_pk : Slice UI
     simp only [show (261888 == 95232) = false from by decide, Bool.false_eq_true, ↓reduceIte]
     exact heq
 
+/-- Proof-only evidence for one dot-product accumulation step of `mlDsaVerifyRow`. -/
+private structure RowStepJHyps (rho zBytes s_rho s_z : Slice UInt8)
+    (aij zj zjN prod acc acc' : Vector UInt64 256) (l zBits rowIdx plen : Nat) (gamma1 : UInt64) :
+    Prop where
+  /-- Current column index is below `l`. -/
+  hplen : plen < l
+  /-- Dimension `l ≤ 7`. -/
+  hl7 : l ≤ 7
+  /-- Row index `< 8`. -/
+  hrow : rowIdx < 8
+  /-- Borrowed `ρ` slice equals `rho`. -/
+  hs_rho : s_rho.toList = Vector.toList rho.toVector
+  /-- Borrowed `z` chunk equals slice `[plen * stride, (plen + 1) * stride)`. -/
+  hs_z : s_z.toList = List.take (32 * zBits) (List.drop (plen * (32 * zBits)) zBytes.toList)
+  /-- `rejNTTPoly` polynomial postcondition on `aij`. -/
+  hrej :
+    polyArrFn aij =
+      (rejNTTPolySpec s_rho.toList (UInt8.ofNat plen).toNat (UInt8.ofNat rowIdx).toNat).1
+  /-- `unpackOffsetPoly` pointwise postcondition on `zj`. -/
+  hup :
+    ∀ q < 256,
+      polyArrFn zj q = (gamma1.toNat + qNat - unpackBitsSpec zBits (byteAt s_z.toList) q) % qNat
+  /-- Forward NTT pointwise postcondition on `zjN`. -/
+  hntt : ∀ idx (hidx : idx < 256), (zjN[idx]'hidx).toNat = nttSpec (polyArrFn zj) idx
+  /-- Pointwise product postcondition on `prod`. -/
+  hmul :
+    ∀ idx (hidx : idx < 256),
+      (prod[idx]'hidx).toNat = ((aij[idx]'hidx).toNat * (zjN[idx]'hidx).toNat) % qNat
+  /-- In-place addition postcondition on `acc'`. -/
+  hadd : ∀ idx < 256, polyArrFn acc' idx = (polyArrFn acc idx + polyArrFn prod idx) % qNat
+  /-- Loop invariant holds through `plen`. -/
+  hinv :
+    ∀ idx < 256,
+      polyArrFn acc idx =
+        Nat.rec (motive := fun _ => Nat → Nat) (fun _ => 0)
+          (fun m acc_m p =>
+            let aij_m := (rejNTTPolySpec rho.toList m rowIdx).1
+            let zj_m :=
+              nttSpec
+                (fun q =>
+                  (gamma1.toNat + qNat -
+                      unpackBitsSpec zBits (byteAt (zBytes.toList.drop (m * (32 * zBits)))) q) %
+                    qNat)
+            (acc_m p + (aij_m p * zj_m p) % qNat) % qNat)
+          (min plen l) idx
+
+private theorem mlDsaVerifyRow_step_j {rho zBytes s_rho s_z : Slice UInt8}
+    {aij zj zjN prod acc acc' : Vector UInt64 256} {l zBits rowIdx plen : Nat} {gamma1 : UInt64}
+    (h : RowStepJHyps rho zBytes s_rho s_z aij zj zjN prod acc acc' l zBits rowIdx plen gamma1) :
+    ∀ idx < 256,
+      polyArrFn acc' idx =
+        Nat.rec (motive := fun _ => Nat → Nat) (fun _ => 0)
+          (fun m acc_m p =>
+            let aij_m := (rejNTTPolySpec rho.toList m rowIdx).1
+            let zj_m :=
+              nttSpec
+                (fun q =>
+                  (gamma1.toNat + qNat -
+                      unpackBitsSpec zBits (byteAt (zBytes.toList.drop (m * (32 * zBits)))) q) %
+                    qNat)
+            (acc_m p + (aij_m p * zj_m p) % qNat) % qNat)
+          (min (plen + 1) l) idx := by
+  intro idx hidx
+  have hplen := h.hplen
+  have hl7 := h.hl7
+  have hrow := h.hrow
+  have h1 : min plen l = plen := Nat.min_eq_left (by omega)
+  have h2 : min (plen + 1) l = plen + 1 := Nat.min_eq_left (by omega)
+  have hrej := h.hrej
+  rw [show (UInt8.ofNat plen).toNat = plen from Nat.mod_eq_of_lt (by omega),
+    show (UInt8.ofNat rowIdx).toNat = rowIdx from Nat.mod_eq_of_lt (by omega), h.hs_rho] at hrej
+  have haij := congrFun hrej idx
+  simp only [polyArrFn, hidx, ↓reduceDIte] at haij
+  have hinv := h.hinv idx hidx
+  rw [h1] at hinv
+  have hntt :
+    nttSpec (polyArrFn zj) idx =
+      nttSpec
+        (fun q =>
+          (gamma1.toNat + qNat -
+              unpackBitsSpec zBits (byteAt (zBytes.toList.drop (plen * (32 * zBits)))) q) %
+            qNat)
+        idx :=
+    nttSpec_congr _ _ (fun q hq => by rw [h.hup q hq, h.hs_z, unpackBitsSpec_take]) idx hidx
+  rw [h2, h.hadd idx hidx, hinv]
+  simp only [polyArrFn, hidx, ↓reduceDIte]
+  rw [h.hmul idx hidx, haij, h.hntt idx hidx, hntt]
+  rfl
+
+private theorem verifyRow_w1_lt {w1 : Vector UInt64 256} {gamma2 : UInt64} {w1Bits : Nat}
+    (hg : gamma2.toNat = 95232 ∧ w1Bits = 6 ∨ gamma2.toNat = 261888 ∧ w1Bits = 4)
+    (h : PolyLt ((qNat - 1) / (2 * gamma2.toNat)) w1) :
+    ∀ p, (hp : p < 256) → (w1[p]'hp).toNat < 2 ^ w1Bits := by
+  intro p hp
+  have hlt := h p hp
+  rcases hg with ⟨h1, rfl⟩ | ⟨h1, rfl⟩ <;> simp only [h1, qNat] at hlt ⊢ <;> omega
+
+private theorem vec_list_len_ge {n m : Nat} {v : Vector UInt8 m} (h : n ≤ m) :
+    n ≤ v.toList.length := by
+  rw [Vector.length_toList]
+  exact h
+
+private theorem gamma2_eq_of_beq {gamma2 : UInt64} (h : (gamma2 == 95232) = true) :
+    gamma2.toNat = 95232 :=
+  (congrArg UInt64.toNat (beq_iff_eq.mp h)).trans (by decide)
+
+private theorem gamma2_ne_of_not_beq {gamma2 : UInt64} (h : ¬(gamma2 == 95232) = true) :
+    gamma2.toNat ≠ 95232 := fun heq =>
+  h (beq_iff_eq.mpr (UInt64.toNat_inj.mp (heq.trans (by decide))))
+
+private theorem verifyRow_gamma2_261 {gamma2 : UInt64}
+    (hg : gamma2.toNat = 95232 ∨ gamma2.toNat = 261888) (hne : ¬(gamma2 == 95232) = true) :
+    gamma2.toNat = 261888 := by
+  have hne' := gamma2_ne_of_not_beq hne
+  rcases hg with h1 | h2
+  · exact absurd h1 hne'
+  · exact h2
+
+private theorem verifyRow_zBits_le {zBits : Nat} (hz : zBits = 18 ∨ zBits = 20) :
+    1 ≤ zBits ∧ zBits ≤ 20 := by rcases hz with rfl | rfl <;> omega
+
+private theorem verifyRow_w1_len_ge {gamma2 : UInt64} {w1Len : Nat}
+    (hw1 : (gamma2.toNat = 95232 ∧ 192 ≤ w1Len) ∨ (gamma2.toNat = 261888 ∧ 128 ≤ w1Len)) :
+    ((gamma2 == 95232) = true → 192 ≤ w1Len) ∧ (¬(gamma2 == 95232) = true → 128 ≤ w1Len) := by
+  refine ⟨fun h => ?_, fun h => ?_⟩
+  · have hg := gamma2_eq_of_beq h
+    rcases hw1 with ⟨_, hlen⟩ | ⟨hg2, _⟩ <;> omega
+  · have hg := gamma2_ne_of_not_beq h
+    rcases hw1 with ⟨hg1, _⟩ | ⟨_, hlen⟩
+    · exact absurd hg1 hg
+    · exact hlen
+
+private theorem polyValid_of_fst {v : Vector UInt64 256} {P : Prop} (h : PolyValid v ∧ P) :
+    ∀ j, (hj : j < 256) → (v[j]'hj).toNat < 8380417 :=
+  h.1
+
+private theorem polyValid_of_snd {v : Vector UInt64 256} {P : Prop} (h : P ∧ PolyValid v) :
+    ∀ j, (hj : j < 256) → (v[j]'hj).toNat < 8380417 :=
+  h.2
+
+private theorem verifyRow_w1_lt_of_beq {w1 : Vector UInt64 256} {gamma2 : UInt64} {w1Bits : Nat}
+    (hg : gamma2.toNat = 95232 ∨ gamma2.toNat = 261888)
+    (hb : ((gamma2 == 95232) = true ∧ w1Bits = 6) ∨ (¬(gamma2 == 95232) = true ∧ w1Bits = 4))
+    (h : PolyLt ((qNat - 1) / (2 * gamma2.toNat)) w1) :
+    ∀ p, (hp : p < 256) → (w1[p]'hp).toNat < 2 ^ w1Bits := by
+  rcases hb with ⟨ht, rfl⟩ | ⟨hf, rfl⟩
+  · exact verifyRow_w1_lt (Or.inl ⟨gamma2_eq_of_beq ht, rfl⟩) h
+  · exact verifyRow_w1_lt (Or.inr ⟨verifyRow_gamma2_261 hg hf, rfl⟩) h
+
+private theorem verifyRow_zero_entry :
+    PolyValid zeroPoly ∧ ∀ idx < 256, polyArrFn zeroPoly idx = 0 := by
+  refine ⟨zeroPoly_valid, fun idx hidx => ?_⟩
+  simp [polyArrFn, hidx, zeroPoly]
+
+private theorem zStrideBounds {x zBytes : Slice UInt8} {l zBits plen : Nat}
+    (h : StrideSliceHyps x zBytes plen l (32 * zBits)) :
+    (plen + 1) * (32 * zBits) = plen * (32 * zBits) + 32 * zBits ∧ x.toList.length = 32 * zBits :=
+  ⟨by rw [Nat.add_mul, Nat.one_mul], slice_take_drop_stride_len x zBytes plen l (32 * zBits) h⟩
+
+private theorem unpackBits_10_valid {v : Vector UInt64 256}
+    (h : ∀ j (hj : j < 256), (v[j]'hj).toNat < 2 ^ 10) :
+    ∀ j, (hj : j < 256) → (v[j]'hj).toNat < 1024 := fun j hj =>
+  Nat.lt_of_lt_of_eq (h j hj) (by decide)
+
+private theorem verifyRow_loop_noop {acc : Vector UInt64 256} {step : Nat → (Nat → Nat) → Nat → Nat}
+    {plen l : Nat} (hle : l ≤ plen ∧ l ≤ 7)
+    (h : ∀ idx < 256, polyArrFn acc idx = Nat.rec (fun _ => 0) step (min plen l) idx) :
+    ∀ idx < 256, polyArrFn acc idx = Nat.rec (fun _ => 0) step (min 7 l) idx := by
+  simpa only [Nat.min_eq_right hle.1, Nat.min_eq_right hle.2] using h
+
+private theorem verifyRow_exit_min {rho pkRow zBytes hBytes s_h s_pk : Slice UInt8}
+    {cHat w_acc w_sub w_inv w_uh w_t1 w_t1s w_t1n w_ct1 w_hr : Vector UInt64 256}
+    {l zBits omega rowIdx w1Bits : Nat} {gamma1 gamma2 : UInt64} {aList bList : List UInt8}
+    (h :
+      l ≤ 7 ∧
+        RowExitHyps rho pkRow zBytes hBytes s_h s_pk cHat w_acc w_sub w_inv w_uh w_t1 w_t1s w_t1n
+          w_ct1 w_hr (min 7 l) zBits omega rowIdx w1Bits gamma1 gamma2 aList bList) :
+    aList.take (if (gamma2 == 95232) = true then 192 else 128) =
+      mlDsaVerifyRowSpec rho.toList pkRow.toList zBytes.toList (polyArrFn cHat) hBytes.toList l
+        zBits gamma1.toNat gamma2.toNat omega rowIdx := by
+  have hr := h.2
+  rw [Nat.min_eq_right h.1] at hr
+  exact mlDsaVerifyRow_exit hr
+
 mp prove
   mlDsaVerifyRow by
   intro rho pkRow zBytes cHat hBytes l zBits gamma1 gamma2 omega rowIdx w1Out
   mp_vcgen
   all_goals
-    ( have := rho.bounded
-      have := pkRow.bounded
-      have := zBytes.bounded
+    ( have := zBytes.bounded
       have := hBytes.bounded
       have := w1Out.bounded
       simp only [mlDsaVerifyRow.Pre, mlDsaVerifyRow.Post, rejNTTPoly.Pre, rejNTTPoly.Post,
@@ -6906,128 +7784,48 @@ mp prove
         unpackBits.Post, polyShiftL.Pre, polyShiftL.Post, hintRowUnpack.Pre, hintRowUnpack.Post,
         useHintPoly.Pre, useHintPoly.Post, packBits.Pre, packBits.Post, zeroPoly.make.Post,
         PolyValid, PolyLt, Slice.len, Slice.ofVector, sizeMax, Scalar.toNat_usize,
-        Scalar.bound_usize, qNat, Vector.length_toList, Nat.zero_add, Nat.sub_zero, true_and,
-        ↓reduceIte, decide_eq_true_eq, length_range_usize] at *)
-  all_goals try obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
-  all_goals try subst_vars
-  mp_case loop_entry.j =>
-    refine ⟨zeroPoly_valid, fun idx hidx => ?_⟩
-    simp [polyArrFn, hidx, zeroPoly, List.length_nil]; try rfl
-  mp_case loop_step.j.then =>
-    have h1 : min pref.length l = l := Nat.min_eq_right (by omega)
-    have h3 : min 7 l = l := Nat.min_eq_right (by omega)
-    try simp only [h1, h3] at hinv ⊢
-    try exact hinv
+        Scalar.bound_usize, qNat, Vector.length_toList, List.length_append, List.length_singleton,
+        List.length_nil, Nat.zero_min, Nat.zero_add, Nat.sub_zero, true_and, ↓reduceIte,
+        decide_eq_true_eq, length_range_usize] at *
+      try obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+      try subst_vars
+      have hp := h_pre.1
+      cases h_pre.1
+      try have _ := gamma2_eq_of_beq ‹(gamma2 == 95232) = true›
+      try have _ := verifyRow_gamma2_261 hp.hgamma2 ‹¬(gamma2 == 95232) = true›)
+  mp_case loop_entry.j => exact verifyRow_zero_entry
   all_goals try (repeat' refine And.intro ?_ ?_)
-  all_goals try exact h_polyAddInPlace.1
   all_goals try exact trivial
   all_goals try assumption
-  all_goals try exact zeroPoly_valid
-  all_goals try exact h_pre.2.2.2.2.2.2.2.2.1
-  all_goals try exact hinv.1
-  all_goals try exact h_rejNTTPoly.1
-  all_goals try exact h_unpackOffsetPoly.1
-  all_goals try exact h_ntt.2
-  all_goals try exact h_polyMulPointwise.2
-  all_goals try exact h_polyShiftL.1
-  all_goals try exact h_ntt_1.2
-  all_goals try exact h_polyMulPointwise_1.2
-  all_goals try exact h_polySubInPlace.1
-  all_goals try exact h_invNtt.2
+  all_goals try exact h_pre.2.1
   all_goals try exact h_hintRowUnpack.1
-  all_goals try exact h_useHintPoly.1
-  all_goals try (intro j hj; exact Nat.lt_of_lt_of_eq (h_unpackBits.2 j hj) (by decide))
+  all_goals try exact verifyRow_loop_noop ⟨by omega, hp.hl7⟩ hinv.2
+  all_goals try exact polyValid_of_fst (by assumption)
+  all_goals try exact polyValid_of_snd (by assumption)
+  all_goals try exact unpackBits_10_valid h_unpackBits.2
+  all_goals try exact verifyRow_w1_lt (by omega) h_useHintPoly.1
+  all_goals try have _ := slice_len_of_slice_eq (orig := rho) (by assumption)
+  all_goals try have _ := slice_len_of_slice_eq (orig := pkRow) (by assumption)
+  all_goals try have _ := slice_len_of_slice_eq (orig := hBytes) (by assumption)
+  all_goals try have _ := slice_len_of_slice_eq (orig := w1Out) (by assumption)
   all_goals
-    try (
-        have hx := congrArg List.length (by assumption : Slice.toList _ = Vector.toList _)
-        rw [Vector.length_toList] at hx; try omega)
-  try
-    all_goals
-      try
-        (have : gamma2.toNat = 95232 :=
-            (congrArg UInt64.toNat (beq_iff_eq.mp ‹(gamma2 == 95232) = true›)).trans (by decide))
-  try
-    all_goals
-      try
-        (have : gamma2.toNat ≠ 95232 := fun h =>
-            ‹¬(gamma2 == 95232) = true›
-              (beq_iff_eq.mpr (UInt64.toNat_inj.mp (h.trans (by decide)))))
+    try have _ := zStrideBounds (plen := pref.length) ⟨hp.hzLen.symm, by omega, by assumption⟩
+  all_goals try have _ := stride_range_bounds (by omega : pref.length < l) hp.hzLen
   all_goals try omega
-  all_goals
-    try (
-        have _hlen :=
-          slice_take_drop_stride_len x zBytes pref.length l (32 * zBits)
-            ⟨h_pre.2.2.2.2.2.1.symm, by omega, ‹if _ then x.toList = _ else x.toList = _›⟩
-        omega)
-  all_goals
-    try (
-        try clear hinv
-        have _hm := Nat.mul_le_mul_right (32 * zBits) (by omega : pref.length + 1 ≤ l)
-        have _ha := Nat.add_mul pref.length 1 (32 * zBits)
-        rcases h_pre.2.2.2.2.1 with hzb | hzb <;> (try simp only [hzb] at ⊢) <;> omega)
-  all_goals
-    try (
-        intro p hp
-        have hlt := h_useHintPoly.1 p hp
-        rcases h_pre.2.2.2.2.2.2.2.1 with hg | hg <;> simp only [hg] at hlt ⊢ <;> omega)
-  try all_goals try (rcases h_pre.2.2.2.2.2.2.2.1 with hg | hg <;> simp only [hg] at ⊢ <;> omega)
-  mp_case loop_exit.j.then =>
-    rw [Nat.min_eq_right (by omega : l ≤ 7)] at hinv
-    have hg : gamma2.toNat = 95232 :=
-      (congrArg UInt64.toNat (beq_iff_eq.mp ‹(gamma2 == 95232) = true›)).trans (by decide)
+  mp_case loop_exit.j.then.mk loop_exit.j.else.mk =>
     exact
-      mlDsaVerifyRow_exit
-        ⟨h_useHintPoly.2, h_hintRowUnpack.2, by assumption, h_invNtt.1, h_polySubInPlace.2, hinv.2,
-          h_polyMulPointwise.1, h_ntt.1, h_polyShiftL.2, h_unpackBits.1, by assumption, by
-          simp only [Vector.length_toList]
-          rcases h_pre.2.2.2.2.2.2.2.1 with h | h <;> simp only [h] at hg <;> omega, ‹a.toList = _›,
-          h_packBits.1, Or.inl ⟨hg, rfl⟩⟩
-  mp_case loop_exit.j.else =>
-    rw [Nat.min_eq_right (by omega : l ≤ 7)] at hinv
-    have hne : gamma2.toNat ≠ 95232 := fun h =>
-      ‹¬(gamma2 == 95232) = true› (beq_iff_eq.mpr (UInt64.toNat_inj.mp (h.trans (by decide))))
-    have hg : gamma2.toNat = 261888 := by
-      rcases h_pre.2.2.2.2.2.2.2.1 with h | h <;>
-        first
-        | exact absurd h hne
-        | exact h
+      verifyRow_exit_min
+        ⟨hp.hl7,
+          ⟨h_useHintPoly.2, h_hintRowUnpack.2, by assumption, h_invNtt.1, h_polySubInPlace.2,
+            hinv.2, h_polyMulPointwise.1, h_ntt.1, h_polyShiftL.2, h_unpackBits.1, by assumption,
+            vec_list_len_ge (by omega), ‹a.toList = _›, h_packBits.1, by omega⟩⟩
+  mp_case loop_step.j.else.mk.refine_2 =>
     exact
-      mlDsaVerifyRow_exit
-        ⟨h_useHintPoly.2, h_hintRowUnpack.2, by assumption, h_invNtt.1, h_polySubInPlace.2, hinv.2,
-          h_polyMulPointwise.1, h_ntt.1, h_polyShiftL.2, h_unpackBits.1, by assumption, by
-          simp only [Vector.length_toList]
-          rcases h_pre.2.2.2.2.2.2.2.1 with h | h <;> simp only [h] at hg <;> omega, ‹a.toList = _›,
-          h_packBits.1, Or.inr ⟨hg, rfl⟩⟩
-  mp_case loop_step.j.else.refine_2 =>
-    intro idx hidx
-    have hx := slice_take_drop_stride _ zBytes pref.length (32 * zBits) (by assumption)
-    have h1 : min pref.length l = pref.length := Nat.min_eq_left (by omega)
-    have h2 : min (pref.length + 1) l = pref.length + 1 := Nat.min_eq_left (by omega)
-    have hrej := h_rejNTTPoly.2.1
-    rw [show (UInt8.ofNat pref.length).toNat = pref.length from Nat.mod_eq_of_lt (by omega),
-      show (UInt8.ofNat rowIdx).toNat = rowIdx from Nat.mod_eq_of_lt (by omega)] at hrej
-    have haij := congrFun hrej idx
-    rw [(by assumption : Slice.toList _ = Vector.toList rho.toVector)] at haij
-    rw [show Vector.toList rho.toVector = rho.toList from rfl] at haij
-    try simp only [polyArrFn, hidx, ↓reduceDIte] at haij
-    try simp only [List.length_append, List.length_singleton, h2]
-    rw [h1] at hinv
-    have hntt :
-      nttSpec (polyArrFn _) idx =
-        nttSpec
-          (fun q =>
-            (gamma1.toNat + 8380417 -
-                unpackBitsSpec zBits (byteAt (List.drop (pref.length * (32 * zBits)) zBytes.toList))
-                  q) %
-              8380417)
-          idx :=
-      nttSpec_congr _ _
-        (fun q hq => by
-          rw [h_unpackOffsetPoly.2 q hq, hx, unpackBitsSpec_take]; try rfl)
-        idx hidx
-    rw [h_polyAddInPlace.2 idx hidx, hinv.2 idx hidx]
-    try simp only [polyArrFn, hidx, ↓reduceDIte]
-    rw [h_polyMulPointwise.1 idx hidx, haij, h_ntt.1 idx hidx, hntt]
+      mlDsaVerifyRow_step_j (plen := pref.length)
+        ⟨by omega, hp.hl7, hp.hrowIdx, by assumption,
+          slice_take_drop_stride _ zBytes pref.length (32 * zBits) (by assumption),
+          h_rejNTTPoly.2.1, h_unpackOffsetPoly.2, h_ntt.1, h_polyMulPointwise.1, h_polyAddInPlace.2,
+          hinv.2⟩
 
 /-- Pure FIPS 204 ML-DSA challenge-hash recomputation specification (`H(μ || w'₁) == c̃`). -/
 public def mlDsaVerifyHashSpec (k cTildeBytes l zBits gamma1 gamma2 omega : Nat)
@@ -7046,20 +7844,37 @@ public def mlDsaVerifyHashSpec (k cTildeBytes l zBits gamma1 gamma2 omega : Nat)
   let cTilde' := (shakeSqueezeSpec 136 cTildeBytes (shakeFinalSpec 136 sRows)).1
   cTilde' == sig.take cTildeBytes
 
+/-- Proof-only valid parameter and buffer bounds for `mlDsaVerifyHash`. -/
+private structure VerifyHashParams (k cTildeBytes l zBits gamma1 gamma2 omega pkLen sigLen : Nat) :
+    Prop where
+  /-- Row dimension `k ∈ {4, 6, 8}`. -/
+  hk : k = 4 ∨ k = 6 ∨ k = 8
+  /-- Column dimension `l ≥ 1`. -/
+  hl1 : 1 ≤ l
+  /-- Column dimension `l ≤ 7`. -/
+  hl7 : l ≤ 7
+  /-- Challenge length `≥ 1`. -/
+  hc1 : 1 ≤ cTildeBytes
+  /-- Challenge length `≤ 64`. -/
+  hc64 : cTildeBytes ≤ 64
+  /-- `z` bit width is 18 or 20. -/
+  hzBits : zBits = 18 ∨ zBits = 20
+  /-- `γ₁ < q`. -/
+  hgamma1 : gamma1 < qNat
+  /-- `γ₂` is 95232 or 261888. -/
+  hgamma2 : gamma2 = 95232 ∨ gamma2 = 261888
+  /-- Hint budget `ω ≤ 80`. -/
+  homega : omega ≤ 80
+  /-- Public key length equals `32 + 320 * k`. -/
+  hpkLen : pkLen = 32 + 320 * k
+  /-- Signature length equals `cTildeBytes + l * (32 * zBits) + omega + k`. -/
+  hsigLen : sigLen = cTildeBytes + l * (32 * zBits) + omega + k
+
 -- Absorb `mu` and `k` rows of `w'₁` into SHAKE256 and check the digest against `cTilde`.
 mp def mlDsaVerifyHash (k cTildeBytes l zBits : usize) (gamma1 gamma2 : UInt64) (omega : usize)
   (pk sig : &[UInt8]) (mu : &Arr UInt8 64) (cPoly : &Arr UInt64 256) requires
-  (k = 4 ∨ k = 6 ∨ k = 8) ∧
-    1 ≤ l ∧
-    l ≤ 7 ∧
-    1 ≤ cTildeBytes ∧
-    cTildeBytes ≤ 64 ∧
-    (zBits = 18 ∨ zBits = 20) ∧
-    gamma1 < qNat ∧
-    (gamma2 = 95232 ∨ gamma2 = 261888) ∧
-    omega ≤ 80 ∧
-    PolyValid cPoly ∧
-    pk.len = 32 + 320 * k ∧ sig.len = cTildeBytes + l * (32 * zBits) + omega + k ensures
+  VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.len sig.len ∧
+    PolyValid cPoly ensures
   result =
     mlDsaVerifyHashSpec k cTildeBytes l zBits gamma1 gamma2 omega pk.toList sig.toList mu.toList
       (polyArrFn cPoly) :
@@ -7325,224 +8140,560 @@ private abbrev mlDsaVerifyHashStepFn (pk sig : Slice UInt8) (cPoly : Vector UInt
       ((sig.toList.drop (cTildeBytes + l * (32 * zBits))).take (omega + k)) l zBits gamma1 gamma2
       omega r)
 
+/-- Proof-only slice hypotheses used to construct `VerifyRowParams` inside `mlDsaVerifyHash`. -/
+private structure VerifyHashRowSlices (pk sig s0 s1 s2 s4 s : Slice UInt8) (w : Vector UInt8 192)
+    (k cTildeBytes l zBits gamma2 omega plen n : Nat) : Prop where
+  /-- Row index is below `k`. -/
+  hplen : plen < k
+  /-- Encoded row width matches `γ₂`: `(95232, 192)` or `(261888, 128)`. -/
+  hgn : gamma2 = 95232 ∧ n = 192 ∨ gamma2 ≠ 95232 ∧ n = 128
+  /-- Sub-slice `s0` equals `pk[0..32]`. -/
+  hs0 :
+    if 32 = pk.toList.length then s0.toList = Vector.toList pk.toVector
+    else s0.toList = List.take 32 (List.drop 0 (Vector.toList pk.toVector))
+  /-- Sub-slice `s1` equals `pk[32 + plen*320 ..]`. -/
+  hs1 :
+    if 32 + plen * 320 = 0 ∧ 32 + (plen + 1) * 320 - (32 + plen * 320) = pk.toList.length then
+      s1.toList = Vector.toList pk.toVector
+    else
+      s1.toList =
+        List.take (32 + (plen + 1) * 320 - (32 + plen * 320))
+          (List.drop (32 + plen * 320) (Vector.toList pk.toVector))
+  /-- Sub-slice `s2` equals `sig[cTildeBytes ..]`. -/
+  hs2 :
+    if cTildeBytes = 0 ∧ cTildeBytes + l * (32 * zBits) - cTildeBytes = sig.toList.length then
+      s2.toList = Vector.toList sig.toVector
+    else
+      s2.toList =
+        List.take (cTildeBytes + l * (32 * zBits) - cTildeBytes)
+          (List.drop cTildeBytes (Vector.toList sig.toVector))
+  /-- Sub-slice `s4` equals `sig[cTildeBytes + zLen ..]`. -/
+  hs4 :
+    if
+        cTildeBytes + l * (32 * zBits) = 0 ∧
+          cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)) =
+            sig.toList.length then
+      s4.toList = Vector.toList sig.toVector
+    else
+      s4.toList =
+        List.take (cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)))
+          (List.drop (cTildeBytes + l * (32 * zBits)) (Vector.toList sig.toVector))
+  /-- Output slice `s` is the first `n` bytes of `w`. -/
+  hs : if n = 192 then s.toList = w.toList else s.toList = List.take n (List.drop 0 w.toList)
+
+private theorem verifyRowParams_of_hash {pk sig s0 s1 s2 s4 s : Slice UInt8} {w : Vector UInt8 192}
+    {k cTildeBytes l zBits gamma1 gamma2 omega plen n : Nat}
+    (hp :
+      VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.toList.length sig.toList.length)
+    (hs : VerifyHashRowSlices pk sig s0 s1 s2 s4 s w k cTildeBytes l zBits gamma2 omega plen n) :
+    VerifyRowParams s0.toList.length s1.toList.length s2.toList.length s4.toList.length
+      s.toList.length l zBits gamma1 gamma2 omega plen := by
+  have hplen := hs.hplen
+  have _ := hp.hk
+  have _ := hp.hl1
+  have _ := hp.hl7
+  have _ := hp.hc1
+  have _ := hp.hpkLen
+  have _ := hp.hsigLen
+  have _ : pk.len = pk.toList.length := rfl
+  have _ : sig.len = sig.toList.length := rfl
+  have _ := Nat.mul_le_mul_right 320 (by omega : plen + 1 ≤ k)
+  have _ := Nat.add_mul plen 1 320
+  have h0 := slice_len_prefix ⟨hs.hs0, fun _ => by omega, by omega⟩
+  have h1 := slice_len_if ⟨hs.hs1, fun _ => by omega, by omega, by omega⟩
+  have h2 := slice_len_if ⟨hs.hs2, fun _ => by omega, by omega, by omega⟩
+  have h4 := slice_len_if ⟨hs.hs4, fun _ => by omega, by omega, by omega⟩
+  have hw1 :
+    (gamma2 = 95232 ∧ 192 ≤ s.toList.length) ∨ (gamma2 = 261888 ∧ 128 ≤ s.toList.length) := by
+    rcases hs.hgn with ⟨hg, rfl⟩ | ⟨hg, rfl⟩
+    · have hl := congrArg List.length (by simpa only [↓reduceIte] using hs.hs)
+      rw [Vector.length_toList] at hl
+      exact Or.inl ⟨hg, by omega⟩
+    · have hl :=
+        congrArg List.length
+          (by simpa only [show ¬(128 = 192) from by decide, ↓reduceIte] using hs.hs)
+      rw [List.length_take, List.length_drop, Vector.length_toList] at hl
+      have hg2 : gamma2 = 261888 := by
+        rcases hp.hgamma2 with h | h
+        · exact absurd h hg
+        · exact h
+      exact Or.inr ⟨hg2, by omega⟩
+  exact
+    ⟨by omega, by omega, hp.hl1, hp.hl7, hp.hzBits, by omega, hp.hgamma1, hp.hgamma2, by omega,
+      hp.homega, by omega, hw1⟩
+
+private theorem mlDsaVerifyHash_init_mu {st : ShakeState} {st0 : List UInt64} {s : Slice UInt8}
+    {mu : Vector UInt8 64} (heq : st0 = ShakeState.init.st ∧ s.toList = mu.toList)
+    (habs : st = shakeAbsorbSliceSpec 136 { st := st0, pos := 0 } s.toList) :
+    st = shakeAbsorbSliceSpec 136 ShakeState.init mu.toList := by
+  rw [heq.2, heq.1] at habs
+  exact habs
+
+/-- Second-loop squeeze invariant for `mlDsaVerifyHash`. -/
+private abbrev HashSqueezeInv (stFinal : ShakeState) (st : Vector UInt64 25) (pos : Nat)
+    (sig : Slice UInt8) (cTildeBytes n : Nat) (ok' : Bool) : Prop :=
+  pos ≤ 136 ∧
+    ({ st := st.toList, pos := pos } : ShakeState) =
+      (shakeSqueezeSpec 136 (min n cTildeBytes) stFinal).2 ∧
+    (ok' = true ↔
+      ((shakeSqueezeSpec 136 (min n cTildeBytes) stFinal).1 ==
+          sig.toList.take (min n cTildeBytes)) =
+        true)
+
+/-- Proof-only evidence for the completed-prefix no-op branch of the `mlDsaVerifyHash` squeeze
+loop. -/
+private structure HashSqueezeNoopHyps (stFinal : ShakeState) (st : Vector UInt64 25) (pos : Nat)
+    (sig : Slice UInt8) (cTildeBytes plen : Nat) (ok' : Bool) : Prop where
+  /-- Squeeze invariant holds through `plen`. -/
+  hinv : HashSqueezeInv stFinal st pos sig cTildeBytes plen ok'
+  /-- Current index has reached or passed `cTildeBytes`. -/
+  hge : cTildeBytes ≤ plen
+  /-- Challenge length is at most 64 bytes. -/
+  hc64 : cTildeBytes ≤ 64
+
+private theorem mlDsaVerifyHash_squeeze_noop {stFinal : ShakeState} {st : Vector UInt64 25}
+    {sig : Slice UInt8} {pos cTildeBytes plen : Nat} {ok' : Bool}
+    (h : HashSqueezeNoopHyps stFinal st pos sig cTildeBytes plen ok') :
+    HashSqueezeInv stFinal st pos sig cTildeBytes 64 ok' := by
+  simpa only [HashSqueezeInv, Nat.min_eq_right h.hge, Nat.min_eq_right h.hc64] using h.hinv
+
+/-- Data bundle of sponge states, positions, squeezed byte, and running match flag for one squeeze
+step in `mlDsaVerifyHash`. -/
+private structure HashSqueezeData where
+  /-- Sponge state words before squeezing. -/
+  st0 : Vector UInt64 25
+  /-- Sponge state words after squeezing. -/
+  st1 : Vector UInt64 25
+  /-- Sponge position before squeezing. -/
+  pos0 : Nat
+  /-- Sponge position after squeezing. -/
+  pos1 : Nat
+  /-- Squeezed byte. -/
+  b : UInt8
+  /-- Running digest-match flag before this byte. -/
+  ok : Bool
+
+/-- Proof-only evidence for one byte-comparison step in `mlDsaVerifyHash`. -/
+private structure HashSqueezeStepInvHyps (stFinal : ShakeState) (sq : HashSqueezeData)
+    (sig : Slice UInt8) (plen cTildeBytes : Nat) : Prop where
+  /-- Squeeze invariant holds through `plen`. -/
+  hinv : HashSqueezeInv stFinal sq.st0 sq.pos0 sig cTildeBytes plen sq.ok
+  /-- Next sponge position is at most 136 and single squeezed byte matches `shakeSqueezeByteSpec`. -/
+  hsb :
+    sq.pos1 ≤ 136 ∧
+      (sq.b, { st := sq.st1.toList, pos := sq.pos1 }) =
+        shakeSqueezeByteSpec 136 { st := sq.st0.toList, pos := sq.pos0 }
+  /-- Current byte index is below `cTildeBytes`. -/
+  hplen : plen < cTildeBytes
+  /-- Challenge length does not exceed signature length. -/
+  hsig : cTildeBytes ≤ sig.toList.length
+
+private theorem mlDsaVerifyHash_squeeze_step_inv {stFinal : ShakeState} {sq : HashSqueezeData}
+    {sig : Slice UInt8} {plen cTildeBytes : Nat}
+    (h : HashSqueezeStepInvHyps stFinal sq sig plen cTildeBytes) :
+    HashSqueezeInv stFinal sq.st1 sq.pos1 sig cTildeBytes (plen + 1)
+      (sq.ok &&
+        (sq.b ==
+          sig.toVector[plen]'(by simpa [Slice.len] using Nat.lt_of_lt_of_le h.hplen h.hsig))) := by
+  have hplen := h.hplen
+  have h1 : min plen cTildeBytes = plen := Nat.min_eq_left (by omega)
+  have h2 : min (plen + 1) cTildeBytes = plen + 1 := Nat.min_eq_left (by omega)
+  have hinv := h.hinv
+  simp only [HashSqueezeInv, h1, h2] at hinv ⊢
+  have hs := mlDsaVerifyHash_squeeze_step ⟨hplen, h.hsig, hinv.2.1, hinv.2.2, h.hsb.2⟩
+  exact ⟨h.hsb.1, hs.1, hs.2⟩
+
+/-- Data bundle of the row output buffer states (`a`, `w`), encoded row bytes (`b`), and challenge
+polynomial `cPoly` for `mlDsaVerifyHash`. -/
+private structure HashRowBuf where
+  /-- Updated 192-byte row buffer after `mlDsaVerifyRow`. -/
+  a : Vector UInt8 192
+  /-- Prior 192-byte row buffer before `mlDsaVerifyRow`. -/
+  w : Vector UInt8 192
+  /-- Encoded row bytes returned by `mlDsaVerifyRow`. -/
+  b : List UInt8
+  /-- NTT challenge polynomial `ĉ`. -/
+  cPoly : Vector UInt64 256
+
+/-- Proof-only evidence combining row-spec conversion and row absorption in `mlDsaVerifyHash`. -/
+private structure HashRowStepAllHyps (pk sig s0 s1 s2 s4 x s : Slice UInt8)
+    (cPoly : Vector UInt64 256) (buf : HashRowBuf) (st0 st1 : ShakeState)
+    (k cTildeBytes l zBits gamma1 gamma2 omega plen n : Nat) : Prop where
+  /-- Encoded row width matches `γ₂`: `(95232, 192)` or `(261888, 128)`. -/
+  hgn : gamma2 = 95232 ∧ n = 192 ∨ gamma2 ≠ 95232 ∧ n = 128
+  /-- Row index is below `k`. -/
+  hplen : plen < k
+  /-- Sponge transition absorbed `x`. -/
+  hst : st1 = shakeAbsorbSliceSpec 136 st0 x.toList
+  /-- Slice `x` is the first `n` bytes of `buf.a`. -/
+  hx :
+    if n = 192 then x.toList = buf.a.toList else x.toList = List.take n (List.drop 0 buf.a.toList)
+  /-- Row output length matches slice `s` and encoded row prefix equals `mlDsaVerifyRowSpec`. -/
+  hrow :
+    buf.b.length = s.toList.length ∧
+      List.take (if (gamma2 == 95232) = true then 192 else 128) buf.b =
+        mlDsaVerifyRowSpec s0.toList s1.toList s2.toList (polyArrFn cPoly) s4.toList l zBits gamma1
+          gamma2 omega plen
+  /-- Buffer `buf.a` replaced the first `n` bytes of `buf.w` with `buf.b`. -/
+  ha :
+    if n = 192 then buf.a.toList = buf.b
+    else buf.a.toList = List.take 0 buf.w.toList ++ buf.b ++ List.drop n buf.w.toList
+  /-- Slice `s` is the first `n` bytes of `buf.w`. -/
+  hs :
+    if n = 192 then s.toList = buf.w.toList else s.toList = List.take n (List.drop 0 buf.w.toList)
+  /-- Parameter and buffer length bounds for `mlDsaVerifyHash`. -/
+  hp : VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.toList.length sig.toList.length
+  /-- Sub-slice `s0` equals `pk[0..32]`. -/
+  hs0 :
+    if 32 = pk.toList.length then s0.toList = Vector.toList pk.toVector
+    else s0.toList = List.take 32 (List.drop 0 (Vector.toList pk.toVector))
+  /-- Sub-slice `s1` equals `pk[32 + plen*320 ..]`. -/
+  hs1 :
+    if 32 + plen * 320 = 0 ∧ 32 + (plen + 1) * 320 - (32 + plen * 320) = pk.toList.length then
+      s1.toList = Vector.toList pk.toVector
+    else
+      s1.toList =
+        List.take (32 + (plen + 1) * 320 - (32 + plen * 320))
+          (List.drop (32 + plen * 320) (Vector.toList pk.toVector))
+  /-- Sub-slice `s2` equals `sig[cTildeBytes ..]`. -/
+  hs2 :
+    if cTildeBytes = 0 ∧ cTildeBytes + l * (32 * zBits) - cTildeBytes = sig.toList.length then
+      s2.toList = Vector.toList sig.toVector
+    else
+      s2.toList =
+        List.take (cTildeBytes + l * (32 * zBits) - cTildeBytes)
+          (List.drop cTildeBytes (Vector.toList sig.toVector))
+  /-- Sub-slice `s4` equals `sig[cTildeBytes + zLen ..]`. -/
+  hs4 :
+    if
+        cTildeBytes + l * (32 * zBits) = 0 ∧
+          cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)) =
+            sig.toList.length then
+      s4.toList = Vector.toList sig.toVector
+    else
+      s4.toList =
+        List.take (cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)))
+          (List.drop (cTildeBytes + l * (32 * zBits)) (Vector.toList sig.toVector))
+
+private theorem mlDsaVerifyHash_row_step {pk sig s0 s1 s2 s4 x s : Slice UInt8}
+    {cPoly : Vector UInt64 256} {buf : HashRowBuf} {st0 st1 : ShakeState}
+    {k cTildeBytes l zBits gamma1 gamma2 omega plen n : Nat}
+    (h :
+      HashRowStepAllHyps pk sig s0 s1 s2 s4 x s cPoly buf st0 st1 k cTildeBytes l zBits gamma1
+        gamma2 omega plen n) :
+    st1 =
+      mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits gamma1 gamma2 omega plen st0 := by
+  have hconv :=
+    mlDsaVerifyHash_row_conv
+      ⟨h.hp.hpkLen, h.hp.hsigLen, h.hplen, h.hp.hc1, h.hrow.2, h.hs0, h.hs1, h.hs2, h.hs4⟩
+  rcases h.hgn with ⟨hg, rfl⟩ | ⟨hg, rfl⟩
+  · simp only [beq_iff_eq.mpr hg, ↓reduceIte] at hconv
+    exact mlDsaVerifyHash_absorb_row ⟨Or.inl rfl, h.hst, h.hrow.1, hconv, h.hx, h.ha, h.hs⟩
+  · simp only [beq_false_of_ne hg, Bool.false_eq_true, ↓reduceIte] at hconv
+    exact mlDsaVerifyHash_absorb_row ⟨Or.inr rfl, h.hst, h.hrow.1, hconv, h.hx, h.ha, h.hs⟩
+
+private theorem slice_len_of_take_drop {n m lo : Nat} {s : Slice UInt8} {v : Vector UInt8 n}
+    (h : s.toList = List.take m (List.drop lo (Vector.toList v))) :
+    s.toList.length = min m (n - lo) := by
+  simpa only [List.length_take, List.length_drop, Vector.length_toList] using congrArg List.length h
+
+private theorem mlDsaVerifyHash_row_step_min {pk sig s0 s1 s2 s4 x s : Slice UInt8}
+    {cPoly : Vector UInt64 256} {buf : HashRowBuf} {st0 st1 stInit : ShakeState}
+    {k cTildeBytes l zBits gamma1 gamma2 omega plen n : Nat}
+    (h :
+      st0 =
+          Nat.rec stInit
+            (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
+            (min plen k) ∧
+        HashRowStepAllHyps pk sig s0 s1 s2 s4 x s cPoly buf st0 st1 k cTildeBytes l zBits gamma1
+          gamma2 omega plen n) :
+    st1 =
+      Nat.rec stInit (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
+        (min (plen + 1) k) := by
+  have hplen := h.2.hplen
+  have hinv := h.1
+  rw [Nat.min_eq_left (by omega : plen + 1 ≤ k)]
+  rw [Nat.min_eq_left (by omega : plen ≤ k)] at hinv
+  simpa only [← hinv] using mlDsaVerifyHash_row_step h.2
+
+private theorem mlDsaVerifyHash_final_eq {s0 s1 stInit : ShakeState}
+    {stepFn : Nat → ShakeState → ShakeState} {k : Nat} (hk8 : k ≤ 8)
+    (hinv : s0 = Nat.rec stInit stepFn (min 8 k)) (hfin : s1 = shakeFinalSpec 136 s0) :
+    s1 = (shakeSqueezeSpec 136 0 (shakeFinalSpec 136 (Nat.rec stInit stepFn k))).2 := by
+  rw [Nat.min_eq_right hk8] at hinv
+  rw [hfin, hinv]
+  rfl
+
+private theorem mlDsaVerifyHash_squeeze_bool_t {ok' b : Bool} {P : Prop} (ht : ok' = true)
+    (h : (ok' && b) = true ↔ P) : (b = true) ↔ P := by simpa only [ht, Bool.true_and] using h
+
+private theorem mlDsaVerifyHash_squeeze_bool_f {ok' b : Bool} {P : Prop} (hf : ¬ok' = true)
+    (h : (ok' && b) = true ↔ P) : false = true ↔ P := by
+  simpa only [Bool.eq_false_iff.mpr hf, Bool.false_and] using h
+
+private theorem mlDsaVerifyHash_exit_eq {stFinal : ShakeState} {sig : Slice UInt8}
+    {cTildeBytes : Nat} {ok' : Bool} (hc64 : cTildeBytes ≤ 64)
+    (h :
+      ok' = true ↔
+        ((shakeSqueezeSpec 136 (min 64 cTildeBytes) stFinal).1 ==
+            sig.toList.take (min 64 cTildeBytes)) =
+          true) :
+    ok' = ((shakeSqueezeSpec 136 cTildeBytes stFinal).1 == sig.toList.take cTildeBytes) := by
+  rw [Nat.min_eq_right hc64] at h
+  exact Bool.eq_iff_iff.mpr h
+
+private theorem verify_zlen_le {l zBits : Nat} (hl : l ≤ 7) (hz : zBits = 18 ∨ zBits = 20) :
+    l * (32 * zBits) ≤ 4480 :=
+  Nat.le_trans (Nat.mul_le_mul hl (Nat.mul_le_mul_left 32 (by omega : zBits ≤ 20))) (by decide)
+
+private theorem verifyHash_row_noop {st stInit : ShakeState} {step : Nat → ShakeState → ShakeState}
+    {k plen : Nat} (hk : k ≤ plen ∧ k ≤ 8) (h : st = Nat.rec stInit step (min plen k)) :
+    st = Nat.rec stInit step (min 8 k) := by
+  simpa only [Nat.min_eq_right hk.1, Nat.min_eq_right hk.2] using h
+
+private theorem verifyHash_pk_row_bounds {plen k : Nat} (h : plen < k) :
+    (plen + 1) * 320 ≤ k * 320 ∧ (plen + 1) * 320 = plen * 320 + 320 :=
+  ⟨Nat.mul_le_mul_right 320 (by omega), by rw [Nat.add_mul, Nat.one_mul]⟩
+
+private theorem ite_len_128_192 {s : Slice UInt8} {v : Vector UInt8 192}
+    (h :
+      if 128 = 192 then s.toList = v.toList else s.toList = List.take 128 (List.drop 0 v.toList)) :
+    s.toList.length = 128 :=
+  ite_len_false (P := 128 = 192) (v := v) ⟨by decide, h, by decide⟩
+
+private theorem mlDsaVerifyHash_squeeze_entry {stFinal : ShakeState} {sig : Slice UInt8} :
+    True ↔ ((shakeSqueezeSpec 136 0 stFinal).1 == sig.toList.take 0) = true := by
+  simp [Sha3.shakeSqueezeSpec]
+
+/-- Proof-only slice hypotheses for constructing `VerifyRowParams` at a fixed row width `n`. -/
+private structure HashRowPreSlices (pk sig s0 s1 s2 s4 s : Slice UInt8) (w : Vector UInt8 192)
+    (k cTildeBytes l zBits omega plen n : Nat) : Prop where
+  /-- Row index is below `k`. -/
+  hplen : plen < k
+  /-- Sub-slice `s0` equals `pk[0..32]`. -/
+  hs0 :
+    if 32 = pk.toList.length then s0.toList = Vector.toList pk.toVector
+    else s0.toList = List.take 32 (List.drop 0 (Vector.toList pk.toVector))
+  /-- Sub-slice `s1` equals `pk[32 + plen*320 ..]`. -/
+  hs1 :
+    if 32 + plen * 320 = 0 ∧ 32 + (plen + 1) * 320 - (32 + plen * 320) = pk.toList.length then
+      s1.toList = Vector.toList pk.toVector
+    else
+      s1.toList =
+        List.take (32 + (plen + 1) * 320 - (32 + plen * 320))
+          (List.drop (32 + plen * 320) (Vector.toList pk.toVector))
+  /-- Sub-slice `s2` equals `sig[cTildeBytes ..]`. -/
+  hs2 :
+    if cTildeBytes = 0 ∧ cTildeBytes + l * (32 * zBits) - cTildeBytes = sig.toList.length then
+      s2.toList = Vector.toList sig.toVector
+    else
+      s2.toList =
+        List.take (cTildeBytes + l * (32 * zBits) - cTildeBytes)
+          (List.drop cTildeBytes (Vector.toList sig.toVector))
+  /-- Sub-slice `s4` equals `sig[cTildeBytes + zLen ..]`. -/
+  hs4 :
+    if
+        cTildeBytes + l * (32 * zBits) = 0 ∧
+          cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)) =
+            sig.toList.length then
+      s4.toList = Vector.toList sig.toVector
+    else
+      s4.toList =
+        List.take (cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)))
+          (List.drop (cTildeBytes + l * (32 * zBits)) (Vector.toList sig.toVector))
+  /-- Sub-slice `s` equals the first `n` bytes of `w`. -/
+  hs : if n = 192 then s.toList = w.toList else s.toList = List.take n (List.drop 0 w.toList)
+
+private theorem rowParams192 {pk sig s0 s1 s2 s4 s : Slice UInt8} {w : Vector UInt8 192}
+    {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
+    (hp :
+      VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.toList.length sig.toList.length)
+    (hg : gamma2 = 95232)
+    (h : HashRowPreSlices pk sig s0 s1 s2 s4 s w k cTildeBytes l zBits omega plen 192) :
+    VerifyRowParams s0.toList.length s1.toList.length s2.toList.length s4.toList.length
+      s.toList.length l zBits gamma1 gamma2 omega plen :=
+  verifyRowParams_of_hash hp ⟨h.hplen, Or.inl ⟨hg, rfl⟩, h.hs0, h.hs1, h.hs2, h.hs4, h.hs⟩
+
+private theorem rowParams128 {pk sig s0 s1 s2 s4 s : Slice UInt8} {w : Vector UInt8 192}
+    {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
+    (hp :
+      VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.toList.length sig.toList.length)
+    (hg : gamma2 ≠ 95232)
+    (h : HashRowPreSlices pk sig s0 s1 s2 s4 s w k cTildeBytes l zBits omega plen 128) :
+    VerifyRowParams s0.toList.length s1.toList.length s2.toList.length s4.toList.length
+      s.toList.length l zBits gamma1 gamma2 omega plen :=
+  verifyRowParams_of_hash hp ⟨h.hplen, Or.inr ⟨hg, rfl⟩, h.hs0, h.hs1, h.hs2, h.hs4, h.hs⟩
+
+/-- Proof-only evidence for one row absorption step at a fixed row width `n`. -/
+private structure HashRowStepBody (pk sig s0 s1 s2 s4 x s : Slice UInt8) (cPoly : Vector UInt64 256)
+    (buf : HashRowBuf) (st0 st1 stInit : ShakeState)
+    (k cTildeBytes l zBits gamma1 gamma2 omega plen n : Nat) : Prop where
+  /-- Loop invariant before this row step. -/
+  hinv :
+    st0 =
+      Nat.rec stInit (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
+        (min plen k)
+  /-- Row index is below `k`. -/
+  hplen : plen < k
+  /-- Sponge transition absorbed `x`. -/
+  hst : st1 = shakeAbsorbSliceSpec 136 st0 x.toList
+  /-- Slice `x` is the first `n` bytes of `buf.a`. -/
+  hx :
+    if n = 192 then x.toList = buf.a.toList else x.toList = List.take n (List.drop 0 buf.a.toList)
+  /-- Row output length matches slice `s` and encoded row prefix equals `mlDsaVerifyRowSpec`. -/
+  hrow :
+    buf.b.length = s.toList.length ∧
+      List.take (if (gamma2 == 95232) = true then 192 else 128) buf.b =
+        mlDsaVerifyRowSpec s0.toList s1.toList s2.toList (polyArrFn cPoly) s4.toList l zBits gamma1
+          gamma2 omega plen
+  /-- Buffer `buf.a` replaced the first `n` bytes of `buf.w` with `buf.b`. -/
+  ha :
+    if n = 192 then buf.a.toList = buf.b
+    else buf.a.toList = List.take 0 buf.w.toList ++ buf.b ++ List.drop n buf.w.toList
+  /-- Slice `s` is the first `n` bytes of `buf.w`. -/
+  hs :
+    if n = 192 then s.toList = buf.w.toList else s.toList = List.take n (List.drop 0 buf.w.toList)
+  /-- Parameter and buffer length bounds for `mlDsaVerifyHash`. -/
+  hp : VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.toList.length sig.toList.length
+  /-- Sub-slice `s0` equals `pk[0..32]`. -/
+  hs0 :
+    if 32 = pk.toList.length then s0.toList = Vector.toList pk.toVector
+    else s0.toList = List.take 32 (List.drop 0 (Vector.toList pk.toVector))
+  /-- Sub-slice `s1` equals `pk[32 + plen*320 ..]`. -/
+  hs1 :
+    if 32 + plen * 320 = 0 ∧ 32 + (plen + 1) * 320 - (32 + plen * 320) = pk.toList.length then
+      s1.toList = Vector.toList pk.toVector
+    else
+      s1.toList =
+        List.take (32 + (plen + 1) * 320 - (32 + plen * 320))
+          (List.drop (32 + plen * 320) (Vector.toList pk.toVector))
+  /-- Sub-slice `s2` equals `sig[cTildeBytes ..]`. -/
+  hs2 :
+    if cTildeBytes = 0 ∧ cTildeBytes + l * (32 * zBits) - cTildeBytes = sig.toList.length then
+      s2.toList = Vector.toList sig.toVector
+    else
+      s2.toList =
+        List.take (cTildeBytes + l * (32 * zBits) - cTildeBytes)
+          (List.drop cTildeBytes (Vector.toList sig.toVector))
+  /-- Sub-slice `s4` equals `sig[cTildeBytes + zLen ..]`. -/
+  hs4 :
+    if
+        cTildeBytes + l * (32 * zBits) = 0 ∧
+          cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)) =
+            sig.toList.length then
+      s4.toList = Vector.toList sig.toVector
+    else
+      s4.toList =
+        List.take (cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)))
+          (List.drop (cTildeBytes + l * (32 * zBits)) (Vector.toList sig.toVector))
+
+private theorem hashSqueezeStepT {stFinal : ShakeState} {sq : HashSqueezeData} {sig : Slice UInt8}
+    {plen cTildeBytes : Nat} (hok : sq.ok = true)
+    (h : HashSqueezeStepInvHyps stFinal sq sig plen cTildeBytes) :
+    HashSqueezeInv stFinal sq.st1 sq.pos1 sig cTildeBytes (plen + 1)
+      (sq.b ==
+        sig.toVector[plen]'(by simpa [Slice.len] using Nat.lt_of_lt_of_le h.hplen h.hsig)) := by
+  have hs := mlDsaVerifyHash_squeeze_step_inv h
+  simpa only [hok, Bool.true_and] using hs
+
+private theorem hashSqueezeStepF {stFinal : ShakeState} {sq : HashSqueezeData} {sig : Slice UInt8}
+    {plen cTildeBytes : Nat} (hok : ¬sq.ok = true)
+    (h : HashSqueezeStepInvHyps stFinal sq sig plen cTildeBytes) :
+    HashSqueezeInv stFinal sq.st1 sq.pos1 sig cTildeBytes (plen + 1) false := by
+  have hs := mlDsaVerifyHash_squeeze_step_inv h
+  simpa only [Bool.eq_false_iff.mpr hok, Bool.false_and] using hs
+
+private theorem rowStep192 {pk sig s0 s1 s2 s4 x s : Slice UInt8} {buf : HashRowBuf}
+    {st0 st1 stInit : ShakeState} {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
+    (hg : gamma2 = 95232)
+    (h :
+      HashRowStepBody pk sig s0 s1 s2 s4 x s buf.cPoly buf st0 st1 stInit k cTildeBytes l zBits
+        gamma1 gamma2 omega plen 192) :
+    st1 =
+      Nat.rec stInit
+        (mlDsaVerifyHashStepFn pk sig buf.cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
+        (min (plen + 1) k) :=
+  mlDsaVerifyHash_row_step_min
+    ⟨h.hinv,
+      ⟨Or.inl ⟨hg, rfl⟩, h.hplen, h.hst, h.hx, h.hrow, h.ha, h.hs, h.hp, h.hs0, h.hs1, h.hs2,
+        h.hs4⟩⟩
+
+private theorem rowStep128 {pk sig s0 s1 s2 s4 x s : Slice UInt8} {buf : HashRowBuf}
+    {st0 st1 stInit : ShakeState} {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
+    (hg : gamma2 ≠ 95232)
+    (h :
+      HashRowStepBody pk sig s0 s1 s2 s4 x s buf.cPoly buf st0 st1 stInit k cTildeBytes l zBits
+        gamma1 gamma2 omega plen 128) :
+    st1 =
+      Nat.rec stInit
+        (mlDsaVerifyHashStepFn pk sig buf.cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
+        (min (plen + 1) k) :=
+  mlDsaVerifyHash_row_step_min
+    ⟨h.hinv,
+      ⟨Or.inr ⟨hg, rfl⟩, h.hplen, h.hst, h.hx, h.hrow, h.ha, h.hs, h.hp, h.hs0, h.hs1, h.hs2,
+        h.hs4⟩⟩
+
 mp prove mlDsaVerifyHash by
   intro k cTildeBytes l zBits gamma1 gamma2 omega pk sig mu cPoly
   mp_vcgen
-  try
-    all_goals
-      try (
-          have := pk.bounded
-          have := sig.bounded
-          simp only [mlDsaVerifyHash.Pre, mlDsaVerifyHash.Post, Sha3.shakeAbsorbSlice.Pre,
-            Sha3.shakeAbsorbSlice.Post, mlDsaVerifyRow.Pre, mlDsaVerifyRow.Post,
-            Sha3.shakeFinal.Pre, Sha3.shakeFinal.Post, Sha3.shakeSqueezeByte.Pre,
-            Sha3.shakeSqueezeByte.Post, Sha3.shake128Rate, Sha3.shake256Rate, Sha3.maxMsgLen,
-            PolyValid, Slice.len, Slice.ofVector, sizeMax, Scalar.toNat_usize, Scalar.bound_usize,
-            Nat.zero_add, Nat.sub_zero, true_and, ↓reduceIte, decide_eq_true_eq,
-            length_range_usize] at *)
-  try all_goals try (obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›)
-  try
-    all_goals
-      try
-        (have _hzlen : l * (32 * zBits) ≤ 4480 :=
-            Nat.le_trans (Nat.mul_le_mul (by omega) (Nat.mul_le_mul_left 32 (by omega)))
-              (by decide))
-  try
-    all_goals
-      try
-        (have : gamma2.toNat = 95232 :=
-            (congrArg UInt64.toNat (beq_iff_eq.mp ‹(gamma2 == 95232) = true›)).trans (by decide))
-  try
-    all_goals
-      try
-        (have : gamma2.toNat ≠ 95232 := fun h =>
-            ‹¬(gamma2 == 95232) = true›
-              (beq_iff_eq.mpr (UInt64.toNat_inj.mp (h.trans (by decide)))))
-  try all_goals try (repeat' refine And.intro ?_ ?_)
-  try
-    all_goals
-      try
-        (first
-          | exact trivial
-          | exact Or.inr trivial
-          | assumption
-          | exact h_pre.2.2.2.2.2.2.2.2.2.1
-          | ( have h0 := h_shakeAbsorbSlice.2
-              simp only [‹_ = mu.toList›, Vector.toList_mk] at h0
-              simp only [List.length_nil, Nat.zero_min, ShakeState.init, Sha3.ShakeState.init,
-                Sha3.stateWords]
-              exact
-                h0.trans
-                  (congrArg (fun st => shakeAbsorbSliceSpec 136 { st := st, pos := 0 } mu.toList)
-                    (by decide)))
-          | ( have h1 : min pref.length k = k := Nat.min_eq_right (by omega)
-              have h2 : min 8 k = k := Nat.min_eq_right (by omega)
-              try simp only [h1, h2] at hinv ⊢
-              first
-              | exact hinv.1
-              | exact hinv.2)
-          | ( have h1 : min pref.length cTildeBytes = cTildeBytes := Nat.min_eq_right (by omega)
-              have h3 : min 64 cTildeBytes = cTildeBytes := Nat.min_eq_right (by omega)
-              have hinv2 :
-                pos2' ≤ 136 ∧
-                  ({ st := st2'.toList, pos := pos2' } : ShakeState) =
-                    (shakeSqueezeSpec 136 (min pref.length cTildeBytes)
-                        (shakeFinalSpec 136
-                          (Nat.rec (shakeAbsorbSliceSpec 136 ShakeState.init mu.toList)
-                            (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits gamma1.toNat
-                              gamma2.toNat omega)
-                            k))).2 ∧
-                  (ok' = true ↔
-                    ((shakeSqueezeSpec 136 (min pref.length cTildeBytes)
-                            (shakeFinalSpec 136
-                              (Nat.rec (shakeAbsorbSliceSpec 136 ShakeState.init mu.toList)
-                                (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits
-                                  gamma1.toNat gamma2.toNat omega)
-                                k))).1 ==
-                        sig.toList.take (min pref.length cTildeBytes)) =
-                      true) := by
-                simpa only [mlDsaVerifyHashStepFn] using ‹pos2' ≤ 136 ∧ _›
-              try simp only [h1, h3] at hinv2 ⊢
-              first
-              | exact hinv2.1
-              | exact hinv2.2.1
-              | exact hinv2.2.2)
-          | ( have hmin : min 8 k = k := Nat.min_eq_right (by omega)
-              simp only [List.length_nil, Nat.zero_min]; try rw [hmin] at hinv
-              first
-              | (rw [hinv.2] at h_shakeFinal; exact h_shakeFinal.2)
-              | simp [Sha3.shakeSqueezeSpec])
-          | ( have hmin : min 64 cTildeBytes = cTildeBytes := Nat.min_eq_right (by omega)
-              rw [hmin] at hinv; exact Bool.eq_iff_iff.mpr hinv.2.2)
-          | ( have h1 : min pref.length k = pref.length := Nat.min_eq_left (by omega)
-              have h2 : min (pref.length + 1) k = pref.length + 1 := Nat.min_eq_left (by omega)
-              simp only [List.length_append, List.length_singleton, h2]; rw [h1] at hinv
-              rcases h_mlDsaVerifyRow with ⟨hlen_row, hrow_spec⟩
-              replace hrow_spec :=
-                mlDsaVerifyHash_row_conv (pk := pk) (sig := sig) (cPoly := cPoly) (k := k)
-                  (cTildeBytes := cTildeBytes) (l := l) (zBits := zBits) (gamma1 := gamma1.toNat)
-                  (gamma2 := gamma2.toNat) (omega := omega) (plen := pref.length)
-                  ⟨by omega, by omega, by omega, by omega, hrow_spec, by assumption, by assumption,
-                    by assumption, by assumption⟩
-              first
-              | ( rw [hinv.2] at h_shakeAbsorbSlice_1
-                  simp only [beq_iff_eq.mpr ‹gamma2.toNat = 95232›, ↓reduceIte] at hrow_spec
-                  exact
-                    mlDsaVerifyHash_absorb_row (n := 192)
-                      ⟨Or.inl rfl, h_shakeAbsorbSlice_1.2, hlen_row, hrow_spec, by assumption, by
-                        assumption, by assumption⟩)
-              | ( rw [hinv.2] at h_shakeAbsorbSlice_2
-                  simp only [beq_iff_eq.mpr ‹gamma2.toNat = 95232›, ↓reduceIte] at hrow_spec
-                  exact
-                    mlDsaVerifyHash_absorb_row (n := 192)
-                      ⟨Or.inl rfl, h_shakeAbsorbSlice_2.2, hlen_row, hrow_spec, by assumption, by
-                        assumption, by assumption⟩)
-              | ( rw [hinv.2] at h_shakeAbsorbSlice_1
-                  simp only [beq_false_of_ne ‹gamma2.toNat ≠ 95232›, Bool.false_eq_true,
-                    ↓reduceIte] at hrow_spec
-                  exact
-                    mlDsaVerifyHash_absorb_row (n := 128)
-                      ⟨Or.inr rfl, h_shakeAbsorbSlice_1.2, hlen_row, hrow_spec, by assumption, by
-                        assumption, by assumption⟩)
-              | ( rw [hinv.2] at h_shakeAbsorbSlice_2
-                  simp only [beq_false_of_ne ‹gamma2.toNat ≠ 95232›, Bool.false_eq_true,
-                    ↓reduceIte] at hrow_spec
-                  exact
-                    mlDsaVerifyHash_absorb_row (n := 128)
-                      ⟨Or.inr rfl, h_shakeAbsorbSlice_2.2, hlen_row, hrow_spec, by assumption, by
-                        assumption, by assumption⟩))
-          | ( have h1 : min pref.length cTildeBytes = pref.length := Nat.min_eq_left (by omega)
-              have h2 : min (pref.length + 1) cTildeBytes = pref.length + 1 :=
-                Nat.min_eq_left (by omega)
-              simp only [List.length_append, List.length_singleton, h2]
-              have hinv2 :
-                pos2' ≤ 136 ∧
-                  ({ st := st2'.toList, pos := pos2' } : ShakeState) =
-                    (shakeSqueezeSpec 136 (min pref.length cTildeBytes)
-                        (shakeFinalSpec 136
-                          (Nat.rec (shakeAbsorbSliceSpec 136 ShakeState.init mu.toList)
-                            (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits gamma1.toNat
-                              gamma2.toNat omega)
-                            k))).2 ∧
-                  (ok' = true ↔
-                    ((shakeSqueezeSpec 136 (min pref.length cTildeBytes)
-                            (shakeFinalSpec 136
-                              (Nat.rec (shakeAbsorbSliceSpec 136 ShakeState.init mu.toList)
-                                (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits
-                                  gamma1.toNat gamma2.toNat omega)
-                                k))).1 ==
-                        sig.toList.take (min pref.length cTildeBytes)) =
-                      true) := by
-                simpa only [mlDsaVerifyHashStepFn] using ‹pos2' ≤ 136 ∧ _›
-              rw [h1] at hinv2
-              have hsb' := h_shakeSqueezeByte
-              rw [UInt8.ofNat_toNat] at hsb'
-              have hs :=
-                mlDsaVerifyHash_squeeze_step (sig := sig) (plen := pref.length) (cTildeBytes :=
-                  cTildeBytes) (ok' := ok') ⟨by omega, by omega, hinv2.2.1, hinv2.2.2, hsb'.2⟩
-              (first
-                | exact hs.1
-                | exact hs.2
-                | ( have hokf : ok' = false := Bool.eq_false_iff.mpr ‹¬ok' = true›
-                    simpa only [hokf, Bool.false_and] using hs.2)
-                | simpa only [‹ok' = true›, Bool.true_and] using hs.2))
-          | omega)
-  try
-    all_goals
-      try (
-          try (
-              have _hm1 := Nat.mul_le_mul_right 320 (by omega : pref.length + 1 ≤ k)
-              have _ha1 := Nat.add_mul pref.length 1 320)
-          try
-            (have _hpk0 :=
-                slice_len_prefix
-                  ⟨‹if 32 = pk.toList.length then _ else _›, fun h => by omega, by omega⟩)
-          try
-            (have _hpk1 :=
-                slice_len_if
-                  ⟨‹if 32 + pref.length * 320 = 0 ∧ _ then _ else _›, fun h => by omega, by omega,
-                    by omega⟩)
-          try
-            (have _hz :=
-                slice_len_if
-                  ⟨‹if cTildeBytes = 0 ∧ _ then _ else _›, fun h => by omega, by omega, by omega⟩)
-          try
-            (have _hh :=
-                slice_len_if
-                  ⟨‹if cTildeBytes + l * (32 * zBits) = 0 ∧ _ then _ else _›, fun h => by omega, by
-                    omega, by omega⟩)
-          try
-            (have _hx := congrArg List.length (by assumption : Slice.toList _ = Vector.toList _);
-             rw [Vector.length_toList] at _hx)
-          try (
-              have _hx2 :=
-                congrArg List.length
-                  (by assumption : Slice.toList _ = List.take _ (List.drop _ (Vector.toList _)))
-              rw [List.length_take, List.length_drop, Vector.length_toList] at _hx2)
-          omega)
-  try
-    all_goals
-      try
-        (rcases h_pre.2.2.2.2.2.2.2.1 with hg | hg <;>
-            ( simp only [hg] at *
-              try
-                (have _hw1 :=
-                   congrArg List.length (by assumption : Slice.toList _ = Vector.toList _);
-                 rw [Vector.length_toList] at _hw1)
-              try (
-                  have _hw2 :=
-                    congrArg List.length
-                      (by assumption :
-                        Slice.toList _ = List.take 128 (List.drop 0 (Vector.toList _)))
-                  rw [List.length_take, List.length_drop, Vector.length_toList] at _hw2)
-              try
-                (have _hw3 := ite_len_false (P := 128 = 192) ⟨by decide, by assumption, by decide⟩)
-              first
-              | exact Or.inl ⟨rfl, by omega⟩
-              | exact Or.inr ⟨rfl, by omega⟩
-              | exact Or.inl ⟨trivial, by omega⟩
-              | exact Or.inr ⟨trivial, by omega⟩
-              | omega))
+  all_goals
+    ( simp only [mlDsaVerifyHash.Pre, mlDsaVerifyHash.Post, Sha3.shakeAbsorbSlice.Pre,
+        Sha3.shakeAbsorbSlice.Post, mlDsaVerifyRow.Pre, mlDsaVerifyRow.Post, Sha3.shakeFinal.Pre,
+        Sha3.shakeFinal.Post, Sha3.shakeSqueezeByte.Pre, Sha3.shakeSqueezeByte.Post, PolyValid,
+        Slice.len, Slice.ofVector, sizeMax, Scalar.toNat_usize, Scalar.bound_usize,
+        UInt8.ofNat_toNat, Vector.toList_mk, List.length_append, List.length_singleton,
+        List.length_nil, Nat.zero_min, Nat.zero_add, Nat.sub_zero, true_and, ↓reduceIte,
+        decide_eq_true_eq, length_range_usize] at *
+      try obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
+      have hp := h_pre.1
+      cases h_pre.1
+      have _ := verify_zlen_le hp.hl7 hp.hzBits
+      try have hsbRow := h_shakeAbsorbSlice_1.2
+      try have hsbRow := h_shakeAbsorbSlice_2.2)
+  all_goals try omega
+  all_goals try exact mlDsaVerifyHash_squeeze_noop ⟨‹pos2' ≤ 136 ∧ _›, by omega, hp.hc64⟩
+  mp_case loop_step.i.then.else.then.mk loop_step.i.else.else.then.mk =>
+    exact
+      hashSqueezeStepT (sq := ⟨st2', _, pos2', _, _, ok'⟩) ‹ok' = true›
+        ⟨‹pos2' ≤ 136 ∧ _›, h_shakeSqueezeByte, by omega, by omega⟩
+  mp_case loop_step.i.then.else.else.mk loop_step.i.else.else.else.mk =>
+    exact
+      hashSqueezeStepF (sq := ⟨st2', _, pos2', _, _, ok'⟩) ‹¬ok' = true›
+        ⟨‹pos2' ≤ 136 ∧ _›, h_shakeSqueezeByte, by omega, by omega⟩
+  all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try exact trivial
+  all_goals try exact Or.inr trivial
+  all_goals try assumption
+  all_goals try exact h_pre.2.1
+  all_goals try exact mlDsaVerifyHash_init_mu ⟨by decide, ‹_ = mu.toList›⟩ h_shakeAbsorbSlice.2
+  all_goals try exact mlDsaVerifyHash_final_eq (by omega) hinv.2 h_shakeFinal.2
+  all_goals try exact mlDsaVerifyHash_exit_eq hp.hc64 hinv.2.2
+  all_goals try exact verifyHash_row_noop ⟨by omega, by omega⟩ hinv.2
+  all_goals try exact mlDsaVerifyHash_squeeze_entry
+  all_goals try have _ := verifyHash_pk_row_bounds (by omega : pref.length < k)
+  all_goals try have _ := slice_len_of_vec_eq (v := w1Buf') (by assumption)
+  all_goals try have _ := slice_len_of_vec_eq (by assumption)
+  all_goals try have _ := ite_len_128_192 (v := w1Buf') (by assumption)
+  all_goals try have _ := ite_len_128_192 (v := a) (by assumption)
+  all_goals try omega
+  mp_case mlDsaVerifyRow.then.else.mk.refine_1 =>
+    exact
+      rowParams192 hp (gamma2_eq_of_beq h_then)
+        ⟨by omega, by assumption, by assumption, by assumption, by assumption, by assumption⟩
+  mp_case mlDsaVerifyRow.else.else.mk.refine_1 =>
+    exact
+      rowParams128 hp (gamma2_ne_of_not_beq h_else)
+        ⟨by omega, by assumption, by assumption, by assumption, by assumption, by assumption⟩
+  mp_case loop_step.i.then.else.mk.refine_2 =>
+    exact
+      rowStep192 (buf := ⟨_, _, _, cPoly⟩) (plen := pref.length) (gamma2_eq_of_beq h_then)
+        ⟨hinv.2, by omega, hsbRow, by assumption, h_mlDsaVerifyRow, by assumption, by assumption,
+          hp, by assumption, by assumption, by assumption, by assumption⟩
+  mp_case loop_step.i.else.else.mk.refine_2 =>
+    exact
+      rowStep128 (buf := ⟨_, _, _, cPoly⟩) (plen := pref.length) (gamma2_ne_of_not_beq h_else)
+        ⟨hinv.2, by omega, hsbRow, by assumption, h_mlDsaVerifyRow, by assumption, by assumption,
+          hp, by assumption, by assumption, by assumption, by assumption⟩
 
 private theorem mlDsaVerifyRowSpec_congr_cHat {rho pkRow zBytes hBytes : List UInt8}
     {c1 c2 : Nat → Nat} {l zBits gamma1 gamma2 omega rowIdx : Nat} (hc : ∀ j < 256, c1 j = c2 j) :
@@ -7668,10 +8819,9 @@ public def mlDsaVerifySpec (p : MlDsaParams) (pk m ctx sig : List UInt8) (useDom
         (nttSpec (sampleInBallSpec (sig.take p.cTildeBytes) p.tau).1) =
       true
 
--- Parameterized FIPS 204 ML-DSA verification (`useDomain = true` for `Verify`, `false` for
--- `Verify_internal`).
-public mp def mlDsaVerify (k l tau cTildeBytes zBits : usize) (gamma1 gamma2 beta : UInt64)
-  (omega : usize) (pk m ctx sig : &[UInt8]) (useDomain : Bool) requires
+/-- Valid FIPS 204 ML-DSA parameter bounds for `mlDsaVerify`. -/
+public abbrev MlDsaVerifyParamsPre (k l tau cTildeBytes zBits gamma1 gamma2 beta omega : Nat) :
+    Prop :=
   (k = 4 ∨ k = 6 ∨ k = 8) ∧
     1 ≤ l ∧
     l ≤ 7 ∧
@@ -7680,8 +8830,14 @@ public mp def mlDsaVerify (k l tau cTildeBytes zBits : usize) (gamma1 gamma2 bet
     cTildeBytes ≤ 64 ∧
     (zBits = 18 ∨ zBits = 20) ∧
     gamma1 < qNat ∧
-    (gamma2 = 95232 ∨ gamma2 = 261888) ∧
-    beta < gamma1 ∧ gamma1 - beta ≤ 4190208 ∧ omega ≤ 80 ∧ m.len ≤ maxMsgLen ∧ ctx.len ≤ 255 ensures
+    (gamma2 = 95232 ∨ gamma2 = 261888) ∧ beta < gamma1 ∧ gamma1 - beta ≤ 4190208 ∧ omega ≤ 80
+
+-- Parameterized FIPS 204 ML-DSA verification (`useDomain = true` for `Verify`, `false` for
+-- `Verify_internal`).
+public mp def mlDsaVerify (k l tau cTildeBytes zBits : usize) (gamma1 gamma2 beta : UInt64)
+  (omega : usize) (pk m ctx sig : &[UInt8]) (useDomain : Bool) requires
+  MlDsaVerifyParamsPre k l tau cTildeBytes zBits gamma1 gamma2 beta omega ∧
+    m.len ≤ maxMsgLen ∧ ctx.len ≤ 255 ensures
   result = true ↔
     mlDsaVerifySpec ⟨k, l, tau, cTildeBytes, zBits, gamma1, gamma2, beta, omega⟩ pk.toList m.toList
       ctx.toList sig.toList useDomain :
@@ -7848,145 +9004,6 @@ private theorem mlDsaVerify_vh {spk ssig smu_pk smu_m smu_ctx pk m ctx sig : Sli
     mlDsaVerifyHashSpec_congr_cHat hcntt]
   rfl
 
-mp prove
-  mlDsaVerify by
-  intro k l tau cTildeBytes zBits gamma1 gamma2 beta omega pk m ctx sig useDomain
-  mp_vcgen
-  try
-    all_goals
-      try (
-          have := pk.bounded
-          have := m.bounded
-          have := ctx.bounded
-          have := sig.bounded
-          simp only [mlDsaVerify.Pre, mlDsaVerify.Post, mlDsaVerifySpec, hintBitCheck.Pre,
-            hintBitCheck.Post, mlDsaCheckZNorm.Pre, mlDsaCheckZNorm.Post, mlDsaComputeMu.Pre,
-            mlDsaComputeMu.Post, sampleInBall.Pre, sampleInBall.Post, ntt.Pre, ntt.Post, NttPost,
-            mlDsaVerifyHash.Pre, mlDsaVerifyHash.Post, PolyValid, Slice.len, sizeMax,
-            Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize, Nat.zero_add, Nat.sub_zero,
-            true_and, ↓reduceIte, beq_iff_eq] at *)
-  try
-    all_goals
-      try
-        (obtain
-            ⟨hk, hl1, hl7, htau, hc1, hc64, hzbits, hg1, hg2, _hbeta, hdiff, hom, _hm, _hctx, _⟩ :=
-            h_pre)
-  try all_goals try (obtain ⟨hpkLen, hsigLen⟩ := h_then)
-  try
-    all_goals
-      try
-        (have _hzlen : l * (32 * zBits) ≤ 4480 :=
-            Nat.le_trans (Nat.mul_le_mul hl7 (Nat.mul_le_mul_left 32 (by omega : zBits ≤ 20)))
-              (by decide))
-  try
-    (mp_case obligation =>
-        try (
-            exfalso
-            omega))
-  try all_goals try (repeat' refine And.intro ?_ ?_)
-  try all_goals try exact trivial
-  try all_goals try assumption
-  try all_goals try exact h_sampleInBall.1
-  try all_goals try exact h_ntt.2
-  try
-    all_goals
-      try (
-          rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by omega))]
-          exact hdiff)
-  try all_goals try omega
-  try
-    all_goals
-      try (
-          try
-            (have _hz :=
-                slice_len_if
-                  ⟨‹if cTildeBytes = 0 ∧ _ then _ else _›, by
-                    intro h; exact absurd h (by omega), by omega, by omega⟩)
-          try
-            (have _hh :=
-                slice_len_if
-                  ⟨‹if cTildeBytes + l * (32 * zBits) = 0 ∧ _ then _ else _›, by
-                    intro h; exact absurd h (by omega), by omega, by omega⟩)
-          try
-            (have _hc :=
-                slice_len_prefix
-                  ⟨‹if cTildeBytes = sig.toList.length then _ else _›, by
-                    intro h; exact absurd h (by omega), by omega⟩)
-          try (
-              have _hxpk :=
-                congrArg List.length (by assumption : Slice.toList _ = Vector.toList pk.toVector)
-              rw [Vector.length_toList, Slice.len] at _hxpk)
-          try (
-              have _hxm :=
-                congrArg List.length (by assumption : Slice.toList _ = Vector.toList m.toVector)
-              rw [Vector.length_toList, Slice.len] at _hxm)
-          try (
-              have _hxctx :=
-                congrArg List.length (by assumption : Slice.toList _ = Vector.toList ctx.toVector)
-              rw [Vector.length_toList, Slice.len] at _hxctx)
-          try (
-              have _hxsig :=
-                congrArg List.length (by assumption : Slice.toList _ = Vector.toList sig.toVector)
-              rw [Vector.length_toList, Slice.len] at _hxsig)
-          try (
-              have _hx2 :=
-                congrArg List.length
-                  (by assumption : Slice.toList _ = List.take _ (List.drop _ (Vector.toList _)))
-              rw [List.length_take, List.length_drop, Vector.length_toList, Slice.len] at _hx2)
-          omega)
-  mp_case
-    post.then.then =>
-    have h_hb :=
-      mlDsaVerify_hb (sig := sig) (cTildeBytes := cTildeBytes) (l := l) (zBits := zBits) (omega :=
-        omega) (k := k) ⟨h_hintBitCheck, by assumption, hc1⟩
-    have h_zn :=
-      mlDsaVerify_zn (sig := sig) (cTildeBytes := cTildeBytes) (l := l) (zBits := zBits) (gamma1 :=
-        gamma1) (beta := beta) ⟨h_mlDsaCheckZNorm, by assumption, hc1, _hbeta⟩
-    have h_cb_pair :=
-      mlDsaVerify_cb (sig := sig) (cTildeBytes := cTildeBytes) (tau := tau) (l := l) (zBits :=
-        zBits) (omega := omega) (k := k)
-        ⟨h_sampleInBall.2.1, h_sampleInBall.2.2, h_then_2, by assumption, hk⟩
-    have h_vh :=
-      mlDsaVerify_vh (pk := pk) (m := m) (ctx := ctx) (sig := sig) (useDomain := useDomain) (k := k)
-        (cTildeBytes := cTildeBytes) (l := l) (zBits := zBits) (gamma1 := gamma1.toNat) (gamma2 :=
-        gamma2.toNat) (omega := omega) (tau := tau)
-        ⟨h_mlDsaVerifyHash, h_mlDsaComputeMu, h_ntt.1, h_cb_pair.2, by assumption, by assumption, by
-          assumption, by assumption, by assumption⟩
-    rw [← h_hb, ← h_zn, ← h_cb_pair.1, ← h_vh, h_then, h_then_2]
-    clear h_hb h_zn h_cb_pair h_vh h_mlDsaVerifyHash h_mlDsaComputeMu h_ntt h_sampleInBall
-      h_mlDsaCheckZNorm h_hintBitCheck
-    simp_all only [Bool.false_eq_true, eq_self, true_and, false_iff, iff_self, not_and]
-    try (
-        intro h
-        exact False.elim h)
-  mp_case post.then.else =>
-    try simp only [Bool.false_eq_true, false_iff, not_and]
-    intro _ hsig _
-    exact absurd hsig h_else
-  mp_case post.else =>
-    try simp only [Bool.false_eq_true, false_iff, not_and]
-    intro hpk _
-    exact absurd hpk h_else
-
-/-- Proof-only evidence that the four borrowed verify slices match `pk`, `m`, `ctx`, and `sig`. -/
-private structure VerifySlicesEq (spk sm sctx ssig pk m ctx sig : Slice UInt8) : Prop where
-  /-- Public key slice matches `pk`. -/
-  hpk : spk.toList = Vector.toList pk.toVector
-  /-- Message slice matches `m`. -/
-  hm : sm.toList = Vector.toList m.toVector
-  /-- Context slice matches `ctx`. -/
-  hctx : sctx.toList = Vector.toList ctx.toVector
-  /-- Signature slice matches `sig`. -/
-  hsig : ssig.toList = Vector.toList sig.toVector
-
-private theorem mlDsaVerify_post_congr {spk sm sctx ssig pk m ctx sig : Slice UInt8}
-    {b useDomain : Bool} {p : MlDsaParams}
-    (hp : b = true ↔ mlDsaVerifySpec p spk.toList sm.toList sctx.toList ssig.toList useDomain)
-    (heq : VerifySlicesEq spk sm sctx ssig pk m ctx sig) :
-    b = true ↔ mlDsaVerifySpec p pk.toList m.toList ctx.toList sig.toList useDomain := by
-  rw [heq.hpk, heq.hm, heq.hctx, heq.hsig] at hp
-  exact hp
-
 /-- Proof-only evidence that a FIPS 204 parameter tuple satisfies the `mlDsaVerify` bounds. -/
 private structure MlDsaParamsValid (k l tau cTildeBytes zBits : Nat) (gamma1 gamma2 beta : UInt64)
     (omega : Nat) : Prop where
@@ -8014,6 +9031,173 @@ private structure MlDsaParamsValid (k l tau cTildeBytes zBits : Nat) (gamma1 gam
   hdiff : gamma1.toNat - beta.toNat ≤ 4190208
   /-- Hint budget `ω` is at most 80. -/
   hom : omega ≤ 80
+
+private theorem mlDsaParamsValid_of_pre {k l tau cTildeBytes zBits omega : Nat}
+    {gamma1 gamma2 beta : UInt64}
+    (h :
+      MlDsaVerifyParamsPre k l tau cTildeBytes zBits gamma1.toNat gamma2.toNat beta.toNat omega) :
+    MlDsaParamsValid k l tau cTildeBytes zBits gamma1 gamma2 beta omega := by
+  dsimp only [MlDsaVerifyParamsPre] at h
+  exact
+    ⟨by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by omega, by
+      omega, by omega, by omega⟩
+
+private theorem zNormParams_of_mlDsaParams {k l tau cTildeBytes zBits omega : Nat}
+    {gamma1 gamma2 beta : UInt64}
+    (hp : MlDsaParamsValid k l tau cTildeBytes zBits gamma1 gamma2 beta omega) :
+    ZNormParams l zBits gamma1.toNat (gamma1 - beta).toNat := by
+  have hbg := hp.hbg
+  refine ⟨hp.hl1, hp.hl7, hp.hz, hp.hg1, ?_⟩
+  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by omega))]
+  exact hp.hdiff
+
+private theorem verifyHashParams_of_slices {k l tau cTildeBytes zBits omega : Nat}
+    {gamma1 gamma2 beta : UInt64} {spk ssig pk sig : Slice UInt8}
+    (hp : MlDsaParamsValid k l tau cTildeBytes zBits gamma1 gamma2 beta omega)
+    (heq : spk.toList = Vector.toList pk.toVector ∧ ssig.toList = Vector.toList sig.toVector)
+    (hlens :
+      pk.toList.length = 32 + 320 * k ∧
+        sig.toList.length = cTildeBytes + l * (32 * zBits) + omega + k) :
+    VerifyHashParams k cTildeBytes l zBits gamma1.toNat gamma2.toNat omega spk.toList.length
+      ssig.toList.length :=
+  ⟨hp.hk, hp.hl1, hp.hl7, hp.hc1, hp.hc64, hp.hz, hp.hg1, hp.hg2, hp.hom,
+    (slice_len_of_vec_eq heq.1).trans hlens.1, (slice_len_of_vec_eq heq.2).trans hlens.2⟩
+
+private theorem mlDsaVerify_post_false_pk {P1 P2 : Prop} (h : ¬P1) : false = true ↔ P1 ∧ P2 := by
+  simp only [Bool.false_eq_true, false_iff, not_and]
+  exact fun h1 _ => absurd h1 h
+
+private theorem mlDsaVerify_post_false_sig {P1 P2 P3 : Prop} (h : ¬P2) :
+    false = true ↔ P1 ∧ P2 ∧ P3 := by
+  simp only [Bool.false_eq_true, false_iff, not_and]
+  exact fun _ h2 _ => absurd h2 h
+
+private theorem slice_len_if_pos {n lo hi : Nat} {xs : List UInt8} {v : Vector UInt8 n}
+    (h :
+      if lo = 0 ∧ hi - lo = n then xs = Vector.toList v
+      else xs = List.take (hi - lo) (List.drop lo (Vector.toList v)))
+    (hlo : 1 ≤ lo) (hle : lo ≤ hi ∧ hi ≤ n) : xs.length = hi - lo :=
+  slice_len_if ⟨h, fun _ => by omega, hle.1, hle.2⟩
+
+private theorem slice_len_prefix_lt {n hi : Nat} {xs : List UInt8} {v : Vector UInt8 n}
+    (h : if hi = n then xs = Vector.toList v else xs = List.take hi (List.drop 0 (Vector.toList v)))
+    (hlt : hi < n) : xs.length = hi :=
+  slice_len_prefix ⟨h, fun _ => by omega, by omega⟩
+
+private theorem slice_len_le_of_eq {s orig : Slice UInt8} {b : Nat}
+    (heq : s.toList = Vector.toList orig.toVector) (hle : orig.toList.length ≤ b) :
+    s.toList.length ≤ b := by
+  rw [slice_len_of_slice_eq heq]
+  exact hle
+
+private theorem verify_z_slice_len {s sig : Slice UInt8} {cTildeBytes l zBits : Nat}
+    (h :
+      if cTildeBytes = 0 ∧ cTildeBytes + l * (32 * zBits) - cTildeBytes = sig.toList.length then
+        s.toList = Vector.toList sig.toVector
+      else
+        s.toList =
+          List.take (cTildeBytes + l * (32 * zBits) - cTildeBytes)
+            (List.drop cTildeBytes (Vector.toList sig.toVector)))
+    (hb : 1 ≤ cTildeBytes ∧ cTildeBytes + l * (32 * zBits) ≤ sig.toList.length) :
+    s.toList.length = l * (32 * zBits) := by
+  have := slice_len_if_pos h hb.1 ⟨by omega, hb.2⟩
+  omega
+
+private theorem verify_h_slice_len {s sig : Slice UInt8} {cTildeBytes l zBits omega k : Nat}
+    (h :
+      if
+          cTildeBytes + l * (32 * zBits) = 0 ∧
+            cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)) =
+              sig.toList.length then
+        s.toList = Vector.toList sig.toVector
+      else
+        s.toList =
+          List.take (cTildeBytes + l * (32 * zBits) + omega + k - (cTildeBytes + l * (32 * zBits)))
+            (List.drop (cTildeBytes + l * (32 * zBits)) (Vector.toList sig.toVector)))
+    (hb : 1 ≤ cTildeBytes ∧ cTildeBytes + l * (32 * zBits) + omega + k ≤ sig.toList.length) :
+    omega + k ≤ s.toList.length := by
+  have := slice_len_if_pos h (by omega) ⟨by omega, hb.2⟩
+  omega
+
+mp prove
+  mlDsaVerify by
+  intro k l tau cTildeBytes zBits gamma1 gamma2 beta omega pk m ctx sig useDomain
+  mp_vcgen
+  all_goals try cases ‹false = true›
+  all_goals
+    ( have := pk.bounded
+      have := m.bounded
+      have := ctx.bounded
+      have := sig.bounded
+      simp only [mlDsaVerify.Pre, mlDsaVerify.Post, MlDsaVerifyParamsPre, mlDsaVerifySpec,
+        hintBitCheck.Pre, hintBitCheck.Post, mlDsaCheckZNorm.Pre, mlDsaCheckZNorm.Post,
+        mlDsaComputeMu.Pre, mlDsaComputeMu.Post, sampleInBall.Pre, sampleInBall.Post, ntt.Pre,
+        ntt.Post, NttPost, mlDsaVerifyHash.Pre, mlDsaVerifyHash.Post, PolyValid, Slice.len, sizeMax,
+        Scalar.toNat_usize, Scalar.toNat_u64, Scalar.bound_usize, Nat.zero_add, Nat.sub_zero,
+        true_and, ↓reduceIte, beq_iff_eq] at *
+      have hp := mlDsaParamsValid_of_pre h_pre.1
+      have _ := verify_zlen_le hp.hl7 hp.hz)
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.hintBitCheck =>
+    refine ⟨by omega, by omega, by omega, verify_h_slice_len (by assumption) ⟨hp.hc1, by omega⟩, ?_⟩
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.mlDsaCheckZNorm =>
+    refine
+      ⟨zNormParams_of_mlDsaParams hp, verify_z_slice_len (by assumption) ⟨hp.hc1, by omega⟩, ?_⟩
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.mlDsaComputeMu =>
+    exact
+      ⟨slice_len_le_of_eq (by assumption) (by omega), slice_len_le_of_eq (by assumption) (by omega),
+        slice_len_le_of_eq (by assumption) (by omega)⟩
+  mp_case
+    pre.Millipede.Lib.Crypto.MlDsa.sampleInBall =>
+    have _ := slice_len_prefix_lt (hi := cTildeBytes) (by assumption) (by omega)
+    exact ⟨by omega, by omega, by omega⟩
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.ntt => exact h_sampleInBall.1
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.mlDsaVerifyHash =>
+    refine
+      ⟨verifyHashParams_of_slices hp ⟨by assumption, by assumption⟩ ⟨h_then, h_then_2⟩, h_ntt.2, ?_⟩
+  all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try exact trivial
+  all_goals try omega
+  mp_case
+    post.then.then =>
+    have h_hb :=
+      mlDsaVerify_hb (sig := sig) (cTildeBytes := cTildeBytes) (l := l) (zBits := zBits)
+        ⟨h_hintBitCheck, by assumption, hp.hc1⟩
+    have h_zn :=
+      mlDsaVerify_zn (sig := sig) (cTildeBytes := cTildeBytes)
+        ⟨h_mlDsaCheckZNorm, by assumption, hp.hc1, hp.hbg⟩
+    have h_cb :=
+      mlDsaVerify_cb (sig := sig) (cTildeBytes := cTildeBytes) (l := l) (zBits := zBits) (omega :=
+        omega) (k := k) ⟨h_sampleInBall.2.1, h_sampleInBall.2.2, h_then_2, by assumption, hp.hk⟩
+    have h_vh :=
+      mlDsaVerify_vh (pk := pk) (m := m) (ctx := ctx) (sig := sig)
+        ⟨h_mlDsaVerifyHash, h_mlDsaComputeMu, h_ntt.1, h_cb.2, by assumption, by assumption, by
+          assumption, by assumption, by assumption⟩
+    rw [← h_hb, ← h_zn, ← h_cb.1, ← h_vh, h_then, h_then_2]
+    clear h_hb h_zn h_cb h_vh h_mlDsaVerifyHash h_mlDsaComputeMu h_ntt h_sampleInBall
+      h_mlDsaCheckZNorm h_hintBitCheck
+    simp_all only [Bool.false_eq_true, eq_self, true_and, false_iff, iff_self, not_and]
+    try exact False.elim
+  mp_case post.then.else => exact mlDsaVerify_post_false_sig h_else
+  mp_case post.else => exact mlDsaVerify_post_false_pk h_else
+
+/-- Proof-only evidence that the four borrowed verify slices match `pk`, `m`, `ctx`, and `sig`. -/
+private structure VerifySlicesEq (spk sm sctx ssig pk m ctx sig : Slice UInt8) : Prop where
+  /-- Public key slice matches `pk`. -/
+  hpk : spk.toList = Vector.toList pk.toVector
+  /-- Message slice matches `m`. -/
+  hm : sm.toList = Vector.toList m.toVector
+  /-- Context slice matches `ctx`. -/
+  hctx : sctx.toList = Vector.toList ctx.toVector
+  /-- Signature slice matches `sig`. -/
+  hsig : ssig.toList = Vector.toList sig.toVector
+
+private theorem mlDsaVerify_post_congr {spk sm sctx ssig pk m ctx sig : Slice UInt8}
+    {b useDomain : Bool} {p : MlDsaParams}
+    (hp : b = true ↔ mlDsaVerifySpec p spk.toList sm.toList sctx.toList ssig.toList useDomain)
+    (heq : VerifySlicesEq spk sm sctx ssig pk m ctx sig) :
+    b = true ↔ mlDsaVerifySpec p pk.toList m.toList ctx.toList sig.toList useDomain := by
+  rw [heq.hpk, heq.hm, heq.hctx, heq.hsig] at hp
+  exact hp
 
 /-- Proof-only evidence for message and context lengths and borrowed slices in `mlDsaVerify44/65/87`. -/
 private structure VerifyInstMsgHyps (m ctx sm sctx : Slice UInt8) : Prop where
@@ -8046,10 +9230,11 @@ private theorem mlDsaVerify_inst_pre {k l tau cTildeBytes zBits omega : Nat}
   have hc64 := hp.hc64
   have hz := hp.hz
   have hom := hp.hom
-  simp only [mlDsaVerify.Pre, Slice.len, sizeMax, maxMsgLen] at *
+  simp only [mlDsaVerify.Pre, MlDsaVerifyParamsPre, Slice.len, sizeMax, maxMsgLen] at *
   exact
-    ⟨hp.hk, hp.hl1, hp.hl7, hp.htau, hp.hc1, hp.hc64, hp.hz, hp.hg1, hp.hg2, hp.hbg, hp.hdiff,
-      hp.hom, by omega, by omega, by omega⟩
+    ⟨⟨hp.hk, hp.hl1, hp.hl7, hp.htau, hp.hc1, hp.hc64, hp.hz, hp.hg1, hp.hg2, hp.hbg, hp.hdiff,
+        hp.hom⟩,
+      by omega, by omega, by omega⟩
 
 public abbrev mlDsa44K : usize :=
   4
@@ -8168,7 +9353,7 @@ mp prove mlDsaVerify44 by
       try
         (mp_case post =>
             exact
-              mlDsaVerify_post_congr ‹_ = true ↔ mlDsaVerifySpec _ _ _ _ _ _›
+              mlDsaVerify_post_congr h_mlDsaVerify
                 ⟨by assumption, by assumption, by assumption, by assumption⟩))
 
 -- FIPS 204 ML-DSA-65 verification.
@@ -8198,7 +9383,7 @@ mp prove mlDsaVerify65 by
       try
         (mp_case post =>
             exact
-              mlDsaVerify_post_congr ‹_ = true ↔ mlDsaVerifySpec _ _ _ _ _ _›
+              mlDsaVerify_post_congr h_mlDsaVerify
                 ⟨by assumption, by assumption, by assumption, by assumption⟩))
 
 -- FIPS 204 ML-DSA-87 verification.
@@ -8228,7 +9413,7 @@ mp prove mlDsaVerify87 by
       try
         (mp_case post =>
             exact
-              mlDsaVerify_post_congr ‹_ = true ↔ mlDsaVerifySpec _ _ _ _ _ _›
+              mlDsaVerify_post_congr h_mlDsaVerify
                 ⟨by assumption, by assumption, by assumption, by assumption⟩))
 
 end Millipede.Lib.Crypto.MlDsa

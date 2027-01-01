@@ -124,17 +124,21 @@ theorem keyStream_succ (kw nw : List Nat) (counter n : Nat) :
     rw [keyStream, ih (counter + 1), keyStream, List.append_assoc, Nat.add_assoc, Nat.add_comm 1 n]
 
 /-- A key stream of `n` blocks has 64 bytes for each. -/
-theorem length_keyStream (kw : List Nat) (counter : Nat) (nw : List Nat) (n : Nat)
-    (hkw : kw.length = 8) (hnw : nw.length = 3) : (keyStream kw counter nw n).length = 64 * n := by
+theorem length_keyStream {kw nw : List Nat} (counter n : Nat) (hkw : kw.length = 8)
+    (hnw : nw.length = 3) : (keyStream kw counter nw n).length = 64 * n := by
   induction n generalizing counter with
   | zero => simp [keyStream]
-  | succ n ih => simp [keyStream, ih, hkw, hnw]; omega
+  | succ n ih =>
+    simp [keyStream, ih, hkw, hnw]
+    omega
 
 /-- An encryption has the length of its message. -/
-@[simp] theorem length_encryptWords (kw : List Nat) (counter : Nat) (nw msg : List Nat)
+@[simp]
+theorem length_encryptWords {kw nw : List Nat} (counter : Nat) (msg : List Nat)
     (hkw : kw.length = 8) (hnw : nw.length = 3) :
     (encryptWords kw counter nw msg).length = msg.length := by
-  simp [encryptWords, length_keyStream _ _ _ _ hkw hnw]; omega
+  simp [encryptWords, length_keyStream counter _ hkw hnw]
+  omega
 
 /-! ## Words -/
 
@@ -311,10 +315,10 @@ theorem xorAt_encryptWords {kw nw prev out src : List Nat} {n len : Nat}
   have hp := hl.prevLen
   have hn := hl.blocksEq
   subst hs
-  have hks := length_keyStream kw 1 nw n hkw hnw
+  have hks := length_keyStream 1 n hkw hnw
   have hlen : out.length = src.length := h.1.trans hp
   apply List.ext_getElem
-  · rw [length_encryptWords kw 1 nw src hkw hnw, h.1, hp]
+  · rw [length_encryptWords 1 src hkw hnw, h.1, hp]
   · intro m hm _
     have := h.2 m hm
     rw [List.getD_eq_getElem?_getD, List.getElem?_eq_getElem hm, Option.getD_some] at this
@@ -348,7 +352,7 @@ theorem xorAt_block_step {kw nw prev mid out src blk : List Nat} {b : Nat}
     (hblk : blk = blockOf (stateOf kw (1 + b) nw))
     (h2 : XorAt mid out src (serialize blk) (64 * b) (64 * b + 64)) :
     XorAt prev out src (keyStream kw 1 nw (b + 1)) 0 (64 * (b + 1)) := by
-  have hl := length_keyStream kw 1 nw b hkn.kwLen hkn.nwLen
+  have hl := length_keyStream 1 b hkn.kwLen hkn.nwLen
   have htr := xorAt_trans h1 ⟨by omega, by omega, by omega⟩ h2
   rw [hblk, ← keyStream_succ] at htr
   rwa [show 64 * (b + 1) = 64 * b + 64 by omega]
@@ -360,7 +364,7 @@ theorem xorAt_tail_finish {kw nw prev mid out src blk : List Nat}
     (hblk : blk = blockOf (stateOf kw (1 + src.length / 64) nw))
     (h2 : XorAt mid out src (serialize blk) (64 * (src.length / 64)) src.length) :
     out = encryptWords kw 1 nw src := by
-  have hl := length_keyStream kw 1 nw (src.length / 64) hsides.kwLen hsides.nwLen
+  have hl := length_keyStream 1 (src.length / 64) hsides.kwLen hsides.nwLen
   have htail := hsides.hasTail
   have htr := xorAt_trans h1 ⟨by omega, by omega, by omega⟩ h2
   rw [hblk, ← keyStream_succ] at htr
@@ -368,14 +372,23 @@ theorem xorAt_tail_finish {kw nw prev mid out src blk : List Nat}
 
 /-! ## Slices of a slice -/
 
+/-- Condition and conditional slice equality witnessing a subslice read of `l[lo..<lo+len]`.
+This is proof-only evidence. -/
+structure SpanReadHyp {α : Type} (c : Prop) [Decidable c] (l x : List α) (lo len : Nat) : Prop where
+  /-- when the full-slice branch `c` holds, the slice starts at `0` and covers all of `l` -/
+  fullCovers : c → lo = 0 ∧ l.length ≤ len
+  /-- conditional subslice equality produced by `mp_vcgen` -/
+  sliceEq : if c then x = l else x = (l.drop lo).take len
+
 /-- The elements of a subslice of `l` from `lo` of `len` elements, as a call that passes it states
 them: all of `l` when the subslice is all of it. -/
 theorem span_read {α : Type} {c : Prop} [Decidable c] {l x : List α} {lo len : Nat}
-    (hc : c → lo = 0 ∧ l.length ≤ len)
-    (h : if c then x = l else x = (l.drop lo).take len) : x = (l.drop lo).take len := by
-  split at h
-  · next hc' => rw [h, (hc hc').1, List.drop_zero, List.take_of_length_le (hc hc').2]
-  · exact h
+    (h : SpanReadHyp c l x lo len) : x = (l.drop lo).take len := by
+  have hs := h.sliceEq
+  split at hs
+  · next hc' =>
+      rw [hs, (h.fullCovers hc').1, List.drop_zero, List.take_of_length_le (h.fullCovers hc').2]
+  · exact hs
 
 /-- The elements of `l` after a call has written `v` into its subslice from `lo` to `hi`, as the
 call states them: `v` when the subslice is all of `l`. -/
@@ -854,13 +867,14 @@ private theorem serialize_eq_iff (ws l : List Nat) (hw : Words4 ws) (hl : Bytes1
 
 /-- The encryption of an encryption under the same key, nonce and counter is the message: each
 byte is added to the same byte of the key stream twice. -/
-theorem encryptWords_encryptWords (kw : List Nat) (c : Nat) (nw msg : List Nat)
+theorem encryptWords_encryptWords {kw nw : List Nat} (c : Nat) (msg : List Nat)
     (hkw : kw.length = 8) (hnw : nw.length = 3) :
     encryptWords kw c nw (encryptWords kw c nw msg) = msg := by
-  have hlen := length_encryptWords kw c nw msg hkw hnw
+  have hlen := length_encryptWords c msg hkw hnw
   have hks : msg.length ≤ (keyStream kw c nw ((msg.length + 63) / 64)).length := by
-    rw [length_keyStream kw c nw _ hkw hnw]; omega
-  apply List.ext_getElem (by rw [length_encryptWords kw c nw _ hkw hnw, hlen])
+    rw [length_keyStream c _ hkw hnw]
+    omega
+  apply List.ext_getElem (by rw [length_encryptWords c _ hkw hnw, hlen])
   intro i h1 h2
   simp only [encryptWords, List.getElem_zipWith, List.length_zipWith, Nat.min_eq_left hks]
   rw [Nat.xor_assoc, Nat.xor_self, Nat.xor_zero]

@@ -1076,7 +1076,7 @@ public theorem canonical_ed25519PubBlobFieldP :
     simp only [hdec] at h1
     rcases pureP_eq_some.mp h1 with ⟨rfl, rfl⟩
     rw [canonical_lengthPrefixed maxPubBlobLen bs blob r1 hblob,
-        canonical_within canonical_ed25519PubBlobP hdec]
+        canonical_within ⟨_, _, canonical_ed25519PubBlobP⟩ hdec]
 
 /-- `kdfP` is `Parser.Canonical` with respect to `encodeKdf`. -/
 public theorem canonical_kdfP : Parser.Canonical kdfP encodeKdf := by
@@ -1128,7 +1128,7 @@ public theorem canonical_kdfP : Parser.Canonical kdfP encodeKdf := by
           rw [canonical_lengthPrefixed maxBcryptSaltLen b salt rs hs,
               canonical_u32BE rs rounds rr' hr]
           simp [List.append_assoc]
-        have hoptsEq := canonical_within hcanInner hwin
+        have hoptsEq := canonical_within ⟨_, _, hcanInner⟩ hwin
         rw [hbs, hr1, hbcrypt, hoptsEq]
         cases k' with
         | none =>
@@ -1183,7 +1183,7 @@ public theorem decodeOpenSshEnvelope_canonical {raw : List UInt8} {env : OpenSsh
     (h : decodeOpenSshEnvelope raw = some env) : raw = encodeOpenSshEnvelope env := by
   unfold decodeOpenSshEnvelope at h
   split at h
-  · exact canonical_within canonical_openSshEnvelopeP h
+  · exact canonical_within ⟨_, _, canonical_openSshEnvelopeP⟩ h
   · simp at h
 
 /-- `decodeOpenSshEnvelope` lifted to a whole-input `Parser` is `Parser.Canonical` with respect
@@ -1202,13 +1202,13 @@ public theorem canonical_decodeOpenSshEnvelope :
 public theorem decodeOpenSshEnvelope_unique {b₁ b₂ : List UInt8} {env : OpenSshEnvelope}
     (h₁ : decodeOpenSshEnvelope b₁ = some env) (h₂ : decodeOpenSshEnvelope b₂ = some env) :
     b₁ = b₂ :=
-  canonical_unique canonical_decodeOpenSshEnvelope (v := env) (by simp [h₁]) (by simp [h₂])
+  canonical_unique ⟨_, _, canonical_decodeOpenSshEnvelope⟩ (v := env) (by simp [h₁]) (by simp [h₂])
 
 /-- `decodeOpenSshEnvelope` rejects any non-empty trailing bytes appended to a valid envelope. -/
 public theorem decodeOpenSshEnvelope_no_trailing {b extra : List UInt8} {env : OpenSshEnvelope}
     (h₁ : decodeOpenSshEnvelope b = some env)
     (h₂ : decodeOpenSshEnvelope (b ++ extra) = some env) : extra = [] :=
-  canonical_no_trailing canonical_decodeOpenSshEnvelope (b := b) (v := env)
+  canonical_no_trailing ⟨_, _, canonical_decodeOpenSshEnvelope⟩ (b := b) (v := env)
     (by simp [h₁]) (by simp [h₂])
 
 /-- Unencrypted or decrypted `ssh-ed25519` private key block. This is data. -/

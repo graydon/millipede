@@ -630,7 +630,7 @@ public theorem canonical_kexInitP : Parser.Canonical kexInitP encodeKexInitSpec 
 /-- Every wire input accepted by `parseKexInitSpec` equals `encodeKexInitSpec k`. -/
 public theorem parseKexInitSpec_canonical {bs : List UInt8} {k : KexInitSpec}
     (h : parseKexInitSpec bs = some k) : bs = encodeKexInitSpec k :=
-  Parser.canonical_within canonical_kexInitP h
+  Parser.canonical_within ⟨_, _, canonical_kexInitP⟩ h
 
 /-- `parseKexInitSpec` lifted to a whole-input `Parser` is `Parser.Canonical`. -/
 public theorem canonical_parseKexInitSpec :
@@ -646,13 +646,13 @@ public theorem canonical_parseKexInitSpec :
 /-- Two byte lists that decode to the same `KexInitSpec` are identical. -/
 public theorem parseKexInitSpec_unique {b₁ b₂ : List UInt8} {k : KexInitSpec}
     (h₁ : parseKexInitSpec b₁ = some k) (h₂ : parseKexInitSpec b₂ = some k) : b₁ = b₂ :=
-  Parser.canonical_unique canonical_parseKexInitSpec (v := k) (by simp [h₁]) (by simp [h₂])
+  Parser.canonical_unique ⟨_, _, canonical_parseKexInitSpec⟩ (v := k) (by simp [h₁]) (by simp [h₂])
 
 /-- `parseKexInitSpec` rejects trailing bytes appended to a valid `KexInitSpec`. -/
 public theorem parseKexInitSpec_no_trailing {b extra : List UInt8} {k : KexInitSpec}
     (h₁ : parseKexInitSpec b = some k) (h₂ : parseKexInitSpec (b ++ extra) = some k) :
     extra = [] :=
-  Parser.canonical_no_trailing canonical_parseKexInitSpec (b := b) (v := k)
+  Parser.canonical_no_trailing ⟨_, _, canonical_parseKexInitSpec⟩ (b := b) (v := k)
     (by simp [h₁]) (by simp [h₂])
 
 /-- `kexInitP` inverts `encodeKexInitSpec` on every well-formed `KexInitSpec` followed by `tail`. -/

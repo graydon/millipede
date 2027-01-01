@@ -103,9 +103,14 @@ Applies `Io.Reactor.prefixInvariant` to `sshServer_reactor_traces`. -/
 public theorem sshServer_headline_invariant (ctx : SshServerHeadlineCtx) {P : List Event → Prop}
     (gives : Trace.Gives sshServerInv P) :
     ∀ trace, ctx.machine.PrefixTraces ctx.start trace → P trace :=
-  Io.Reactor.prefixInvariant (init := ⟨serverInit.Pre, serverInit.Post⟩) (step :=
-    ⟨serverStep.Pre, serverStep.Post⟩) ctx.holds ctx.obligations
-    ⟨ctx.initContract, ctx.stepContract⟩ ctx.meets ctx.starts sshServer_reactor_traces gives
+  let ref : Io.ReactorRefinement ServerRoot sshServer P :=
+    { init := ⟨serverInit.Pre, serverInit.Post⟩
+      step := ⟨serverStep.Pre, serverStep.Post⟩
+      assumed := fun _ => True
+      inv := sshServerInv
+      traces := sshServer_reactor_traces
+      gives }
+  Io.Reactor.prefixInvariant ref (Io.ReactorHeadline.ofHeadlineCtx ctx rfl rfl rfl)
 
 /-- `A1`: Pre-auth `serverStep` trace confinement (`PreAuthFsSafe` excludes all 13 FS externs:
 `mp_open`, `mp_open_beneath`, `mp_lstat_path`, `mp_lstat_beneath`, `mp_mkdirat`,
@@ -147,9 +152,14 @@ Applies `Io.Reactor.prefixInvariant` to `sshClient_reactor_traces`. -/
 public theorem sshClient_headline_invariant (ctx : SshClientHeadlineCtx) {P : List Event → Prop}
     (gives : Trace.Gives sshClientInv P) :
     ∀ trace, ctx.machine.PrefixTraces ctx.start trace → P trace :=
-  Io.Reactor.prefixInvariant (init := ⟨clientInit.Pre, clientInit.Post⟩) (step :=
-    ⟨clientStep.Pre, clientStep.Post⟩) ctx.holds ctx.obligations
-    ⟨ctx.initContract, ctx.stepContract⟩ ctx.meets ctx.starts sshClient_reactor_traces gives
+  let ref : Io.ReactorRefinement ClientRoot sshClient P :=
+    { init := ⟨clientInit.Pre, clientInit.Post⟩
+      step := ⟨clientStep.Pre, clientStep.Post⟩
+      assumed := fun _ => True
+      inv := sshClientInv
+      traces := sshClient_reactor_traces
+      gives }
+  Io.Reactor.prefixInvariant ref (Io.ReactorHeadline.ofHeadlineCtx ctx rfl rfl rfl)
 
 /-- `A3`: Determinism of KEX negotiation, canonical `KEXINIT` parsing, and pre-auth / pre-subsystem
 state-machine rejection. -/

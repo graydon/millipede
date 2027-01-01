@@ -2598,14 +2598,14 @@ private theorem take_set2 {n : Nat} (v : Vector UInt8 n) (b0 b1 : UInt8) (h : 2 
     Proof.take_set_succ (pos := 0) v b0 (by omega)]
   rfl
 
-private theorem take_set3 {n : Nat} (v : Vector UInt8 n) (b0 b1 b2 : UInt8) (h : 3 ≤ n) :
+private theorem take_set3 {n : Nat} {v : Vector UInt8 n} {b0 b1 b2 : UInt8} (h : 3 ≤ n) :
     (((v.set 0 b0 (by omega)).set 1 b1 (by omega)).set 2 b2 (by omega)).toList.take 3 =
       [b0, b1, b2] := by
   rw [Proof.take_set_succ (pos := 2) _ b2 (by omega),
     Proof.take_set_succ (pos := 1) _ b1 (by omega), Proof.take_set_succ (pos := 0) v b0 (by omega)]
   rfl
 
-private theorem take_set4 {n : Nat} (v : Vector UInt8 n) (b0 b1 b2 b3 : UInt8) (h : 4 ≤ n) :
+private theorem take_set4 {n : Nat} {v : Vector UInt8 n} {b0 b1 b2 b3 : UInt8} (h : 4 ≤ n) :
     ((((v.set 0 b0 (by omega)).set 1 b1 (by omega)).set 2 b2 (by omega)).set 3 b3
             (by omega)).toList.take
         4 =
@@ -2656,8 +2656,7 @@ mp prove encodeScalar by
   case post.else.else.else.then.else =>
     exact
       encodeScalar_ok_branch
-        ⟨encodeScalarSpec_eq3 h_else h_else_2 hsur h_then, rfl, by omega,
-          take_set3 _ _ _ _ (by omega)⟩
+        ⟨encodeScalarSpec_eq3 h_else h_else_2 hsur h_then, rfl, by omega, take_set3 (by omega)⟩
   case post.else.else.else.else.then.then =>
     exact
       encodeScalar_err_short 4
@@ -2666,7 +2665,7 @@ mp prove encodeScalar by
     exact
       encodeScalar_ok_branch
         ⟨encodeScalarSpec_eq4 ⟨h_else, h_else_2, hsur, h_else_4, h_then⟩, rfl, by omega,
-          take_set4 _ _ _ _ _ (by omega)⟩
+          take_set4 (by omega)⟩
   case post.else.else.else.else.else =>
     exact
       encodeScalar_err_invalid

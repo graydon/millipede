@@ -1372,24 +1372,36 @@ private theorem u8_hi_nibble_eq (b : UInt8) : (b.toUInt64 >>> 4).toUInt8 = b >>>
 
 /-! ## Executable unsigned decimal `mp def`s -/
 
+/-- Active-extraction invariant for `formatDecRev` while `isDone = false`. This is proof-only
+evidence. -/
+private structure FormatDecRevRunning (orig cur len steps : Nat) (buf : List UInt8) : Prop where
+  /-- one digit has been extracted per loop step -/
+  stepsEq : steps = len
+  /-- once at least one digit has been extracted, the remaining value is positive -/
+  posAfterStep : 0 < steps → 1 ≤ cur
+  /-- the remaining value fits in the remaining fuel digits -/
+  remBound : cur < 10 ^ (20 - steps)
+  /-- combining extracted digits with the remaining value recovers `formatDecNatAux 20 orig []` -/
+  digitsEq : formatDecNatAux 20 orig [] = formatDecNatAux (20 - steps) cur (buf.take len).reverse
+
 /-- Loop invariant for `formatDecRev`, tracking reverse-order digit extraction into a 20-byte
-scratch array against `formatDecNatAux`. -/
-private def FormatDecRevInv (orig cur len : Nat) (isDone : Bool) (steps : Nat) (buf : List UInt8) :
-    Prop :=
-  len ≤ steps ∧
-    steps ≤ 20 ∧
-    (isDone = false →
-      steps = len ∧
-        (0 < steps → 1 ≤ cur) ∧
-        cur < 10 ^ (20 - steps) ∧
-        formatDecNatAux 20 orig [] = formatDecNatAux (20 - steps) cur (buf.take len).reverse) ∧
-    (isDone = true → 1 ≤ len ∧ formatDecNatAux 20 orig [] = (buf.take len).reverse)
+scratch array against `formatDecNatAux`. This is proof-only evidence. -/
+private structure FormatDecRevInv (orig cur len : Nat) (isDone : Bool) (steps : Nat)
+    (buf : List UInt8) : Prop where
+  /-- extracted digit count never exceeds steps taken -/
+  lenLe : len ≤ steps
+  /-- steps taken never exceed the 20-digit buffer -/
+  stepsLe : steps ≤ 20
+  /-- invariant while extraction is still running -/
+  running : isDone = false → FormatDecRevRunning orig cur len steps buf
+  /-- invariant once extraction has finished -/
+  finished : isDone = true → 1 ≤ len ∧ formatDecNatAux 20 orig [] = (buf.take len).reverse
 
 private theorem formatDecRevInv_step_done {orig cur len steps : Nat} {buf : List UInt8}
     (hinv : FormatDecRevInv orig cur len true steps buf) (hlt : steps < 20) :
     FormatDecRevInv orig cur len true (steps + 1) buf := by
-  rcases hinv with ⟨hle, _, _, hd⟩
-  exact ⟨by omega, by omega, (fun h => by cases h), hd⟩
+  have hle := hinv.lenLe
+  exact ⟨by omega, by omega, (fun h => by cases h), hinv.finished⟩
 
 private theorem formatDecRevInv_step_last {orig cur len steps : Nat} {buf : Vector UInt8 20}
     (hinv : FormatDecRevInv orig cur len false steps buf.toList) (hlt : steps < 20)
@@ -1397,10 +1409,12 @@ private theorem formatDecRevInv_step_last {orig cur len steps : Nat} {buf : Vect
     FormatDecRevInv orig cur (len + 1) true (steps + 1)
       (buf.set len (decDigitByte (cur % 10))
           (by
-            have := hinv.1
+            have := hinv.lenLe
             omega)).toList := by
-  rcases hinv with ⟨hle, _, hf, _⟩
-  rcases hf rfl with ⟨hseq, _, _, hfmt⟩
+  have hle := hinv.lenLe
+  have hrun := hinv.running rfl
+  have hseq := hrun.stepsEq
+  have hfmt := hrun.digitsEq
   refine ⟨by omega, by omega, (fun h => by cases h), fun _ => ⟨by omega, ?_⟩⟩
   rw [Proof.take_set_succ (pos := len) buf _ (by omega), List.reverse_append,
     List.reverse_singleton, List.singleton_append]
@@ -1413,10 +1427,13 @@ private theorem formatDecRevInv_step_cont {orig cur len steps : Nat} {buf : Vect
     FormatDecRevInv orig (cur / 10) (len + 1) false (steps + 1)
       (buf.set len (decDigitByte (cur % 10))
           (by
-            have := hinv.1
+            have := hinv.lenLe
             omega)).toList := by
-  rcases hinv with ⟨hle, _, hf, _⟩
-  rcases hf rfl with ⟨hseq, _, hpow, hfmt⟩
+  have hle := hinv.lenLe
+  have hrun := hinv.running rfl
+  have hseq := hrun.stepsEq
+  have hpow := hrun.remBound
+  have hfmt := hrun.digitsEq
   refine ⟨by omega, by omega, fun _ => ⟨by omega, fun _ => by omega, ?_, ?_⟩, fun h => by cases h⟩
   · have hp : 10 ^ (20 - steps) = 10 ^ (20 - (steps + 1)) * 10 := by
       rw [show 20 - steps = (20 - (steps + 1)) + 1 by omega, Nat.pow_succ]
@@ -1475,19 +1492,20 @@ mp prove formatDecRev by
     simp only [htd]
     exact formatDecRevInv_step_done hinvT (by omega)
   case loop_exit =>
-    rcases hinv with ⟨hle, _, hf, ht⟩
+    have hle := hinv.lenLe
     cases isDone' with
     | false =>
-      rcases hf rfl with ⟨_, hpos, hpow, _⟩
-      have h1 := hpos (by omega)
+      have hrun := hinv.running rfl
+      have h1 := hrun.posAfterStep (by omega)
+      have hpow := hrun.remBound
       simp at hpow
       omega
     | true =>
-      rcases ht rfl with ⟨h1, hfmt⟩
+      rcases hinv.finished rfl with ⟨h1, hfmt⟩
       exact ⟨h1, hle, by simpa [formatDecU64Spec, UInt64.ofNat_toNat] using hfmt.symm⟩
   all_goals
-    try have _hlen := hinv.1
-    try have _hsteps := hinv.2.1
+    try have _hlen := hinv.lenLe
+    try have _hsteps := hinv.stepsLe
     mp_arith [UInt64.toNat_mod, UInt64.toNat_toUInt8, UInt64.reduceToNat, UInt8.reduceToNat]
 
 private theorem reverse_take_append {α : Type} (l : List α) (n i : Nat) (hn : n ≤ l.length)
