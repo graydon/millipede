@@ -92,11 +92,11 @@ public structure Lz4Model where
 public def Lz4Root.model (r : Lz4Root) : Lz4Model :=
   ⟨r.crc, r.done⟩
 
-mp extern c "mp_getbyte" getByte (fd : UInt64) stack 64 cost 64 : UInt64
+mp extern c "mp_getbyte"getByte (fd : UInt64) stack 64 cost 64 : UInt64
 
-mp extern c "mp_putbyte" putByte (fd : UInt64) (b : UInt64) stack 64 cost 256 : UInt64
+mp extern c "mp_putbyte"putByte (fd : UInt64) (b : UInt64) stack 64 cost 256 : UInt64
 
-mp extern c "mp_flush" flush (fd : UInt64) stack 64 cost 1024 : UInt64
+mp extern c "mp_flush"flush (fd : UInt64) stack 64 cost 1024 : UInt64
 
 mp extern syscall 60 exit (status : UInt64) : UInt64
 
@@ -268,8 +268,7 @@ private theorem rootFn_core_triple {R : Type} [Data R] [Data.Inj R] (rc : RootCa
     Std.WP.Triple
       (Effect.call rc.ctx (.fn rc.spec.fnName) rc.spec.sig [Data.toVal r] w fun b : R × Lz4Root =>
         (Data.toVal b.1, [Data.toVal b.2]))
-      (rc.spec.pre r)
-      (fun v => ∃ ev, v.2 = w ++ ev ∧ rc.spec.post r v.1.1 v.1.2 w ev rc.ctx.width)
+      (rc.spec.pre r) (fun v => ∃ ev, v.2 = w ++ ev ∧ rc.spec.post r v.1.1 v.1.2 w ev rc.ctx.width)
       Lean.Order.bot :=
   Millipede.Effect.triple_weaken
     (Millipede.Effect.call_triple (vals := fun x : Lz4Root => [Data.toVal x]) rc.hspec
@@ -322,7 +321,8 @@ mp prove readRawBlock by
     exact
       ⟨by simp [Guard.Tracks.holds, Guard.Admits.holds], ⟨fun _ => rfl, by omega⟩, [], by simp, by
         simpa using pureEvents_nil⟩
-  case loop_step.i =>
+  case
+    loop_step.i =>
     simp only [decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.reduceToNat] at h_then
     obtain ⟨htracks, hcnt, hworld⟩ := hinv
     obtain ⟨ev, hw, hpe⟩ := hworld
@@ -387,8 +387,8 @@ private theorem readRawBlock_core_triple (ctx : Core.Ctx) (raw : Arr UInt8 block
           Core.Sig.admitsArgs, Core.admitsArgList, Core.Ty.admitsPassed, Bool.and_true]⟩)
     (fun _ h => h)
 
-private theorem readArr_branch_next {cap : Nat} {ρ : Type}
-    {out : World × Arr UInt8 cap × usize} (st : Io.StdioLoop.ReadArrStep cap)
+private theorem readArr_branch_next {cap : Nat} {ρ : Type} {out : World × Arr UInt8 cap × usize}
+    (st : Io.StdioLoop.ReadArrStep cap)
     (hite :
       (if decide (st.rc.n ≤ st.idx) = true then
           pure (@Loop.Step.brk ρ (World × Arr UInt8 cap × usize) st.s)
@@ -440,8 +440,9 @@ mp prove readField by
     rw [hstep] at hite
     dsimp only [Millipede.Branch.arm] at hite
     have hn_le : n ≤ headerSize := by simpa [readField.Pre] using ‹readField.Pre field n›.1
-    exact readArr_branch_next
-      ⟨⟨getByte.sig, ctx, w, n, by decide, hn_le, hget⟩, i, pref, suff, _, hsp.1.symm, hinv⟩ hite
+    exact
+      readArr_branch_next
+        ⟨⟨getByte.sig, ctx, w, n, by decide, hn_le, hget⟩, i, pref, suff, _, hsp.1.symm, hinv⟩ hite
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
     rename_i step arr_v a hstep
@@ -462,8 +463,8 @@ mp prove readField by
       obtain ⟨_, _⟩ := Range.split_usize hsplit
       have h1_one : Scalar.toNat (1 : usize) = 1 := by decide
       try
-        simp only [readField.Pre, headerSize, Scalar.toNat_usize, h1_one, Scalar.bound,
-          sizeMax_eq, decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
+        simp only [readField.Pre, headerSize, Scalar.toNat_usize, h1_one, Scalar.bound, sizeMax_eq,
+          decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
           UInt64.reduceToNat] at *
       exfalso
       omega
@@ -513,8 +514,9 @@ mp prove readPacked by
     rw [hstep] at hite
     dsimp only [Millipede.Branch.arm] at hite
     have hn_le : n ≤ packedMax := by simpa [readPacked.Pre] using ‹readPacked.Pre packed n›.1
-    exact readArr_branch_next
-      ⟨⟨getByte.sig, ctx, w, n, by decide, hn_le, hget⟩, i, pref, suff, _, hsp.1.symm, hinv⟩ hite
+    exact
+      readArr_branch_next
+        ⟨⟨getByte.sig, ctx, w, n, by decide, hn_le, hget⟩, i, pref, suff, _, hsp.1.symm, hinv⟩ hite
   case loop_step.i =>
     have hsp := Range.split_usize hsplit
     rename_i step arr_v a hstep
@@ -535,8 +537,8 @@ mp prove readPacked by
       obtain ⟨_, _⟩ := Range.split_usize hsplit
       have h1_one : Scalar.toNat (1 : usize) = 1 := by decide
       try
-        simp only [readPacked.Pre, packedMax, Scalar.toNat_usize, h1_one, Scalar.bound,
-          sizeMax_eq, decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
+        simp only [readPacked.Pre, packedMax, Scalar.toNat_usize, h1_one, Scalar.bound, sizeMax_eq,
+          decide_eq_true_eq, UInt64.le_iff_toNat_le, UInt64.lt_iff_toNat_lt,
           UInt64.reduceToNat] at *
       exfalso
       omega
@@ -568,13 +570,14 @@ private structure CoreSpecCtx (fnName : String) (spec : Core.Spec) where
 
 open Std.WP in
 private theorem readField_core_triple
-    (c : CoreSpecCtx "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField"
-      readField.coreSpec)
+    (c :
+      CoreSpecCtx "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField"
+        readField.coreSpec)
     (field : Arr UInt8 headerSize) (n : usize) (w : World) :
     Std.WP.Triple
       (Effect.call c.ctx
-        (.fn "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField")
-        readField.sig [Data.toVal field, Data.toVal n] w fun b : usize × Arr UInt8 headerSize =>
+        (.fn "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField") readField.sig
+        [Data.toVal field, Data.toVal n] w fun b : usize × Arr UInt8 headerSize =>
         (Data.toVal b.1, [Data.toVal b.2]))
       (n ≤ headerSize ∧ n < 2 ^ 32)
       (fun v => ∃ ev, v.2 = w ++ ev ∧ readField.Post field n v.1.1 v.1.2 w ev c.ctx.width)
@@ -587,8 +590,9 @@ private theorem readField_core_triple
 
 open Std.WP in
 private theorem readPacked_core_triple
-    (c : CoreSpecCtx "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readPacked"
-      readPacked.coreSpec)
+    (c :
+      CoreSpecCtx "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readPacked"
+        readPacked.coreSpec)
     (packed : Arr UInt8 packedMax) (n : usize) (w : World) :
     Std.WP.Triple
       (Effect.call c.ctx
@@ -740,7 +744,7 @@ mp prove compressInit by
     rw [hk]
     decide
   · obtain ⟨hk, htake⟩ := ‹putHeader.Post _ _ _›
-    obtain ⟨ev, hev, hpe⟩ := ‹∃ ev, _ ∧ emitSlice.Post _ _ _ _ _›
+    obtain ⟨ev, hev, hpe⟩ := ‹∃ ev, _ ∧ emitSlice.Post _ () w ev ctx.width›
     refine ⟨ev, hev, ?_⟩
     unfold emitSlice.Post at hpe
     have hslice : ‹Slice UInt8›.toList = Spec.headerBytes := by
@@ -873,16 +877,16 @@ private theorem lz4cRunning_step_packed (st : Lz4cPackedStep) :
     exact UInt64.toNat_inj.mp (by simpa [rawSlice] using hcrc')
 
 private theorem compressBlock_slice_eq {k : Nat} {packed : Arr UInt8 packedMax} {sl : Slice UInt8}
-    (hk : k ≤ packedMax)
-    (h : (Op.span 0 k packedMax >>= Op.spanElems packed) = some sl) :
+    (hk : k ≤ packedMax) (h : (Op.span 0 k packedMax >>= Op.spanElems packed) = some sl) :
     sl.toList = packed.toList.take k := by
   rcases Option.bind_eq_some_iff.mp h with ⟨sp, hsp, hsl⟩
   rw [Op.span, ite_eq_left ⟨Nat.zero_le k, hk⟩] at hsp
   cases hsp
   rw [Op.spanElems, Op.sliceArr,
-    dite_eq_left (by
-      simp only [sizeMax_eq, packedMax] at hk ⊢
-      omega)] at hsl
+    dite_eq_left
+      (by
+        simp only [sizeMax_eq, packedMax] at hk ⊢
+        omega)] at hsl
   simp only [pure, Option.some.injEq] at hsl
   rw [← hsl]
   simp
@@ -929,24 +933,26 @@ private structure CompressThenCtx where
         tryPackBlock.Post raw' len r.hashes r.packed r.crc k hashes' packed' crc')
       Lean.Order.bot
   /-- `emitSlice` core triple -/
-  hemit : ∀ (sl : Slice UInt8) (w' : World),
-    Std.WP.Triple
-      (Effect.call ctx
-        (.fn "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.emitSlice") emitSlice.sig
-        [Data.toVal sl] w' fun b : PUnit => (Data.toVal b, []))
-      True (fun v => ∃ ev, v.2 = w' ++ ev ∧ emitSlice.Post sl v.1 w' ev ctx.width) Lean.Order.bot
+  hemit :
+    ∀ (sl : Slice UInt8) (w' : World),
+      Std.WP.Triple
+        (Effect.call ctx
+          (.fn "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.emitSlice")
+          emitSlice.sig [Data.toVal sl] w' fun b : PUnit => (Data.toVal b, []))
+        True (fun v => ∃ ev, v.2 = w' ++ ev ∧ emitSlice.Post sl v.1 w' ev ctx.width) Lean.Order.bot
   /-- monadic evaluation of the `len > 0` branch -/
   hbranch :
     (do
-      let r1 ← packRun
-      let (k, rest) := r1
-      let (hashes', packed', crc') := rest
-      let sp ← Op.span 0 k packedMax
-      let sl ← Op.spanElems packed' sp
-      let r2 ← Effect.call ctx
-        (.fn "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.emitSlice") emitSlice.sig
-        [Data.toVal sl] (w ++ evRead) fun b : PUnit => (Data.toVal b, [])
-      pure (r2.2, r2.1, ⟨raw', packed', hashes', crc', r.field, r.done⟩)) =
+        let r1 ← packRun
+        let (k, rest) := r1
+        let (hashes', packed', crc') := rest
+        let sp ← Op.span 0 k packedMax
+        let sl ← Op.spanElems packed' sp
+        let r2 ←
+          Effect.call ctx
+              (.fn "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.emitSlice")
+              emitSlice.sig [Data.toVal sl] (w ++ evRead) fun b : PUnit => (Data.toVal b, [])
+        pure (r2.2, r2.1, ⟨raw', packed', hashes', crc', r.field, r.done⟩)) =
       some (wOut, u, r')
 
 private theorem compressBlock_then_step (c : CompressThenCtx) :
@@ -962,10 +968,8 @@ private theorem compressBlock_then_step (c : CompressThenCtx) :
       (fun _ => ⟨c.hread.1, Nat.lt_of_le_of_lt c.hread.1 (by decide)⟩) hr1
   obtain ⟨_, hk_le, _⟩ := hpack_post.2
   have hsl_eq := compressBlock_slice_eq hk_le (Option.bind_eq_some_iff.mpr ⟨sp, hsp, hsl⟩)
-  obtain ⟨ev_e, hev_e, hpe_e⟩ :=
-    Triple.post_of_eq_some r2 (c.hemit sl _) (fun _ => trivial) hr2
-  have hw_eq : c.wOut = c.w ++ (c.evRead ++ ev_e) := by
-    rw [← hpure.1, hev_e, List.append_assoc]
+  obtain ⟨ev_e, hev_e, hpe_e⟩ := Triple.post_of_eq_some r2 (c.hemit sl _) (fun _ => trivial) hr2
+  have hw_eq : c.wOut = c.w ++ (c.evRead ++ ev_e) := by rw [← hpure.1, hev_e, List.append_assoc]
   have hrmid : c.r' = ⟨c.raw', packed', hashes', crc', c.r.field, c.r.done⟩ := hpure.2.2.symm
   refine ⟨c.evRead ++ ev_e, hw_eq, by rw [hrmid], fun hpre => ?_⟩
   have hmid :=
@@ -1015,7 +1019,9 @@ mp prove compressBlock by
         packedMax] at *
       omega
   all_goals try decide
-  · have hpack_p := ‹tryPackBlock.Post _ _ r.hashes r.packed r.crc _ _ _ _›
+  · have hpack_p :=
+      ‹tryPackBlock.Post _ _ r.hashes r.packed r.crc (result := _) (hashes' := _) (packed' := _)
+          (crc' := _)›
     obtain ⟨_, hk_le, _⟩ := hpack_p.2
     simp only [packedMax] at hk_le
     exact ⟨by omega, by simp [sizeMax_eq]⟩
@@ -1025,9 +1031,11 @@ mp prove compressBlock by
     split at hif
     · rename_i hpos
       dsimp only [Millipede.Branch.arm] at hif
-      exact compressBlock_then_step
-        ⟨ctx, w, r, _, _, _, _, _, _, h_pre, of_decide_eq_true hpos, hread_p,
-          _, hpack _ _ r.hashes r.packed r.crc, hemit, hif⟩
+      exact
+        compressBlock_then_step
+          { ctx, w, r, r' := _, raw' := _, len := _, evRead := _, wOut := _, u := _, hdone := h_pre,
+            hpos := of_decide_eq_true hpos, hread := hread_p, packRun := _,
+            hpack := hpack _ _ r.hashes r.packed r.crc, hemit, hbranch := hif }
     · rename_i hneg
       simp only [Millipede.Branch.arm, pure, Option.some.injEq, Prod.mk.injEq] at hif
       simp only [decide_eq_true_eq, Nat.not_lt, Nat.le_zero] at hneg
@@ -1062,8 +1070,9 @@ mp prove compressFinish by
     decide
   · simp [finish.Pre]
   · obtain ⟨ht_len, ht_bytes⟩ := ‹putTrailer.Post r.packed r.crc _ _›
-    obtain ⟨ev1, rfl, hemit_tr⟩ := ‹∃ ev, _ ∧ emitSlice.Post _ _ _ _ _›
-    obtain ⟨ev2, rfl, hfin_p⟩ := ‹∃ ev, _ ∧ finish.Post _ _ _ _ _›
+    obtain ⟨ev1, rfl, hemit_tr⟩ := ‹∃ ev, _ = w ++ ev ∧ emitSlice.Post _ _ w ev ctx.width›
+    obtain ⟨ev2, rfl, hfin_p⟩ :=
+      ‹∃ ev, _ = (w ++ ev1) ++ ev ∧ finish.Post exitOk _ (w ++ ev1) ev ctx.width›
     have hsl := slice_toList_eq_take ‹if 0 = 0 ∧ _ - 0 = packedMax then _ else _›
     rw [ht_len] at hsl
     refine ⟨ev1 ++ ev2, by simp only [List.append_assoc], rfl, fun hpre => ?_⟩
@@ -1346,16 +1355,18 @@ private theorem decompressInit_ok {field : Arr UInt8 headerSize} {ev : List Even
     Lz4dRunning crcMask ev := by
   simp only [checkHeader.Post, true_iff] at hchk
   rw [List.take_of_length_le (by simp [headerSize]), hchk] at hpe
-  refine ⟨hpe.1, [], by simpa using hpe.2.2, fun _ => by simp [hpe.2.1], by
-    simp [hpe.2.1]
-    decide⟩
+  refine
+    ⟨hpe.1, [], by simpa using hpe.2.2, fun _ => by simp [hpe.2.1], by
+      simp [hpe.2.1]
+      decide⟩
 
 mp prove decompressInit by
   intro ctx hm w
   have hread :=
     readField_core_triple
-      ⟨ctx, hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField"
-        readField.coreSpec (by simp [decompressInit.specs])⟩
+      ⟨ctx,
+        hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField"
+          readField.coreSpec (by simp [decompressInit.specs])⟩
   dsimp only at hread
   have hfin :=
     finish_core_triple ctx (hspec :=
@@ -1381,17 +1392,17 @@ mp prove decompressInit by
         ⟨_, by
           try simp only [List.append_assoc]
           try rfl, ?_⟩
-      have hread_p := ‹readField.Post _ _ _ _ _ _ _›
-      have hfin_p := ‹finish.Post _ _ _ _ _›
+      have hread_p := ‹readField.Post _ headerSize _ _ w _ ctx.width›
+      have hfin_p := ‹finish.Post exitMalformed _ _ _ ctx.width›
       unfold decompressInit.Post
       dsimp only [Lz4dStateOk, Lz4Root.model]
       rw [ite_eq_left rfl]
       unfold finish.Post at hfin_p
-      exact lz4dTraceOk_of_exit hread_p.2.1 hfin_p (Or.inr (Or.inl rfl))
-        (fun h => absurd h (by decide))
+      exact
+        lz4dTraceOk_of_exit hread_p.2.1 hfin_p (Or.inr (Or.inl rfl)) (fun h => absurd h (by decide))
   · subst_vars
     refine ⟨_, rfl, ?_⟩
-    have hread_p := ‹readField.Post _ _ _ _ _ _ _›
+    have hread_p := ‹readField.Post _ headerSize _ _ w _ ctx.width›
     unfold decompressInit.Post
     dsimp only [Lz4dStateOk, Lz4Root.model]
     rw [ite_eq_right Bool.false_ne_true]
@@ -1446,7 +1457,7 @@ private theorem decompressTrailer_ok (c : DecompressTrailerOkCtx) :
   have hdb_pre := hrest.1
   have hcrc_pre := hrest.2
   have hchk :
-      c.packed.toList.take fieldSize = Spec.le32 (Spec.crc32 (Io.StdioEvent.outputBytes c.pre)) := by
+    c.packed.toList.take fieldSize = Spec.le32 (Spec.crc32 (Io.StdioEvent.outputBytes c.pre)) := by
     have hpost := c.hchk
     simp only [checkTrailer.Post, true_iff] at hpost
     rw [hcrc_pre] at hpost
@@ -1456,13 +1467,15 @@ private theorem decompressTrailer_ok (c : DecompressTrailerOkCtx) :
   rw [c.hgot] at hpe_r
   have hno_mid := Io.StdioLoop.noExit_append3 hno_pre c.hpe0.1 hpe_r.1
   have hfin_io := c.hfin.2.2
-  have hres := lz4dTraceOk_of_exit (status := exitOk) hno_mid c.hfin (Or.inl rfl) (by
-    intro _
-    have hdec_blocks := decodeBlocks_trailer hdb_pre hchk
-    have hhb : Spec.headerBytes.length = headerSize := by decide
-    simp [Io.StdioEvent.inputBytes_append, Io.StdioEvent.outputBytes_append, hin_pre, c.hpe0.2.2,
-      hpe_r.2.2, hfin_io.2, c.hpe0.2.1, hpe_r.2.1, hfin_io.1, List.append_assoc, Spec.decodeFrame,
-      List.take_left' hhb, List.drop_left' hhb, hdec_blocks])
+  have hres :=
+    lz4dTraceOk_of_exit (status := exitOk) hno_mid c.hfin (Or.inl rfl)
+      (by
+        intro _
+        have hdec_blocks := decodeBlocks_trailer hdb_pre hchk
+        have hhb : Spec.headerBytes.length = headerSize := by decide
+        simp [Io.StdioEvent.inputBytes_append, Io.StdioEvent.outputBytes_append, hin_pre,
+          c.hpe0.2.2, hpe_r.2.2, hfin_io.2, c.hpe0.2.1, hpe_r.2.1, hfin_io.1, List.append_assoc,
+          Spec.decodeFrame, List.take_left' hhb, List.drop_left' hhb, hdec_blocks])
   simpa [List.append_assoc] using hres
 
 set_option mp.autoProve false in
@@ -1497,8 +1510,7 @@ private theorem decompressTrailer_err {pre ev0 evTr evFin : List Event} {status 
     (hno : NoExit (pre ++ ev0 ++ evTr)) (hfin : ExitEventsStatus status evFin [] [])
     (hstat : status = exitMalformed ∨ status = exitBadCrc) :
     Lz4dTraceOk ((pre ++ ev0) ++ (evTr ++ evFin)) := by
-  have hne : status ≠ exitOk := by
-    rcases hstat with rfl | rfl <;> decide
+  have hne : status ≠ exitOk := by rcases hstat with rfl | rfl <;> decide
   simpa [List.append_assoc] using
     lz4dTraceOk_of_exit hno hfin (Or.inr hstat) (fun h => absurd h hne)
 
@@ -1506,8 +1518,9 @@ mp prove decompressTrailer by
   intro ctx hm w
   have hread :=
     readPacked_core_triple
-      ⟨ctx, hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readPacked"
-        readPacked.coreSpec (by simp [decompressTrailer.specs])⟩
+      ⟨ctx,
+        hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readPacked"
+          readPacked.coreSpec (by simp [decompressTrailer.specs])⟩
   dsimp only at hread
   have hfin :=
     finish_core_triple ctx (hspec :=
@@ -1528,20 +1541,22 @@ mp prove decompressTrailer by
   all_goals try simp [finish.Pre]
   · subst_vars
     refine exists_append_assoc ⟨rfl, fun pre ev0 hrun hpe0 => ?_⟩
-    have hread_p := ‹readPacked.Post _ _ _ _ _ _ _›
-    have hfin_p := ‹finish.Post _ _ _ _ _›
-    exact decompressTrailer_err (Io.StdioLoop.noExit_append3 hrun.1 hpe0.1 hread_p.2.1)
-      (by simpa [finish.Post, exitMalformed] using hfin_p) (Or.inl rfl)
+    have hread_p := ‹readPacked.Post _ fieldSize _ _ w _ ctx.width›
+    have hfin_p := ‹finish.Post exitMalformed _ _ _ ctx.width›
+    exact
+      decompressTrailer_err (Io.StdioLoop.noExit_append3 hrun.1 hpe0.1 hread_p.2.1)
+        (by simpa [finish.Post, exitMalformed] using hfin_p) (Or.inl rfl)
   · subst_vars
     refine exists_append_assoc ⟨rfl, fun pre ev0 hrun hpe0 => ?_⟩
-    have hread_p := ‹readPacked.Post _ _ _ _ _ _ _›
-    have hfin_p := ‹finish.Post _ _ _ _ _›
-    exact decompressTrailer_err (Io.StdioLoop.noExit_append3 hrun.1 hpe0.1 hread_p.2.1)
-      (by simpa [finish.Post, exitBadCrc] using hfin_p) (Or.inr rfl)
+    have hread_p := ‹readPacked.Post _ fieldSize _ _ w _ ctx.width›
+    have hfin_p := ‹finish.Post exitBadCrc _ _ _ ctx.width›
+    exact
+      decompressTrailer_err (Io.StdioLoop.noExit_append3 hrun.1 hpe0.1 hread_p.2.1)
+        (by simpa [finish.Post, exitBadCrc] using hfin_p) (Or.inr rfl)
   · subst_vars
     refine exists_append_assoc ⟨rfl, fun pre ev0 hrun hpe0 => ?_⟩
-    have hread_p := ‹readPacked.Post _ _ _ _ _ _ _›
-    have hfin_p := ‹finish.Post _ _ _ _ _›
+    have hread_p := ‹readPacked.Post _ fieldSize _ _ w _ ctx.width›
+    have hfin_p := ‹finish.Post exitOk _ _ _ ctx.width›
     have hgot : ‹usize› = fieldSize := by
       have : ¬‹usize› < 4 := by simpa using ‹¬decide (‹usize› < 4) = true›
       have : ‹usize› ≤ 4 := by simpa [fieldSize] using hread_p.1
@@ -1552,9 +1567,10 @@ mp prove decompressTrailer by
       cases ‹Bool› <;> simp_all
     have hchk := ‹checkTrailer.Post _ _ _›
     rw [hr_true] at hchk
-    exact decompressTrailer_ok
-      ⟨_, pre, ev0, _, _, _, _, hrun, hpe0, hread_p.2, hgot, hchk,
-        by simpa [finish.Post, exitOk] using hfin_p⟩
+    exact
+      decompressTrailer_ok
+        { crc := _, pre, ev0, evTr := _, evFin := _, packed := _, got := _, hrun, hpe0,
+          hpeR := hread_p.2, hgot, hchk, hfin := by simpa [finish.Post, exitOk] using hfin_p }
 
 private abbrev decompressTrailerSpec : RootCallSpec PUnit :=
   ⟨"_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.decompressTrailer",
@@ -1652,8 +1668,6 @@ private structure DecompressZeroCtx where
   gotHdr : usize
   /-- parsed block length -/
   size : UInt64
-  /-- prior trace -/
-  pre : List Event
   /-- world before reading the length -/
   w : World
   /-- events from reading the length -/
@@ -1662,8 +1676,6 @@ private structure DecompressZeroCtx where
   evT : List Event
   /-- target word width -/
   width : Core.Width
-  /-- running invariant before the step -/
-  hrun : Lz4dRunning r.crc pre
   /-- `readField` postcondition -/
   hread : readField.Post r.field fieldSize gotHdr field' w evF width
   /-- at least `fieldSize` bytes were read -/
@@ -1673,11 +1685,15 @@ private structure DecompressZeroCtx where
   /-- block length is zero -/
   hzero : (size == (0 : UInt64)) = true
   /-- `decompressTrailer` postcondition -/
-  htr : decompressTrailer.Post ⟨r.raw, r.packed, r.hashes, r.crc, field', r.done⟩ PUnit.unit r'
-    (w ++ evF) evT width
+  htr :
+    decompressTrailer.Post ⟨r.raw, r.packed, r.hashes, r.crc, field', r.done⟩ PUnit.unit r'
+      (w ++ evF) evT width
 
 private theorem decompressBlock_zero_step (c : DecompressZeroCtx) :
-    Lz4dStateOk c.r'.model (c.pre ++ (c.evF ++ c.evT)) := by
+    ∃ ev,
+      c.w ++ c.evF ++ c.evT = c.w ++ ev ∧
+        ∀ pre, Lz4dRunning c.r.crc pre → Lz4dStateOk c.r'.model (pre ++ ev) := by
+  refine exists_append_assoc fun pre hrun => ?_
   obtain ⟨hdone_t, hok_t⟩ := c.htr
   simp only [Lz4dStateOk, Lz4Root.model, hdone_t, ↓reduceIte]
   have hgot := Nat.le_antisymm c.hread.1 (Nat.not_lt.mp (by simpa [fieldSize] using c.hge))
@@ -1689,7 +1705,7 @@ private theorem decompressBlock_zero_step (c : DecompressZeroCtx) :
   simp only [UInt64.toNat_zero] at hdec
   have hsz := (Spec.eq_le32_of_decodeLE (by simp [fieldSize]) (by decide)).mp hdec
   rw [hsz] at hpe
-  simpa [List.append_assoc] using hok_t c.pre c.evF c.hrun hpe
+  simpa [List.append_assoc] using hok_t pre c.evF hrun hpe
 
 /-- Bundled evidence for decoding and emitting a data block in `decompressBlock`. This is a mix of
 data and proof-only evidence. -/
@@ -1714,8 +1730,6 @@ private structure DecompressDataCtx where
   size : UInt64
   /-- decompressed block size -/
   outLen : usize
-  /-- prior trace -/
-  pre : List Event
   /-- world before reading the length -/
   w : World
   /-- events from reading the length -/
@@ -1728,8 +1742,6 @@ private structure DecompressDataCtx where
   width : Core.Width
   /-- reactor has not finished yet -/
   hdone : ¬r.done = true
-  /-- running invariant before the step -/
-  hrun : Lz4dRunning r.crc pre
   /-- `readField` postcondition -/
   hreadF : readField.Post r.field fieldSize gotHdr field' w evF width
   /-- at least `fieldSize` bytes were read -/
@@ -1754,8 +1766,13 @@ private structure DecompressDataCtx where
   hemit : emitSlice.Post sl PUnit.unit ((w ++ evF) ++ evP) evE width
 
 private theorem decompressBlock_data_step (c : DecompressDataCtx) :
-    Lz4dStateOk (Lz4Root.model ⟨c.raw', c.packed', c.r.hashes, c.crc', c.field', c.r.done⟩)
-      (c.pre ++ (c.evF ++ (c.evP ++ c.evE))) := by
+    ∃ ev,
+      c.w ++ c.evF ++ c.evP ++ c.evE = c.w ++ ev ∧
+        ∀ pre,
+          Lz4dRunning c.r.crc pre →
+            Lz4dStateOk (Lz4Root.model ⟨c.raw', c.packed', c.r.hashes, c.crc', c.field', c.r.done⟩)
+              (pre ++ ev) := by
+  refine exists_append_assoc3 fun pre hrun => ?_
   have hdone_f : c.r.done = false := Bool.eq_false_iff.mpr c.hdone
   simp only [Lz4dStateOk, Lz4Root.model, hdone_f, Bool.false_eq_true, ↓reduceIte]
   have hgotF := Nat.le_antisymm c.hreadF.1 (Nat.not_lt.mp (by simpa [fieldSize] using c.hgeF))
@@ -1782,8 +1799,8 @@ private theorem decompressBlock_data_step (c : DecompressDataCtx) :
   rw [c.hsl] at hemit_p
   simpa [List.append_assoc] using
     lz4dRunning_block_step
-      ⟨c.r.crc, c.crc', c.pre, c.evF, c.evP, c.evE, c.packed', c.raw', c.size, c.outLen, c.hrun,
-        hpeF, hpeP, hemit_p, hpos_sz, hle_sz, hdec, by simpa [UInt64.ofNat_toNat] using hcrc'⟩
+      ⟨c.r.crc, c.crc', pre, c.evF, c.evP, c.evE, c.packed', c.raw', c.size, c.outLen, hrun, hpeF,
+        hpeP, hemit_p, hpos_sz, hle_sz, hdec, by simpa [UInt64.ofNat_toNat] using hcrc'⟩
 
 set_option mp.autoProve false in
 private mp def decompressBlock (r : &mut Lz4Root) requires ¬r.done = true ensures
@@ -1812,65 +1829,101 @@ private mp def decompressBlock (r : &mut Lz4Root) requires ¬r.done = true ensur
         else
           emitSlice (&r.raw[0...<outLen])
 
+/-- Close a one-read malformed-frame exit branch of `decompressBlock`. -/
+private theorem decompressBlock_malformed {crc crc' : UInt64} {ev evFin : List Event}
+    (hno : NoExit ev) (hfin : ExitEventsStatus exitMalformed evFin [] []) :
+    ∀ pre, Lz4dRunning crc pre → Lz4dStateOk ⟨crc', true⟩ (pre ++ (ev ++ evFin)) := by
+  intro pre hrun
+  simp only [Lz4dStateOk, ↓reduceIte]
+  simpa [List.append_assoc] using lz4dTraceOk_malformed hrun.1 hno hfin
+
+/-- Close a two-read malformed-frame exit branch of `decompressBlock`. -/
+private theorem decompressBlock_malformed2 {crc crc' : UInt64} {evF evP evFin : List Event}
+    (hnoF : NoExit evF) (hnoP : NoExit evP) (hfin : ExitEventsStatus exitMalformed evFin [] []) :
+    ∀ pre, Lz4dRunning crc pre → Lz4dStateOk ⟨crc', true⟩ (pre ++ (evF ++ (evP ++ evFin))) := by
+  intro pre hrun
+  simp only [Lz4dStateOk, ↓reduceIte]
+  simpa [List.append_assoc] using
+    lz4dTraceOk_malformed hrun.1 (Io.StdioLoop.noExit_append2 hnoF hnoP) hfin
+
+private abbrev fnReadField : String :=
+  "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField"
+
+private abbrev fnReadPacked : String :=
+  "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readPacked"
+
+private abbrev fnEmitSlice : String :=
+  "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.emitSlice"
+
+private abbrev fnFinish : String :=
+  "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.finish"
+
+open Std.WP in
+/-- Weaken a `Std.WP.Triple` whose precondition already holds to precondition `True`. -/
+private theorem triple_of_true_pre {α : Type} {m : Option α} {P : Prop} {Q : α → Prop}
+    (h : Std.WP.Triple m P Q Lean.Order.bot) (hp : P) : Std.WP.Triple m True Q Lean.Order.bot :=
+  Millipede.Effect.triple_weaken h (fun _ => hp) (fun _ hq => hq)
+
 mp prove decompressBlock by
   intro ctx hm w
-  have hreadF := readField_core_triple ⟨ctx, hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readField" readField.coreSpec (by simp [decompressBlock.specs])⟩
-  have hreadP := readPacked_core_triple ⟨ctx, hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.readPacked" readPacked.coreSpec (by simp [decompressBlock.specs])⟩
-  have htr := rootFn_core_triple ⟨decompressTrailerSpec, ctx, hm decompressTrailerSpec.fnName decompressTrailer.coreSpec (by simp [decompressBlock.specs])⟩
+  have hreadF := readField_core_triple ⟨ctx, hm fnReadField readField.coreSpec rfl⟩
+  have hreadP := readPacked_core_triple ⟨ctx, hm fnReadPacked readPacked.coreSpec rfl⟩
+  have htr := rootFn_core_triple ⟨decompressTrailerSpec, ctx, hm _ decompressTrailer.coreSpec rfl⟩
   dsimp only [decompressTrailerSpec] at hreadF hreadP htr
-  have hemit := emitSlice_core_triple ctx (hspec := hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.emitSlice" emitSlice.coreSpec (by simp [decompressBlock.specs]))
-  have hfin := finish_core_triple ctx (hspec := hm "_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.finish" finish.coreSpec (by simp [decompressBlock.specs]))
+  have hemit := emitSlice_core_triple ctx (hspec := hm fnEmitSlice emitSlice.coreSpec rfl)
+  have hfin := finish_core_triple ctx (hspec := hm fnFinish finish.coreSpec rfl)
   have hjoin := @Millipede.Guard.bindJoin_world_tracks _ ctx.width
-  have hlen := fun f => Millipede.Effect.triple_weaken (tryBlockLength.spec f) (fun (_ : True) => trivial) (fun _ h => h)
-  have hunp := fun p s raw crc => Millipede.Effect.triple_weaken (tryUnpackBlock.spec p s raw crc) (fun (_ : True) => trivial) (fun _ h => h)
+  have hlen := fun f => triple_of_true_pre (tryBlockLength.spec f) trivial
+  have hunp := fun p s raw c => triple_of_true_pre (tryUnpackBlock.spec p s raw c) trivial
   mp_vcgen [hreadF, hreadP, htr, hemit, hfin, Spec.bind_ite, hjoin, hlen, hunp]
-  all_goals try exact trivial
   all_goals try mp_split_hyps
-  all_goals try simp only [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds, List.self_eq_append_right, exists_eq, and_self, and_true]
-  all_goals
-    try
-      simp only [fieldSize, headerSize]
-      constructor <;> decide
-  all_goals try simp [finish.Pre]
   all_goals try exact h_pre
-  all_goals try exact Bool.eq_false_iff.mpr h_pre
   all_goals
     try
-      simp only [decide_eq_true_eq, UInt64.lt_iff_toNat_lt, UInt64.reduceToNat, sizeMax_eq] at *
+      simp only [Millipede.Guard.Tracks.holds, Millipede.Guard.Admits.holds,
+        List.self_eq_append_right, exists_eq, and_self, and_true, finish.Pre, h_pre,
+        Bool.eq_false_iff]
+  all_goals
+    try
+      try
+        simp only [fieldSize, headerSize, decide_eq_true_eq, UInt64.lt_iff_toNat_lt,
+          UInt64.reduceToNat, sizeMax_eq] at *
       try constructor <;> omega
       try omega
       done
   all_goals
     try
       subst_vars
-      refine ⟨_, by
-        try simp only [List.append_assoc]
-        try rfl, fun pre hrun => ?_⟩
-      have hfin_p := ‹finish.Post exitMalformed _ _ _ _›
-      simp only [Lz4dStateOk, Lz4Root.model, ↓reduceIte]
-      have hread_p := ‹readField.Post _ _ _ _ _ _ _›
+      have hfin_p := ‹finish.Post exitMalformed _ _ _ ctx.width›
+      have hread_p := ‹readField.Post _ fieldSize _ _ w _ ctx.width›
       try
-        have hreadp_p := ‹readPacked.Post _ _ _ _ _ _ _›
-        simpa [List.append_assoc] using lz4dTraceOk_malformed hrun.1
-          (Io.StdioLoop.noExit_append2 hread_p.2.1 hreadp_p.2.1) (by simpa [finish.Post, exitMalformed] using hfin_p)
-      try
-        simpa [List.append_assoc] using lz4dTraceOk_malformed hrun.1 hread_p.2.1
-          (by simpa [finish.Post, exitMalformed] using hfin_p)
+        have hreadp_p := ‹readPacked.Post _ (UInt64.toNat _) _ _ (w ++ _) _ ctx.width›
+        exact exists_append_assoc3 (decompressBlock_malformed2 hread_p.2.1 hreadp_p.2.1 hfin_p)
+      try exact exists_append_assoc (decompressBlock_malformed hread_p.2.1 hfin_p)
       done
   case post.else.then =>
     subst_vars
-    refine exists_append_assoc fun pre hrun =>
-      decompressBlock_zero_step ⟨_, _, _, _, _, pre, w, _, _, ctx.width, hrun,
-        ‹readField.Post _ _ _ _ _ _ _›, ‹¬decide (_ < fieldSize) = true›, ‹tryBlockLength.Post _ _›,
-        ‹(_ == (0 : UInt64)) = true›, ‹decompressTrailer.Post _ _ _ _ _ _›⟩
+    exact
+      decompressBlock_zero_step
+        { r := _, r' := _, field' := _, gotHdr := _, size := r, w, evF := _, evT := _,
+          width := ctx.width, hread := ‹readField.Post _ fieldSize _ _ w _ ctx.width›,
+          hge := ‹¬decide (_ < fieldSize) = true›, hlen := h_tryBlockLength,
+          hzero := ‹(_ == (0 : UInt64)) = true›,
+          htr := ‹decompressTrailer.Post _ _ _ (w ++ _) _ ctx.width› }
   case post.else.else.else.else.else =>
     subst_vars
-    refine exists_append_assoc3 fun pre hrun =>
-      decompressBlock_data_step ⟨_, _, _, _, _, _, _, _, _, _, pre, w, _, _, _, ctx.width, h_pre, hrun,
-        ‹readField.Post _ _ _ _ _ _ _›, ‹¬decide (_ < fieldSize) = true›, ‹tryBlockLength.Post _ _›,
-        ‹¬(_ == (0 : UInt64)) = true›, ‹¬decide (packedMax.toUInt64 < _) = true›, ‹readPacked.Post _ _ _ _ _ _ _›,
-        ‹¬decide (_ < UInt64.toNat _) = true›, ‹tryUnpackBlock.Post _ _ _ _ _ _ _›, ‹¬decide (blockMax < _) = true›,
-        slice_toList_eq_take ‹if 0 = 0 ∧ _ - 0 = blockMax then _ else _›, ‹emitSlice.Post _ _ _ _ _›⟩
+    exact
+      decompressBlock_data_step
+        { r := _, field' := _, packed' := _, raw' := _, crc' := _, sl := _, gotHdr := _,
+          gotBlk := _, size := r, outLen := _, w, evF := _, evP := _, evE := _, width := ctx.width,
+          hdone := h_pre, hreadF := ‹readField.Post _ fieldSize _ _ w _ ctx.width›,
+          hgeF := ‹¬decide (_ < fieldSize) = true›, hlen := h_tryBlockLength,
+          hne0 := ‹¬(_ == (0 : UInt64)) = true›, hleSz := ‹¬decide (packedMax.toUInt64 < _) = true›,
+          hreadP := ‹readPacked.Post _ r.toNat _ _ (w ++ _) _ ctx.width›,
+          hgeB := ‹¬decide (_ < r.toNat) = true›, hunp := h_tryUnpackBlock,
+          hleOut := ‹¬decide (blockMax < _) = true›,
+          hsl := slice_toList_eq_take ‹if 0 = 0 ∧ _ - 0 = blockMax then _ else _›,
+          hemit := ‹emitSlice.Post _ _ ((w ++ _) ++ _) _ ctx.width› }
 
 private abbrev decompressBlockSpec : RootCallSpec PUnit :=
   ⟨"_private.Millipede.Examples.Lz4.Lz4.0.Millipede.Examples.Lz4.decompressBlock",
