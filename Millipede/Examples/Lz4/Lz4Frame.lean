@@ -333,6 +333,25 @@ public mp def packBlock (raw : &(Arr UInt8 blockMax)) (len : usize)
   putLength (&mut packed[0...<fieldSize]) k
   return ok (k + fieldSize)
 
+/-- Normalise the full-or-prefix slice equality produced by `arr[0...<len]` into `xs = l.take len`. -/
+private theorem slice_eq_take_of_ite {len n : Nat} {l xs : List UInt8} (hl : l.length = n)
+    (hif : if len = n then xs = l else xs = l.take len) : xs = l.take len := by
+  by_cases h : len = n
+  · subst h
+    simp only [↓reduceIte] at hif
+    rw [hif, List.take_of_length_le (Nat.le_of_eq hl)]
+  · simpa [h] using hif
+
+/-- A `raw` prefix slice of length `len ≤ blockMax` has compressed bound within the payload
+region of `packed`. -/
+private theorem compressBound_slice_le_payload {len : Nat} {raw xs : List UInt8}
+    (hlen : len ≤ blockMax) (hraw : raw.length = blockMax)
+    (hif : if len = blockMax then xs = raw else xs = raw.take len) :
+    Spec.compressBound xs.length ≤ packedMax - fieldSize := by
+  have hxs := slice_eq_take_of_ite hraw hif
+  rw [hxs, List.length_take, hraw, Nat.min_eq_left hlen]
+  exact Spec.compressBound_le_packed hlen
+
 mp prove packBlock by
   mp_vcgen
   all_goals
@@ -344,13 +363,11 @@ mp prove packBlock by
         grind
         done
   mp_case pre.Millipede.Lib.crcTab.make => simp [crcTab.make.Pre]
-  mp_case pre.Millipede.Lib.crc32 =>
-    simp_all [crcTab.make.Post]
-    by_cases _hlen : len = 65536
-    · simp_all
-      try omega
-    · simp_all [List.length_take]
-      try omega
+  mp_case
+    pre.Millipede.Lib.crc32 =>
+    have hxs := slice_eq_take_of_ite (n := blockMax) Vector.length_toList ‹_›
+    simp_all [crcTab.make.Post, List.length_take]
+    try omega
   mp_case pre.Millipede.Examples.Lz4.putLength.ok
     obligation.ok =>
     have hk_le := (h_encodeBlock.2 _ rfl).1
@@ -363,43 +380,33 @@ mp prove packBlock by
       grind
       done
     all_goals
-      try simp only [packBlock.Post, crc32.Post, encodeBlock.Post, putLength.Post] at *
-      have hcb : Spec.compressBound len ≤ packedMax - fieldSize := Spec.compressBound_le_packed ‹_›
-      by_cases hlen : len = 65536 <;> simp only [hlen, ↓reduceIte] at *
-      all_goals
-        have _hdrop_nil : List.drop 66064 packed.toList = [] := by simp
-        obtain ⟨_k0, _hk0⟩ :=
-          h_encodeBlock.1 <| by
-            simp only [Slice.len]
-            simp only [*, Vector.length_toList, List.length_take, List.length_drop]
-            try simp only [Nat.min_eq_left (by omega : len ≤ 65536)]
-            try exact hcb
-            try simpa [packedMax, fieldSize] using hcb
-        obtain ⟨_hk_le, hk_enc⟩ := h_encodeBlock.2 _ rfl
-        have hk_ne := Spec.encodes_nonempty hk_enc
-        have hk_pos : 0 < _ := Nat.lt_of_lt_of_le hk_ne (List.length_take_le _ _)
-        refine ⟨by simp_all [List.take_of_length_le], ⟨_, rfl⟩, fun n hn => ?_⟩
-        cases hn
-        refine ⟨by omega, ?_, ?_, ?_⟩
-        · simp_all [Slice.len]
-          try omega
-        · simp only [Nat.add_comm _ fieldSize, List.take_add]
-          simp_all [Spec.frameBlock, Spec.le32_length, Slice.len, fieldSize]
-        · simp_all [Nat.add_sub_cancel, List.take_of_length_le, Spec.le32_length, fieldSize]
+      have hxs := slice_eq_take_of_ite (n := blockMax) Vector.length_toList ‹_›
+      simp only [packBlock.Post, crc32.Post, encodeBlock.Post, putLength.Post] at *
+      have _hdrop_nil : List.drop 66064 packed.toList = [] := by simp
+      obtain ⟨_hk_le, hk_enc⟩ := h_encodeBlock.2 _ rfl
+      have hk_pos : 0 < _ :=
+        Nat.lt_of_lt_of_le (Spec.encodes_nonempty hk_enc) (List.length_take_le _ _)
+      refine ⟨?_, ⟨_, rfl⟩, fun n hn => ?_⟩
+      · rw [h_crc32]
+        exact
+          congrArg (fun l => (crcFold crc.toNat.toUInt64 l).toNat)
+            (slice_eq_take_of_ite (n := blockMax) Vector.length_toList (by assumption))
+      cases hn
+      refine ⟨by omega, ?_, ?_, ?_⟩
+      · simp_all [Slice.len]
+        try omega
+      · simp only [Nat.add_comm _ fieldSize, List.take_add]
+        simp_all [Spec.frameBlock, Spec.le32_length, Slice.len, fieldSize]
+      · simp_all [Nat.add_sub_cancel, List.take_of_length_le, Spec.le32_length, fieldSize]
   mp_case post.err =>
-    try simp only [packBlock.Post, encodeBlock.Post] at *
+    simp only [packBlock.Post, encodeBlock.Post] at *
     exfalso
-    have hcb : Spec.compressBound len ≤ packedMax - fieldSize := Spec.compressBound_le_packed ‹_›
-    by_cases hlen : len = 65536 <;> simp only [hlen, ↓reduceIte] at *
-    all_goals
-      obtain ⟨k0, hk0⟩ :=
-        h_encodeBlock.1 <| by
-          simp only [Slice.len]
-          simp only [*, Vector.length_toList, List.length_take, List.length_drop]
-          try simp only [Nat.min_eq_left (by omega : len ≤ 65536)]
-          try exact hcb
-          try simpa [packedMax, fieldSize] using hcb
-      cases hk0
+    have hcb := compressBound_slice_le_payload ‹len ≤ blockMax› Vector.length_toList ‹_›
+    obtain ⟨_, hk0⟩ :=
+      h_encodeBlock.1 <| by
+        simpa [Slice.len, packedMax, fieldSize, List.length_take, List.length_drop,
+          Vector.length_toList, ‹_ = List.take 66060 (List.drop 4 packed.toList)›] using hcb
+    cases hk0
 
 /-! ## Reading a frame -/
 
@@ -416,6 +423,32 @@ public mp def checkHeader (field : &(Arr UInt8 headerSize)) ensures
       return false
     | ok largest =>
       return magic == frameMagic && largest == blockMax
+
+/-- An 8-byte header buffer equals `Spec.headerBytes` iff its two 4-byte little-endian words
+decode to `frameMagic` and `blockMax`. -/
+private theorem headerBytes_iff_decodeLE {bs : List UInt8} (hlen : bs.length = headerSize) :
+    bs = Spec.headerBytes ↔
+      decodeLE (bs.take fieldSize) = frameMagic.toNat ∧
+        decodeLE (bs.drop fieldSize) = blockMax := by
+  constructor
+  · intro hfd
+    have h1 : bs.take fieldSize = Spec.le32 frameMagic.toNat := by
+      rw [hfd, Spec.headerBytes, List.take_left' (Spec.le32_length _)]
+    have h2 : bs.drop fieldSize = Spec.le32 blockMax := by
+      rw [hfd, Spec.headerBytes, List.drop_left' (Spec.le32_length _)]
+    exact
+      ⟨by rw [h1, Spec.decodeLE_le32 (by simp [frameMagic, fieldRange])], by
+        rw [h2, Spec.decodeLE_le32 (by simp [blockMax, fieldRange])]⟩
+  · intro ⟨h1, h2⟩
+    have h1b : bs.take fieldSize = Spec.le32 frameMagic.toNat :=
+      (Spec.eq_le32_of_decodeLE (by simp [hlen, headerSize, fieldSize])
+            (by simp [frameMagic, fieldRange])).mp
+        h1
+    have h2b : bs.drop fieldSize = Spec.le32 blockMax :=
+      (Spec.eq_le32_of_decodeLE (by simp [hlen, headerSize, fieldSize])
+            (by simp [blockMax, fieldRange])).mp
+        h2
+    rw [← List.take_append_drop fieldSize bs, h1b, h2b, Spec.headerBytes]
 
 mp prove checkHeader by
   mp_vcgen
@@ -434,42 +467,23 @@ mp prove checkHeader by
     have htake4 : (field.toList.drop 4).take 4 = field.toList.drop 4 :=
       List.take_of_length_le (by simp)
     rw [htake4] at h2
-    have hm_dec : decodeLE (field.toList.take fieldSize) = frameMagic.toNat := by
+    have hm : decodeLE (field.toList.take fieldSize) = frameMagic.toNat := by
       simpa [fieldSize, frameMagic] using h1.2.1
-    rw [← UInt64.toNat_inj, ← h2.2.1]
+    rw [headerBytes_iff_decodeLE Vector.length_toList, ← UInt64.toNat_inj, ← h2.2.1]
     have hbmax : (65536 : UInt64).toNat = blockMax := by decide
-    rw [hbmax]
-    constructor
-    · intro hl
-      have h1b : field.toList.take fieldSize = Spec.le32 frameMagic.toNat :=
-        (Spec.eq_le32_of_decodeLE (by simp [fieldSize]) (by simp [frameMagic, fieldRange])).mp
-          hm_dec
-      have h2b : field.toList.drop fieldSize = Spec.le32 blockMax :=
-        (Spec.eq_le32_of_decodeLE (by simp [fieldSize]) (by simp [blockMax, fieldRange])).mp hl
-      rw [← List.take_append_drop fieldSize field.toList, h1b, h2b, Spec.headerBytes]
-    · intro hfd
-      have h2b : field.toList.drop 4 = Spec.le32 blockMax := by
-        rw [hfd, Spec.headerBytes, ← show fieldSize = 4 from rfl,
-          List.drop_left' (Spec.le32_length _)]
-      rw [h2b, Spec.decodeLE_le32 (by simp [blockMax, fieldRange])]
+    simp [hm, hbmax, fieldSize]
   mp_case post.ok.ok.else =>
     have h1 := (Parser.le4_eq_some _ _ _).mp (h_readLE4.1.1 _ rfl).1
     simp only [checkHeader.Post, Window.rest] at *
     try
       simp_all only [List.drop_zero, Nat.sub_zero,
         List.take_of_length_le (by simp : field.toList.length ≤ 8)]
+    rw [headerBytes_iff_decodeLE Vector.length_toList]
     constructor
     · intro hf
       cases hf
-    · intro hfd
-      exfalso
-      have h1b : field.toList.take 4 = Spec.le32 frameMagic.toNat := by
-        rw [hfd, Spec.headerBytes, ← show fieldSize = 4 from rfl,
-          List.take_left' (Spec.le32_length _)]
-      have hm_u64 :=
-        (UInt64.toNat_inj (b := frameMagic)).mp
-          (h1.2.1.symm.trans
-            ((congrArg decodeLE h1b).trans (Spec.decodeLE_le32 (by simp [frameMagic, fieldRange]))))
+    · intro ⟨hm, _⟩
+      have hm_u64 := (UInt64.toNat_inj (b := frameMagic)).mp (h1.2.1.symm.trans hm)
       simp_all [frameMagic]
   mp_case post.err =>
     exfalso
@@ -477,7 +491,7 @@ mp prove checkHeader by
     simp only [Window.rest] at hnone
     simp_all only [List.drop_zero, Nat.sub_zero,
       List.take_of_length_le (by simp : field.toList.length ≤ 8), Vector.length_toList]
-    omega
+    try omega
   mp_case post.ok.err =>
     exfalso
     have h1 := (Parser.le4_eq_some _ _ _).mp (h_readLE4.1.1 _ rfl).1
@@ -487,7 +501,7 @@ mp prove checkHeader by
       simp_all only [List.drop_zero, Nat.sub_zero,
         List.take_of_length_le (by simp : field.toList.length ≤ 8), List.length_drop,
         Vector.length_toList]
-    omega
+    try omega
   all_goals grind [Window.inside, Slice.bounded]
 
 set_option mp.autoProve false in
@@ -561,6 +575,16 @@ public mp def unpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
   crc := crc32 (&tab) (&raw[0...<k]) crc
   return ok k
 
+/-- Error postcondition of `unpackBlock` when `size > packedMax` or `Spec.decompress` fails. -/
+private theorem unpackBlock_post_err {packed : Arr UInt8 packedMax} {size crc : UInt64}
+    {raw' : Arr UInt8 blockMax}
+    (hfail :
+      size.toNat ≤ packedMax →
+        ∀ out, Spec.decompress (packed.toList.take size.toNat) blockMax ≠ some out) :
+    unpackBlock.Post packed size raw' crc (err ()) raw' crc :=
+  ⟨⟨fun ⟨hle, out, hout⟩ => absurd hout (hfail hle out), fun ⟨_, h⟩ => by cases h⟩,
+    (fun _ h => by cases h), fun _ _ => rfl⟩
+
 mp prove unpackBlock by
   mp_vcgen
   all_goals
@@ -571,83 +595,37 @@ mp prove unpackBlock by
   mp_case pre.Millipede.Lib.crcTab.make => simp [crcTab.make.Pre]
   mp_case
     pre.Millipede.Lib.crc32 =>
-    have hslice_le :
-      ∀ {k : Nat} {l xs : List UInt8},
-        l.length = 65536 → (if k = 65536 then xs = l else xs = l.take k) → xs.length ≤ 65536 := by
-      intro k l xs hl hif
-      by_cases hk : k = 65536
-      · subst hk
-        simp_all
-      · simp_all [List.length_take]
-        try omega
+    have hxs := slice_eq_take_of_ite (n := blockMax) Vector.length_toList ‹_›
     simp only [crcTab.make.Post] at h_make
-    exact ⟨h_make, hslice_le Vector.length_toList (by assumption)⟩
+    exact ⟨h_make, by simp only [hxs, List.length_take, Vector.length_toList, Nat.min_le_right]⟩
   mp_case post.then =>
-    try simp only [unpackBlock.Post] at *
-    constructor
-    · constructor
-      · intro ⟨hle, _⟩
-        try omega
-      · intro ⟨_, h⟩
-        cases h
-    · constructor
-      · intro _ h
-        cases h
-      · intro _ _
-        trivial
+    exact
+      unpackBlock_post_err
+        (fun hle _ _ => by
+          simp only [packedMax] at hle
+          omega)
   mp_case
     post.else.decodeBlock_ok.then =>
     try simp only [unpackBlock.Post, decodeBlock.Post] at *
     try rw [h_decodeBlock_ok] at h_decodeBlock
     have hle := h_decodeBlock.1 _ rfl
-    try omega
+    omega
   mp_case post.else.decodeBlock_ok.else =>
     try simp only [decodeBlock.Post] at *
     try rw [h_decodeBlock_ok] at h_decodeBlock
-    have _hle := h_decodeBlock.1 _ rfl
-    have _hdec_out := decodeBlock_ok_exists h_decodeBlock.2 _hle
-    constructor
-    · constructor
-      · intro _
-        exact ⟨_, rfl⟩
-      · intro _
-        exact ⟨by omega, ⟨_, _hdec_out⟩⟩
-    · constructor
-      · intro k1 hk1
-        cases hk1
-        refine ⟨by omega, _hle, ?_, ?_⟩
-        · exact _hdec_out
-        · have hslice_take :
-            ∀ {k : Nat} {l xs : List UInt8},
-              l.length = 65536 → (if k = 65536 then xs = l else xs = l.take k) → xs = l.take k := by
-            intro k l xs hl hif
-            by_cases hk : k = 65536
-            · subst hk
-              subst hif
-              exact (List.take_of_length_le (Nat.le_of_eq hl)).symm
-            · simp_all
-          simp only [crc32.Post, UInt64.ofNat_toNat] at *
-          rw [h_crc32]
-          exact
-            congrArg (fun l => (crcFold crc l).toNat)
-              (hslice_take Vector.length_toList (by assumption))
-      · intro _ he
-        cases he
+    have hle := h_decodeBlock.1 _ rfl
+    have hdec_out := decodeBlock_ok_exists h_decodeBlock.2 hle
+    have hxs := slice_eq_take_of_ite (n := blockMax) Vector.length_toList ‹_›
+    refine
+      ⟨⟨fun _ => ⟨_, rfl⟩, fun _ => ⟨by omega, _, hdec_out⟩⟩, fun k1 hk1 => ?_, fun _ he => by
+        cases he⟩
+    cases hk1
+    simp only [crc32.Post, UInt64.ofNat_toNat] at *
+    exact ⟨by omega, hle, hdec_out, by rw [h_crc32, hxs]⟩
   mp_case post.else.decodeBlock_err =>
-    try simp only [unpackBlock.Post, decodeBlock.Post] at *
+    try simp only [decodeBlock.Post] at *
     try rw [h_decodeBlock_err] at h_decodeBlock
-    constructor
-    · constructor
-      · intro ⟨_, out, hout⟩
-        obtain ⟨hk, _⟩ := (h_decodeBlock.2 out).1 hout
-        cases hk
-      · intro ⟨_, h⟩
-        cases h
-    · constructor
-      · intro _ h
-        cases h
-      · intro _ _
-        trivial
+    exact unpackBlock_post_err (fun _ out hout => by cases ((h_decodeBlock.2 out).1 hout).1)
 
 set_option mp.autoProve false in
 public mp def checkTrailer (packed : &(Arr UInt8 packedMax)) (crc : UInt64) ensures
@@ -968,7 +946,8 @@ public def frameChunkCodec : Codec.WireCodec Lz4FrameChunk where
 
 /-- First `len` bytes of `packed` hold a valid length-prefixed LZ4 block encoding `rawSlice`. -/
 public abbrev FramedBlockAt (rawSlice packed : List UInt8) (len : Nat) : Prop :=
-  fieldSize < len ∧ len ≤ packedMax ∧
+  fieldSize < len ∧
+    len ≤ packedMax ∧
     packed.take len = Spec.frameBlock ((packed.drop fieldSize).take (len - fieldSize)) ∧
     Spec.Encodes rawSlice ((packed.drop fieldSize).take (len - fieldSize))
 
@@ -988,9 +967,8 @@ public mp def tryPackBlock (raw : &(Arr UInt8 blockMax)) (len : usize)
 mp prove tryPackBlock by
   mp_vcgen
   · exact h_pre
-  · obtain ⟨hcrc, _, hok⟩ := h_packBlock
-    exact ⟨hcrc, hok _ h_packBlock_ok⟩
-  · obtain ⟨_, ⟨_, hn⟩, _⟩ := h_packBlock
+  · exact ⟨h_packBlock.1, h_packBlock.2.2 _ h_packBlock_ok⟩
+  · obtain ⟨_, hn⟩ := h_packBlock.2.1
     rw [h_packBlock_err] at hn
     cases hn
 
@@ -1006,10 +984,10 @@ public mp def tryBlockLength (field : &(Arr UInt8 headerSize)) ensures
 mp prove tryBlockLength by
   mp_vcgen
   all_goals try exact trivial
-  · obtain ⟨_, hok, hdec, hlt⟩ := h_blockLength
+  · obtain ⟨_, hok, hpost⟩ := h_blockLength
     rw [h_blockLength_ok] at hok
     cases hok
-    exact ⟨hdec, hlt⟩
+    exact hpost
   · obtain ⟨_, hok, _⟩ := h_blockLength
     rw [h_blockLength_err] at hok
     cases hok
@@ -1032,11 +1010,11 @@ public mp def tryUnpackBlock (packed : &(Arr UInt8 packedMax)) (size : UInt64)
 mp prove tryUnpackBlock by
   mp_vcgen
   all_goals try exact trivial
-  · obtain ⟨_, hok, _⟩ := h_unpackBlock
-    obtain ⟨hsz, hk_le, hdec, hcrc⟩ := hok _ h_unpackBlock_ok
-    exact ⟨fun _ => ⟨hsz, hdec, hcrc⟩, fun hgt => absurd hk_le (Nat.not_le_of_gt hgt)⟩
-  · obtain ⟨_, _, herr⟩ := h_unpackBlock
-    exact ⟨fun hle => absurd hle (by decide), fun _ => herr _ h_unpackBlock_err⟩
+  · have hok := h_unpackBlock.2.1 _ h_unpackBlock_ok
+    refine ⟨fun _ => ⟨hok.1, hok.2.2⟩, fun hgt => ?_⟩
+    have hk_le := hok.2.1
+    omega
+  · exact ⟨fun hle => absurd hle (by decide), fun _ => h_unpackBlock.2.2 _ h_unpackBlock_err⟩
 
 end Millipede.Examples.Lz4
 

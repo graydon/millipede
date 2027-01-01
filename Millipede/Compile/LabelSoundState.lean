@@ -1729,7 +1729,7 @@ public theorem Rel.lies {env : RelEnv} {st₁ st₂ : State} {q : PlaceQuery} (r
   rel.get_same (pt := ⟨q.path, q.label.tree⟩) (rel.holds₁.resolve ok) pub
 
 /-- Any place accepted by `placeLabel` is also accepted by `viewPlace` with the same label. -/
-public theorem viewPlace_of_placeLabel {cells : List Cell} {p : Place} {l : PlaceLabel}
+private theorem viewPlace_of_placeLabel {cells : List Cell} {p : Place} {l : PlaceLabel}
     (h : placeLabel cells p = .ok l) : viewPlace cells p = .ok l := by
   cases p with
   | var idx =>

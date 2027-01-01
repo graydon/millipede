@@ -1081,24 +1081,23 @@ public theorem callLabel_ok {s : CallLabelSite}
           (Except.ok.inj hok).symm⟩⟩
 
 /-- Every argument position accepted by `argLabels` has a matching `argLabel` result. -/
-public theorem argLabels_getElem {cells : List Cell} :
+private theorem argLabels_getElem {cells : List Cell} :
     ∀ {tys : List Ty} {args : List Atom} {ls : List LabelTree},
       argLabels cells tys args = .ok ls →
-        ∀ (i : Nat) (ty : Ty) (a : Atom),
-          tys[i]? = some ty → args[i]? = some a → ∃ l, ls[i]? = some l ∧ argLabel cells ty a = .ok l
-  | [], [], _, _, _, _, _, ht, _ => by simp at ht
-  | _ :: _, _ :: _, _, h, i, t, b, ht, hb => by
+        ∀ (i : Nat),
+          match tys[i]?, args[i]? with
+          | some ty, some a => ∃ l, ls[i]? = some l ∧ argLabel cells ty a = .ok l
+          | _, _ => True
+  | [], [], _, _, _ => by simp
+  | ty :: tys, a :: args, _, h, i => by
     simp only [argLabels] at h
     obtain ⟨l, hl, h⟩ := bind_eq_ok h
     obtain ⟨_, hrest, h⟩ := bind_eq_ok h
     cases h
     cases i with
-    | zero =>
-      simp at ht hb
-      subst ht hb
-      exact ⟨l, rfl, hl⟩
-    | succ i => simpa using argLabels_getElem hrest i t b (by simpa using ht) (by simpa using hb)
-  | [], _ :: _, _, h, _, _, _, _, _ | _ :: _, [], _, h, _, _, _, _, _ => by cases h
+    | zero => exact ⟨l, rfl, hl⟩
+    | succ i => simpa using argLabels_getElem hrest i
+  | [], _ :: _, _, h, _ | _ :: _, [], _, h, _ => by cases h
 
 /-- Every exclusive parameter type is passed by reference. -/
 public theorem isByRef_of_isExclusive {ty : Ty} (h : ty.isExclusive = true) :
@@ -1196,7 +1195,9 @@ public theorem Holds.args {d : CallArgsData} (h : Holds d.cells d.st)
       d.tys[i]? = some ty → d.vals[i]? = some v → ∃ res : CallArgAt, CallArgAtOk d i ty v res := by
   intro i ty v hty hv
   obtain ⟨a, ha, hav⟩ := mapM_getElem? hvals i v hv
-  obtain ⟨l, hl, hal⟩ := argLabels_getElem hls i ty a hty ha
+  have hslot := argLabels_getElem hls i
+  rw [hty, ha] at hslot
+  obtain ⟨l, hl, hal⟩ := hslot
   refine ⟨⟨a, l⟩, ⟨ha, hav, hl, hal, fun byRef => ?_, fun notRef => ?_⟩⟩
   · cases a with
     | var idx =>
