@@ -428,80 +428,23 @@ private theorem encodeBlock_close_inv_err {src out : List UInt8} {anchor pos roo
   encodeBlock_close_err (fun h => by cases (hinv.close hw (List.take_of_length_le (by simp))).2 h)
 
 /-- Close `encodeBlock` on an `ok` finish when the match-search loop was skipped. -/
-private theorem encodeBlock_close_init_ok {src d d' : List UInt8} {lo hi hi0 : Nat}
-    (h :
-      (True → written d' lo = written d 0 ++ Spec.literalBytes src 0) ∧
-        (True →
-          0 + (Spec.literalBytes src 0).length ≤ hi0 →
-          True ∧ lo = 0 + (Spec.literalBytes src 0).length) ∧
-        hi = hi0)
-    (hlo : lo ≤ hi0) :
-    (Spec.compressBound src.length ≤ hi0 → ∃ k, (ok lo : Result Unit usize) = ok k) ∧
-      ∀ k, (ok lo : Result Unit usize) = ok k → k ≤ hi0 ∧ Spec.Encodes src (d'.take k) :=
-  encodeBlock_close_inv_ok encodeBlock_init_progress
-    (by
-      simpa using
-        encodeBlock_init_hw (fun _ => h.1 trivial) (fun _ hr => ⟨rfl, (h.2.1 trivial hr).2⟩) h.2.2)
-    hlo
-
-/-- Close `encodeBlock` on an `err` finish when the match-search loop was skipped. -/
-private theorem encodeBlock_close_init_err {src d d' : List UInt8} {lo hi hi0 : Nat}
-    (h :
-      (false = true → written d' lo = written d 0 ++ Spec.literalBytes src 0) ∧
-        (True →
-          0 + (Spec.literalBytes src 0).length ≤ hi0 →
-          false = true ∧ lo = 0 + (Spec.literalBytes src 0).length) ∧
-        hi = hi0) :
-    (Spec.compressBound src.length ≤ hi0 → ∃ k, (err () : Result Unit usize) = ok k) ∧
-      ∀ k, (err () : Result Unit usize) = ok k → k ≤ hi0 ∧ Spec.Encodes src (d'.take k) :=
-  encodeBlock_close_inv_err encodeBlock_init_progress
-    (by simpa using encodeBlock_init_hw h.1 h.2.1 h.2.2)
-
-/-- Close `encodeBlock` on an `ok` finish from an `Enc.Progress` invariant and `putLiterals`. -/
-private theorem encodeBlock_close_inv_ok' {src d d' : List UInt8}
-    {anchor pos lo0 lo hi0 hi room : Nat} {ok0 : Bool}
-    (hinv : Enc.Progress src room anchor pos ⟨ok0, written (d.map UInt8.toNat) lo0, lo0, hi0⟩)
-    (h :
-      (True →
-          ok0 = true ∧
-            written d' lo =
-              written d lo0 ++ Spec.literalBytes ((src.drop anchor).take (src.length - anchor)) 0) ∧
-        (ok0 = true →
-          lo0 + (Spec.literalBytes ((src.drop anchor).take (src.length - anchor)) 0).length ≤ hi0 →
-          True ∧
-            lo =
-              lo0 + (Spec.literalBytes ((src.drop anchor).take (src.length - anchor)) 0).length) ∧
-        hi = hi0)
+private theorem encodeBlock_close_init_ok {src d out : List UInt8} {lo hi room : Nat}
+    (hw :
+      Enc.Appends ⟨true, written (d.map UInt8.toNat) 0, 0, room⟩
+        ⟨true, written (out.map UInt8.toNat) lo, lo, hi⟩ (Spec.literalBytes src 0))
     (hlo : lo ≤ room) :
     (Spec.compressBound src.length ≤ room → ∃ k, (ok lo : Result Unit usize) = ok k) ∧
-      ∀ k, (ok lo : Result Unit usize) = ok k → k ≤ room ∧ Spec.Encodes src (d'.take k) :=
-  encodeBlock_close_inv_ok hinv
-    (appends_of_bytes ⟨fun _ => h.1 trivial, fun hok hr => ⟨rfl, (h.2.1 hok hr).2⟩, h.2.2⟩) hlo
+      ∀ k, (ok lo : Result Unit usize) = ok k → k ≤ room ∧ Spec.Encodes src (out.take k) :=
+  encodeBlock_close_inv_ok encodeBlock_init_progress (by simpa using hw) hlo
 
-/-- Close `encodeBlock` on an `err` finish from an `Enc.Progress` invariant and `putLiterals`. -/
-private theorem encodeBlock_close_inv_err' {src d d' : List UInt8}
-    {anchor pos lo0 lo hi0 hi room : Nat} {ok0 : Bool}
-    (hinv : Enc.Progress src room anchor pos ⟨ok0, written (d.map UInt8.toNat) lo0, lo0, hi0⟩)
-    (h :
-      (false = true →
-          ok0 = true ∧
-            written d' lo =
-              written d lo0 ++ Spec.literalBytes ((src.drop anchor).take (src.length - anchor)) 0) ∧
-        (ok0 = true →
-          lo0 + (Spec.literalBytes ((src.drop anchor).take (src.length - anchor)) 0).length ≤ hi0 →
-          false = true ∧
-            lo =
-              lo0 + (Spec.literalBytes ((src.drop anchor).take (src.length - anchor)) 0).length) ∧
-        hi = hi0) :
+/-- Close `encodeBlock` on an `err` finish when the match-search loop was skipped. -/
+private theorem encodeBlock_close_init_err {src d out : List UInt8} {lo hi room : Nat}
+    (hw :
+      Enc.Appends ⟨true, written (d.map UInt8.toNat) 0, 0, room⟩
+        ⟨false, written (out.map UInt8.toNat) lo, lo, hi⟩ (Spec.literalBytes src 0)) :
     (Spec.compressBound src.length ≤ room → ∃ k, (err () : Result Unit usize) = ok k) ∧
-      ∀ k, (err () : Result Unit usize) = ok k → k ≤ room ∧ Spec.Encodes src (d'.take k) :=
-  encodeBlock_close_inv_err hinv (appends_of_bytes ⟨h.1, h.2.1, h.2.2⟩)
-
-/-- One match-emission step of `encodeBlock` combining literals and match token output. -/
-private theorem encodeBlock_match_appends {w0 w1 w2 : Enc.WriterView} {lits matchBs : List UInt8}
-    (h1 : Enc.Appends w0 w1 lits) (h2 : Enc.Appends w1 w2 matchBs) :
-    Enc.Appends w0 w2 (lits ++ matchBs) :=
-  Enc.Appends.trans h1 h2
+      ∀ k, (err () : Result Unit usize) = ok k → k ≤ room ∧ Spec.Encodes src (out.take k) :=
+  encodeBlock_close_inv_err encodeBlock_init_progress (by simpa using hw)
 
 mp prove encodeBlock by
   mp_vcgen
@@ -517,8 +460,7 @@ mp prove encodeBlock by
       fail_if_success show Enc.Progress src.toList dst.len _ _ _
       fail_if_success unfold encodeBlock.Post
       fail_if_success show (_ → ∃ k, _) ∧ _
-      try have := hinv.order
-      try have := hinv.inside
+      try have := And.intro hinv.order hinv.inside
       simp only [encodeBlock.Pre, putLiterals.Pre, putMatch.Pre, matchLength.Pre, matchLength.Post,
         read4.Pre, sizeMax, hash_idx_lt, Slice.len, Nat.zero_add, Nat.sub_zero,
         Slice.toList_toVector, Slice.toList_ofVector, Vector.length_toList, Lib.Proof.ite_slice_eq,
@@ -538,7 +480,7 @@ mp prove encodeBlock by
     simp only [read4.Post, matchLength.Post, putLiterals.Post, putMatch.Post, encodeBlock.Post,
       Slice.toList_ofVector, Slice.toList_toVector, Lib.Proof.ite_slice_eq, and_self, ↓reduceIte,
       Nat.zero_add, Nat.add_zero, Nat.sub_zero, true_and, Scalar.toNat_usize, Scalar.toNat_u64,
-      beq_iff_eq, decide_eq_true_eq] at *
+      beq_iff_eq, decide_eq_true_eq, Bool.not_eq_true] at *
   case loop_entry.then => exact Enc.Progress.init (by simp [*, written])
   case loop_step.then.else.then.then.then.then |
     loop_step.then.else.then.then.then.else =>
@@ -551,18 +493,20 @@ mp prove encodeBlock by
     exact
       hinv.extend
         (Enc.Match.ofSearch ⟨by omega, by omega, by grind only, by omega, hlong, hlimit, hrest⟩)
-        (encodeBlock_match_appends (appends_of_bytes ⟨h_putLiterals.1, h_putLiterals.2.1, rfl⟩)
+        (Enc.Appends.trans (appends_of_bytes ⟨h_putLiterals.1, h_putLiterals.2.1, rfl⟩)
           (appends_of_bytes ⟨h_putMatch.1, h_putMatch.2.1, rfl⟩))
   all_goals try exact hinv.skip (by omega)
   all_goals try contradiction
   all_goals
     have := w.inside
-    try simp only [Bool.not_eq_true] at *
-    try simp only [Window.pos, Window.end, UInt8.reduceToNat, Slice.len, *] at h_putLiterals ⊢
-    try exact encodeBlock_close_inv_ok' hinv h_putLiterals (by omega)
-    try exact encodeBlock_close_inv_err' hinv h_putLiterals
-    try exact encodeBlock_close_init_ok h_putLiterals (by omega)
-    try exact encodeBlock_close_init_err h_putLiterals
+    try have hw := appends_of_bytes h_putLiterals
+    try have hw := encodeBlock_init_hw h_putLiterals.1 h_putLiterals.2.1 h_putLiterals.2.2
+    clear h_putLiterals
+    try simp only [Window.end, UInt8.reduceToNat, Slice.len, *] at hw ⊢
+    try exact encodeBlock_close_inv_ok hinv hw (by omega)
+    try exact encodeBlock_close_inv_err hinv hw
+    try exact encodeBlock_close_init_ok hw (by omega)
+    try exact encodeBlock_close_init_err hw
 
 end Millipede.Examples.Lz4
 
