@@ -2195,6 +2195,7 @@ private theorem sshChaChaXorInPlace_exit {kw : Vector (Secret UInt64) 8}
       omega
     have hi := hinv m (by omega) hmn
     rw [ite_eq_left (by omega)] at hi
+    dsimp only [declassify] at hi
     simp only [List.getElem_take, List.getElem_map, Vector.getElem_toList, Rfc8439.encryptWords,
       List.getElem_zipWith, List.length_take, List.length_map, Vector.length_toList,
       Nat.min_eq_left hn] at *

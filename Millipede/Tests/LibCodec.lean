@@ -365,6 +365,9 @@ private theorem decode_demo_post (h : DecodeDemoHyp) :
   have ⟨_, _, hdrop2⟩ := (be4_eq_some _ _ _).mp hbe2_tk
   have hx1_eq := take_slice_eq_list h.w3 (by omega) ⟨by omega, h.ht1⟩
   have hx2_eq := take_slice_eq_list h.w3 (by omega) ⟨by omega, h.ht2⟩
+  have hw1 := h.hw1
+  have hw_cp := h.hw_cp
+  have hcp := h.hcp
   have hrest_cp : Window.rest h.x2 h.w_cp = Window.rest h.x1 h.b1 :=
     window_rest_eq_of_eq h.w_cp h.b1 ⟨hx2_eq.trans hx1_eq.symm, ⟨by omega, by omega⟩⟩
   have hn_eq_p : h.p = h.fl.toNat - 4 := by
@@ -379,8 +382,7 @@ private theorem decode_demo_post (h : DecodeDemoHyp) :
     have hlen_d2 : (Window.rest h.x1 h.b1).length = h.fl.toNat - 4 := by
       rw [hdrop2, List.length_drop, List.length_take, hlen_w3, Nat.min_eq_left (by omega)]
     omega
-  have htake_cp : h.b_vec.toList.take h.p = Window.rest h.x2 h.w_cp := by
-    simp [h.hcp]
+  have htake_cp : h.b_vec.toList.take h.p = Window.rest h.x2 h.w_cp := hcp.right.right.left
   refine ⟨h.hb2.2, h.fl.toNat - 4, ?_, by omega, ?_, ?_, ?_, ?_, ?_⟩
   · have : (Window.rest h.r_data h.w3).length = h.r.hi - h.r.lo - 4 := by
       rw [hdrop1, List.length_drop, hlen_r]
