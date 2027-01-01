@@ -66,6 +66,7 @@ ENFORCED_DIRS: list[str] = [
     "Millipede/Backend",
     "Millipede/Compile",
     "Millipede/Core",
+    "Millipede/Lib",
     "Millipede/Link",
     "Millipede/Meta",
     "Millipede/Object",
