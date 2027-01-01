@@ -4897,6 +4897,10 @@ private theorem slice_len_of_vec_eq {n : Nat} {s : Slice UInt8} {v : Vector UInt
     (h : s.toList = Vector.toList v) : s.toList.length = n := by
   simpa only [Vector.length_toList] using congrArg List.length h
 
+private theorem slice_len_of_slice_eq {s orig : Slice UInt8}
+    (h : s.toList = Vector.toList orig.toVector) : s.toList.length = orig.toList.length :=
+  slice_len_of_vec_eq h
+
 /-- Proof-only evidence for entering the rejection loop of `rejNTTPoly`. -/
 private structure RejEntrySHyps (out' : Vector UInt64 256) (s0 s1 s2 s3 s4 : ShakeState)
     (rho x : Slice UInt8) (col row : UInt8) : Prop where
@@ -4948,9 +4952,8 @@ mp prove rejNTTPoly by
       try simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *)
   mp_case obligation =>
     exfalso
-    first
-    | exact ‹¬_ < _› (by decide)
-    | omega
+    try exact ‹¬_ < _› (by decide)
+    try omega
   mp_case loop_entry.p => try simp
   mp_case loop_step.p => exact zero_poly_init_step (by omega) hinv.1 hinv.2
   mp_case
@@ -4982,13 +4985,10 @@ mp prove rejNTTPoly by
   mp_case loop_exit._s =>
     have hres := rejNTTPoly_exit_eq hinvS.hstate
     exact ⟨hinvS.hvalid, hres.1, hres.2⟩
-  all_goals
-    ( repeat' refine And.intro ?_ ?_
-      all_goals
-        first
-        | exact trivial
-        | exact Or.inl trivial
-        | omega)
+  all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try exact trivial
+  all_goals try exact Or.inl trivial
+  all_goals omega
 
 def sampleInBallSignsStep (acc : UInt64 × ShakeState × Nat) : UInt64 × ShakeState × Nat :=
   let (signs, s, k) := acc
@@ -5218,40 +5218,6 @@ private theorem u64_mul8_lt_64 {k : Nat} (hk : k < 8) : (UInt64.ofNat (k * 8)).t
   simp
   omega
 
-/-- Proof-only evidence for one swap branch (`signs' &&& 1 == 1` true or false) in `sampleInBall`. -/
-private structure SampleSwapBranchHyps (out' : Vector UInt64 256) (idx' step : Nat)
-    (signs' coeff : UInt64) (bs : UInt8 × ShakeState)
-    (init : List UInt64 × Nat × UInt64 × ShakeState) : Prop where
-  /-- Current index is below 256. -/
-  hidx : idx' < 256
-  /-- Current polynomial entries are canonical modulo `q`. -/
-  hvalid : PolyValid out'
-  /-- There exists a prior sponge state matching `step` iterations and squeezing `bs`. -/
-  hstep :
-    ∃ s0,
-      bs = shakeSqueezeByteSpec 136 s0 ∧
-        (out'.toList, idx', signs', s0) = iterateN sampleInBallStep step init
-  /-- Sampled byte `bs.1` is at most `idx'`. -/
-  hble : bs.1.toNat ≤ idx'
-  /-- Branch coefficient matches `sampleSignCoeff signs'`. -/
-  hcoeff : coeff = sampleSignCoeff signs'
-
-private theorem sampleInBall_swap_branch {out' : Vector UInt64 256} {idx' step : Nat}
-    {signs' coeff : UInt64} {bs : UInt8 × ShakeState}
-    {init : List UInt64 × Nat × UInt64 × ShakeState}
-    (h : SampleSwapBranchHyps out' idx' step signs' coeff bs init) :
-    let out1 :=
-      (out'.set idx' (out'[bs.1.toNat]'(Nat.lt_of_le_of_lt h.hble h.hidx)) h.hidx).set bs.1.toNat
-        coeff (Nat.lt_of_le_of_lt h.hble h.hidx)
-    PolyValid out1 ∧
-      (out1.toList, idx' + 1, signs' >>> 1, bs.2) = iterateN sampleInBallStep (step + 1) init := by
-  obtain ⟨s0, hsb, hst⟩ := h.hstep
-  have hs := sampleInBall_step_swap (signs' := signs') ⟨h.hidx, h.hble, h.hvalid, hsb⟩
-  rw [← h.hcoeff] at hs
-  refine ⟨hs.2.1, ?_⟩
-  rw [iterateN_succ, ← hst]
-  exact hs.2.2
-
 private theorem sampleInBall_entry_s {out' : Vector UInt64 256} {tau : Nat} {signs' : UInt64}
     {s0 : ShakeState} {init : UInt64 × ShakeState × Nat}
     (h :
@@ -5345,10 +5311,11 @@ private theorem sampleLoopInv_swap {cTilde : Slice UInt8} {tau idx' step : Nat}
         coeff (Nat.lt_of_le_of_lt h.hble h.hidx))
       sq.st' (idx' + 1) sq.pos' (step + 1) (signs' >>> 1) := by
   have hidx := h.hidx
-  have hs :=
-    sampleInBall_swap_branch
-      ⟨h.hidx, h.hinv.hvalid, ⟨_, h.hsb, h.hinv.hstate⟩, h.hble, sampleSignCoeff_branch h.hc⟩
-  exact ⟨by omega, h.hpos, hs.1, hs.2⟩
+  have hs := sampleInBall_step_swap (signs' := signs') ⟨h.hidx, h.hble, h.hinv.hvalid, h.hsb⟩
+  rw [← sampleSignCoeff_branch h.hc] at hs
+  refine ⟨by omega, h.hpos, hs.2.1, ?_⟩
+  rw [iterateN_succ, ← h.hinv.hstate]
+  exact hs.2.2
 
 /-- Proof-only evidence for one rejecting skip step of `sampleInBall`. -/
 private structure SampleLoopSkipHyps (cTilde : Slice UInt8) (tau idx' step : Nat)
@@ -5404,12 +5371,10 @@ mp prove sampleInBall by
       try simp only [List.length_append, List.length_singleton, decide_eq_true_eq] at *)
   mp_case obligation =>
     exfalso
-    first
-    | exact ‹¬_ < _› (by decide)
-    | exact ‹¬(UInt64.ofNat (pref.length * 8)).toNat < 64› (u64_mul8_lt_64 (by omega))
-    | ( have := UInt8.toNat_lt ‹UInt8›
-        omega)
-    | omega
+    try exact ‹¬_ < _› (by decide)
+    try exact ‹¬(UInt64.ofNat (pref.length * 8)).toNat < 64› (u64_mul8_lt_64 (by omega))
+    try have := UInt8.toNat_lt ‹UInt8›
+    try omega
   mp_case loop_entry.p => try simp
   mp_case loop_step.p => exact zero_poly_init_step (by omega) hinv.1 hinv.2
   mp_case
@@ -5441,13 +5406,10 @@ mp prove sampleInBall by
   mp_case loop_step._s.else =>
     exact ⟨by omega, by omega, hinvS.hvalid, sampleInBall_step_done ⟨‹¬idx' < 256›, hinvS.hstate⟩⟩
   mp_case loop_exit._s => exact sampleLoopInv_exit (out := out) hinvS
-  all_goals
-    ( repeat' refine And.intro ?_ ?_
-      all_goals
-        first
-        | exact trivial
-        | exact Or.inr trivial
-        | omega)
+  all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try exact trivial
+  all_goals try exact Or.inr trivial
+  all_goals omega
 
 /-- Valid FIPS 204 hint codec dimensions: `1 ≤ k ≤ 8` rows and hint budget `omega ≤ 80`. -/
 public abbrev HintDimsValid (k omega : Nat) : Prop :=
@@ -7829,39 +7791,34 @@ mp prove
       try subst_vars
       have hp := h_pre.1
       cases h_pre.1
-      try have _ := (verifyRow_w1_len_ge hp.hw1Len).1 ‹(gamma2 == 95232) = true›
-      try have _ := (verifyRow_w1_len_ge hp.hw1Len).2 ‹¬(gamma2 == 95232) = true›)
+      try have _ := gamma2_eq_of_beq ‹(gamma2 == 95232) = true›
+      try have _ := verifyRow_gamma2_261 hp.hgamma2 ‹¬(gamma2 == 95232) = true›)
   mp_case loop_entry.j => exact verifyRow_zero_entry
   all_goals try (repeat' refine And.intro ?_ ?_)
+  all_goals try exact trivial
+  all_goals try assumption
+  all_goals try exact h_pre.2.1
+  all_goals try exact h_hintRowUnpack.1
+  all_goals try exact verifyRow_loop_noop ⟨by omega, hp.hl7⟩ hinv.2
+  all_goals try exact polyValid_of_fst (by assumption)
+  all_goals try exact polyValid_of_snd (by assumption)
+  all_goals try exact unpackBits_10_valid h_unpackBits.2
+  all_goals try exact verifyRow_w1_lt (by omega) h_useHintPoly.1
+  all_goals try have _ := slice_len_of_slice_eq (orig := rho) (by assumption)
+  all_goals try have _ := slice_len_of_slice_eq (orig := pkRow) (by assumption)
+  all_goals try have _ := slice_len_of_slice_eq (orig := hBytes) (by assumption)
+  all_goals try have _ := slice_len_of_slice_eq (orig := w1Out) (by assumption)
   all_goals
-    try
-      first
-      | exact trivial
-      | assumption
-      | exact h_pre.2.1
-      | exact h_hintRowUnpack.1
-      | exact verifyRow_loop_noop ⟨by omega, hp.hl7⟩ hinv.2
-      | exact polyValid_of_fst (by assumption)
-      | exact polyValid_of_snd (by assumption)
-      | exact unpackBits_10_valid h_unpackBits.2
-      | exact verifyRow_w1_lt_of_beq hp.hgamma2 (Or.inl ⟨by assumption, rfl⟩) h_useHintPoly.1
-      | exact verifyRow_w1_lt_of_beq hp.hgamma2 (Or.inr ⟨by assumption, rfl⟩) h_useHintPoly.1
-      | omega
-      | ( try have _ := slice_len_of_vec_eq (by assumption)
-          try have _ := zStrideBounds (plen := pref.length) ⟨hp.hzLen.symm, by omega, by assumption⟩
-          try have _ := stride_range_bounds (by omega : pref.length < l) hp.hzLen
-          omega)
-  mp_case loop_exit.j.then.mk
-    loop_exit.j.else.mk =>
-    refine
+    try have _ := zStrideBounds (plen := pref.length) ⟨hp.hzLen.symm, by omega, by assumption⟩
+  all_goals try have _ := stride_range_bounds (by omega : pref.length < l) hp.hzLen
+  all_goals try omega
+  mp_case loop_exit.j.then.mk loop_exit.j.else.mk =>
+    exact
       verifyRow_exit_min
         ⟨hp.hl7,
           ⟨h_useHintPoly.2, h_hintRowUnpack.2, by assumption, h_invNtt.1, h_polySubInPlace.2,
             hinv.2, h_polyMulPointwise.1, h_ntt.1, h_polyShiftL.2, h_unpackBits.1, by assumption,
-            vec_list_len_ge (by omega), ‹a.toList = _›, h_packBits.1, ?_⟩⟩
-    first
-    | exact Or.inl ⟨gamma2_eq_of_beq (by assumption), rfl⟩
-    | exact Or.inr ⟨verifyRow_gamma2_261 hp.hgamma2 (by assumption), rfl⟩
+            vec_list_len_ge (by omega), ‹a.toList = _›, h_packBits.1, by omega⟩⟩
   mp_case loop_step.j.else.mk.refine_2 =>
     exact
       mlDsaVerifyRow_step_j (plen := pref.length)
@@ -8504,6 +8461,10 @@ private theorem ite_len_128_192 {s : Slice UInt8} {v : Vector UInt8 192}
     s.toList.length = 128 :=
   ite_len_false (P := 128 = 192) (v := v) ⟨by decide, h, by decide⟩
 
+private theorem mlDsaVerifyHash_squeeze_entry {stFinal : ShakeState} {sig : Slice UInt8} :
+    True ↔ ((shakeSqueezeSpec 136 0 stFinal).1 == sig.toList.take 0) = true := by
+  simp [Sha3.shakeSqueezeSpec]
+
 /-- Proof-only slice hypotheses for constructing `VerifyRowParams` at a fixed row width `n`. -/
 private structure HashRowPreSlices (pk sig s0 s1 s2 s4 s : Slice UInt8) (w : Vector UInt8 192)
     (k cTildeBytes l zBits omega plen n : Nat) : Prop where
@@ -8543,8 +8504,8 @@ private structure HashRowPreSlices (pk sig s0 s1 s2 s4 s : Slice UInt8) (w : Vec
   /-- Sub-slice `s` equals the first `n` bytes of `w`. -/
   hs : if n = 192 then s.toList = w.toList else s.toList = List.take n (List.drop 0 w.toList)
 
-private theorem verifyRowParams_of_hash_192 {pk sig s0 s1 s2 s4 s : Slice UInt8}
-    {w : Vector UInt8 192} {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
+private theorem rowParams192 {pk sig s0 s1 s2 s4 s : Slice UInt8} {w : Vector UInt8 192}
+    {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
     (hp :
       VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.toList.length sig.toList.length)
     (hg : gamma2 = 95232)
@@ -8553,8 +8514,8 @@ private theorem verifyRowParams_of_hash_192 {pk sig s0 s1 s2 s4 s : Slice UInt8}
       s.toList.length l zBits gamma1 gamma2 omega plen :=
   verifyRowParams_of_hash hp ⟨h.hplen, Or.inl ⟨hg, rfl⟩, h.hs0, h.hs1, h.hs2, h.hs4, h.hs⟩
 
-private theorem verifyRowParams_of_hash_128 {pk sig s0 s1 s2 s4 s : Slice UInt8}
-    {w : Vector UInt8 192} {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
+private theorem rowParams128 {pk sig s0 s1 s2 s4 s : Slice UInt8} {w : Vector UInt8 192}
+    {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
     (hp :
       VerifyHashParams k cTildeBytes l zBits gamma1 gamma2 omega pk.toList.length sig.toList.length)
     (hg : gamma2 ≠ 95232)
@@ -8565,8 +8526,13 @@ private theorem verifyRowParams_of_hash_128 {pk sig s0 s1 s2 s4 s : Slice UInt8}
 
 /-- Proof-only evidence for one row absorption step at a fixed row width `n`. -/
 private structure HashRowStepBody (pk sig s0 s1 s2 s4 x s : Slice UInt8) (cPoly : Vector UInt64 256)
-    (buf : HashRowBuf) (st0 st1 : ShakeState)
+    (buf : HashRowBuf) (st0 st1 stInit : ShakeState)
     (k cTildeBytes l zBits gamma1 gamma2 omega plen n : Nat) : Prop where
+  /-- Loop invariant before this row step. -/
+  hinv :
+    st0 =
+      Nat.rec stInit (mlDsaVerifyHashStepFn pk sig cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
+        (min plen k)
   /-- Row index is below `k`. -/
   hplen : plen < k
   /-- Sponge transition absorbed `x`. -/
@@ -8641,100 +8607,93 @@ private theorem rowStep192 {pk sig s0 s1 s2 s4 x s : Slice UInt8} {buf : HashRow
     {st0 st1 stInit : ShakeState} {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
     (hg : gamma2 = 95232)
     (h :
-      st0 =
-          Nat.rec stInit
-            (mlDsaVerifyHashStepFn pk sig buf.cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
-            (min plen k) ∧
-        HashRowStepBody pk sig s0 s1 s2 s4 x s buf.cPoly buf st0 st1 k cTildeBytes l zBits gamma1
-          gamma2 omega plen 192) :
+      HashRowStepBody pk sig s0 s1 s2 s4 x s buf.cPoly buf st0 st1 stInit k cTildeBytes l zBits
+        gamma1 gamma2 omega plen 192) :
     st1 =
       Nat.rec stInit
         (mlDsaVerifyHashStepFn pk sig buf.cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
         (min (plen + 1) k) :=
   mlDsaVerifyHash_row_step_min
-    ⟨h.1,
-      ⟨Or.inl ⟨hg, rfl⟩, h.2.hplen, h.2.hst, h.2.hx, h.2.hrow, h.2.ha, h.2.hs, h.2.hp, h.2.hs0,
-        h.2.hs1, h.2.hs2, h.2.hs4⟩⟩
+    ⟨h.hinv,
+      ⟨Or.inl ⟨hg, rfl⟩, h.hplen, h.hst, h.hx, h.hrow, h.ha, h.hs, h.hp, h.hs0, h.hs1, h.hs2,
+        h.hs4⟩⟩
 
 private theorem rowStep128 {pk sig s0 s1 s2 s4 x s : Slice UInt8} {buf : HashRowBuf}
     {st0 st1 stInit : ShakeState} {k cTildeBytes l zBits gamma1 gamma2 omega plen : Nat}
     (hg : gamma2 ≠ 95232)
     (h :
-      st0 =
-          Nat.rec stInit
-            (mlDsaVerifyHashStepFn pk sig buf.cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
-            (min plen k) ∧
-        HashRowStepBody pk sig s0 s1 s2 s4 x s buf.cPoly buf st0 st1 k cTildeBytes l zBits gamma1
-          gamma2 omega plen 128) :
+      HashRowStepBody pk sig s0 s1 s2 s4 x s buf.cPoly buf st0 st1 stInit k cTildeBytes l zBits
+        gamma1 gamma2 omega plen 128) :
     st1 =
       Nat.rec stInit
         (mlDsaVerifyHashStepFn pk sig buf.cPoly k cTildeBytes l zBits gamma1 gamma2 omega)
         (min (plen + 1) k) :=
   mlDsaVerifyHash_row_step_min
-    ⟨h.1,
-      ⟨Or.inr ⟨hg, rfl⟩, h.2.hplen, h.2.hst, h.2.hx, h.2.hrow, h.2.ha, h.2.hs, h.2.hp, h.2.hs0,
-        h.2.hs1, h.2.hs2, h.2.hs4⟩⟩
+    ⟨h.hinv,
+      ⟨Or.inr ⟨hg, rfl⟩, h.hplen, h.hst, h.hx, h.hrow, h.ha, h.hs, h.hp, h.hs0, h.hs1, h.hs2,
+        h.hs4⟩⟩
 
 mp prove mlDsaVerifyHash by
   intro k cTildeBytes l zBits gamma1 gamma2 omega pk sig mu cPoly
   mp_vcgen
   all_goals
-    ( have := pk.bounded
-      have := sig.bounded
-      simp only [mlDsaVerifyHash.Pre, mlDsaVerifyHash.Post, Sha3.shakeAbsorbSlice.Pre,
+    ( simp only [mlDsaVerifyHash.Pre, mlDsaVerifyHash.Post, Sha3.shakeAbsorbSlice.Pre,
         Sha3.shakeAbsorbSlice.Post, mlDsaVerifyRow.Pre, mlDsaVerifyRow.Post, Sha3.shakeFinal.Pre,
-        Sha3.shakeFinal.Post, Sha3.shakeSqueezeByte.Pre, Sha3.shakeSqueezeByte.Post,
-        Sha3.shake128Rate, Sha3.shake256Rate, Sha3.maxMsgLen, PolyValid, Slice.len, Slice.ofVector,
-        sizeMax, Scalar.toNat_usize, Scalar.bound_usize, UInt8.ofNat_toNat, Vector.toList_mk,
-        List.length_append, List.length_singleton, List.length_nil, Nat.zero_min, Nat.zero_add,
-        Nat.sub_zero, true_and, ↓reduceIte, decide_eq_true_eq, length_range_usize] at *
+        Sha3.shakeFinal.Post, Sha3.shakeSqueezeByte.Pre, Sha3.shakeSqueezeByte.Post, PolyValid,
+        Slice.len, Slice.ofVector, sizeMax, Scalar.toNat_usize, Scalar.bound_usize,
+        UInt8.ofNat_toNat, Vector.toList_mk, List.length_append, List.length_singleton,
+        List.length_nil, Nat.zero_min, Nat.zero_add, Nat.sub_zero, true_and, ↓reduceIte,
+        decide_eq_true_eq, length_range_usize] at *
       try obtain ⟨rfl, _⟩ := Range.split_usize ‹_ = _ ++ _ :: _›
       have hp := h_pre.1
       cases h_pre.1
       have _ := verify_zlen_le hp.hl7 hp.hzBits
-      try have _ := gamma2_eq_of_beq ‹(gamma2 == 95232) = true›
-      try have _ := gamma2_ne_of_not_beq ‹¬(gamma2 == 95232) = true›
       try have hsbRow := h_shakeAbsorbSlice_1.2
       try have hsbRow := h_shakeAbsorbSlice_2.2)
-  all_goals
-    try
-      first
-      | exact mlDsaVerifyHash_squeeze_noop ⟨‹pos2' ≤ 136 ∧ _›, by omega, hp.hc64⟩
-      | ( first
-          | apply hashSqueezeStepT (sq := ⟨st2', _, pos2', _, _, ok'⟩) ‹ok' = true›
-          | apply hashSqueezeStepF (sq := ⟨st2', _, pos2', _, _, ok'⟩) ‹¬ok' = true›
-          exact ⟨‹pos2' ≤ 136 ∧ _›, h_shakeSqueezeByte, by omega, by omega⟩)
+  all_goals try omega
+  all_goals try exact mlDsaVerifyHash_squeeze_noop ⟨‹pos2' ≤ 136 ∧ _›, by omega, hp.hc64⟩
+  mp_case loop_step.i.then.else.then.mk loop_step.i.else.else.then.mk =>
+    exact
+      hashSqueezeStepT (sq := ⟨st2', _, pos2', _, _, ok'⟩) ‹ok' = true›
+        ⟨‹pos2' ≤ 136 ∧ _›, h_shakeSqueezeByte, by omega, by omega⟩
+  mp_case loop_step.i.then.else.else.mk loop_step.i.else.else.else.mk =>
+    exact
+      hashSqueezeStepF (sq := ⟨st2', _, pos2', _, _, ok'⟩) ‹¬ok' = true›
+        ⟨‹pos2' ≤ 136 ∧ _›, h_shakeSqueezeByte, by omega, by omega⟩
   all_goals try (repeat' refine And.intro ?_ ?_)
-  all_goals
-    first
-    | exact trivial
-    | exact Or.inr trivial
-    | assumption
-    | exact h_pre.2.1
-    | exact mlDsaVerifyHash_init_mu ⟨by decide, ‹_ = mu.toList›⟩ h_shakeAbsorbSlice.2
-    | exact mlDsaVerifyHash_final_eq (by omega) hinv.2 h_shakeFinal.2
-    | exact mlDsaVerifyHash_exit_eq hp.hc64 hinv.2.2
-    | exact verifyHash_row_noop ⟨by omega, by omega⟩ hinv.2
-    | ( simp [Sha3.shakeSqueezeSpec]
-        done)
-    | ( first
-        | apply verifyRowParams_of_hash_192 hp ‹gamma2.toNat = 95232›
-        | apply verifyRowParams_of_hash_128 hp ‹gamma2.toNat ≠ 95232›
-        exact ⟨by omega, by assumption, by assumption, by assumption, by assumption, by assumption⟩)
-    | ( first
-        | apply rowStep192 (buf := ⟨_, _, _, cPoly⟩) (plen := pref.length) ‹gamma2.toNat = 95232›
-        | apply rowStep128 (buf := ⟨_, _, _, cPoly⟩) (plen := pref.length) ‹gamma2.toNat ≠ 95232›
-        exact
-          ⟨hinv.2,
-            ⟨by omega, hsbRow, by assumption, h_mlDsaVerifyRow, by assumption, by assumption, hp, by
-              assumption, by assumption, by assumption, by assumption⟩⟩)
-    | omega
-    | ( try have _ := verifyHash_pk_row_bounds (by omega : pref.length < k)
-        try have _ := slice_len_of_vec_eq (v := w1Buf') (by assumption)
-        try have _ := slice_len_of_vec_eq (by assumption)
-        try have _ := slice_len_of_take_drop (by assumption)
-        try have _ := ite_len_128_192 (v := w1Buf') (by assumption)
-        omega)
+  all_goals try exact trivial
+  all_goals try exact Or.inr trivial
+  all_goals try assumption
+  all_goals try exact h_pre.2.1
+  all_goals try exact mlDsaVerifyHash_init_mu ⟨by decide, ‹_ = mu.toList›⟩ h_shakeAbsorbSlice.2
+  all_goals try exact mlDsaVerifyHash_final_eq (by omega) hinv.2 h_shakeFinal.2
+  all_goals try exact mlDsaVerifyHash_exit_eq hp.hc64 hinv.2.2
+  all_goals try exact verifyHash_row_noop ⟨by omega, by omega⟩ hinv.2
+  all_goals try exact mlDsaVerifyHash_squeeze_entry
+  all_goals try have _ := verifyHash_pk_row_bounds (by omega : pref.length < k)
+  all_goals try have _ := slice_len_of_vec_eq (v := w1Buf') (by assumption)
+  all_goals try have _ := slice_len_of_vec_eq (by assumption)
+  all_goals try have _ := ite_len_128_192 (v := w1Buf') (by assumption)
+  all_goals try have _ := ite_len_128_192 (v := a) (by assumption)
+  all_goals try omega
+  mp_case mlDsaVerifyRow.then.else.mk.refine_1 =>
+    exact
+      rowParams192 hp (gamma2_eq_of_beq h_then)
+        ⟨by omega, by assumption, by assumption, by assumption, by assumption, by assumption⟩
+  mp_case mlDsaVerifyRow.else.else.mk.refine_1 =>
+    exact
+      rowParams128 hp (gamma2_ne_of_not_beq h_else)
+        ⟨by omega, by assumption, by assumption, by assumption, by assumption, by assumption⟩
+  mp_case loop_step.i.then.else.mk.refine_2 =>
+    exact
+      rowStep192 (buf := ⟨_, _, _, cPoly⟩) (plen := pref.length) (gamma2_eq_of_beq h_then)
+        ⟨hinv.2, by omega, hsbRow, by assumption, h_mlDsaVerifyRow, by assumption, by assumption,
+          hp, by assumption, by assumption, by assumption, by assumption⟩
+  mp_case loop_step.i.else.else.mk.refine_2 =>
+    exact
+      rowStep128 (buf := ⟨_, _, _, cPoly⟩) (plen := pref.length) (gamma2_ne_of_not_beq h_else)
+        ⟨hinv.2, by omega, hsbRow, by assumption, h_mlDsaVerifyRow, by assumption, by assumption,
+          hp, by assumption, by assumption, by assumption, by assumption⟩
 
 private theorem mlDsaVerifyRowSpec_congr_cHat {rho pkRow zBytes hBytes : List UInt8}
     {c1 c2 : Nat → Nat} {l zBits gamma1 gamma2 omega rowIdx : Nat} (hc : ∀ j < 256, c1 j = c2 j) :
@@ -9120,10 +9079,6 @@ private theorem slice_len_if_pos {n lo hi : Nat} {xs : List UInt8} {v : Vector U
     (hlo : 1 ≤ lo) (hle : lo ≤ hi ∧ hi ≤ n) : xs.length = hi - lo :=
   slice_len_if ⟨h, fun _ => by omega, hle.1, hle.2⟩
 
-private theorem slice_len_of_slice_eq {s orig : Slice UInt8}
-    (h : s.toList = Vector.toList orig.toVector) : s.toList.length = orig.toList.length :=
-  slice_len_of_vec_eq h
-
 private theorem slice_len_prefix_lt {n hi : Nat} {xs : List UInt8} {v : Vector UInt8 n}
     (h : if hi = n then xs = Vector.toList v else xs = List.take hi (List.drop 0 (Vector.toList v)))
     (hlt : hi < n) : xs.length = hi :=
@@ -9182,22 +9137,26 @@ mp prove
         true_and, ↓reduceIte, beq_iff_eq] at *
       have hp := mlDsaParamsValid_of_pre h_pre.1
       have _ := verify_zlen_le hp.hl7 hp.hz)
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.hintBitCheck =>
+    refine ⟨by omega, by omega, by omega, verify_h_slice_len (by assumption) ⟨hp.hc1, by omega⟩, ?_⟩
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.mlDsaCheckZNorm =>
+    refine
+      ⟨zNormParams_of_mlDsaParams hp, verify_z_slice_len (by assumption) ⟨hp.hc1, by omega⟩, ?_⟩
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.mlDsaComputeMu =>
+    exact
+      ⟨slice_len_le_of_eq (by assumption) (by omega), slice_len_le_of_eq (by assumption) (by omega),
+        slice_len_le_of_eq (by assumption) (by omega)⟩
+  mp_case
+    pre.Millipede.Lib.Crypto.MlDsa.sampleInBall =>
+    have _ := slice_len_prefix_lt (hi := cTildeBytes) (by assumption) (by omega)
+    exact ⟨by omega, by omega, by omega⟩
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.ntt => exact h_sampleInBall.1
+  mp_case pre.Millipede.Lib.Crypto.MlDsa.mlDsaVerifyHash =>
+    refine
+      ⟨verifyHashParams_of_slices hp ⟨by assumption, by assumption⟩ ⟨h_then, h_then_2⟩, h_ntt.2, ?_⟩
   all_goals try (repeat' refine And.intro ?_ ?_)
-  all_goals
-    try
-      first
-      | exact trivial
-      | assumption
-      | exact zNormParams_of_mlDsaParams hp
-      | exact verifyHashParams_of_slices hp ⟨by assumption, by assumption⟩ ⟨h_then, h_then_2⟩
-      | exact verify_z_slice_len (by assumption) ⟨hp.hc1, by omega⟩
-      | exact verify_h_slice_len (by assumption) ⟨hp.hc1, by omega⟩
-      | exact slice_len_le_of_eq (by assumption) (by omega)
-      | exact h_sampleInBall.1
-      | exact h_ntt.2
-      | omega
-      | ( have _ := slice_len_prefix_lt (hi := cTildeBytes) (by assumption) (by omega)
-          omega)
+  all_goals try exact trivial
+  all_goals try omega
   mp_case
     post.then.then =>
     have h_hb :=
